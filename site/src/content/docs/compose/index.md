@@ -37,14 +37,19 @@ For a private repository, [connect your Git account](/docs/git/) first.
 Podnest gives a web address to the services that visitors should see. In **More settings** or the
 **Settings** tab, say which service and port each page uses. You can also set a health check path: a
 deploy goes live when it answers. Without any pages listed, Podnest takes the only service with an
-open port, if there is just one.
+open port, if there is just one. If that port does not speak HTTP, such as that of a game, the
+project goes live without a page.
 
 The first page is `name.` followed by your apps domain. Others are `name--service.` followed by it.
-You can add your own domain on the **Domains** tab.
+If a service has a second page, that one also gets its port, such as `name--service-9001.`.
+
+You can add your own domain on the **Domains** tab. If the project has several
+pages, choose there which one the domain leads to. This works for one-click services too.
 
 `ports` in the file are **not** opened on the server. Turn on **Open its ports on the server** only
 for things that are not websites, such as a game server. Everyone on the internet can then reach
-them. UDP ports are not supported.
+them. This includes UDP ports, such as `53:53/udp`. A project from before Podnest could do that opens
+them with its next deploy.
 
 Ports that the file keeps on the server stay there: `127.0.0.1:8080:80`, `[::1]:8080:80` or
 `host_ip: 127.0.0.1` answer only at `127.0.0.1` on the server, for example for an SSH tunnel. Any other
@@ -58,7 +63,8 @@ environment use `project--service`.
 ## Deploys
 
 Each deploy is a version of the whole project. For a file from a connected Git repository, a push
-deploys it. A container whose image did not change keeps running.
+deploys it. In its settings you can choose that only some folders or a new tag deploy it, [as for
+apps](/docs/apps/auto-deploy/). A container whose image did not change keeps running.
 
 **Most updates have a short downtime**, because changed containers stop before the new ones start. A
 web page with no volume, server folder or published port, whose project files did not change, is
@@ -72,8 +78,14 @@ earlier deploy that worked. The data in the volumes does not go back with it.
 
 ## Stop, restart and delete
 
-You can stop, start and restart the whole project. Its data stays. Deleting it stops all services,
-and its addresses no longer answer. You can restore it from the bin for a while.
+You can stop, start and restart the whole project, or restart one of its services alone. Its data
+stays. Deleting it stops all services, and its addresses no longer answer. You can restore it from the
+bin for a while.
+
+## Volumes
+
+Once the project is live, its **Overview** lists its volumes, and for each one the service that uses
+it and the folder it has there.
 
 ## Backups
 

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:32:07.764Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T06:43:40.066Z",
+  "seconds": 43,
+  "memory_mb": {
+    "ackee": 133,
+    "mongo": 70
+  }
 }

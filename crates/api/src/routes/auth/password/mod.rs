@@ -18,6 +18,7 @@ use axum::{
 use podnest_actions::{
     Actor, ActorKind, Change, ROLE_OWNER, Target,
     areas::{
+        account::sign_in_lasts_ms,
         password::{AccountRef, ChangePassword, account, strict_teams},
         two_factor::team::required_of,
     },
@@ -43,8 +44,6 @@ use crate::{
     guard, later::Id,
 };
 
-/// 30 days.
-const SESSION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const SHORTEST_PASSWORD: usize = 10;
 /// Hashing a very long password would keep the server busy.
 const LONGEST_PASSWORD: usize = 1000;
@@ -485,6 +484,7 @@ pub async fn start_session(
         .exec(&**tx)
         .await?;
     let token = guard::new_token("")?;
+    let lasts_ms = sign_in_lasts_ms(&**tx).await?;
     sessions::Entity::insert(sessions::ActiveModel {
         id: Set(new_id("ses")),
         user_id: Set(user_id.to_owned()),
@@ -492,11 +492,11 @@ pub async fn start_session(
         ip: Set(known(visitor).map(|ip| ip.to_string())),
         user_agent: Set(visitor.user_agent.clone()),
         last_seen_at: Set(now_ms),
-        expires_at: Set(now_ms + SESSION_MS),
+        expires_at: Set(now_ms + lasts_ms),
     })
     .exec_without_returning(&**tx)
     .await?;
-    Ok(session_cookie(&token, SESSION_MS / 1000))
+    Ok(session_cookie(&token, lasts_ms / 1000))
 }
 
 fn session_cookie(token: &str, seconds: i64) -> String {

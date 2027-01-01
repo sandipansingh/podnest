@@ -9,6 +9,7 @@ import { useRefresh } from '../projects/data'
 import { clean } from '../logs/clean'
 import { countryName, dayName, number, totals } from './numbers'
 import { Requests } from './Requests'
+import { LeftOut } from './LeftOut'
 
 /** Who visited an app, and every request, inside the app's page. */
 export default function AppVisitors({ app, project }: { app: Service; project: Project }) {
@@ -27,6 +28,7 @@ export default function AppVisitors({ app, project }: { app: Service; project: P
         <div className="flex flex-col gap-8">
           <Switch app={app} state={state} mayChange={mayChange} />
           <VisitorNumbers app={app} on={state.on} />
+          {state.on && mayChange && <LeftOut app={app} skips={state.skips} />}
           <Requests app={app} on={state.on} />
         </div>
       )}

@@ -19,7 +19,13 @@ inventory::submit! {
             "Webhook address",
             "In Discord, open the channel's settings, then Integrations, Webhooks, New Webhook, \
              and copy its address.",
-        )],
+        ), Field::text(
+            "role_id",
+            "Role ID",
+            "Errors and warnings ping this role. In Discord, switch on Developer Mode, then \
+             right-click the role and choose Copy Role ID.",
+        )
+        .optional()],
         open: |settings| Ok(Box::new(Discord::new(settings)?)),
     }
 }
@@ -27,6 +33,7 @@ inventory::submit! {
 struct Discord {
     http: Http,
     url: Url,
+    role_id: Option<String>,
 }
 
 impl Discord {
@@ -34,7 +41,11 @@ impl Discord {
         let mut url = settings.url("url")?;
         // Without it Discord accepts a message that it then cannot save, and says nothing.
         url.query_pairs_mut().append_pair("wait", "true");
-        Ok(Self { http: Http::new("Discord", &settings)?, url })
+        let role_id = settings.optional("role_id").map(|id| id.expose().trim().to_owned());
+        if role_id.as_ref().is_some_and(|id| !id.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(Error::invalid("role_id", "The role ID is a number."));
+        }
+        Ok(Self { http: Http::new("Discord", &settings)?, url, role_id })
     }
 }
 
@@ -70,7 +81,7 @@ fn fit(text: &str, limit: usize) -> String {
     cut + "…"
 }
 
-fn message(notice: &Notice) -> serde_json::Value {
+fn message(notice: &Notice, role_id: Option<&str>) -> serde_json::Value {
     let color = match notice.level {
         Level::Info => 0x25_63_eb,
         Level::Success => 0x16_a3_4a,
@@ -103,13 +114,20 @@ fn message(notice: &Notice) -> serde_json::Value {
         embed["url"] = json!(url);
     }
     // A commit message with "@everyone" in it must not ping anybody.
-    json!({ "embeds": [embed], "allowed_mentions": { "parse": [] } })
+    let mut body = json!({ "embeds": [embed], "allowed_mentions": { "parse": [] } });
+    // Only the role that the person chose, and only when something is wrong.
+    if let Some(id) = role_id.filter(|_| matches!(notice.level, Level::Warning | Level::Error)) {
+        body["content"] = json!(format!("<@&{id}>"));
+        body["allowed_mentions"]["roles"] = json!([id]);
+    }
+    body
 }
 
 #[async_trait]
 impl Notifier for Discord {
     async fn send(&self, notice: &Notice) -> Result<()> {
-        let request = self.http.post(self.url.clone()).json(&message(notice));
+        let request =
+            self.http.post(self.url.clone()).json(&message(notice, self.role_id.as_deref()));
         match self.http.send(request).await {
             Err(Error::NotFound { .. }) => Err(self.http.error(
                 "found nothing at this address. Check it, or create a new webhook for the channel.",
@@ -130,12 +148,22 @@ mod tests {
     use crate::{notifications::sample, open};
 
     fn discord(server: &MockServer) -> Box<dyn Notifier> {
+        discord_with(server, &[])
+    }
+
+    fn discord_with(server: &MockServer, more: &[(&str, &str)]) -> Box<dyn Notifier> {
         // A webhook for a thread has a query of its own, which must stay.
         let url = format!("{}/api/webhooks/1/hunter2?thread_id=7", server.uri());
-        open("discord", Settings::from([("url".into(), Secret::from(url))])).unwrap()
+        let mut settings = Settings::from([("url".into(), Secret::from(url))]);
+        settings.extend(more.iter().map(|(id, value)| ((*id).to_owned(), Secret::from(*value))));
+        open("discord", settings).unwrap()
     }
 
     async fn sent(notice: &Notice) -> Value {
+        sent_with(notice, &[]).await
+    }
+
+    async fn sent_with(notice: &Notice, more: &[(&str, &str)]) -> Value {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/webhooks/1/hunter2"))
@@ -145,7 +173,7 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        discord(&server).send(notice).await.unwrap();
+        discord_with(&server, more).send(notice).await.unwrap();
         server.received_requests().await.unwrap()[0].body_json().unwrap()
     }
 
@@ -164,6 +192,44 @@ mod tests {
                 "allowed_mentions": { "parse": [] },
             })
         );
+    }
+
+    #[tokio::test]
+    async fn an_error_and_a_warning_name_the_role_and_nothing_else() {
+        for (level, pings) in [
+            (Level::Error, true),
+            (Level::Warning, true),
+            (Level::Success, false),
+            (Level::Info, false),
+        ] {
+            let mut notice = sample();
+            notice.level = level;
+            notice.title = "@everyone <@&999> broke it".into();
+            let body = sent_with(&notice, &[("role_id", " 1234567890 ")]).await;
+            if pings {
+                assert_eq!(body["content"], "<@&1234567890>");
+                let only = json!({ "parse": [], "roles": ["1234567890"] });
+                assert_eq!(body["allowed_mentions"], only);
+            } else {
+                assert!(body.get("content").is_none(), "{level:?}");
+                assert_eq!(body["allowed_mentions"], json!({ "parse": [] }));
+            }
+        }
+    }
+
+    #[test]
+    fn a_role_id_is_a_number() {
+        for id in ["@admins", "<@&12>", "everyone"] {
+            let settings = Settings::from([
+                ("url".into(), Secret::from("https://a.test/hook")),
+                ("role_id".into(), Secret::from(id)),
+            ]);
+            let error = Discord::new(settings).err().unwrap();
+            assert!(
+                matches!(&error, Error::Invalid { field, .. } if field == "role_id"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

@@ -15,7 +15,11 @@ use podnest_actions::{
         system::{self, ChangeOwnDomains, UpdatePodnest},
     },
 };
-use podnest_db::sea_orm::ConnectionTrait;
+use podnest_core::is_newer;
+use podnest_db::{
+    entities::settings,
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
@@ -52,6 +56,8 @@ pub struct Version {
     pub engine: EngineHealth,
     /// The last update. Empty if there was none.
     pub update: Option<UpdateStatus>,
+    /// A newer version than the one that runs. Only known with the setting `updates.look`.
+    pub newest: Option<String>,
 }
 
 /// How an update is going. `web` restarts in the middle of it, so keep asking.
@@ -104,15 +110,33 @@ async fn health(State(state): State<AppState>) -> Answer<Health> {
     responses((status = 200, body = Version)))]
 async fn version(State(state): State<AppState>, _: Caller) -> Answer<Version> {
     let engine: &EngineClient = &state.engine;
+    let running = env!("CARGO_PKG_VERSION");
     Ok(Json(Version {
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: running.to_owned(),
         engine: engine.health().await,
         update: state
             .config
             .engine_socket
             .parent()
             .and_then(|folder| UpdateStatus::read(folder, "update", "update")),
+        newest: newest(&state).await?.filter(|newest| is_newer(newest, running)),
     }))
+}
+
+/// What engine saved when it looked last.
+async fn newest(state: &AppState) -> podnest_core::Result<Option<String>> {
+    let rows = settings::Entity::find()
+        .filter(settings::Column::Key.is_in(["updates.look", "updates.newest"]))
+        .all(state.cx.db.read())
+        .await?;
+    let value = |key: &str| {
+        let row = rows.iter().find(|row| row.key == key)?;
+        row.value.as_ref().map(|value| &value.0)
+    };
+    // Switched off, what it knew gets old.
+    let is_on = value("updates.look").is_some_and(|value| *value == true);
+    let version = value("updates.newest").and_then(|value| value["version"].as_str());
+    Ok(version.filter(|_| is_on).map(str::to_owned))
 }
 
 /// Update Podnest to the newest version. Hosted sites keep running
@@ -123,7 +147,7 @@ async fn update(
     caller: Caller,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, UpdatePodnest {}).await
+    caller.change(&state, plan, UpdatePodnest::default()).await
 }
 
 /// Look for problems, with a fix for each

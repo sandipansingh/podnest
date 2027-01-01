@@ -32,12 +32,18 @@ const MYSQL: Server = Server {
     allow_no_root_password: "MYSQL_ALLOW_EMPTY_PASSWORD",
     daemon: "mysqld",
     client: "mysql",
+    short_errors: "",
     dump: "mysqldump --no-tablespaces --set-gtid-purged=OFF",
     set_password: ["SET PASSWORD = '", "'"],
     // The binary log is only for replicas. With it on, the app's user could not create triggers or
     // functions, and it fills the disk.
-    options: &["--skip-log-bin"],
+    options: &["--skip-log-bin", LARGEST],
 };
+
+/// How much fits in one command, and a row of a copy is one. This is the most that there is, and takes
+/// no memory until it is used. A copy has two letters for each byte of a file in a row, so with the
+/// usual limits, of 64 MB and in MariaDB 16 MB, a database can hold rows that it cannot take back.
+pub(super) const LARGEST: &str = "--max-allowed-packet=1G";
 
 /// What differs between MySQL and MariaDB.
 pub(super) struct Server {
@@ -52,6 +58,8 @@ pub(super) struct Server {
     /// The server program.
     pub daemon: &'static str,
     pub client: &'static str,
+    /// An option of the client, so that an error is only its reason.
+    pub short_errors: &'static str,
     /// The program that writes a copy, with what only this server needs.
     pub dump: &'static str,
     /// The SQL that changes one's own password, before and after the password.
@@ -97,6 +105,12 @@ const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
     -e '/^(\/\*![0-9]+ )?(CREATE|DROP) DATABASE /d' \
     -e '/^USE [^ ]+;[[:space:]]*$/d' \
     -e '/^(CREATE|\/\*!)/ s/DEFINER ?= ?(`[^`]*`@`[^`]*`|[^ `]+@[^ `]+)//' "$file""#;
+/// `longest_line` and `fits`.
+const FITS: &str = include_str!("inside/mysql_fits.sh");
+/// Takes out only who made the views, triggers and programs, so that they belong to who loads them: a
+/// database with another user does not know that one.
+const WITHOUT_OWNERS: &str = r#"LC_ALL=C sed -E \
+    -e '/^(CREATE|\/\*!)/ s/DEFINER ?= ?(`[^`]*`@`[^`]*`|[^ `]+@[^ `]+)//'"#;
 
 /// Runs as root before the image's own start, which then changes to the user `mysql`. The files
 /// are not in the volume, so they are never copied with the data. The folder stays with root: an app
@@ -133,7 +147,7 @@ impl Server {
     fn copy(&self) -> String {
         format!(
             "{} -u \"$1\" --single-transaction --routines --events --triggers --hex-blob \
-             --default-character-set=utf8mb4 \"$2\"",
+             {LARGEST} --default-character-set=utf8mb4 \"$2\"",
             self.dump
         )
     }
@@ -153,9 +167,26 @@ impl Server {
     /// The program that runs SQL. `--binary-mode` stops a copy from running programs through it.
     fn sql(&self) -> String {
         format!(
-            "{} -u \"$1\" --binary-mode --default-character-set=utf8mb4 \
+            "{} -u \"$1\" --binary-mode {LARGEST} {} --default-character-set=utf8mb4 \
              --init-command=\"SET SESSION lock_wait_timeout = $LOCK_LIMIT\"",
-            self.client
+            self.client, self.short_errors
+        )
+    }
+
+    /// Lets the server take the largest rows until the script ends, which also removes `$file`. One
+    /// that runs since before `LARGEST` has a lower limit, and so can one with settings of a person.
+    /// Only `root` may do this. If somebody gave it a password, the limit stays as it is.
+    fn take_large_rows(&self) -> String {
+        format!(
+            r#"limit=$({sql} -Ne 'SELECT @@global.max_allowed_packet')
+set_limit() {{
+    MYSQL_PWD= {client} -u root -e "SET GLOBAL max_allowed_packet = $1" 2> /dev/null || true
+}}
+trap 'rm -f "$file"; set_limit "$limit"' EXIT
+set_limit 1073741824
+"#,
+            sql = self.sql(),
+            client = self.client
         )
     }
 }
@@ -224,6 +255,8 @@ impl DatabaseEngine for Server {
                 "bootstrap",
                 "init_file",
                 "skip_grant_tables",
+                // Podnest's own login and the app's would end after so many days.
+                "default_password_lifetime",
                 "grant_tables",
                 "skip_networking",
                 "networking",
@@ -307,12 +340,13 @@ impl DatabaseEngine for Server {
         "sql.gz"
     }
 
-    /// The whole copy is tested before anything is removed: its checksum, and the line that the
-    /// dump program writes last.
+    /// The whole copy is tested before anything is removed: its checksum, the line that the dump
+    /// program writes last, and whether the server and its memory are large enough for its largest row.
     fn restore(&self, db: &DbSpec) -> ContainerCommand {
-        let sql = self.sql();
+        let (sql, take_large_rows) = (self.sql(), self.take_large_rows());
         let script = format!(
-            r#"file=$(mktemp)
+            r#"{FITS}
+file=$(mktemp)
 trap 'rm -f "$file"' EXIT
 cat > "$file"
 gzip -t "$file"
@@ -320,15 +354,19 @@ if [[ "$(gzip -dc "$file" | tail -n 1)" != "-- Dump completed"* ]]; then
     echo "The copy is not complete." >&2
     exit 1
 fi
+{take_large_rows}
+longest=$(longest_line "$file")
+most=$({sql} -Ne 'SELECT @@max_allowed_packet')
+fits "$longest" "$most" || exit 1
 {sql} -e "DROP DATABASE IF EXISTS \`$2\`; CREATE DATABASE \`$2\`"
-gzip -dc "$file" | {sql} "$2"
+gzip -dc "$file" | {WITHOUT_OWNERS} | {sql} "$2"
 "#
         );
         self.script(&script, "restore", db)
     }
 
     fn import(&self, db: &DbSpec) -> ContainerCommand {
-        let sql = self.sql();
+        let (sql, take_large_rows) = (self.sql(), self.take_large_rows());
         let script = format!(
             r#"file=$(mktemp)
 trap 'rm -f "$file"' EXIT
@@ -343,6 +381,7 @@ if head -n 5 "$file" | grep -qaE '^-- (MySQL|MariaDB) dump' &&
     ! tail -n 3 "$file" | grep -qa '^-- Dump completed'; then
     fail 'The file is not complete. Its end is missing.'
 fi
+{take_large_rows}
 {WITHOUT_ITS_SERVER} | {sql} "$2"
 if [ "$({sql} -Ne 'SHOW TABLES' "$2" | wc -l)" = 0 ]; then
     fail 'There are no tables in this file.'
@@ -399,7 +438,7 @@ pub(super) mod tests {
     };
 
     use super::*;
-    use crate::databases::{Tls, sample, soon};
+    use crate::databases::{Options, Tls, UNCHANGED, sample, soon};
 
     /// A real database server, removed at the end.
     struct Container<'a>(String, &'a Server);
@@ -542,6 +581,7 @@ pub(super) mod tests {
             assert!(!out.status.success(), "{reason}");
             assert!(error.contains(reason), "{reason}: {error}");
             assert!(!error.contains(here.password.expose()));
+            assert!(!error.contains("INSERT"), "only the reason: {error}");
         }
     }
 
@@ -633,6 +673,129 @@ pub(super) mod tests {
         }
     }
 
+    /// `megabytes` in one row are more than the server takes in one command, because the copy has two
+    /// letters for each byte. `own` is the limit that somebody chose, as on a server that still runs
+    /// from before Podnest set one.
+    pub fn brings_back_a_large_row(server: &Server, version: &str, megabytes: u32, own: &str) {
+        let mut db = sample(version);
+        db.options.insert("max_allowed_packet".into(), own.into());
+        db.memory_mb = 2048;
+        let container = Container::start(server, &db);
+        let query = |sql: &str| container.ask(&db, db.password.expose(), "", sql).unwrap();
+        query(&format!(
+            "CREATE TABLE files (id int PRIMARY KEY, raw longblob); \
+             INSERT INTO files VALUES (1, repeat(unhex(sha2('a', 512)), {megabytes} * 16384)), (2, 'b')"
+        ));
+        let state = "SELECT id, length(raw), md5(raw) FROM files ORDER BY id";
+        let limit = || query("SELECT @@global.max_allowed_packet");
+        let (before, old_limit) = (query(state), limit());
+        assert!(before.contains(&(megabytes << 20).to_string()), "{before}");
+
+        let copy = container.ok(&server.dump(&db), b"");
+        query("DELETE FROM files");
+        container.ok(&server.restore(&db), &copy);
+        assert_eq!(query(state), before);
+        assert_eq!(limit(), old_limit, "the person's own limit is back");
+
+        // With too little memory for it, Linux would end the server in the middle of the restore.
+        query("DELETE FROM files WHERE id = 2");
+        let refused = |reason: &str| {
+            let error = text(&container.run(&server.restore(&db), &copy).stderr);
+            assert!(error.contains(reason) && error.ends_with(UNCHANGED), "{error:.500}");
+            assert_eq!(query("SELECT id FROM files"), "1", "nothing was changed");
+            assert_eq!(limit(), old_limit);
+        };
+        let memory = |mb: &str| {
+            docker(&["update", "--memory", mb, "--memory-swap", mb, &container.0]);
+        };
+        let script = "cat /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory/memory.stat 2> /dev/null \
+                      | awk '/^(anon|total_rss) / { print int($2 / 1048576) }'";
+        let used = container.ok(&ContainerCommand::new(["bash", "-c", script]), b"");
+        // Enough for the server as it is, and for a part of the row.
+        memory(&format!("{}m", text(&used).parse::<u32>().unwrap() + megabytes * 10));
+        refused("too little memory");
+        memory("2048m");
+
+        // If Podnest cannot raise the limit, it says so before anything is removed.
+        let root = format!(
+            "{} -u root -e \"ALTER USER root@localhost IDENTIFIED BY 'own'\"",
+            server.client
+        );
+        container.ok(&ContainerCommand::new(["bash", "-c", &root]), b"");
+        refused("in one command");
+
+        let fresh = Container::start(server, &DbSpec { options: Options::new(), ..db.clone() });
+        let limit = fresh.ask(&db, db.password.expose(), "", "SELECT @@max_allowed_packet");
+        assert_eq!(limit.unwrap(), (1 << 30).to_string());
+        fresh.ok(&server.restore(&db), &copy);
+    }
+
+    #[test]
+    fn a_line_leaves_room_for_the_beginning_of_its_command() {
+        let fits = |longest: u32, most: u32| {
+            let script = format!("{FITS}\nfits {longest} {most}");
+            Command::new("bash").args(["-c", &script]).output().unwrap().status.success()
+        };
+        assert!(!fits(16_777_000, 16_777_216));
+        // The most that the dump programs put into one command with small rows, and the least limit
+        // that servers usually have.
+        assert!(fits(1_046_528, 1_048_576));
+    }
+
+    #[test]
+    fn mysql_brings_back_a_large_row() {
+        brings_back_a_large_row(&MYSQL, "8.4", 40, "64M");
+    }
+
+    /// As from production into a test database.
+    pub fn goes_into_a_database_of_another_user(server: &Server, version: &str) {
+        let shop = sample(version);
+        let from = Container::start(server, &shop);
+        let text_of_a_row = "DEFINER=`shop`@`%`";
+        from.ask(
+            &shop,
+            shop.password.expose(),
+            "",
+            &format!(
+                "CREATE TABLE orders (id int PRIMARY KEY, note varchar(80)); \
+                 INSERT INTO orders VALUES (1, '\nCREATE {text_of_a_row} VIEW'); \
+                 CREATE VIEW ids AS SELECT id FROM orders; \
+                 CREATE TRIGGER marks BEFORE INSERT ON orders FOR EACH ROW SET NEW.note = 'new'; \
+                 CREATE FUNCTION two() RETURNS int DETERMINISTIC RETURN 2; \
+                 CREATE EVENT later ON SCHEDULE AT '2099-01-01' DO DELETE FROM orders"
+            ),
+        )
+        .unwrap();
+        let copy = from.ok(&server.dump(&shop), b"");
+
+        let app = DbSpec { username: "app".into(), database: "test".into(), ..sample(version) };
+        let into = Container::start(server, &app);
+        into.ok(&server.restore(&app), &copy);
+        let query = |sql: &str| into.ask(&app, app.password.expose(), "", sql).unwrap();
+        assert_eq!(query("SELECT * FROM ids"), "1");
+        query("INSERT INTO orders (id) VALUES (2)");
+        assert_eq!(query("SELECT concat(note, two()) FROM orders WHERE id = 2"), "new2");
+        assert_eq!(
+            query("SELECT note FROM orders WHERE id = 1"),
+            format!("\\nCREATE {text_of_a_row} VIEW")
+        );
+        assert_eq!(
+            query(
+                "SELECT definer FROM information_schema.views WHERE table_schema = 'test' \
+                 UNION SELECT definer FROM information_schema.triggers WHERE trigger_schema = 'test' \
+                 UNION SELECT definer FROM information_schema.routines WHERE routine_schema = 'test' \
+                 UNION SELECT definer FROM information_schema.events WHERE event_schema = 'test'"
+            ),
+            "app@%"
+        );
+        into.ok(&server.check(&app), b"");
+    }
+
+    #[test]
+    fn mysql_goes_into_a_database_of_another_user() {
+        goes_into_a_database_of_another_user(&MYSQL, "8.4");
+    }
+
     pub fn does_not_wait_forever_for_a_locked_table(server: &Server, version: &str) {
         let db = sample(version);
         let container = Container::start(server, &db);
@@ -652,6 +815,7 @@ pub(super) mod tests {
             let out = container.run(&soon(command), &copy);
             let error = text(&out.stderr);
             assert!(!out.status.success() && error.contains("Lock wait timeout"), "{error}");
+            assert!(!error.contains("DROP"), "only the reason: {error}");
             assert!(start.elapsed() < Duration::from_secs(10));
         }
         assert_eq!(query("SHOW FULL PROCESSLIST").matches("sleep(25)").count(), 1, "still locked");

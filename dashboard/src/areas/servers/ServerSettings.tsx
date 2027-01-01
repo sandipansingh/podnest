@@ -18,11 +18,11 @@ export default function ServerSettings({ server }: { server: ServerDetails }) {
   const can = useCan()
   const change = mayChange(can, server)
   const { name, host, port, username, roles, builds_at_once: builds } = server
+  const { build_memory_mb: memory, build_minutes: minutes } = server
+  const saved = [name, host, port, username, roles, builds, memory, minutes]
   return (
     <div className="flex max-w-4xl flex-col gap-8">
-      {change && (
-        <Edit key={JSON.stringify([name, host, port, username, roles, builds])} server={server} />
-      )}
+      {change && <Edit key={JSON.stringify(saved)} server={server} />}
       {change && server.fingerprint && <NewKey server={server} />}
       {mayRemove(can, server) && (
         <Section title="Remove">
@@ -46,7 +46,8 @@ function Edit({ server }: { server: ServerDetails }) {
     },
   })
   const { error } = save
-  const fields = ['name', 'builds_at_once', ...(remote ? ['host', 'username', 'port'] : [])]
+  const builds = ['builds_at_once', 'build_memory_mb', 'build_minutes']
+  const fields = ['name', ...builds, ...(remote ? ['host', 'username', 'port'] : [])]
   return (
     <Section title="General">
       <Panel>
@@ -122,6 +123,27 @@ function Edit({ server }: { server: ServerDetails }) {
             hint="More builds at once need more memory. The others wait."
             error={error}
           />
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field
+              label="Memory for a build (MB)"
+              name="build_memory_mb"
+              type="number"
+              min={256}
+              defaultValue={server.build_memory_mb ?? ''}
+              hint="Empty means half of the server’s memory, up to 8192. Running apps need the rest."
+              error={error}
+            />
+            <Field
+              label="Longest build (minutes)"
+              name="build_minutes"
+              type="number"
+              min={1}
+              max={1440}
+              defaultValue={server.build_minutes ?? ''}
+              hint="Empty means 60. Then the build is stopped, so that the next one can start."
+              error={error}
+            />
+          </div>
           <Problem error={error} fields={fields} />
           <Button type="submit" look="plain" disabled={save.isPending} className="self-start">
             Save
@@ -281,6 +303,12 @@ function Forget({ server }: { server: ServerDetails }) {
           }}
         >
           <p>{text}</p>
+          {server.status === 'offline' && (
+            <p className="mt-2">
+              Podnest cannot reach it now. If something moved away from it lately, what is left of
+              that stays on the server.
+            </p>
+          )}
         </Confirm>
       )}
     </Step>

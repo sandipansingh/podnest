@@ -93,6 +93,7 @@ impl GitHub {
             refuses: shop.host.refuses.clone(),
             tests: shop.host.tests.clone(),
             pulls: shop.host.pulls.clone(),
+            deployments: git_host::Deployments::default(),
         };
         let code = Router::new().fallback(git_host::answer).with_state(code);
         let router = Router::new()
@@ -356,8 +357,12 @@ fn github_builds_an_app_and_podnest_starts_it() {
         let shop = Shop::new(&world, "github").await;
         let github = GitHub::start(&shop).await;
         shop.app.env("GREETING", "it's a \"secret\" $HOME").await;
+        shop.app.open_env("OPEN", "it's $OPEN").await;
+        shop.app.env("HIDDEN", "sesame").await;
         let dockerfile = format!(
-            "{}RUN --mount=type=secret,id=GREETING cp /run/secrets/GREETING /app/www/greeting\n\
+            "{}ARG GREETING \\\n  OPEN HIDDEN\n\
+             RUN printf '%s|' \"$OPEN\" \"$HIDDEN\" >/app/www/arguments\n\
+             RUN --mount=type=secret,id=GREETING cp /run/secrets/GREETING /app/www/greeting\n\
              ARG PODNEST_COMMIT\nRUN echo $PODNEST_COMMIT >/app/www/commit\n",
             SITE.replace("CMD", "ENV PORT=3210\nCMD"),
         );
@@ -383,6 +388,9 @@ fn github_builds_an_app_and_podnest_starts_it() {
         shop.shows("/", "from GitHub").await;
         shop.shows("/commit", &format!("{commit}\n")).await;
         shop.shows("/greeting", "it's a \"secret\" $HOME").await;
+        shop.shows("/arguments", "it's $OPEN||").await;
+        assert!(output.contains("\"ARG HIDDEN\", but HIDDEN is a secret"), "{output}");
+        assert!(!output.contains("ARG GREETING\", but"), "{output}");
 
         // Nothing stays behind, and it cannot be sent twice.
         assert!(!world.config.data_dir.join("github-builds").join(&deploy.id).exists());

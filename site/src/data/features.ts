@@ -40,7 +40,7 @@ export const features: Feature[] = [
       ['lock', 'Closed at first', 'Nobody on the internet reaches a new database. You open it, and close it again, with one button.'],
       ['key-round', 'New password in one step', 'Change it when somebody leaves, and see which apps need it.'],
       ['gauge', 'Limits', 'Give each database its share of memory and processor.'],
-      ['cable', 'From your computer', 'The podnest dev command opens a private tunnel, so the port can stay closed.'],
+      ['cable', 'From your computer', 'The podnest db command opens a private tunnel, so the port can stay closed.'],
       ['archive-restore', 'Backups from the same page', 'Plans, copies and restoring are one tab away.'],
     ],
     steps: [['Choose', 'Pick the kind and the version.'], ['Connect', 'Copy the address into an env var, or let Podnest link it.'], ['Keep', 'Make a plan for backups and choose where they go.']],

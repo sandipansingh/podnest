@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "v3.6.1",
-  "checked_at": "2026-12-31T09:35:28.250Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T06:54:11.600Z",
+  "seconds": 53,
+  "memory_mb": {
+    "api": 247,
+    "database": 34,
+    "deriver": 235,
+    "redis": 7
+  }
 }

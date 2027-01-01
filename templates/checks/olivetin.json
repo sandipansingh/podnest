@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3000.24.0",
-  "checked_at": "2026-12-31T07:53:03.297Z",
-  "seconds": 56
+  "checked_at": "2027-01-01T07:48:35.629Z",
+  "seconds": 56,
+  "memory_mb": {
+    "olivetin": 7
+  }
 }

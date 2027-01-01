@@ -18,13 +18,16 @@ pub struct Output {
     cut: bool,
     /// The start of this line is gone, so the rest of it goes too.
     skip_line: bool,
+    /// Whether something came since it was shown.
+    changed: bool,
     /// Written after the command has ended, followed by its exit code.
     end: String,
 }
 
 impl Output {
     pub fn new(run_id: &str) -> Self {
-        Self { held: Vec::new(), cut: false, skip_line: false, end: format!("\n{run_id} ") }
+        let end = format!("\n{run_id} ");
+        Self { held: Vec::new(), cut: false, skip_line: false, changed: false, end }
     }
 
     /// Returns the exit code once the command has ended.
@@ -36,6 +39,7 @@ impl Output {
             self.skip_line = false;
         }
         self.held.extend_from_slice(bytes);
+        self.changed = true;
         if let Some(code) = self.take_end() {
             return Some(code);
         }
@@ -67,10 +71,24 @@ impl Output {
         Some(code)
     }
 
+    /// What to show while the command goes on, if there is something new. The last line waits until
+    /// it is whole, because half a secret or half an end mark would not be found.
+    pub fn so_far(&mut self, hidden: &BTreeMap<String, Secret>) -> Option<String> {
+        if !std::mem::take(&mut self.changed) {
+            return None;
+        }
+        let whole = self.held.iter().rposition(|byte| *byte == b'\n')?;
+        Some(self.show(&self.held[..whole], hidden))
+    }
+
     /// For people, without the values of `hidden`.
     pub fn finish(self, hidden: &BTreeMap<String, Secret>) -> String {
+        self.show(&self.held, hidden)
+    }
+
+    fn show(&self, held: &[u8], hidden: &BTreeMap<String, Secret>) -> String {
         // PostgreSQL refuses this character.
-        let text = String::from_utf8_lossy(&self.held).replace('\0', "");
+        let text = String::from_utf8_lossy(held).replace('\0', "");
         let text = BuildLog::new(mpsc::channel(1).0, hidden).hide(&text);
         let mut text = text.trim_matches('\n');
         let mut cut = self.cut;
@@ -108,6 +126,21 @@ mod tests {
         output.push(b"hunter2 caf\xc3");
         output.push(b"\xa9\0");
         assert_eq!(output.finish(&secret()), "key=*** café");
+    }
+
+    #[test]
+    fn what_it_wrote_so_far_has_only_whole_lines_and_no_secret() {
+        let mut output = Output::new("run_1");
+        assert_eq!(output.so_far(&secret()), None);
+        output.push(b"one\nkey=hunter2-");
+        assert_eq!(output.so_far(&secret()).as_deref(), Some("one"));
+        assert_eq!(output.so_far(&secret()), None);
+        output.push(b"hunter2\n");
+        assert_eq!(output.so_far(&secret()).as_deref(), Some("one\nkey=***"));
+        assert_eq!(output.push(b"\nrun_"), None);
+        assert_eq!(output.so_far(&secret()).as_deref(), Some("one\nkey=***"));
+        assert_eq!(output.push(b"1 0\n"), Some(0));
+        assert_eq!(output.finish(&secret()), "one\nkey=***");
     }
 
     #[test]

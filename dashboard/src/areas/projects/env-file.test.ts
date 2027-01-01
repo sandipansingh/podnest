@@ -27,11 +27,37 @@ test('quotes keep spaces and #, and double quotes know \\n', () => {
   ])
 })
 
+test('a # right after the = belongs to the value, and one after a space does not', () => {
+  expect(vars('PASSWORD=#Secret1\nCOLOR=#ff0000 # red\nA=x #y\nB= # note\nC=\nD=  #note')).toEqual([
+    ['PASSWORD', '#Secret1'],
+    ['COLOR', '#ff0000'],
+    ['A', 'x'],
+    ['B', ''],
+    ['C', ''],
+    ['D', ''],
+  ])
+})
+
+test('backticks are quotes too, and keep everything as it is', () => {
+  expect(vars('A=`say "hi" # it\'s\\n`\nB=`x\ny` # two lines')).toEqual([
+    ['A', 'say "hi" # it\'s\\n'],
+    ['B', 'x\ny'],
+  ])
+})
+
 test('a quoted value may have several lines, such as a key', () => {
   expect(vars('KEY="-----BEGIN-----\nabc=\n-----END-----"\nB=2')).toEqual([
     ['KEY', '-----BEGIN-----\nabc=\n-----END-----'],
     ['B', '2'],
   ])
+})
+
+test('a name may have dots and dashes, but not at the start', () => {
+  expect(vars('discovery.type=single-node\nmy-app=1')).toEqual([
+    ['discovery.type', 'single-node'],
+    ['my-app', '1'],
+  ])
+  for (const line of ['.a=1', '-a=1']) expect(readEnvFile(line).problem).toContain('a name')
 })
 
 test('an equals sign belongs to the value', () => {
@@ -48,9 +74,15 @@ test('a name that is there twice has its last value', () => {
 test('says which line it cannot read, and never repeats a value', () => {
   expect(readEnvFile('A=1\nsecret words').problem).toBe('Line 2 is not NAME=value.')
   expect(readEnvFile('2A=hush').problem).toBe(
-    'Line 1: a name has only letters, digits and _, and does not start with a digit.',
+    'Line 1: a name has only letters, digits, _, . and -, and starts with a letter or _.',
   )
   expect(readEnvFile('A=1\nB="hush').problem).toBe('Line 2: the quote is never closed.')
+  for (const line of ['A="hu"sh', "A='hu'sh", 'A=`hu` sh']) {
+    expect(readEnvFile(`B=1\n${line}`)).toEqual({
+      vars: [],
+      problem: 'Line 2: there is text after the closing quote.',
+    })
+  }
   expect(readEnvFile('A=1').problem).toBeUndefined()
 })
 

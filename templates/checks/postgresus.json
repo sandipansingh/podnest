@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v2.15.3",
-  "checked_at": "2026-12-31T08:09:53.453Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T07:02:03.153Z",
+  "seconds": 44,
+  "memory_mb": {
+    "postgresus": 70
+  }
 }

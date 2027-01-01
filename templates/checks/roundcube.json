@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.6.9",
-  "checked_at": "2026-12-31T08:05:12.806Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T11:19:37.935Z",
+  "seconds": 35,
+  "memory_mb": {
+    "roundcubemail": 32
+  }
 }

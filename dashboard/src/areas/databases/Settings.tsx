@@ -5,9 +5,11 @@ import { api } from '../../api/client'
 import { Button, Empty, Field, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
+import { AskBeforeLeaving } from '../../ui/unsaved'
 import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
 import { type Database, type Place, targetOf, useChanged, useConnection, useEngines } from './data'
+import { removeFirst } from './extras'
 import { editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { Line, Waits } from './parts'
@@ -19,7 +21,7 @@ export function Settings({ database, place }: { database: Database; place: Place
   const [mayUpdate, mayDelete] = [may('databases.update'), may('databases.delete')]
   if (!mayUpdate && !mayDelete) return <Empty>Your role cannot change this database.</Empty>
   return (
-    <>
+    <AskBeforeLeaving>
       {mayUpdate && <Change database={database} />}
       {mayUpdate && (
         <NoteAndIcon
@@ -33,13 +35,18 @@ export function Settings({ database, place }: { database: Database; place: Place
       )}
       {place && <MoveServer service={database} team_id={targetOf(place).team_id} />}
       {mayDelete && <Delete database={database} />}
-    </>
+    </AskBeforeLeaving>
   )
 }
 
 function Change({ database }: { database: Database }) {
   const { id, name } = database
   const [edit, setEdit] = useState<ReturnType<typeof editFrom>>()
+  const edited = edit?.settings as { image?: string | null } | undefined
+  const remove =
+    edited?.image !== undefined
+      ? removeFirst(limitsOf(database.settings).image, edited.image ?? undefined)
+      : undefined
   const file = database.database.is_file
   const [same, setSame] = useState(false)
   const engine = useEngines().data?.find((one) => one.id === database.database.engine)
@@ -82,7 +89,12 @@ function Change({ database }: { database: Database }) {
               error={save.error}
             />
             {!file && (
-              <LimitFields now={limitsOf(database.settings)} engine={engine} error={save.error} />
+              <LimitFields
+                now={limitsOf(database.settings)}
+                engine={engine}
+                version={database.database.version}
+                error={save.error}
+              />
             )}
           </div>
           {!edit && (
@@ -111,6 +123,13 @@ function Change({ database }: { database: Database }) {
           {edit.settings &&
             'options' in edit.settings &&
             ' If it does not know a setting or its value, it does not start until you change that back.'}
+          {remove && (
+            <>
+              {' '}
+              The new image takes an extra away. First run <code>{remove}</code> in the database, or
+              its backups fail. If PostgreSQL refuses, a table still uses it.
+            </>
+          )}
         </Confirm>
       )}
     </Section>
@@ -126,7 +145,7 @@ function Delete({ database: { id, name, database } }: { database: Database }) {
     onSuccess: async (answer) => {
       setAsks(false)
       // With a plan it is still there until someone approves.
-      if ('id' in answer) await navigate({ to: '/databases' })
+      if ('id' in answer) await navigate({ to: '/databases', ignoreBlocker: true })
       await changed(`${name} was deleted.`, answer)
     },
   })

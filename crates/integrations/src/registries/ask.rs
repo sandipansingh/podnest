@@ -9,6 +9,7 @@ use std::{cmp::Ordering, time::Duration};
 use podnest_core::{Error, OrInternal, Result, Secret};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, header, redirect::Policy};
 use serde::Deserialize;
+use serde_json::Value;
 use url::{Host, Url};
 
 use super::{Checked, DOCKER_HUB, ImageRegistry, Login, login_for, registry_of};
@@ -25,11 +26,13 @@ const KINDS: &str = "application/vnd.oci.image.index.v1+json, \
                      application/vnd.docker.distribution.manifest.v2+json";
 /// Longer answers to a sign-in are not read.
 const MOST_BYTES: usize = 64 * 1024;
-/// A list with the longest names there can be still fits.
+/// For all pages of a list together.
 const MOST_BYTES_OF_TAGS: usize = 4 * 1024 * 1024;
 /// Some images have a name for each of their many thousand builds.
 const MOST_TAGS: usize = 5_000;
 const MOST_PAGES: usize = 50;
+/// What describes an image is some kilobytes long.
+const MOST_BYTES_ABOUT: usize = 1024 * 1024;
 
 /// Where to ask for an image.
 #[derive(Debug, PartialEq)]
@@ -71,6 +74,7 @@ pub async fn tags(registry: &dyn ImageRegistry, image: &str, reach: Reach) -> Re
     let mut url = place.url(&["tags", "list"])?;
     url.set_query(Some("n=1000"));
     let (mut tags, mut way) = (Vec::new(), Way::Open);
+    let mut left = MOST_BYTES_OF_TAGS;
     for _ in 0..MOST_PAGES {
         let ask = || way.apply(asker.client.get(url.clone()));
         let (answer, found) = asker.ask(&place, Some(&login), ask).await?;
@@ -82,7 +86,8 @@ pub async fn tags(registry: &dyn ImageRegistry, image: &str, reach: Reach) -> Re
         struct Tags {
             tags: Option<Vec<String>>,
         }
-        let body = asker.body(answer, MOST_BYTES_OF_TAGS).await?;
+        let body = asker.body(answer, left).await?;
+        left -= body.len();
         let page: Tags = serde_json::from_slice(&body).map_err(|_| asker.odd())?;
         // A registry can answer anything, and these become part of an image's name.
         let page = page.tags.unwrap_or_default();
@@ -122,6 +127,39 @@ pub async fn check_login(registry: &dyn ImageRegistry, reach: Reach) -> Result<(
     }
 }
 
+/// A label of the newest image with this name, such as its version. Nobody signs in, and the registry
+/// is not told which version of Podnest asks.
+pub async fn label(image: &str, reach: Reach, label: &str) -> Result<String> {
+    let place = place(image)?;
+    let asker = Asker::named("Podnest", image, reach)?;
+    let accept = |url: Url| asker.client.get(url).header(header::ACCEPT, KINDS);
+    let url = place.url(&["manifests", &place.tag])?;
+    let (found, way) = asker.ask(&place, None, || accept(url.clone())).await?;
+    let way = way.unwrap_or(Way::Open);
+    let get = async |kind: &str, digest: &Value| {
+        let digest = digest.as_str().filter(|digest| is_digest(digest));
+        let url = place.url(&[kind, digest.ok_or_else(|| asker.odd())?])?;
+        let answer = asker.send(way.apply(accept(url))).await?;
+        if !answer.status().is_redirection() {
+            return asker.about(answer).await;
+        }
+        // Registries keep the contents elsewhere. The token does not go there.
+        let to = answer.headers().get(header::LOCATION).and_then(|to| to.to_str().ok());
+        let to = to.and_then(|to| Url::parse(to).ok()).filter(|to| to.scheme() == "https");
+        let to = to.ok_or_else(|| asker.odd())?;
+        asker.about(asker.send(asker.client.get(to)).await?).await
+    };
+
+    let mut image = asker.about(found).await?;
+    // A list for several kinds of computers. All of them are the same version.
+    if let Some(one) = image["manifests"].get(0) {
+        image = get("manifests", &one["digest"]).await?;
+    }
+    let about = get("blobs", &image["config"]["digest"]).await?;
+    let value = about["config"]["Labels"][label].as_str().map(str::to_owned);
+    value.ok_or_else(|| asker.odd())
+}
+
 fn wrong_login(address: &str) -> Error {
     let message =
         format!("{address} refused the login. Check the user name and the password or token.");
@@ -153,8 +191,12 @@ struct Asker<'a> {
 
 impl<'a> Asker<'a> {
     fn new(image: &'a str, reach: Reach) -> Result<Self> {
+        Self::named(concat!("Podnest/", env!("CARGO_PKG_VERSION")), image, reach)
+    }
+
+    fn named(user_agent: &str, image: &'a str, reach: Reach) -> Result<Self> {
         let client = Client::builder()
-            .user_agent(concat!("Podnest/", env!("CARGO_PKG_VERSION")))
+            .user_agent(user_agent)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(15))
             // One could lead into this network, or hand the login to somebody else.
@@ -206,6 +248,15 @@ impl<'a> Asker<'a> {
             body.extend_from_slice(&part);
         }
         Ok(body)
+    }
+
+    /// What describes an image.
+    async fn about(&self, answer: Response) -> Result<Value> {
+        if answer.status() != StatusCode::OK {
+            return Err(self.odd());
+        }
+        let body = self.body(answer, MOST_BYTES_ABOUT).await?;
+        serde_json::from_slice(&body).map_err(|_| self.odd())
     }
 
     async fn send(&self, request: RequestBuilder) -> Result<Response> {
@@ -616,6 +667,23 @@ mod tests {
             .await;
         let found = tags(&own(&server), &image, Reach::new(false)).await.unwrap();
         assert_eq!(found, ["latest", "2", "1.10-slim", "1.10", "1.9", "beta"]);
+    }
+
+    #[tokio::test]
+    async fn all_pages_together_have_one_limit() {
+        let (server, image) = registry().await;
+        // Each page is small enough by itself, and the list never ends.
+        let filler = "x".repeat(MOST_BYTES_OF_TAGS / 3);
+        let page = ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({ "tags": ["1"], "filler": filler }))
+            .insert_header("Link", "</v2/team/shop/tags/list?last=1>; rel=\"next\"");
+        Mock::given(path("/v2/team/shop/tags/list"))
+            .respond_with(page)
+            .expect(3)
+            .mount(&server)
+            .await;
+        let error = tags(&own(&server), &image, Reach::new(false)).await.unwrap_err();
+        assert!(error.public_message().contains("makes no sense"), "{error}");
     }
 
     #[tokio::test]

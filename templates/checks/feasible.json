@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.0.79",
-  "checked_at": "2026-12-31T00:07:11.604Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T07:44:31.354Z",
+  "seconds": 21,
+  "memory_mb": {
+    "account": 0,
+    "feasible": 16,
+    "migrate": 0
+  }
 }

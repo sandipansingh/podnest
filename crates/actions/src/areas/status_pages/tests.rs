@@ -1,5 +1,6 @@
 use podnest_db::{
     entities::{environments, services},
+    sea_orm::sea_query::Expr,
     testing::both,
 };
 
@@ -190,6 +191,54 @@ async fn only_apps_of_the_own_team_can_be_shown() {
         let error = run(&cx, &other.owner, apps(&id, &[])).await.unwrap_err();
         assert!(matches!(error, Error::NotFound { .. }));
         run(&cx, &team.owner, apps(&id, &[shown(&own, "Shop")])).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_in_the_bin_does_not_block_its_page() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let a = service(&cx, &team, ServiceKind::App).await;
+        let b = service(&cx, &team, ServiceKind::App).await;
+        let c = service(&cx, &team, ServiceKind::App).await;
+        let id = page(&cx, &team).await;
+        let both_apps = [shown(&a, "A"), shown(&b, "B")];
+        run(&cx, &team.owner, apps(&id, &both_apps)).await.unwrap();
+
+        let binned = async |ids: &[&String]| {
+            let tx = cx.db.begin_write().await.unwrap();
+            services::Entity::update_many()
+                .col_expr(services::Column::DeletedAt, Expr::value(5))
+                .filter(services::Column::Id.is_in(ids.iter().copied()))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        binned(&[&b, &c]).await;
+        let renamed = [shown(&a, "New"), shown(&b, "B")];
+        let change = done(run(&cx, &team.owner, apps(&id, &renamed)).await).1;
+        assert_eq!(saved(&cx, &id).await.apps, renamed);
+        undo(&cx, &team.owner, &change).await.unwrap();
+        assert_eq!(saved(&cx, &id).await.apps, both_apps);
+
+        // The other rules still hold for it.
+        let twice = [shown(&b, "One"), shown(&b, "Two")];
+        assert!(run(&cx, &team.owner, apps(&id, &twice)).await.is_err());
+        // One that was not on the page cannot come from the bin.
+        let new = [shown(&a, "A"), shown(&c, "C")];
+        let error = run(&cx, &team.owner, apps(&id, &new)).await.unwrap_err();
+        assert!(matches!(error, Error::NotFound { .. }));
+
+        // One that is gone for good leaves the page.
+        let tx = cx.db.begin_write().await.unwrap();
+        services::Entity::delete_by_id(&b).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        run(&cx, &team.owner, apps(&id, &renamed)).await.unwrap();
+        assert_eq!(saved(&cx, &id).await.apps, [shown(&a, "New")]);
+        let error = run(&cx, &team.owner, apps(&id, &renamed)).await.unwrap_err();
+        assert!(matches!(error, Error::NotFound { .. }));
     })
     .await;
 }

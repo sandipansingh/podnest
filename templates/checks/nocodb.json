@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2026.10.1",
-  "checked_at": "2026-12-30T22:19:44.569Z",
-  "seconds": 49
+  "checked_at": "2027-01-01T08:03:29.295Z",
+  "seconds": 53,
+  "memory_mb": {
+    "nocodb": 614
+  }
 }

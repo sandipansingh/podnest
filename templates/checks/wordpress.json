@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:13:24.686Z",
-  "seconds": 45
+  "checked_at": "2027-01-01T07:40:25.360Z",
+  "seconds": 48,
+  "memory_mb": {
+    "wordpress": 47,
+    "wp_db": 426
+  }
 }

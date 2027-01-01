@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.6.0",
-  "checked_at": "2026-12-30T23:58:30.049Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T08:24:21.998Z",
+  "seconds": 37,
+  "memory_mb": {
+    "kanbn": 129,
+    "migrate": 0,
+    "postgres": 28
+  }
 }

@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "3-latest",
-  "checked_at": "2026-12-31T08:12:05.084Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T07:32:14.233Z",
+  "seconds": 50,
+  "memory_mb": {
+    "agent": 98,
+    "postgresql": 54,
+    "prefect": 187
+  }
 }

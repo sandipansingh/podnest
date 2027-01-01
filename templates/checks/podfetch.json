@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v5.2.2",
-  "checked_at": "2026-12-31T08:08:02.482Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T08:32:55.247Z",
+  "seconds": 37,
+  "memory_mb": {
+    "podfetch": 10
+  }
 }

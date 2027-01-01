@@ -1,5 +1,5 @@
 //! Gets one certificate for all names below a domain and renews it: for the apps domain, and in
-//! `star.rs` for the domains of people.
+//! `star.rs` for the domains of people, also for single names.
 //!
 //! Let's Encrypt gives such a certificate only to somebody who can change the DNS of the domain.
 //! So this needs a DNS account that the first team connected. Podnest does it by itself, because
@@ -18,7 +18,7 @@ use podnest_actions::{
     Cx,
     areas::{
         connections,
-        domains::{WILDCARD, Wildcard, wildcard},
+        domains::{WILDCARD, Wildcard, star_of, wildcard},
         site_rules::certificates::facts,
     },
     instance_team,
@@ -101,7 +101,8 @@ pub(super) struct Kept {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Made {
-    /// All names below this one, which is the apps domain or a person's.
+    /// The name below which it is for all names, or the single name that it is for. The domain of
+    /// a person never changes from one to the other.
     apps_domain: String,
     pub chain: String,
     #[serde(with = "podnest_core::secret::for_sealing")]
@@ -121,8 +122,8 @@ pub(super) struct Challenge {
 
 impl Made {
     /// Caddy needs some time to get single certificates before this one ends.
-    pub fn is_good(&self, domain: &str, now: i64) -> bool {
-        self.apps_domain == domain && self.expires_at - BEFORE_IT_ENDS > now
+    pub fn is_good(&self, host: &str, now: i64) -> bool {
+        self.apps_domain == base_of(host) && self.expires_at - BEFORE_IT_ENDS > now
     }
 }
 
@@ -144,20 +145,26 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
         return Ok(());
     }
     let kept = load(cx, WILDCARD).await?;
-    look_after(engine, domain, &accounts, before.unwrap_or_default(), kept, None).await
+    look_after(engine, &format!("*.{domain}"), &accounts, before.unwrap_or_default(), kept, None)
+        .await
 }
 
-/// Without a server, all of them get to know what is new.
+/// `*.shop.com` and `shop.com` are both shown with a record at `_acme-challenge.shop.com`.
+fn base_of(host: &str) -> &str {
+    star_of(host).unwrap_or(host)
+}
+
+/// For one name, or all of a star. Without a server, all of them get to know what is new.
 pub(super) async fn look_after(
     engine: &Engine,
-    domain: &str,
+    host: &str,
     accounts: &[rows::Model],
     mut state: Wildcard,
     mut kept: Kept,
     server_id: Option<&str>,
 ) -> Result<()> {
     let (cx, now) = (&engine.cx, engine.cx.clock.now_ms());
-    let made = kept.certificate.clone().filter(|made| made.is_good(domain, now));
+    let made = kept.certificate.clone().filter(|made| made.is_good(host, now));
     if made.is_none() && state.expires_at.take().is_some() {
         if state.failed == 0 {
             // It is gone although nothing went wrong, such as for a new apps domain.
@@ -172,7 +179,7 @@ pub(super) async fn look_after(
         }
         return Ok(());
     }
-    let tried = fingerprint(accounts, domain);
+    let tried = fingerprint(accounts, base_of(host));
     if state.tried == tried && now < state.next_try_at {
         return Ok(());
     }
@@ -184,7 +191,7 @@ pub(super) async fn look_after(
     state.expires_at = made.map(|made| made.expires_at);
     save(cx, &state, &kept).await?;
 
-    match renew(engine, domain, accounts, &state, &mut kept).await {
+    match renew(engine, host, accounts, &state, &mut kept).await {
         Ok(made) => {
             let all_removed = kept.challenges.is_empty();
             state = Wildcard {
@@ -197,7 +204,7 @@ pub(super) async fn look_after(
         }
         Err(error) => {
             if let Error::Internal(cause) = &error {
-                tracing::error!("the certificate for *.{domain}: {cause:#}");
+                tracing::error!("the certificate for {host}: {cause:#}");
             }
             state.problem = Some(error.public_message());
         }
@@ -249,6 +256,7 @@ pub(crate) async fn certificate(engine: &Engine, server_id: &str) -> Result<Opti
     let Some(domain) = needs_one(engine) else {
         return Ok(None);
     };
+    let star = format!("*.{domain}");
     let Some(server) = servers::Entity::find_by_id(server_id).one(db).await? else {
         return Ok(None);
     };
@@ -258,7 +266,7 @@ pub(crate) async fn certificate(engine: &Engine, server_id: &str) -> Result<Opti
         return Ok(None);
     }
     let made =
-        load(&engine.cx, WILDCARD).await?.certificate.filter(|made| made.is_good(domain, now));
+        load(&engine.cx, WILDCARD).await?.certificate.filter(|made| made.is_good(&star, now));
     let Some(made) = made else { return Ok(None) };
     match facts(&made.chain) {
         Ok(facts) => {
@@ -288,14 +296,11 @@ pub(crate) async fn not_renewed(engine: &Engine) -> Result<Option<NotRenewed>> {
     // It is renewed when a third of its time is left.
     let starts_at = made.expires_at - (made.expires_at - made.renew_at) * 3;
     let life = Life { starts_at, ends_at: made.expires_at };
-    if !is_late(life, now) || (!made.is_good(domain, now) && accounts(cx).await?.is_empty()) {
+    let host = format!("*.{domain}");
+    if !is_late(life, now) || (!made.is_good(&host, now) && accounts(cx).await?.is_empty()) {
         return Ok(None);
     }
-    Ok(Some(NotRenewed {
-        host: format!("*.{domain}"),
-        ends_at: made.expires_at,
-        problem: state.problem,
-    }))
+    Ok(Some(NotRenewed { host, ends_at: made.expires_at, problem: state.problem }))
 }
 
 /// 15 minutes, then twice as long each time, up to a day.
@@ -332,16 +337,16 @@ pub(super) fn fingerprint(accounts: &[rows::Model], domain: &str) -> String {
 
 async fn renew(
     engine: &Engine,
-    domain: &str,
+    host: &str,
     accounts: &[rows::Model],
     state: &Wildcard,
     kept: &mut Kept,
 ) -> Result<Made> {
-    let cx = &engine.cx;
+    let (cx, domain) = (&engine.cx, base_of(host));
     clean_up(cx, accounts, state, kept).await?;
-    let (row, provider, zone) = holder(cx, accounts, domain).await?;
+    let (row, provider, zone) = holder(cx, accounts, host).await?;
     let account = account(cx, &engine.outside.acme, state, kept).await?;
-    let names = [Identifier::Dns(format!("*.{domain}"))];
+    let names = [Identifier::Dns(host.to_owned())];
     let mut order = account.new_order(&NewOrder::new(&names)).await.map_err(refused)?;
 
     let result = async {
@@ -398,11 +403,11 @@ async fn prove(
     Ok(())
 }
 
-/// The account with the closest zone above the apps domain.
+/// The account with the closest zone above the name.
 async fn holder(
     cx: &Cx,
     accounts: &[rows::Model],
-    domain: &str,
+    host: &str,
 ) -> Result<(rows::Model, Box<dyn DnsProvider>, Zone)> {
     let mut best: Option<(rows::Model, Box<dyn DnsProvider>, Zone)> = None;
     let mut wrong = Vec::new();
@@ -421,7 +426,7 @@ async fn holder(
                 continue;
             }
         };
-        match closest(&zones, domain).cloned() {
+        match closest(&zones, base_of(host)).cloned() {
             Some(zone) => {
                 if best.as_ref().is_none_or(|(_, _, old)| old.name.len() < zone.name.len()) {
                     best = Some((row.clone(), provider, zone));
@@ -431,9 +436,12 @@ async fn holder(
         }
     }
     best.ok_or_else(|| {
+        let what = match star_of(host) {
+            Some(domain) => format!("all addresses below {domain}"),
+            None => host.to_owned(),
+        };
         let text = format!(
-            "A certificate for all addresses below {domain} needs the DNS account that holds this \
-             domain. {}",
+            "A certificate for {what} needs the DNS account that holds this domain. {}",
             if wrong.is_empty() { "None is connected.".to_owned() } else { wrong.join(" ") }
         );
         Error::conflict(text)

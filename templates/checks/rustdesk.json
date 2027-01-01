@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:22:53.176Z",
-  "seconds": 21
+  "checked_at": "2027-01-01T07:50:51.448Z",
+  "seconds": 20,
+  "memory_mb": {
+    "hbbr": 1,
+    "hbbs": 2
+  }
 }

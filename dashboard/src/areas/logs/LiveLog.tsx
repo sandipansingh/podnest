@@ -10,6 +10,7 @@ import { download } from './download'
 import { type Connection, follow, type Open } from './follow'
 import { type Filter, LogLines } from './lines'
 import { LogRows } from './LogRows'
+import { startText } from './start'
 
 type Props = {
   /**
@@ -23,6 +24,8 @@ type Props = {
   fill?: boolean
   /** How many copies of an app run. Each has its own log. */
   copies?: number
+  /** See `LogRows`. */
+  hidesErr?: boolean
 }
 
 /** How often new lines are drawn at most. */
@@ -140,7 +143,7 @@ function useLog(of: Props['of'], copy: number) {
   return { lines, connection, tryAgain: () => setOpen(() => opener(of, copy)), draw }
 }
 
-function View({ of, name, fill, copy, choice }: ViewProps) {
+function View({ of, name, fill, copy, choice, hidesErr }: ViewProps) {
   const { lines, connection, tryAgain, draw } = useLog(of, copy)
   const [filter, setFilter] = useState<Filter>({
     search: '',
@@ -156,6 +159,9 @@ function View({ of, name, fill, copy, choice }: ViewProps) {
     setFilter(next)
     lines.filter(next)
   }
+
+  // A build log is always here from its start.
+  const start = 'service' in of ? startText(lines, filter) : undefined
 
   if (state === 'refused' && codeOf(connection.error) === 'not_built_yet') return <Planned />
   return (
@@ -239,11 +245,17 @@ function View({ of, name, fill, copy, choice }: ViewProps) {
             <Download size={16} />
           </Button>
         </div>
+        {start && (
+          <p className="border-b border-line px-4 py-2 text-muted">
+            {start} Podnest can keep them: see Older logs.
+          </p>
+        )}
         <LogRows
           lines={lines}
           filter={filter}
           empty={emptyText(lines, state)}
           marksErrors={'service' in of}
+          hidesErr={hidesErr}
         >
           <p className="ml-auto truncate tabular-nums">{countText(lines)}</p>
           {/* Only the state is read out loud. The numbers change all the time. */}

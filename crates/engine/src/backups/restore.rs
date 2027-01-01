@@ -17,6 +17,7 @@ use podnest_db::{
         IntoActiveModel, QueryFilter, QueryOrder,
     },
 };
+use podnest_integrations::databases::UNCHANGED;
 use tokio::{
     io::{copy, sink},
     time::{Instant, sleep, timeout},
@@ -211,6 +212,12 @@ impl Backups<'_> {
         let error = match prepared {
             Ok(()) => match self.load(service, row).await {
                 Ok(()) => return Ok(()),
+                // Refused before anything was removed, so there is nothing to put back. After a crash
+                // the database may be half restored already.
+                Err(error) if !half && is_unchanged(&error) => {
+                    let error = format!("The backup could not be restored: {}", sentence(&error));
+                    return Err(Failed { error: Error::conflict(error), kept: true });
+                }
                 Err(error) => error,
             },
             Err(error) if half => error,
@@ -383,6 +390,9 @@ impl Backups<'_> {
         let mut nowhere = sink();
         let read = timeout(self.limits.longest, copy(&mut data, &mut nowhere)).await;
         read.map_err(|_| self.limits.too_long())?.map_err(|error| unread(error.to_string()))?;
+        if part.is_none() && has_files(service) {
+            self.check_volumes(service, backup).await?;
+        }
         if let Some(before_id) = before_id {
             self.make(before_id, stop).await.map_err(|error| {
                 let reason = sentence(&error);
@@ -393,6 +403,8 @@ impl Backups<'_> {
         let host = if let Some(part) = part {
             part.host
         } else if has_files(service) {
+            // Again, because the copy of the data of now may be on the same disk.
+            self.check_volumes(service, backup).await?;
             self.engine.host(&service.server_id).await?
         } else {
             self.source(&service.id).await?.host
@@ -498,6 +510,11 @@ impl Source {
     }
 }
 
+/// Only the very end counts, because an error can quote a row.
+fn is_unchanged(error: &Error) -> bool {
+    error.public_message().trim_end().ends_with(UNCHANGED)
+}
+
 /// So that another sentence can follow.
 pub(super) fn sentence(error: &Error) -> String {
     let text = error.public_message();
@@ -508,6 +525,13 @@ pub(super) fn sentence(error: &Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_end_of_an_error_says_that_nothing_was_changed() {
+        assert!(is_unchanged(&Error::conflict("It is too large. Nothing was changed.\n")));
+        let quoted = "ERROR 1064 (42000) at line 9: near 'Nothing was changed.' at line 1";
+        assert!(!is_unchanged(&Error::conflict(quoted)));
+    }
 
     #[test]
     fn a_lock_says_nothing_about_the_data() {

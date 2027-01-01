@@ -1,5 +1,12 @@
 {
   "notSecret": [
     "d8a82420dad013a3eb7e5d8afc0b9f2700a0045a"
-  ]
+  ],
+  "compose": {
+    "services": {
+      "reef-dev-cluster": {
+        "mem_limit": "4g"
+      }
+    }
+  }
 }

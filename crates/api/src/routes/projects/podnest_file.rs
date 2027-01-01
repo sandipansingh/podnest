@@ -161,6 +161,9 @@ pub struct FileCron {
     pub schedule: String,
     pub time_zone: String,
     pub command: String,
+    /// The user inside the container. Empty means that of the container.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     #[serde(default)]
     pub overlap: bool,
     #[serde(default)]
@@ -247,6 +250,7 @@ async fn write_service(
         schedule: row.schedule,
         time_zone: row.time_zone,
         command: row.command,
+        user: row.run_as,
         overlap: row.overlap,
         run_if_missed: row.run_if_missed,
         limit_minutes: row.limit_minutes,
@@ -448,6 +452,7 @@ fn read_service(service: FileService) -> Result<FoundService> {
     let mounts = if matches!(what, What::App { .. }) { service.volumes } else { Vec::new() };
     let cron = |cron: FileCron| CronSpec {
         time_zone: cron.time_zone,
+        user: cron.user,
         overlap: cron.overlap,
         run_if_missed: cron.run_if_missed,
         limit_minutes: cron.limit_minutes,

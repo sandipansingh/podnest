@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "8.14.4",
-  "checked_at": "2026-12-31T09:10:59.278Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T08:02:59.006Z",
+  "seconds": 64,
+  "memory_mb": {
+    "alexandrie": 53,
+    "backend": 9,
+    "mysql": 386,
+    "rustfs": 31
+  }
 }

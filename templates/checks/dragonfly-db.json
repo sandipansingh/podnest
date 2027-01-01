@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.28.1",
-  "checked_at": "2026-12-31T09:24:54.285Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T10:02:07.685Z",
+  "seconds": 55,
+  "memory_mb": {
+    "dragonflydb": 9
+  }
 }

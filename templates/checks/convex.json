@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "a9a760ca10399ed42e1b4bb87c78539a235488c7",
-  "checked_at": "2026-12-30T23:24:14.412Z",
-  "seconds": 42
+  "checked_at": "2027-01-01T07:15:25.473Z",
+  "seconds": 56,
+  "memory_mb": {
+    "backend": 14,
+    "dashboard": 75
+  }
 }

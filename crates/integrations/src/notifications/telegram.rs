@@ -35,10 +35,19 @@ inventory::submit! {
                 "Only for a group with topics: the number of the topic to post in.",
             )
             .optional(),
+            Field::text(
+                "url",
+                "Address",
+                "Only for your own Telegram bot server. The bot token is sent there. Leave it \
+                 empty to use Telegram.",
+            )
+            .optional(),
         ],
-        open: |settings| Ok(Box::new(Telegram::new(settings, "https://api.telegram.org")?)),
+        open: |settings| Ok(Box::new(Telegram::new(settings, API)?)),
     }
 }
+
+const API: &str = "https://api.telegram.org";
 
 struct Telegram {
     http: Http,
@@ -50,7 +59,12 @@ struct Telegram {
 
 impl Telegram {
     fn new(settings: Settings, api: &str) -> Result<Self> {
-        let api = Url::parse(api).map_err(|error| Error::Internal(error.into()))?;
+        let own = settings.optional("url").is_some_and(|url| !url.expose().trim().is_empty());
+        let api = if own {
+            settings.url("url")?
+        } else {
+            Url::parse(api).map_err(|error| Error::Internal(error.into()))?
+        };
         let bot = format!("bot{}", settings.need("token")?.expose().trim());
         let topic_id = settings
             .optional("topic_id")
@@ -221,6 +235,28 @@ mod tests {
             assert!(error.public_message().contains(expected), "{error}");
             assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn telegram_can_go_through_an_own_bot_server() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/own/bot123:hunter2/sendMessage"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let own = format!(" {}/own/ ", server.uri());
+        let telegram = open::<dyn Notifier>("telegram", settings(&[("url", &own)])).unwrap();
+        telegram.send(&sample()).await.unwrap();
+    }
+
+    #[test]
+    fn telegram_is_used_without_an_own_address() {
+        let telegram = Telegram::new(settings(&[("url", "")]), API);
+        assert_eq!(telegram.unwrap().url.host_str(), Some("api.telegram.org"));
+        let error = Telegram::new(settings(&[("url", "bot.example.com")]), API).err().unwrap();
+        assert!(matches!(&error, Error::Invalid { field, .. } if field == "url"), "{error}");
     }
 
     #[test]

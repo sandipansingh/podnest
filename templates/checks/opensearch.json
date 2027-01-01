@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.10.1",
-  "checked_at": "2026-12-31T07:59:30.585Z",
-  "seconds": 66
+  "checked_at": "2027-01-01T11:44:45.000Z",
+  "seconds": 73,
+  "memory_mb": {
+    "opensearch": 1053
+  }
 }

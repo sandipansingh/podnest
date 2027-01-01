@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.2.25",
-  "checked_at": "2026-12-31T07:10:28.334Z",
-  "seconds": 75
+  "checked_at": "2027-01-01T07:17:01.545Z",
+  "seconds": 68,
+  "memory_mb": {
+    "freescout": 173,
+    "mariadb": 105
+  }
 }

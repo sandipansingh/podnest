@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.46.0",
-  "checked_at": "2026-12-31T08:49:19.225Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T08:11:02.069Z",
+  "seconds": 60,
+  "memory_mb": {
+    "trmnl-larapaper": 167
+  }
 }

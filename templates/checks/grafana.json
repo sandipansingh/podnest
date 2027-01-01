@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "13.3.1",
-  "checked_at": "2026-12-30T22:14:01.414Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T06:53:26.090Z",
+  "seconds": 52,
+  "memory_mb": {
+    "grafana": 302
+  }
 }

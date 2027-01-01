@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "stable",
-  "checked_at": "2026-12-31T09:10:29.586Z",
-  "seconds": 51
+  "checked_at": "2027-01-01T07:23:18.995Z",
+  "seconds": 73,
+  "memory_mb": {
+    "affinepro": 193,
+    "db": 71,
+    "migration": 0,
+    "redis": 5
+  }
 }

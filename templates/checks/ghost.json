@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "6",
-  "checked_at": "2026-12-30T22:19:24.657Z",
-  "seconds": 67
+  "checked_at": "2027-01-01T08:10:43.921Z",
+  "seconds": 72,
+  "memory_mb": {
+    "ghost": 185,
+    "mysql": 426
+  }
 }

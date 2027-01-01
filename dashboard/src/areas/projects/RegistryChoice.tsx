@@ -29,7 +29,8 @@ const registriesOf = (connections: Connection[], teamId: string) =>
   connections.filter((one) => one.kind === 'registry' && one.team_id === teamId)
 
 function NoRegistry({ teamId, children }: { teamId: string; children: string }) {
-  const mayConnect = useCan()('connections.create', { team_id: teamId })
+  const can = useCan()
+  const mayConnect = can('connections.create', { team_id: teamId })
   return (
     <p className="text-muted">
       {children}{' '}
@@ -37,8 +38,10 @@ function NoRegistry({ teamId, children }: { teamId: string; children: string }) 
         <Link to="/connections" className="underline">
           Add one
         </Link>
-      ) : (
+      ) : can('connections.read', { team_id: teamId }) ? (
         'An Owner of the team can add one.'
+      ) : (
+        'Your role cannot use the connections of this team. An Owner can choose one for you.'
       )}
     </p>
   )

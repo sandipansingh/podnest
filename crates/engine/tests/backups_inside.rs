@@ -346,7 +346,7 @@ fn nothing_changes_if_a_backup_does_not_fit_or_is_not_complete() {
             Some(1),
             None,
         );
-        world.act(plan.only(Some("db".into()))).await;
+        let plan = world.act(plan.only(Some("db".into()))).await.id;
         let backups = Backups::new(&world.engine);
         let day = async || {
             world.team.clock.advance(std::time::Duration::from_secs(24 * 60 * 60));
@@ -363,7 +363,7 @@ fn nothing_changes_if_a_backup_does_not_fit_or_is_not_complete() {
         let told = alerts::Entity::find().filter(alerts::Column::Rule.starts_with("backup"));
         let told = told.all(world.cx.db.read()).await.unwrap();
         let told: Vec<_> = told.iter().map(|alert| &*alert.rule).collect();
-        assert_eq!(told, ["backup.failed:db"]);
+        assert_eq!(told, [format!("backup.failed:db:{plan}")]);
         let told = world.told_of("backup.failed").await.pop().unwrap();
         assert_eq!(told["facts"], World::place());
         assert_eq!(told["url"], format!("https://podnest.test/compose/{id}"));

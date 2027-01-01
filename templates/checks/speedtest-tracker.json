@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:37:12.013Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T07:09:43.676Z",
+  "seconds": 36,
+  "memory_mb": {
+    "speedtest-tracker": 117
+  }
 }

@@ -8,17 +8,18 @@ export function readEnvFile(text: string): { vars: Var[]; problem?: string } {
     const line = lines[at]!
     if (/^\s*(#|$)/.test(line)) continue
     const where = `Line ${at + 1}`
-    const parts = /^\s*(?:export\s+)?([^\s=]+)\s*=\s*(.*)$/.exec(line)
+    const parts = /^\s*(?:export\s+)?([^\s=]+)\s*=(.*)$/.exec(line)
     if (!parts) return { vars: [], problem: `${where} is not NAME=value.` }
     const name = parts[1]!
-    let rest = parts[2]!
-    if (!/^[A-Za-z_]\w*$/.test(name)) {
-      const why = 'a name has only letters, digits and _, and does not start with a digit.'
+    let rest = parts[2]!.trimStart()
+    if (!/^[A-Za-z_][\w.-]*$/.test(name)) {
+      const why = 'a name has only letters, digits, _, . and -, and starts with a letter or _.'
       return { vars: [], problem: `${where}: ${why}` }
     }
     const quote = rest[0]
-    if (quote !== '"' && quote !== "'") {
-      found.set(name, rest.replace(/(^|\s)#.*$/, '').trim())
+    if (quote !== '"' && quote !== "'" && quote !== '`') {
+      // Only a # after a space starts a comment, so a password or a color can begin with one.
+      found.set(name, parts[2]!.replace(/\s#.*$/, '').trim())
       continue
     }
     let end = closing(rest, quote)
@@ -27,6 +28,9 @@ export function readEnvFile(text: string): { vars: Var[]; problem?: string } {
       end = closing(rest, quote)
     }
     if (end < 0) return { vars: [], problem: `${where}: the quote is never closed.` }
+    if (!/^\s*(#|$)/.test(rest.slice(end + 1))) {
+      return { vars: [], problem: `${where}: there is text after the closing quote.` }
+    }
     const inside = rest.slice(1, end)
     found.set(name, quote === '"' ? unescape(inside) : inside)
   }

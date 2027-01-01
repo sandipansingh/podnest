@@ -14,7 +14,7 @@ description: What a server needs to run Podnest.
 | Docker | Version 28 or newer. The installer adds it if it is missing |
 
 So far Podnest was tried on Ubuntu 24.04. Ubuntu 22.04 and Debian 12 are not tested on a real
-server yet.
+server yet. The next preview adds Ubuntu 26.04 and Debian 13. The newest one still refuses them.
 
 A heavy app or database still needs the memory it needs.
 

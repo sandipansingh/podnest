@@ -408,3 +408,81 @@ test('every tab of an app is within reach, also on a small screen', async ({ pag
     await expect(tab(page, 'Overview')).toHaveAttribute('aria-current', 'page')
   }
 })
+
+test('from an app in staging, the way back leads to staging', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await tab(page, 'New environment').click()
+  await page.getByRole('dialog').getByLabel('Name').fill('Staging')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create environment' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await tab(page, 'Staging').click()
+  const isOpen = () => expect(tab(page, 'Staging')).toHaveAttribute('aria-current', 'page')
+  await isOpen()
+
+  // A new app goes to where the person was, and so does the way back from its form.
+  await page.getByRole('link', { name: 'New app' }).first().click()
+  await expect(page.getByLabel('Environment')).toHaveValue(/^env_/)
+  await expect(page.getByLabel('Environment').locator('option:checked')).toHaveText('Staging')
+  const back = page.getByRole('navigation', { name: 'Breadcrumb' })
+  await back.getByRole('link', { name: 'My Shop' }).click()
+  await isOpen()
+
+  await newApp(page)
+  await back.getByRole('link', { name: 'My Shop' }).click()
+  await isOpen()
+  await page.getByRole('row').getByRole('link', { name: 'Web' }).click()
+  await tab(page, 'Settings').click()
+  await page.getByRole('button', { name: 'Delete app' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete app' }).click()
+  await isOpen()
+})
+
+test('Visit leads to the own domain of an app once it works', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  let status = 'waiting_for_dns'
+  await page.route(/\/api\/v1\/services\/[^/]+$/, async (route) => {
+    const response = await route.fetch()
+    const json = { ...(await response.json()), live_deploy_id: 'dep_1', url: 'https://web.a.test' }
+    return route.fulfill({ response, json })
+  })
+  await page.route(/\/api\/v1\/services\/[^/]+\/domains\?/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: 'dom_1', host: 'shop.com', path: '/', headers: {}, access_rules: {}, status },
+        ],
+        next: null,
+      },
+    }),
+  )
+  const visit = page.getByRole('link', { name: 'Visit', exact: true })
+  await page.reload()
+  await expect(visit).toHaveAttribute('href', 'https://web.a.test')
+  status = 'live'
+  await page.reload()
+  await expect(visit).toHaveAttribute('href', 'https://shop.com')
+  await expect(page.getByRole('region', { name: 'Details' })).toContainText('shop.com')
+})
+
+test('the order of the projects and a pin stay after a reload', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  for (const name of ['Shop', 'Blog', 'Docs']) {
+    await newProject(page, name)
+    await page.goto(new URL('/projects', page.url()).href)
+  }
+  const list = page.getByRole('list', { name: 'Projects' })
+  const names = () => list.getByRole('link').allTextContents()
+  await expect.poll(names).toEqual(['Shop', 'Blog', 'Docs'])
+  await page.getByLabel('Order').selectOption('By name')
+  await expect.poll(names).toEqual(['Blog', 'Docs', 'Shop'])
+  await list.getByRole('button', { name: 'Pin Shop' }).click()
+  await expect.poll(names).toEqual(['Shop', 'Blog', 'Docs'])
+  await page.reload()
+  await expect.poll(names).toEqual(['Shop', 'Blog', 'Docs'])
+  await expect(page.getByLabel('Order')).toHaveValue('name')
+  await list.getByRole('button', { name: 'Pin Shop' }).click()
+  await expect.poll(names).toEqual(['Blog', 'Docs', 'Shop'])
+})

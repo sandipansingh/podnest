@@ -772,6 +772,7 @@ fn settings_of(
         }
         settings.stopped = now.stopped;
         settings.restarted_at = now.restarted_at;
+        settings.parts_restarted_at = now.parts_restarted_at;
     }
     Ok(Json(settings.to_json()))
 }

@@ -6,11 +6,12 @@ use hyper::{
     StatusCode,
     header::{HeaderName, HeaderValue},
 };
+use podnest_actions::areas::outside_sites::refused;
 use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
 use super::{
-    Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
+    Below, Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
 use crate::{app_sleep, network::network_name, request_logs, site_rules, spread::Shares};
@@ -27,6 +28,10 @@ const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 /// leads here, also through a proxy. It is no secret: a name proves nothing about its owner with it.
 pub(crate) const HERE: &str = "/.well-known/podnest";
 
+/// Stands after the word where Podnest leads visitors to HTTPS. Whoever asked with HTTPS and gets
+/// it came through a proxy that drops HTTPS, and would be led in a circle.
+pub(crate) const PLAIN: &str = " without https";
+
 /// What differs between the Caddys of an install.
 pub(super) struct Places<'a> {
     /// Where the login gate asks.
@@ -36,6 +41,8 @@ pub(super) struct Places<'a> {
     /// The addresses that hide who a visitor is, see `site_rules::addresses`.
     pub unknown: &'a [String],
     pub cloudflare: Option<&'a Cloudflare>,
+    /// The owner's own web servers in front of this one.
+    pub proxies: &'a [String],
     /// The apps that run on several servers.
     pub shares: &'a Shares,
     /// Those that people brought, and the one for the apps domain.
@@ -66,7 +73,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     }
     let has_https = matches!(tls, Tls::Public { .. } | Tls::Internal);
     if has_https && !places.http3 {
-        first.push(forget_http3());
+        first.push(forget_http3(places.proxies));
     }
     routes.insert(0, for_all(first));
 
@@ -96,12 +103,23 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             }
             servers["main"] =
                 json!({ "listen": [":443"], "automatic_https": automatic, "routes": routes });
+            let word = format!("{}{PLAIN}", places.here);
             let mut plain =
-                vec![for_all(vec![close_if_asked(), leads_here(places.here)]), nothing_here()];
+                vec![for_all(vec![close_if_asked(), leads_here(&word)]), nothing_here()];
             if !hosts.is_empty() {
                 plain.insert(1, to_https(json!({ "host": hosts })));
             }
+            if !places.proxies.is_empty() {
+                // Or each visit would count twice: here, and again when it comes back.
+                plain.insert(0, json!({ "handle": [request_logs::skip()] }));
+                plain.insert(0, came_with_https(places.proxies, &servers["main"]["routes"]));
+            }
             servers["plain"] = json!({ "listen": [":80"], "routes": plain });
+            if !places.proxies.is_empty() {
+                for server in ["main", "plain"] {
+                    believe_proxies(&mut servers[server], places.proxies);
+                }
+            }
         }
     }
     if has_https && !places.http3 {
@@ -135,13 +153,21 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         // name one in the server's own network.
         config["apps"]["tls"]["disable_ocsp_stapling"] = json!(true);
     }
-    // Not on `plain`, which only leads to HTTPS, or each visit there would count twice.
+    // `plain` mostly only leads to HTTPS, or each visit there would count twice.
     if let Some(logs) = logs {
+        if has_https && !places.proxies.is_empty() {
+            servers["plain"]["logs"] = logs.clone();
+        }
         servers["main"]["logs"] = logs;
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
     places.shares.add_to(&mut config);
     Ok(config)
+}
+
+/// The name of the file for a part of a site. No host has a comma.
+fn below_name(host: &str, number: usize) -> String {
+    format!("{host},{number}")
 }
 
 /// Where each app answers. The config itself does not hold it, see `targets.rs`.
@@ -151,6 +177,11 @@ pub(super) fn targets(sites: &[Site]) -> Targets {
         if let SiteTarget::App { environment_id, container, port } = &site.to {
             let address = format!("{container}.{}:{port}", network_name(environment_id));
             targets.entry(file_name(&site.host)).or_insert(address);
+            for (number, below) in site.below.iter().enumerate() {
+                let Below { container, port, .. } = below;
+                let address = format!("{container}.{}:{port}", network_name(environment_id));
+                targets.entry(file_name(&below_name(&site.host, number))).or_insert(address);
+            }
         }
     }
     targets
@@ -189,6 +220,27 @@ fn believe(cloudflare: &Cloudflare) -> Value {
     })
 }
 
+/// Shows the sites on port 80 to a visitor who came to a proxy with HTTPS. Leading to HTTPS once more
+/// would be a circle.
+fn came_with_https(proxies: &[String], routes: &Value) -> Value {
+    json!({
+        "match": [{
+            "remote_ip": { "ranges": proxies },
+            "header": { "X-Forwarded-Proto": ["https"] }
+        }],
+        "handle": [{ "handler": "subroute", "routes": routes }],
+        "terminal": true
+    })
+}
+
+/// Each proxy adds who asked it at the end of this header. What comes before that, a visitor can have
+/// written, so the last address that is no proxy counts.
+fn believe_proxies(server: &mut Value, proxies: &[String]) {
+    server["trusted_proxies"] = json!({ "source": "static", "ranges": proxies });
+    server["client_ip_headers"] = json!(["X-Forwarded-For"]);
+    server["trusted_proxies_strict"] = json!(1);
+}
+
 fn to_https(matching: Value) -> Value {
     json!({
         "match": [matching],
@@ -223,10 +275,14 @@ fn close_if_asked() -> Value {
 
 /// Caddy offers HTTP/3 by itself, and browsers remember that for 30 days. Where only TCP gets
 /// through, they would go on trying, so this tells them to forget it.
-fn forget_http3() -> Value {
+fn forget_http3(proxies: &[String]) -> Value {
+    // Cloudflare speaks HTTP/3 with visitors itself, and others in front of this server can too.
+    let mut not = vec![json!({ "header": { VISITOR_ADDRESS: ["*"] } })];
+    if !proxies.is_empty() {
+        not.push(json!({ "remote_ip": { "ranges": proxies } }));
+    }
     json!({
-        // Cloudflare speaks HTTP/3 with visitors itself.
-        "match": [{ "not": [{ "header": { VISITOR_ADDRESS: ["*"] } }] }],
+        "match": [{ "not": not }],
         "handle": [{
             "handler": "headers",
             "response": { "deferred": true, "set": { "Alt-Svc": ["clear"] } }
@@ -292,8 +348,11 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             "response": { "deferred": true, "set": headers(&site.headers)? }
         }));
     }
-    if let SiteTarget::App { .. } | SiteTarget::Deploys = site.to {
+    if let SiteTarget::App { .. } | SiteTarget::Deploys | SiteTarget::Outside { .. } = site.to {
         handle.push(keep_apart());
+    }
+    if let SiteTarget::App { .. } = site.to {
+        handle.push(ask_again());
     }
     if let SiteTarget::Dashboard = site.to {
         handle.push(compress_files());
@@ -320,13 +379,58 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             }
             let app = proxy(&placeholder(&site.host), tls);
             let share = |app| places.shares.share(container, app);
-            maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app, share))
+            let with_pages = |app| site_rules::with_pages(&site.rules, app, share);
+            let whole = with_pages(app);
+            let mut parts: Vec<_> = site.below.iter().enumerate().collect();
+            // Caddy takes the first match, so `/api/live` comes before `/api`.
+            parts.sort_by_key(|(_, below)| std::cmp::Reverse(below.path.len()));
+            let mut routes = Vec::new();
+            for (number, below) in parts {
+                check_name(&below.container)?;
+                check_path(&below.path)?;
+                let path = below.path.trim_end_matches('/');
+                let strip = json!({ "handler": "rewrite", "strip_path_prefix": path });
+                let mut handle: Vec<_> = below.strip.then_some(strip).into_iter().collect();
+                handle.push(with_pages(proxy(&placeholder(&below_name(&site.host, number)), tls)));
+                routes.push(json!({
+                    "match": [{ "path": [path, format!("{path}/*")] }],
+                    "handle": handle,
+                    "terminal": true
+                }));
+            }
+            maintenance.unwrap_or_else(|| {
+                if routes.is_empty() {
+                    return whole;
+                }
+                routes.push(json!({ "handle": [whole] }));
+                json!({ "handler": "subroute", "routes": routes })
+            })
         }
         SiteTarget::Dashboard => {
             let mut dashboard = proxy(WEB, tls);
             // Only the gate may name a service, so `web` can trust the name.
             remove(&mut dashboard, SERVICE);
             dashboard
+        }
+        SiteTarget::Outside { address, port, https } => {
+            // `outside_sites` looked closer. These are never right.
+            if let Some(why) = refused(*address, *port) {
+                return Err(Error::invalid("address", why));
+            }
+            let mut outside = proxy(&format!("{address}:{port}"), tls);
+            if *https {
+                // With HTTPS, Caddy would ask for the name of the address. The links and the sign-in
+                // of the program are for the name that the visitor asked for.
+                outside["transport"] = json!({
+                    "protocol": "http",
+                    "tls": {
+                        "insecure_skip_verify": true,
+                        "server_name": "{http.request.host}"
+                    }
+                });
+                outside["headers"]["request"]["set"]["Host"] = json!(["{http.request.hostport}"]);
+            }
+            outside
         }
         SiteTarget::Deploys => {
             or_wake(proxy(&format!("{{http.vars.{DEPLOY}}}"), tls), tls, places.web)
@@ -490,6 +594,23 @@ fn keep_apart() -> Value {
     })
 }
 
+/// Without a word from the app, browsers reuse a page for a tenth of its age, and the files of an app
+/// have made-up dates that are years old, see `build::source`. So they would show the old page long
+/// after a deploy. Now they ask each time, and download only what changed.
+fn ask_again() -> Value {
+    json!({
+        "handler": "headers",
+        "response": {
+            "deferred": true,
+            // `null` stands for a header that is not there.
+            "require": { "headers": {
+                "Last-Modified": ["*"], "Cache-Control": null, "Expires": null
+            } },
+            "set": { "Cache-Control": ["no-cache"] }
+        }
+    })
+}
+
 pub(crate) fn static_page(page: &StaticPage) -> Value {
     let refresh = page.refresh_seconds.map_or_else(String::new, |seconds| {
         format!("<meta http-equiv=\"refresh\" content=\"{seconds}\">")
@@ -583,12 +704,17 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
+        config_behind(&[], sites, tls)
+    }
+
+    fn config_behind(proxies: &[String], sites: &[Site], tls: &Tls) -> Result<Value> {
         let shares = Shares::default();
         let places = Places {
             web: WEB,
             here: HERE_WORD,
             unknown: &[],
             cloudflare: None,
+            proxies,
             certificates: &[],
             shares: &shares,
             http3: false,
@@ -601,6 +727,7 @@ mod tests {
             host: host.into(),
             path: None,
             to,
+            below: Vec::new(),
             headers: BTreeMap::new(),
             gate: None,
             log: None,
@@ -637,6 +764,48 @@ mod tests {
     }
 
     #[test]
+    fn parts_of_a_site_go_to_other_containers() {
+        let to = |container: &str| SiteTarget::App {
+            environment_id: "env_1".into(),
+            container: container.into(),
+            port: 80,
+        };
+        let below = |path: &str, strip: bool, container: &str| Below {
+            path: path.into(),
+            strip,
+            container: container.into(),
+            port: 3001,
+        };
+        let parts = vec![below("/api", true, "api"), below("/api/live", false, "live")];
+        let mut site = Site { below: parts, ..site("shop.test", to("front")) };
+        let made = config(std::slice::from_ref(&site), &Tls::Off).unwrap();
+        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][1]["handle"];
+        let handle = handle.as_array().unwrap().last().unwrap();
+        let routes = handle["routes"].as_array().unwrap();
+        assert_eq!(routes.len(), 3);
+        // The longer path is asked first.
+        assert_eq!(routes[0]["match"], json!([{ "path": ["/api/live", "/api/live/*"] }]));
+        assert_eq!(routes[1]["match"], json!([{ "path": ["/api", "/api/*"] }]));
+        let strip = json!({ "handler": "rewrite", "strip_path_prefix": "/api" });
+        assert_eq!(routes[1]["handle"][0], strip);
+        assert_ne!(routes[0]["handle"][0]["handler"], "rewrite");
+        assert_eq!(routes[2]["match"], Value::Null);
+        let file = |name: &str, address: &str| (name.to_owned(), address.to_owned());
+        assert_eq!(
+            targets(std::slice::from_ref(&site)),
+            Targets::from([
+                file("shop.test", "front.podnest-env_1:80"),
+                file("shop.test,0", "api.podnest-env_1:3001"),
+                file("shop.test,1", "live.podnest-env_1:3001"),
+            ])
+        );
+        for path in ["/", "/a*", "/{env.HOME}"] {
+            site.below[0].path = path.into();
+            assert!(config(std::slice::from_ref(&site), &Tls::Off).is_err(), "{path}");
+        }
+    }
+
+    #[test]
     fn a_switch_does_not_change_the_config() {
         let app = |container: &str| {
             let (environment_id, container) = ("env_1".into(), container.into());
@@ -664,6 +833,32 @@ mod tests {
         assert_eq!(dashboard["delete"][0], SERVICE);
         assert!(dashboard["set"][SERVICE].is_null());
         assert_eq!(check["set"][SERVICE][0], "svc_1");
+    }
+
+    #[test]
+    fn a_program_outside_gets_no_cookie_of_podnest_and_is_never_the_server_itself() {
+        let made = |address: &str, port, https| {
+            let to = SiteTarget::Outside { address: address.parse().unwrap(), port, https };
+            config(&[site("home.test", to)], &Tls::Internal)
+        };
+        let handle = |https| {
+            let config = made("192.168.1.20", 8123, https).unwrap();
+            config["apps"]["http"]["servers"]["main"]["routes"][1]["handle"].clone()
+        };
+        let plain = handle(false);
+        assert_eq!(plain[0], keep_apart());
+        assert_eq!(plain[1]["upstreams"][0]["dial"], "192.168.1.20:8123");
+        assert!(plain[1]["transport"].is_null());
+        assert_eq!(handle(true)[1]["transport"]["tls"]["insecure_skip_verify"], true);
+        for (address, port) in [
+            ("127.0.0.1", 8123),
+            ("169.254.169.254", 80),
+            ("10.211.0.2", 3000),
+            ("192.168.1.20", 2375),
+            ("192.168.1.20", 0),
+        ] {
+            assert!(made(address, port, false).is_err(), "{address}:{port}");
+        }
     }
 
     #[test]
@@ -771,6 +966,19 @@ mod tests {
     }
 
     #[test]
+    fn zerossl_is_asked_second_and_only_with_an_email_address() {
+        let sources = |email: Option<&str>| {
+            let config = config(&[], &Tls::Public { email: email.map(Into::into) }).unwrap();
+            config["apps"]["tls"]["automation"]["policies"][0]["issuers"].clone()
+        };
+        assert_eq!(sources(None), Value::Null);
+        let both = sources(Some("a@b.test"));
+        assert_eq!(both[0], json!({ "module": "acme", "email": "a@b.test" }));
+        assert_eq!(both[1]["ca"], "https://acme.zerossl.com/v2/DV90");
+        assert_eq!(both.as_array().unwrap().len(), 2);
+    }
+
+    #[test]
     fn caddys_messages_never_name_a_whole_address_or_a_header() {
         let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
         let public = Tls::Public { email: None };
@@ -781,6 +989,35 @@ mod tests {
                 assert_eq!(fields[field]["filter"], "delete", "{field}");
             }
         }
+    }
+
+    #[test]
+    fn visits_through_a_proxy_are_logged_once() {
+        let proxies = ["203.0.113.0/24".to_owned()];
+        let sites = [Site {
+            log: Some("svc_1".into()),
+            ..site(
+                "shop.test",
+                SiteTarget::App { environment_id: "env".into(), container: "app".into(), port: 80 },
+            )
+        }];
+        let config = config_behind(&proxies, &sites, &Tls::Internal).unwrap();
+        let servers = &config["apps"]["http"]["servers"];
+        for name in ["main", "plain"] {
+            let server = &servers[name];
+            assert!(!server["logs"]["logger_names"]["shop.test"].is_null(), "{name}");
+            assert_eq!(server["trusted_proxies"]["ranges"], json!(proxies), "{name}");
+            assert_eq!(server["trusted_proxies_strict"], 1, "{name}");
+        }
+        // Everything after the first route only leads to HTTPS.
+        let plain = &servers["plain"]["routes"];
+        assert_eq!(plain[0]["match"][0]["remote_ip"]["ranges"], json!(proxies));
+        assert_eq!(plain[0]["terminal"], true);
+        assert_eq!(plain[1]["handle"][0], request_logs::skip());
+        // A tunnel names the visitors in its own way.
+        let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
+        let with = config_behind(&proxies, &sites, &tunnel).unwrap();
+        assert_eq!(with, self::config(&sites, &tunnel).unwrap());
     }
 
     #[test]
@@ -809,11 +1046,12 @@ mod tests {
             let config = config(&sites, &tls).unwrap();
             let servers = config["apps"]["http"]["servers"].as_object().unwrap();
             assert!(servers.values().any(|server| server["listen"][0] == ":80"));
-            for server in servers.values() {
+            for (name, server) in servers {
                 // After the route that may close the connection, which leads on.
                 let first = &server["routes"][0]["handle"][0]["routes"][1];
                 assert_eq!(first["match"][0]["path"][0], "/.well-known/podnest", "{tls:?}");
-                assert_eq!(first["handle"][0]["body"], HERE_WORD);
+                let mark = if name == "plain" { PLAIN } else { "" };
+                assert_eq!(first["handle"][0]["body"], format!("{HERE_WORD}{mark}"));
             }
         }
     }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.3.31",
-  "checked_at": "2026-12-31T08:20:57.515Z",
-  "seconds": 40
+  "checked_at": "2027-01-01T07:03:55.669Z",
+  "seconds": 52,
+  "memory_mb": {
+    "rivet": 53
+  }
 }

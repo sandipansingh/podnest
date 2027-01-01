@@ -41,7 +41,8 @@ for macOS on Apple and Intel chips, Linux on x86_64 and ARM, and Windows on x86_
 
 ## Sign in
 
-Make an [API key](/docs/teams/api-keys/) in the dashboard, then:
+Make an [API key](/docs/teams/api-keys/) in the dashboard. To deploy and change apps, choose
+**Everything** under **What it may do**. Then:
 
 ```sh
 podnest login deploy.example.com
@@ -56,6 +57,7 @@ forgets a key, and `use` switches between servers.
 |---|---|
 | `podnest up` | Deploys this folder, without Git. A new app and project are made if needed |
 | `podnest dev` | Runs the app on your computer, with its settings and a private tunnel to its databases |
+| `podnest db` | Opens a database on your computer through a private tunnel |
 | `podnest doctor` | Finds problems with the server. `--fix` repairs what it can, asking first |
 | `podnest list` | Lists apps, databases and services |
 | `podnest link` | Chooses which app this folder is |
@@ -63,7 +65,7 @@ forgets a key, and `use` switches between servers.
 | `podnest logs` | Shows what the app writes, as it comes |
 | `podnest env` | Shows env vars. `env set NAME=value` and `env unset NAME` change them |
 | `podnest deploys` | Lists the last deploys |
-| `podnest deploy` | Deploys the newest commit of an app from Git |
+| `podnest deploy` | Deploys again: the newest commit from Git, the image, or the files of the last `podnest up` |
 | `podnest cancel` | Stops a deploy that is not over |
 | `podnest rollback` | Goes back to an earlier deploy |
 | `podnest resume` | Lets new deploys go live again after a rollback |
@@ -71,6 +73,14 @@ forgets a key, and `use` switches between servers.
 | `podnest undo` | Takes a change back, by the ID shown after it |
 | `podnest api` | Calls any route of the [API](/docs/tools/api/) |
 | `podnest mcp` | Serves an [AI app](/docs/tools/mcp/) |
+
+`dev` runs the script `dev` of `package.json`, or the command you write after two dashes, such as
+`podnest dev -- node server.js`. The server never shows secrets, so `dev` asks for them once and keeps
+them in `.podnest/dev.env` in the app's folder. Git leaves that folder out. For a
+[connected database](/docs/databases/connect/#from-your-own-computer) it asks only for the password.
+
+`podnest db <name>` keeps a [database](/docs/databases/connect/#from-your-own-computer) open until you
+press Ctrl+C. It asks first if the database is in production.
 
 `env` and `dev` never get values from a [secret store](/docs/apps/secret-stores/). `dev` asks you to
 type them.

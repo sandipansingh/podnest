@@ -10,7 +10,7 @@ use podnest_core::{Error, Result, Secret};
 automod::dir!("src/registries");
 crate::integration!(Registries, ImageRegistry);
 
-pub use ask::{check_login, newest, tags};
+pub use ask::{check_login, label, newest, tags};
 
 const DOCKER_HUB: &str = "docker.io";
 
@@ -20,9 +20,43 @@ pub trait ImageRegistry: Send + Sync {
     /// It is `docker.io` for Docker Hub, whose images may leave it out.
     fn address(&self) -> &str;
 
+    /// What the names of its images start with behind the address, such as `acme/team`. `None` if it
+    /// is for all images there.
+    fn only_for(&self) -> Option<&str> {
+        None
+    }
+
     /// The name and password that Docker sends. They can be short-lived, so ask for new ones before
     /// each download. Call `login_for` instead, which can make the second argument.
     async fn login(&self, _: Checked) -> Result<Login>;
+}
+
+/// How exactly a connection is meant for an image: 0 for the whole registry, more for a longer
+/// beginning. `None` if it is not for this image, so its login must never be sent for it.
+pub fn fit(registry: &dyn ImageRegistry, image: &str) -> Option<usize> {
+    if image.is_empty() || registry_of(image) != registry.address() {
+        return None;
+    }
+    let Some(only) = registry.only_for() else { return Some(0) };
+    let name = name_of(image);
+    // `acme` is not for `acme-evil/shop`.
+    let rest = name.strip_prefix(only)?;
+    (rest.is_empty() || rest.starts_with('/')).then_some(only.len())
+}
+
+/// The name of an image without its registry and version, such as `library/nginx`.
+fn name_of(image: &str) -> String {
+    let image = image.split('@').next().unwrap_or_default();
+    let rest = match image.split_once('/') {
+        Some((first, rest)) if registry_of(&format!("{first}/")) != DOCKER_HUB => rest,
+        Some(("docker.io" | "index.docker.io", rest)) => rest,
+        _ => image,
+    };
+    let slash = rest.rfind('/').map_or(0, |slash| slash + 1);
+    let end = rest[slash..].find(':').map_or(rest.len(), |colon| slash + colon);
+    let name = &rest[..end];
+    let is_short = registry_of(image) == DOCKER_HUB && !name.contains('/');
+    if is_short { format!("library/{name}") } else { name.to_owned() }
 }
 
 /// Says that the image is in this registry. Only `login_for` makes one.
@@ -43,6 +77,14 @@ pub async fn login_for(registry: &dyn ImageRegistry, image: &str) -> Result<Logi
     if image.is_empty() || named != address {
         let message = format!(
             "This connection is only for images from {address}, and \"{image}\" is not one."
+        );
+        return Err(Error::invalid("image", message));
+    }
+    if fit(registry, image).is_none() {
+        let only = registry.only_for().unwrap_or_default();
+        let message = format!(
+            "This connection is only for images that start with {address}/{only}, and \"{image}\" \
+             does not."
         );
         return Err(Error::invalid("image", message));
     }
@@ -112,6 +154,59 @@ mod tests {
             let error = login_for(&*hub, image).await.unwrap_err();
             assert!(matches!(&error, Error::Invalid { field, .. } if field == "image"), "{image}");
             assert!(!format!("{error:?}").contains("hunter2"));
+        }
+    }
+
+    fn plain(only_for: &str) -> Result<Box<dyn ImageRegistry>> {
+        let settings = [
+            ("address", "registry.example.com:5000"),
+            ("username", "dana"),
+            ("password", "hunter2"),
+            ("only_for", only_for),
+        ];
+        let settings = settings.map(|(id, value)| (id.to_owned(), Secret::from(value)));
+        open("plain", Settings::from(settings))
+    }
+
+    #[tokio::test]
+    async fn a_login_never_goes_to_an_image_outside_its_beginning() {
+        const AT: &str = "registry.example.com:5000";
+        for typed in ["acme/team", " acme/team/ ", "https://Registry.example.com:5000/acme/team"] {
+            let registry = plain(typed).unwrap();
+            for image in ["acme/team", "acme/team:1", "acme/team/shop:1", "acme/team/a/b@sha256:00"]
+            {
+                let image = format!("{AT}/{image}");
+                assert_eq!(fit(&*registry, &image), Some(9), "{image}");
+                assert!(login_for(&*registry, &image).await.is_ok());
+            }
+            for image in ["acme/team-evil/shop", "acme/teams", "acme/shop", "acme", "x/acme/team"] {
+                let image = format!("{AT}/{image}");
+                assert_eq!(fit(&*registry, &image), None, "{image}");
+                let error = login_for(&*registry, &image).await.unwrap_err();
+                assert!(matches!(&error, Error::Invalid { field, .. } if field == "image"));
+            }
+            assert_eq!(fit(&*registry, "thief.example/acme/team/shop"), None);
+        }
+        for all in ["", AT, "registry.example.com:5000/"] {
+            assert_eq!(fit(&*plain(all).unwrap(), &format!("{AT}/any/shop")), Some(0), "{all}");
+        }
+        for wrong in ["ghcr.io/acme", "acme:1", "a b", "acme//x", "../x", "acme@x"] {
+            let error = plain(wrong).err().unwrap();
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "only_for"));
+        }
+    }
+
+    #[test]
+    fn the_name_of_an_image_is_read_as_docker_does() {
+        for (image, name) in [
+            ("nginx:1.27", "library/nginx"),
+            ("docker.io/nginx", "library/nginx"),
+            ("index.docker.io/dana/shop:1", "dana/shop"),
+            ("dana/shop@sha256:00", "dana/shop"),
+            ("shop:5000/a:1", "a"),
+            ("ghcr.io/a/b:1@sha256:00", "a/b"),
+        ] {
+            assert_eq!(name_of(image), name, "{image}");
         }
     }
 

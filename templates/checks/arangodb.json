@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:37:18.456Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:17:33.683Z",
+  "seconds": 38,
+  "memory_mb": {
+    "arangodb": 158
+  }
 }

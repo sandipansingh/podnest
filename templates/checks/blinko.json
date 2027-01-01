@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:02:05.198Z",
-  "seconds": 37
+  "checked_at": "2027-01-01T07:24:17.343Z",
+  "seconds": 65,
+  "memory_mb": {
+    "blinko-postgres": 30,
+    "blinko-website": 154
+  }
 }

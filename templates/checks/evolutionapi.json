@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v2.3.7",
-  "checked_at": "2026-12-31T00:05:24.188Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T06:48:45.416Z",
+  "seconds": 60,
+  "memory_mb": {
+    "evolution-api": 174,
+    "evolution-postgres": 31,
+    "evolution-redis": 7
+  }
 }

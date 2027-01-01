@@ -91,6 +91,27 @@ async fn every_check_of_a_site_is_saved() {
     .await;
 }
 
+/// The `*` record leads to Podnest's own server, so nobody finds the app there. It is not down.
+#[tokio::test]
+async fn an_app_on_another_server_is_asked_only_at_a_domain_of_its_own() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.minute_below(Some("apps.invalid")).await;
+        let checks =
+            async || uptime_checks::Entity::find().count(install.db.usage()).await.unwrap();
+        assert_eq!(checks().await, 1);
+        let tx = install.db.begin_write().await.unwrap();
+        domains::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        install.minute_below(Some("apps.invalid")).await;
+        install.minute_below(Some("apps.invalid")).await;
+        install.work().await;
+        assert_eq!(checks().await, 1);
+        assert!(install.events().await.is_empty());
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn old_checks_are_removed() {
     both(async |db| {

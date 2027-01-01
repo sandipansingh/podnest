@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "24.7.17",
-  "checked_at": "2026-12-30T23:48:40.042Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T07:48:18.404Z",
+  "seconds": 63,
+  "memory_mb": {
+    "drawio": 93,
+    "image-export": 434,
+    "plantuml-server": 148
+  }
 }

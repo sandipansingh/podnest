@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.3.2",
-  "checked_at": "2026-12-31T08:52:50.664Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T08:00:07.878Z",
+  "seconds": 32,
+  "memory_mb": {
+    "uptimy-agent": 6
+  }
 }

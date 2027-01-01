@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.30.4",
-  "checked_at": "2026-12-31T07:10:02.177Z",
-  "seconds": 61
+  "checked_at": "2027-01-01T07:22:39.200Z",
+  "seconds": 50,
+  "memory_mb": {
+    "freshrss": 19,
+    "freshrss-db": 425
+  }
 }

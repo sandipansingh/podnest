@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.0.1",
-  "checked_at": "2026-12-31T00:00:54.296Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T06:54:30.311Z",
+  "seconds": 51,
+  "memory_mb": {
+    "kavel-image-starter": 15
+  }
 }

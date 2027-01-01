@@ -196,6 +196,12 @@ impl BackupStore for Local {
         }
         Ok(files)
     }
+
+    async fn free_bytes(&self) -> Option<u64> {
+        // Its own disk, which can be another one than that of the server's volumes.
+        let disk = rustix::fs::statvfs(&self.folder).ok()?;
+        Some(disk.f_bavail.saturating_mul(disk.f_frsize))
+    }
 }
 
 #[cfg(test)]

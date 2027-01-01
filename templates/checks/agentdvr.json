@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:32:56.561Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:41:39.909Z",
+  "seconds": 42,
+  "memory_mb": {
+    "agentdvr": 110
+  }
 }

@@ -108,8 +108,11 @@ test('the file, its files and the pages are changed, and taken back', async ({ p
   await save.click()
   await expect(page.getByRole('alert')).toHaveText('The file has no service website.')
   await first.getByLabel('Service').fill('web')
+  await first.getByLabel('Only for this domain').fill('Shop.com')
+  await expect(first).toContainText('This project has no such domain yet.')
   await save.click()
   await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+  await expect(first.getByLabel('Only for this domain')).toHaveValue('shop.com')
 
   await open.click()
   await expect(text).toHaveValue(/nginx:1\.30/)
@@ -140,6 +143,36 @@ test('what is wrong with a file is said, and nothing is lost', async ({ page, po
   await expect(question).toContainText('/mnt/films')
   await question.getByRole('button', { name: 'Create anyway' }).click()
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
+})
+
+test('the Compose file is typed like code', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  const text = page.getByLabel('Compose file', { exact: true })
+  await text.focus()
+  await page.keyboard.type('services:')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('web:')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('image: nginx')
+  await expect(text).toHaveValue('services:\n  web:\n    image: nginx')
+  // Several lines move together, and the browser can take it back.
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Tab')
+  await expect(text).toHaveValue('  services:\n    web:\n      image: nginx')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(text).toHaveValue('services:\n  web:\n    image: nginx')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await expect(text).not.toBeFocused()
+
+  await page.getByRole('button', { name: 'Add file' }).click()
+  const content = page.getByRole('group', { name: 'File 1' }).getByLabel('Content')
+  await content.focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('a')
+  await expect(content).toHaveValue('  a')
 })
 
 test('a password that was forgotten is asked for before the first start', async ({
@@ -228,6 +261,9 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await page.getByLabel('Name', { exact: true }).fill('Stack')
   await page.getByLabel('Git repository').check()
   await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/shop')
+  await page.getByRole('button', { name: 'Add file' }).click()
+  await page.getByLabel('Path', { exact: true }).fill('secret.conf')
+  await page.getByLabel('Content').fill('token=swordfish')
   await page.getByRole('button', { name: 'Create without deploying' }).click()
   await expect(page.getByText(/acme\/shop/)).toBeVisible()
   await expect(page.getByText('They are known after the first deploy.')).toBeVisible()
@@ -237,10 +273,22 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await expect(page.getByLabel('Folder of the project')).toBeVisible()
   await page.getByLabel('Branch').fill('next')
   await page.getByLabel('Path of the Compose file').fill('deploy/compose.yml')
+  await page.getByLabel('Only if one of these changed').fill('deploy')
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+  await expect(page.getByLabel('Only if one of these changed')).toHaveValue('deploy')
   await tab(page, 'Overview').click()
   await expect(page.getByText(/acme\/shop · next/)).toBeVisible()
+
+  await tab(page, 'Settings').click()
+  const open = page.getByRole('button', { name: 'Open its files' })
+  await open.click()
+  const file = page.getByRole('group', { name: 'File 1' })
+  await expect(file.getByLabel('Content')).toHaveValue('token=swordfish')
+  await file.getByLabel('Content').fill('token=sesame')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await open.click()
+  await expect(file.getByLabel('Content')).toHaveValue('token=sesame')
 })
 
 test('a project moves from a pasted file to Git and back', async ({ page, podnest }) => {
@@ -301,6 +349,17 @@ test('each service has a state and a log, and the project is stopped and started
       },
     }),
   )
+  await page.route(/\/api\/v1\/compose\/\w+\/volumes$/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { name: 'data', service: 'db', path: '/var/lib/postgresql/data', read_only: false },
+          { name: 'data', service: 'web', path: '/backup', read_only: true },
+        ],
+        next: null,
+      },
+    }),
+  )
   const asked: string[] = []
   await page.route(/\/api\/v1\/services\/\w+\/logs\?/, (route) => {
     const name = new URL(route.request().url()).searchParams.get('service') ?? ''
@@ -326,6 +385,9 @@ test('each service has a state and a log, and the project is stopped and started
     'href',
     'https://stack.apps.test',
   )
+  const volumes = page.getByRole('table', { name: 'Volumes' }).getByRole('row')
+  await expect(volumes.nth(1)).toContainText('datadb/var/lib/postgresql/data')
+  await expect(volumes.nth(2)).toContainText('/backup (only reads)')
 
   await page.getByRole('link', { name: 'Log of db' }).click()
   await expect(page.getByText('hello from db')).toBeVisible()
@@ -344,5 +406,16 @@ test('each service has a state and a log, and the project is stopped and started
   await question.getByRole('button', { name: 'Stop project' }).click()
   await expect(page.getByText('It is stopped. Its data is still there.')).toBeVisible()
   await page.getByRole('button', { name: 'Start', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Restart' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Restart', exact: true })).toBeVisible()
+
+  let restarted = ''
+  await page.route(/\/api\/v1\/compose\/\w+\/services\/\w+\/restart$/, (route) => {
+    restarted = new URL(route.request().url()).pathname
+    return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'aud_1' } })
+  })
+  await page.getByRole('button', { name: 'Restart db' }).click()
+  const one = page.getByRole('dialog', { name: 'Restart db?' })
+  await one.getByRole('button', { name: 'Restart service' }).click()
+  await expect(one).toBeHidden()
+  expect(restarted).toContain('/services/db/restart')
 })

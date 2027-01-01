@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v0.2.1",
-  "checked_at": "2026-12-31T09:24:23.629Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T07:43:59.718Z",
+  "seconds": 28,
+  "memory_mb": {
+    "doublezero": 169
+  }
 }

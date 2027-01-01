@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.52.695",
-  "checked_at": "2026-12-30T23:26:51.410Z",
-  "seconds": 92
+  "checked_at": "2027-01-01T07:47:26.304Z",
+  "seconds": 124,
+  "memory_mb": {
+    "hermes-agent": 214,
+    "hermes-webui": 313
+  }
 }

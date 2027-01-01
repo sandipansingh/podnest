@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "6.3.3",
-  "checked_at": "2026-12-30T23:57:46.504Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T07:28:32.298Z",
+  "seconds": 39,
+  "memory_mb": {
+    "emqx": 371
+  }
 }

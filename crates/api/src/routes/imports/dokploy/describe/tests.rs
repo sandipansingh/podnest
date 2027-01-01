@@ -148,6 +148,19 @@ fn a_stage_and_the_number_of_copies_come_over() {
 }
 
 #[test]
+fn arguments_for_the_program_of_the_image_come_over() {
+    let fields = json!({
+        "sourceType": "docker", "dockerImage": "cloudflare/cloudflared:1",
+        "args": ["tunnel", "--name", "it's a shop", "run"],
+    });
+    let service = one(fields);
+    let settings = json!(app_of(&service).1);
+    let settings = podnest_actions::areas::services::AppSettings::read(&settings).unwrap();
+    assert_eq!(settings.arguments().unwrap(), ["tunnel", "--name", "it's a shop", "run"]);
+    assert_eq!(settings.start_command, None);
+}
+
+#[test]
 fn a_login_in_the_address_is_taken_out() {
     for (address, clean) in [
         ("https://a:b@git.example.com/x.git", "https://git.example.com/x.git"),
@@ -240,7 +253,8 @@ fn databases_keep_their_version_or_image() {
         ("mongo", "docker.io/library/mongo:8", Some("8"), None),
         ("redis", "redis", None, None),
         ("mysql", "", None, None),
-        ("postgres", "pgvector/pgvector:pg17", Some("pg17"), Some("pgvector/pgvector:pg17")),
+        ("postgres", "pgvector/pgvector:pg17", Some("17"), Some("pgvector/pgvector:pg17")),
+        ("postgres", "postgis/postgis:17-3.5", Some("17-3.5"), Some("postgis/postgis:17-3.5")),
         ("postgres", "r.example.com:5000/pg", None, Some("r.example.com:5000/pg")),
         ("postgres", "postgresql:1", Some("1"), Some("postgresql:1")),
     ] {

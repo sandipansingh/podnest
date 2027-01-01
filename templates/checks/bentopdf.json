@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v2.8.11",
-  "checked_at": "2026-12-31T09:15:35.746Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T07:12:03.985Z",
+  "seconds": 34,
+  "memory_mb": {
+    "bento-pdf": 4
+  }
 }

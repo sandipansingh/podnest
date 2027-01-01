@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.13.5",
-  "checked_at": "2026-12-31T08:56:47.306Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:39:36.950Z",
+  "seconds": 29,
+  "memory_mb": {
+    "waxum": 12
+  }
 }

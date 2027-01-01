@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:40:03.224Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T06:50:07.828Z",
+  "seconds": 52,
+  "memory_mb": {
+    "excalidraw": 5
+  }
 }

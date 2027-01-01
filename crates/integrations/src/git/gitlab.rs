@@ -15,7 +15,7 @@ use url::Url;
 
 use super::{
     Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment,
+    PullState, Push, PushTarget, Repo, Written, is_number, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -320,6 +320,18 @@ impl GitHost for GitLab {
         }
     }
 
+    async fn current_name(&self, number: &str, _told: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Project {
+            path_with_namespace: String,
+        }
+        if !is_number(number) {
+            return Ok(None);
+        }
+        let request = self.api(Method::GET, number, &[])?;
+        Ok(Some(self.http.json::<Project>(request).await?.path_with_namespace))
+    }
+
     async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
         let request = self.api(Method::GET, repo, &["merge_requests", &number.to_string()])?;
         Ok(self.http.json::<PullAnswer>(request).await?.read())
@@ -363,6 +375,14 @@ mod tests {
 
     fn gitlab(url: &str) -> Box<dyn GitHost> {
         open("gitlab", settings(url)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_name_that_a_project_has_now_is_asked_for() {
+        let server = MockServer::start().await;
+        let body = json!({ "id": 42, "path_with_namespace": "acme/store" });
+        let place = "/api/v4/projects/42";
+        crate::git::tests::current_name(&*gitlab(&server.uri()), &server, place, body).await;
     }
 
     fn status(state: CommitState) -> CommitStatus {

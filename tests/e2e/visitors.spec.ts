@@ -36,6 +36,27 @@ test('the request log is off until somebody switches it on, and undo works', asy
   await expect(page.getByText('Request log is off')).toBeVisible()
 })
 
+test('a team leaves its own visits out of the numbers', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const app = await makeApp(page, podnest.url)
+  await page.goto(podnest.url + app.path)
+  await expect(page.getByText('Request log is off')).toBeVisible()
+  await expect(page.getByText('Leave out of the visitor numbers')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Switch on' }).click()
+  await page.getByText('Leave out of the visitor numbers').click()
+  await page.getByLabel('Paths').fill('/admin/*\n/health')
+  await page.getByLabel('IP addresses').fill('203.0.113')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('203.0.113 is no IP address')).toBeVisible()
+  await page.getByLabel('IP addresses').fill('203.0.113.7')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('What is left out was changed.')).toBeVisible()
+  await page.reload()
+  await page.getByText('Leave out of the visitor numbers').click()
+  await expect(page.getByLabel('Paths')).toHaveValue('/admin/*\n/health')
+  await expect(page.getByLabel('IP addresses')).toHaveValue('203.0.113.7')
+})
+
 test('visitors and requests are shown', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const app = await makeApp(page, podnest.url)

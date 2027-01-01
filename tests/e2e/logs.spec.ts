@@ -114,6 +114,21 @@ test('follows new lines, and shows HTML and colors as plain text', async ({
   await expect(log.getByText('line 599', { exact: true })).toBeInViewport()
 })
 
+test('only a line that says it is an error is red', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  const rows = page.getByRole('region', { name: 'Log lines' }).getByRole('listitem')
+  send(stand, line(1, 'start worker processes', { stream: 'err' }))
+  send(stand, line(2, 'ERROR: no route', { stream: 'err' }) + line(3, '{"level":"error"}'))
+  await expect(rows).toHaveCount(3)
+  await expect(rows.nth(0)).toContainText('err')
+  const ground = (at: number) =>
+    rows.nth(at).evaluate((element) => getComputedStyle(element).backgroundColor)
+  const plain = 'rgba(0, 0, 0, 0)'
+  expect(await ground(0)).toBe(plain)
+  expect(await ground(1)).not.toBe(plain)
+  expect(await ground(2)).not.toBe(plain)
+})
+
 test('searches, filters, pauses and downloads', async ({ page, podnest, stand }) => {
   await openLogs(page, podnest, stand)
   const log = page.getByRole('region', { name: 'Log lines' })
@@ -149,6 +164,19 @@ test('searches, filters, pauses and downloads', async ({ page, podnest, stand })
   await expect(log.getByRole('listitem')).toHaveCount(3)
   await page.getByRole('button', { name: 'Resume' }).click()
   await expect(log.getByRole('listitem')).toHaveCount(5)
+})
+
+test('a search says from when on there are lines', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  send(stand, lines(0, 1000))
+  await expect(page.getByText('1,000 lines')).toBeVisible()
+  const note = page.getByText(/^The lines here start at 31 Dec, /)
+  await expect(note).toBeHidden()
+  await page.getByLabel('Search').fill('line 7')
+  await expect(note).toBeVisible()
+  await page.getByLabel('Search').fill('')
+  await page.getByLabel('Time').selectOption('Last 24 hours')
+  await expect(note).toBeHidden()
 })
 
 test('what Podnest writes itself is marked once', async ({ page, podnest, stand }) => {

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.2.4",
-  "checked_at": "2026-12-31T08:59:34.130Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T08:20:21.108Z",
+  "seconds": 27,
+  "memory_mb": {
+    "whoogle": 124
+  }
 }

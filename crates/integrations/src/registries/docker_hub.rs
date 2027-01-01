@@ -1,6 +1,9 @@
 //! Docker Hub: <https://docs.docker.com/security/access-tokens/>
 
-use super::{DOCKER_HUB, ImageRegistry, plain::Plain};
+use super::{
+    DOCKER_HUB, ImageRegistry,
+    plain::{ONLY_FOR, Plain},
+};
 use crate::{Field, Label, Provider};
 
 inventory::submit! {
@@ -20,6 +23,7 @@ inventory::submit! {
                 "Create one in Docker Hub under Account settings, Personal access tokens. It only \
                  needs to read.",
             ),
+            ONLY_FOR,
         ],
         open: |settings| Ok(Box::new(Plain::new(DOCKER_HUB.into(), &settings)?)),
     }

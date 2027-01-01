@@ -78,6 +78,9 @@ pub struct Backup {
     /// What was wrong with it. Empty if the check passed
     pub verify_result: Option<String>,
     pub expires_at: Option<i64>,
+    /// What else the database's server held that is not in this backup, each in words, such as `the
+    /// database reports`. An empty list means that nothing is missing. Empty if that is not known
+    pub left_out: Option<Vec<String>>,
     /// The newest check, also one that waits or runs
     pub check: Option<BackupTask>,
     /// The newest restore, also one that waits or runs
@@ -121,10 +124,15 @@ impl From<backups::Model> for Backup {
             verified_at: row.verified_at,
             verify_result: row.verify_result,
             expires_at: row.expires_at,
+            left_out: row.left_out.as_ref().and_then(left_out),
             check: None,
             restore: None,
         }
     }
+}
+
+fn left_out(saved: &podnest_db::values::Json) -> Option<Vec<String>> {
+    Vec::deserialize(&saved.0).ok()
 }
 
 /// Fills in what the jobs know: why a backup failed, its newest check and its newest restore.

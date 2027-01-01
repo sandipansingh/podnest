@@ -1,5 +1,7 @@
 //! Connections to Git hosts, DNS providers, clouds and others, and what each provider needs.
 
+pub(crate) mod room;
+
 use std::collections::BTreeMap;
 
 use axum::{
@@ -271,7 +273,11 @@ async fn test(
             }
         }
     };
-    let asked = asked.await;
+    let asked = match room::ask(&row.team_id, room::LONGEST, asked).await {
+        // It says nothing about the connection.
+        Err(Error::TooMany) => return Err(Error::TooMany.into()),
+        asked => asked,
+    };
     health::answered(cx, &row, &asked).await?;
     let problem = match asked {
         Ok(()) => None,
@@ -306,7 +312,8 @@ async fn list_image_tags(
     let row = find(&state, &caller, &id).await?;
     let registry = open::<dyn ImageRegistry>(&state.cx, &row).await?;
     let reach = reach(&state, &row).await?;
-    Ok(Json(ImageTags { tags: registries::tags(&*registry, of.image.trim(), reach).await? }))
+    let tags = registries::tags(&*registry, of.image.trim(), reach);
+    Ok(Json(ImageTags { tags: room::ask(&row.team_id, room::LONGEST, tags).await? }))
 }
 
 #[derive(Debug, Serialize, ToSchema)]

@@ -94,3 +94,34 @@ async fn a_file_becomes_a_backup_and_the_database_stays_as_it_is() {
     })
     .await;
 }
+
+/// A file that looks broken in an editor makes people think that their backup is lost.
+#[test]
+fn every_kind_of_database_says_how_its_file_is_read() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let window = read("dashboard/src/areas/backups/file.ts");
+    let (_, window) = window.split_once("const reads:").unwrap();
+    let (window, _) = window.split_once("\n}\n").unwrap();
+    let docs = read("site/src/content/docs/databases/restore.md");
+    let (_, docs) = docs.split_once("## Download a backup").unwrap();
+    let (docs, _) = docs.split_once("\n## ").unwrap();
+    let engines = podnest_integrations::all().into_iter();
+    let engines = engines.filter(|one| one.kind == podnest_integrations::Kind::Databases);
+    let mut count = 0;
+    for engine in engines {
+        let ending =
+            format!("`.{}`", crate::areas::databases::engine(engine.id).unwrap().dump_ending());
+        assert!(window.contains(&format!("\n  {}: ", engine.id)), "{}: file.ts", engine.id);
+        let row = docs
+            .lines()
+            .find(|line| line.split('|').nth(1).is_some_and(|kinds| kinds.contains(engine.name)));
+        assert!(
+            row.is_some_and(|row| row.contains(&ending)),
+            "{}: restore.md, {ending}",
+            engine.id
+        );
+        count += 1;
+    }
+    assert!(count > 9);
+}

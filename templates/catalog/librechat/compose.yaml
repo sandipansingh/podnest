@@ -63,6 +63,7 @@ services:
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${SERVICE_USER_MONGO}
       MONGO_INITDB_ROOT_PASSWORD: ${SERVICE_PASSWORD_MONGO}
+      GLIBC_TUNABLES: glibc.pthread.rseq=1
     volumes:
       - mongodb-data:/data/db
     healthcheck:

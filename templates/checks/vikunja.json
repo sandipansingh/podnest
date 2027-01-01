@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.8.0",
-  "checked_at": "2026-12-31T08:55:35.060Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:11:03.689Z",
+  "seconds": 30,
+  "memory_mb": {
+    "init": 0,
+    "vikunja": 41
+  }
 }
