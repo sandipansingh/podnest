@@ -372,6 +372,37 @@ impl World {
         App { world: self, id, name: name.into(), folder: PathBuf::new() }
     }
 
+    /// What tells why a visitor got the wrong answer, for the message of a test that fails.
+    pub async fn trouble(&self) -> String {
+        let caddy = self.caddy();
+        let mut said = String::new();
+        for deploy in deploys::Entity::find().all(self.cx.db.read()).await.unwrap() {
+            let deploys::Model { id, service_id, number, state, reason, .. } = &deploy;
+            let log = self.log(id).await.join("\n");
+            said += &format!("deploy {number} of {service_id}: {state:?} {reason:?}\n{log}\n");
+        }
+        let targets = "cd /config/podnest/targets; for site in *; do to=$(cat $site); \
+                       echo $site $to $(getent hosts ${to%:*}); \
+                       wget -T 3 -qO /dev/null http://$to/; done";
+        let inspect = "{{.Name}} {{.State.Status}} {{.State.StartedAt}} {{.State.FinishedAt}} \
+                       {{range $name, $at := .NetworkSettings.Networks}}{{$name}}={{$at.IPAddress}} {{end}}";
+        for command in [
+            "date -u +%T.%N; uptime; df -h /".to_owned(),
+            format!("docker exec {caddy} sh -c '{targets}'"),
+            format!("docker inspect $(docker ps -aq) --format '{inspect}'"),
+            format!(
+                "for id in $(docker ps -aq --filter label=dev.podnest.service); do \
+                 docker inspect $id --format '== {{{{.Name}}}}'; docker logs -t --tail 15 $id; done"
+            ),
+            format!("docker logs --tail 60 {caddy}"),
+        ] {
+            let out = Command::new("sh").args(["-c", &command]).output().unwrap();
+            let out = [out.stdout, out.stderr].concat();
+            said += &format!("$ {command}\n{}\n", String::from_utf8_lossy(&out));
+        }
+        said
+    }
+
     /// Works until no job is left that is due.
     pub async fn finish(&self) {
         let start = Instant::now();

@@ -600,7 +600,9 @@ impl<'a> Shop<'a> {
             if answer.as_ref().is_ok_and(|answer| *answer == (200, text.to_owned())) {
                 return;
             }
-            assert!(start.elapsed() < Duration::from_secs(5), "not {text}: {answer:?}");
+            if start.elapsed() >= Duration::from_secs(5) {
+                panic!("not {text}: {answer:?}\n{}", self.world.trouble().await);
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
