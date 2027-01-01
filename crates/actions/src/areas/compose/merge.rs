@@ -2,6 +2,8 @@
 //! before it, or changes them. What comes out is one file, which is then checked like any other.
 //! `crates/engine/tests/compose_merge.rs` compares it with the real one.
 
+use std::collections::{HashMap, hash_map::Entry};
+
 use podnest_core::{Error, Result};
 use serde_json::{Map, Value, json};
 
@@ -11,6 +13,10 @@ use super::file::{MOST_BYTES, parse, wrong};
 pub fn merge(files: &[(String, String)]) -> Result<String> {
     if let [(_, only)] = files {
         return Ok(only.clone());
+    }
+    let too_large = || wrong("The Compose files are larger than 1 MB together.");
+    if files.iter().map(|(_, text)| text.len()).sum::<usize>() > MOST_BYTES {
+        return Err(too_large());
     }
     let mut all = Map::new();
     for (name, text) in files {
@@ -38,7 +44,7 @@ pub fn merge(files: &[(String, String)]) -> Result<String> {
     }
     let text = Value::Object(all).to_string();
     if text.len() > MOST_BYTES {
-        return Err(wrong("The Compose files are larger than 1 MB together."));
+        return Err(too_large());
     }
     Ok(text)
 }
@@ -201,10 +207,18 @@ fn grow_lists(before: &mut Value, next: Value, key: fn(&Value) -> String) {
 
 /// One with the same key takes the place of the one before.
 fn grow(before: &mut Vec<Value>, next: Vec<Value>, key: fn(&Value) -> String) {
+    // Each key is made once, because a list can be as long as a file allows.
+    let mut places = HashMap::with_capacity(before.len() + next.len());
+    for (at, old) in before.iter().enumerate() {
+        places.entry(key(old)).or_insert(at);
+    }
     for one in next {
-        match before.iter().position(|old| key(old) == key(&one)) {
-            Some(at) => before[at] = one,
-            None => before.push(one),
+        match places.entry(key(&one)) {
+            Entry::Occupied(at) => before[*at.get()] = one,
+            Entry::Vacant(free) => {
+                free.insert(before.len());
+                before.push(one);
+            }
         }
     }
 }
@@ -295,6 +309,34 @@ mod tests {
     fn one_file_stays_as_it_is() {
         let only = "# mine\nservices: { a: { image: !reset b } }";
         assert_eq!(merge(&[("a".into(), only.into())]).unwrap(), only);
+    }
+
+    #[test]
+    fn long_lists_are_put_together_in_moments() {
+        // Two files that are just small enough together.
+        let file = |first: usize| {
+            let mut text = "services:\n  a:\n    ports:\n".to_owned();
+            for port in first.. {
+                let line = format!("    - '{port}:80'\n");
+                if text.len() + line.len() > MOST_BYTES / 2 {
+                    return (text, port - first);
+                }
+                text.push_str(&line);
+            }
+            unreachable!()
+        };
+        // Half of the second file is in the first one too.
+        let (first, count) = file(100_000);
+        let (second, more) = file(100_000 + count / 2);
+        let start = std::time::Instant::now();
+        let all = merged(&[&first, &second]).unwrap();
+        let took = start.elapsed();
+        assert_eq!(all["services"]["a"]["ports"].as_array().unwrap().len(), count / 2 + more);
+        // Comparing each with each took hours.
+        assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+
+        let why = merged(&[&first, &second, &second]).unwrap_err().public_message();
+        assert!(why.contains("1 MB together"), "{why}");
     }
 
     #[test]
