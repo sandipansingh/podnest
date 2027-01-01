@@ -1,6 +1,6 @@
 # Adds or removes one public key of the user that Podnest signs in as. WHO is that user, KEY the
 # middle part of the key, which no other key has. To add one, LINE is all of it, and OLD the middle
-# part of the key that it follows. Every other line stays as it is.
+# part of the key whose limits it gets. It says "there" if the key was there before. Every other line stays as it is.
 set -eu
 umask 077
 export KEY LINE OLD
@@ -18,7 +18,7 @@ change() {
   cp -p "$real" "$new"
   awk "$2" "$real" >"$new" || { rm -f "$new"; echo "$real could not be written." >&2; exit 64; }
   restorecon "$new" 2>/dev/null || true
-  mv -f "$new" "$real"
+  mv -f "$new" "$real" || { rm -f "$new"; echo "$real could not be replaced." >&2; exit 64; }
 }
 
 if [ "$DO" = add ]; then
@@ -27,17 +27,22 @@ if [ "$DO" = add ]; then
     : >>"$file"
     chown "$WHO" "$home/.ssh" "$file"
   fi
+  # Some servers also read a second file.
+  both() { for one in "$file" "${file}2"; do [ ! -e "$one" ] || { cat "$one"; echo; }; done; }
+  if both | awk '!/^[ \t]*#/ && index($0, ENVIRON["KEY"]) { there = 1 } END { exit !there }'; then
+    echo there
+    exit 0
+  fi
   # What the old key may not do, such as sign in from another address, the new one may not either.
+  LIMITS=$(both | awk '!found && !/^[ \t]*#/ && (at = index($0, ENVIRON["OLD"])) {
+    found = 1; before = substr($0, 1, at - 1)
+    sub(/[^ \t]+[ \t]+$/, "", before)
+    print before
+  }')
+  export LIMITS
   change "$file" '
-    BEGIN { key = ENVIRON["KEY"]; old = ENVIRON["OLD"]; line = ENVIRON["LINE"] }
     { print }
-    /^[ \t]*#/ { next }
-    index($0, key) { there = 1 }
-    index($0, old) && !found {
-      found = 1; before = substr($0, 1, index($0, old) - 1)
-      sub(/[^ \t]+[ \t]+$/, "", before)
-    }
-    END { if (!there) print before line }'
+    END { print ENVIRON["LIMITS"] ENVIRON["LINE"] }'
 else
   for one in "$file" "${file}2"; do
     [ ! -e "$one" ] || change "$one" '

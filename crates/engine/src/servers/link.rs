@@ -368,6 +368,21 @@ impl Link {
         Ok(true)
     }
 
+    /// Whether the key may also run commands as the administrator. A line in `authorized_keys` can
+    /// let a key in and then do something else.
+    pub async fn works(&self) -> Result<bool> {
+        if !self.signs_in().await? {
+            return Ok(false);
+        }
+        // The answer is not in the command, so nobody gives it who only repeats that.
+        match self.run("echo podnest-$((6 * 7))", &[], ANSWER_TIMEOUT).await {
+            Ok(said) => Ok(said.exit_code == 0 && said.out == b"podnest-42\n"),
+            // Such as no right to use sudo.
+            Err(Error::Conflict { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// `None` if the server does not take the key.
     async fn try_connect(
         &self,

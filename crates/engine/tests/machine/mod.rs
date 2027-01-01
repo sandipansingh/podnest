@@ -154,6 +154,8 @@ impl Machine {
         args.extend(["-o", "PermitRootLogin=prohibit-password"]);
         // Tests show it wrong keys on purpose, and it would soon refuse every connection.
         args.extend(["-o", "PerSourcePenalties=no"]);
+        // As older versions do without being told.
+        args.extend(["-o", "AuthorizedKeysFile=.ssh/authorized_keys .ssh/authorized_keys2"]);
         docker(&args);
         machine.wait().await;
         machine

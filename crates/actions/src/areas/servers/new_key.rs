@@ -30,6 +30,14 @@ pub struct NextKey {
     pub remove_old: bool,
 }
 
+/// A key that has to go from the server. It is forgotten once it no longer opens it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OldKey {
+    #[serde(with = "podnest_core::secret::for_sealing")]
+    pub private_key: Secret,
+    pub public_key: String,
+}
+
 /// Orders another key.
 #[derive(Serialize, Deserialize)]
 pub struct ChangeServerKey {
@@ -121,8 +129,17 @@ pub enum KeyStep {
     Use,
     /// The server does not take it.
     Drop,
-    /// An old key is off the server.
+    /// An old key no longer opens the server.
     Removed,
+}
+
+/// Where a key signed in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    pub host: String,
+    pub port: i64,
+    pub username: String,
+    pub host_key: String,
 }
 
 /// Saves a step of a change of the key. Only for `engine`.
@@ -132,6 +149,8 @@ pub struct SaveKeyStep {
     pub step: KeyStep,
     /// Which key it is about. A person may have chosen another one meanwhile.
     pub public_key: String,
+    /// For `Use`. A person may have changed the address meanwhile, and the key is not there.
+    pub tried: Option<Tried>,
 }
 
 register_action!(SaveKeyStep);
@@ -156,6 +175,15 @@ impl Action for SaveKeyStep {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ServerRef, Undo)> {
         let server = find_remote(tx, &self.id).await?;
         let mut now = Credentials::open(&cx.secrets, &server)?;
+        let tried = self.tried.as_ref().is_some_and(|tried| {
+            server.host.as_ref() == Some(&tried.host)
+                && server.port == Some(tried.port)
+                && server.username.as_ref() == Some(&tried.username)
+                && now.host_key.as_ref() == Some(&tried.host_key)
+        });
+        if self.step == KeyStep::Use && !tried {
+            return Err(Error::conflict("The server was changed meanwhile. Check it again."));
+        }
         match self.step {
             KeyStep::Use | KeyStep::Drop => {
                 let next = now.next.take().filter(|next| next.public_key == self.public_key);
@@ -164,15 +192,16 @@ impl Action for SaveKeyStep {
                 })?;
                 if self.step == KeyStep::Use {
                     if next.remove_old {
-                        now.retired.push(now.public_key);
+                        let (private_key, public_key) = (now.private_key, now.public_key);
+                        now.retired.push(OldKey { private_key, public_key });
                     }
                     now.private_key = next.private_key;
                     now.public_key = next.public_key;
                     // It may have been used before.
-                    now.retired.retain(|old| *old != now.public_key);
+                    now.retired.retain(|old| old.public_key != now.public_key);
                 }
             }
-            KeyStep::Removed => now.retired.retain(|old| *old != self.public_key),
+            KeyStep::Removed => now.retired.retain(|old| old.public_key != self.public_key),
         }
         save(cx, tx, server, now).await?;
         let reason = "It only says what already happened on the server.".to_owned();

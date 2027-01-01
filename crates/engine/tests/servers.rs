@@ -756,6 +756,77 @@ async fn a_key_that_does_not_work_changes_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_may_not_run_commands_is_not_used() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        let first = install.credentials().await;
+        // It signs in, but the server then does something else. Others need that line.
+        let own = Credentials::generate().unwrap();
+        let line = format!("command=\"true\" {}", own.public_key);
+        install.shell(&format!("printf '\\n%s\\n' '{line}' >>/root/.ssh/authorized_keys"));
+        let change = ChangeServerKey::new(&install.id, Some(own.private_key), true).unwrap();
+        done(run(&install.cx, &install.team.owner, change).await);
+        let error = install.servers.check(&install.id).await.unwrap_err().public_message();
+        assert!(error.contains("the old one still works"), "{error}");
+        let now = install.credentials().await;
+        assert!(now.public_key == first.public_key && now.next.is_none());
+        assert!(install.shell("cat /root/.ssh/authorized_keys").lines().any(|one| one == line));
+        install.servers.check(&install.id).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_key_that_stays_is_named_until_it_is_gone() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        let first = install.credentials().await;
+        let middle = first.public_key.split(' ').nth(1).unwrap();
+        // Nothing that takes the old key away can be saved.
+        install.shell(&format!(
+            "printf '#!/bin/sh\\ncase \"$2\" in *.podnest-new) grep -qF {middle} \"$2\" || exit 1 ;; esac\\nexec /bin/mv \"$@\"\\n' \
+             >/usr/local/bin/mv; chmod +x /usr/local/bin/mv"
+        ));
+        let mut error = install.change_key(true).await.expect("the old key stays");
+        for _ in 0..2 {
+            assert!(error.contains(middle) && error.contains("could not be removed"), "{error}");
+            let now = install.credentials().await;
+            assert!(now.public_key != first.public_key && now.retired.len() == 1);
+            // The server works all the same.
+            assert_eq!(install.row().await.status, ONLINE);
+            assert!(install.lets_in("root", &first).await);
+            error = install.servers.check(&install.id).await.unwrap_err().public_message();
+        }
+        install.shell("rm /usr/local/bin/mv");
+        install.servers.check(&install.id).await.unwrap();
+        assert!(install.credentials().await.retired.is_empty());
+        assert!(!install.lets_in("root", &first).await);
+        assert_eq!(install.shell("ls /root/.ssh"), "authorized_keys");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn limits_in_the_second_file_count_too() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        install.shell(
+            "cd /root/.ssh; sed 's/^ssh-/from=\"*.*.*.*\" ssh-/' authorized_keys >authorized_keys2; \
+             rm authorized_keys",
+        );
+        assert_eq!(install.change_key(true).await, None);
+        let now = install.credentials().await.public_key;
+        let file = install.shell("cat /root/.ssh/authorized_keys");
+        assert_eq!(file, format!("from=\"*.*.*.*\" {now}"));
+        assert_eq!(install.shell("cat /root/.ssh/authorized_keys2"), "");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_lost_key_is_replaced_by_one_that_a_person_adds() {
     both(|db| async move {
         let install = Install::new(db, "root").await;
