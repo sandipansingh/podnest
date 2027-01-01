@@ -141,6 +141,9 @@ async fn start(
         ));
     }
     let (found, live) = live_version(engine, &row.service_id, &job.server_id).await?;
+    if found.service.kind != ServiceKind::App {
+        return Err(Error::conflict("Only an app can run a command in a fresh copy."));
+    }
     let own = [(COMMAND.to_owned(), row.id.clone())];
     let spec = copy(engine, &found, &live, &row.id, &row.command, own).await?;
     prepare(engine, &**host, &found, &spec).await?;
@@ -168,7 +171,6 @@ pub(crate) async fn live_version(
         return Err(Error::conflict("The files of this app are being restored. Try again later."));
     }
     let live = found.service.live_deploy_id.as_deref();
-    let live = live.filter(|_| found.service.kind == ServiceKind::App);
     let live = live.ok_or_else(|| Error::conflict("No version of this app is live."))?;
     let live = deploy::find(engine, live).await?;
     Ok((found, live))
@@ -242,18 +244,30 @@ pub(crate) async fn copy(
     let of_databases = newer.iter().filter(|(_, value)| can_be_new(value));
     app.env.extend(of_databases.map(|(name, value)| (name.clone(), value.value.clone())));
     Ok(ContainerSpec {
-        name: name.to_owned(),
         entrypoint: Some(vec!["/bin/sh".into(), "-c".into()]),
         command: Some(vec![command.to_owned()]),
+        ..alone(app, name, &found.service.id, own)
+    })
+}
+
+/// Makes the container of a command out of that of its app.
+pub(crate) fn alone(
+    app: ContainerSpec,
+    name: &str,
+    service_id: &str,
+    own: impl IntoIterator<Item = (String, String)>,
+) -> ContainerSpec {
+    ContainerSpec {
+        name: name.to_owned(),
         aliases: vec![],
         ports: vec![],
         // Without the label of a deploy, or it would pass for the app.
-        labels: own.into_iter().chain([(SERVICE.to_owned(), found.service.id.clone())]).collect(),
+        labels: own.into_iter().chain([(SERVICE.to_owned(), service_id.to_owned())]).collect(),
         restart: false,
         // A shell as the first process does not hear that it should stop.
-        extras: Extras { init: true, ..app.extras.clone() },
+        extras: Extras { init: true, health: None, ..app.extras.clone() },
         ..app
-    })
+    }
 }
 
 async fn hidden(engine: &Engine, live: &deploys::Model) -> Result<Hidden> {

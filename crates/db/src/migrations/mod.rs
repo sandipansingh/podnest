@@ -48,6 +48,10 @@ pub const MAIN: &[Step] = &[
         name: "m0014_backup_left_out",
         sql: |_| include_str!("m0014_backup_left_out.sql").to_owned(),
     },
+    Step {
+        name: "m0015_cron_no_shell",
+        sql: |_| include_str!("m0015_cron_no_shell.sql").to_owned(),
+    },
     Step { name: "m0016_domain_off", sql: |_| include_str!("m0016_domain_off.sql").to_owned() },
     Step {
         name: "m0019_team_keys",

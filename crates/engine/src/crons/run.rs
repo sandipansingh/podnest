@@ -50,7 +50,7 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     let result = async {
         let owner = Owner::of(db, &cron).await?;
         let copy = match &owner {
-            Owner::Service(found) if copy::is_for(engine, found, &run).await? => Some(found),
+            Owner::Service(found) if copy::is_for(engine, &cron, found, &run).await? => Some(found),
             _ => None,
         };
         if let Some(found) = copy.filter(|_| run.started_at.is_some()) {

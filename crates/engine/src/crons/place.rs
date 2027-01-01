@@ -182,7 +182,8 @@ impl Place {
         })?;
         if answer.exit_code != 0 {
             return Err(Error::conflict(
-                "Commands need /bin/sh and env, and this container does not have them.",
+                "Commands need /bin/sh and env, and this container does not have them. Change the \
+                 job so that it runs without a shell.",
             ));
         }
         Ok(answer

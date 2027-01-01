@@ -3579,6 +3579,10 @@
               "null"
             ]
           },
+          "no_shell": {
+            "description": "Whether the command starts without a shell, in a fresh copy of the container.",
+            "type": "boolean"
+          },
           "overlap": {
             "description": "Whether it may start while the last run still goes on.",
             "type": "boolean"
@@ -3615,6 +3619,7 @@
           "schedule",
           "time_zone",
           "command",
+          "no_shell",
           "overlap",
           "run_if_missed",
           "limit_minutes",
@@ -5090,6 +5095,12 @@
               "null"
             ]
           },
+          "no_shell": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "overlap": {
             "type": [
               "boolean",
@@ -6203,6 +6214,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "no_shell": {
+            "description": "Starts the command without a shell, in a fresh copy of the container.",
+            "type": "boolean"
           },
           "overlap": {
             "type": "boolean"
@@ -9048,6 +9063,13 @@
           "name": {
             "type": "string"
           },
+          "no_shell": {
+            "description": "For an image that has no `/bin/sh`. The command is then a program with its arguments, such as\n`/app report --all`. It starts in a fresh copy of the container, with the same env vars,\nvolumes and limits. Names such as `$PORT` are not replaced. Only for apps and Compose\nprojects. Empty means no.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "overlap": {
             "description": "Whether it may start while the last run still goes on, up to 4 at once. Empty means no.",
             "type": [
@@ -11596,6 +11618,10 @@
                     "null"
                   ]
                 },
+                "no_shell": {
+                  "description": "Whether the command starts without a shell, in a fresh copy of the container.",
+                  "type": "boolean"
+                },
                 "overlap": {
                   "description": "Whether it may start while the last run still goes on.",
                   "type": "boolean"
@@ -11632,6 +11658,7 @@
                 "schedule",
                 "time_zone",
                 "command",
+                "no_shell",
                 "overlap",
                 "run_if_missed",
                 "limit_minutes",

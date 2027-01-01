@@ -105,6 +105,8 @@ async fn wrong_input_is_refused() {
             (CronSpec { limit_minutes: 1441, ..base.clone() }, "limit_minutes"),
             (CronSpec { part: Some("web".into()), ..base.clone() }, "part"),
             (CronSpec { user: Some("-u root".into()), ..base.clone() }, "user"),
+            (CronSpec { no_shell: true, command: "/app 'a".into(), ..base.clone() }, "command"),
+            (CronSpec { no_shell: true, command: "'' a".into(), ..base.clone() }, "command"),
         ] {
             let result = run(&cx, &team.owner, CreateCron::new(&service, spec)).await;
             assert_eq!(field(result), wrong);
@@ -184,6 +186,16 @@ async fn another_user_can_be_chosen_and_undone_but_not_while_it_runs() {
         let on_server = CronSpec { user: Some("33".into()), ..hourly() };
         let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
         assert_eq!(field(run(&cx, &team.owner, on_server).await), "user");
+        let on_server = CronSpec { no_shell: true, ..hourly() };
+        let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
+        assert_eq!(field(run(&cx, &team.owner, on_server).await), "no_shell");
+
+        let mut bare = ChangeCron::new(&made.id);
+        bare.no_shell = Some(true);
+        let (_, event) = done(run(&cx, &team.owner, bare).await);
+        assert!(find(&cx, &made.id).await.unwrap().no_shell);
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert!(!find(&cx, &made.id).await.unwrap().no_shell);
     })
     .await;
 }
