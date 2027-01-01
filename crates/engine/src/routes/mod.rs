@@ -22,6 +22,8 @@ pub struct Site {
     /// Only this part of the site, such as `/blog` with everything below it. The rest is empty.
     pub path: Option<String>,
     pub to: SiteTarget,
+    /// Only for an app: the paths that other containers in its network answer.
+    pub below: Vec<Below>,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,
     /// The service whose login gate is in front of this address, whatever the target is. `web`
@@ -34,6 +36,17 @@ pub struct Site {
     /// The rules of its service: who gets in, and own pages. Like the gate, every address of a
     /// service needs them. Their headers are already in `headers`.
     pub rules: Rules,
+}
+
+/// A part of a site that another container answers.
+#[derive(Clone, Debug)]
+pub struct Below {
+    /// Such as `/api`, with everything below it.
+    pub path: String,
+    /// Whether the container does not see the path.
+    pub strip: bool,
+    pub container: String,
+    pub port: u16,
 }
 
 #[derive(Clone, Debug)]

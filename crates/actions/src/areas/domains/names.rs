@@ -59,7 +59,7 @@ pub fn read_host(field: &str, text: &str) -> Result<String> {
     Ok(host)
 }
 
-pub(super) fn check_path(path: &str) -> Result<()> {
+pub(crate) fn check_path(path: &str) -> Result<()> {
     let fine = |b: u8| b.is_ascii_alphanumeric() || b"/-._~".contains(&b);
     let steps = path.split('/').any(|part| part == "." || part == "..");
     if path.starts_with('/')

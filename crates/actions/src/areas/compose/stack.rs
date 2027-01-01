@@ -14,7 +14,7 @@ use super::{
 use crate::{
     Cx,
     areas::{
-        domains::read_name,
+        domains::{check_path, read_name},
         services::{BaseImage, BuildPlace},
     },
 };
@@ -37,6 +37,28 @@ pub struct Web {
     /// The page that must answer before a new version counts as working
     #[serde(default = "start_page")]
     pub path: String,
+    /// Only for one-click services: it also answers at the address of another page, but only
+    /// `path` and everything below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub shares: Option<Shares>,
+}
+
+/// The page whose address another page shares.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shares {
+    pub service: String,
+    pub port: u16,
+    /// Whether the service gets `/users` for a visitor's `/api/users`.
+    #[serde(default)]
+    pub strip: bool,
+}
+
+impl Shares {
+    pub fn with(&self, web: &Web) -> bool {
+        self.service == web.service && self.port == web.port
+    }
 }
 
 fn start_page() -> String {
@@ -45,7 +67,7 @@ fn start_page() -> String {
 
 impl Web {
     pub fn new(service: impl Into<String>, port: u16) -> Self {
-        Self { service: service.into(), port, host: None, path: start_page() }
+        Self { service: service.into(), port, host: None, path: start_page(), shares: None }
     }
 }
 
@@ -88,6 +110,9 @@ pub fn page_addresses(own_slug: &str, apps_domain: &str, webs: &[Web]) -> Vec<Op
 /// to match.
 pub(super) fn read_pages(webs: &[Web]) -> Result<Vec<Web>> {
     let read = |web: &Web| {
+        if web.shares.is_some() {
+            return Err(Error::invalid("web", "Only one-click services can share an address."));
+        }
         let host = web.host.as_deref().map(|host| read_name("web", host)).transpose()?;
         Ok(Web { host, ..web.clone() })
     };
@@ -583,6 +608,19 @@ impl StackSettings {
             let fine = |c: char| c.is_ascii_alphanumeric() || ".-*".contains(c);
             if web.host.as_ref().is_some_and(|host| host.is_empty() || !host.chars().all(fine)) {
                 return Err(Error::invalid("web", "A domain looks like shop.example.com."));
+            }
+            if let Some(shares) = &web.shares {
+                let main = self.web.iter().find(|web| shares.with(web));
+                if main.is_none_or(|main| main.shares.is_some()) {
+                    let message = "A page can only share the address of a page that has its own.";
+                    return Err(Error::invalid("web", message));
+                }
+                // One that Caddy refuses would hold up every change of every app.
+                check_path(&web.path).map_err(|e| Error::invalid("web", e.public_message()))?;
+                if web.path == "/" {
+                    let message = "A page that shares an address needs a path of its own.";
+                    return Err(Error::invalid("web", message));
+                }
             }
             let same = |other: &Web| (&other.service, other.port) == (&web.service, web.port);
             if web.host.is_none() && self.web[..n].iter().any(|w| w.host.is_none() && same(w)) {

@@ -22,7 +22,7 @@ use crate::{
     Action, Actor, ActorKind, Change, Cx, Outcome,
     areas::{
         backups::{ByTime, ChangePlan, CreateStore, PlanEdit},
-        compose::{Project, Stack, StackSettings},
+        compose::{Project, Shares, Stack, StackSettings, page_addresses},
         connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
@@ -238,6 +238,64 @@ async fn installing_saves_a_version_and_a_job() {
 
         done(undo(&install.cx, &install.team.admin, &event).await);
         assert!(install.service().await.deleted_at.is_some());
+    })
+    .await;
+}
+
+/// A page and an API at one address, as Rybbit has them.
+fn two_parts(version: &str) -> Definition {
+    let mut template = blog(version, json!([]));
+    template.compose = format!(
+        "services:\n  api: {{ image: 'api:{version}' }}\n  front: {{ image: 'front:{version}' }}\n"
+    );
+    template.files = Vec::new();
+    let web = json!([
+        { "service": "api", "port": 3001, "domain": "HOST", "path": "/api", "strip": true },
+        { "service": "front", "port": 3002, "domain": "HOST" },
+    ]);
+    template.web = serde_json::from_value(web).unwrap();
+    template
+}
+
+#[tokio::test]
+async fn parts_of_a_service_share_one_address() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.list(&two_parts("1")).await;
+        let (made, _) = install.installed().await;
+        assert_eq!(install.env().await["HOST"].expose(), "my-blog.apps.test");
+        let pages = async || {
+            let last = deploys::Entity::find().order_by_desc(deploys::Column::Number);
+            let last = last.one(install.cx.db.read()).await.unwrap().unwrap();
+            StackSettings::read(&last.settings.0).unwrap().web
+        };
+        let web = pages().await;
+        let named: Vec<_> = web.iter().map(|web| (&*web.service, &*web.path)).collect();
+        assert_eq!(named, [("front", "/"), ("api", "/api")]);
+        let shares = Shares { service: "front".into(), port: 3002, strip: true };
+        assert_eq!((&web[0].shares, &web[1].shares), (&None, &Some(shares)));
+        let addresses = page_addresses("my-blog", "apps.test", &web);
+        assert_eq!(addresses[0].as_deref(), Some("my-blog.apps.test"));
+
+        install.goes_live().await;
+        let again = error(install.update(&made.id).await);
+        assert!(again.public_message().contains("newest version"), "{again}");
+
+        // An installation from before this existed gets it with an update to the same version.
+        let last = deploys::Entity::find().order_by_desc(deploys::Column::Number);
+        let last = last.one(install.cx.db.read()).await.unwrap().unwrap();
+        let mut settings = last.settings.0.clone();
+        settings["web"] = json!([
+            { "service": "api", "port": 3001, "path": "/api" },
+            { "service": "front", "port": 3002, "path": "/" },
+        ]);
+        let tx = install.cx.db.begin_write().await.unwrap();
+        let mut old = last.into_active_model();
+        old.settings = Set(Json(settings));
+        old.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        done(install.update(&made.id).await);
+        assert_eq!(pages().await, web);
     })
     .await;
 }

@@ -186,6 +186,7 @@ impl World {
         let site = |host: &str, to, gate| Site {
             host: host.into(),
             path: None,
+            below: Vec::new(),
             to,
             headers: BTreeMap::new(),
             gate,

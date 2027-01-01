@@ -41,6 +41,7 @@ use crate::{
 
 pub use anyway::{CheckAgain, UseAnyway, used_anyway};
 pub use check::{Check, checks, forget, save};
+pub(crate) use names::check_path;
 pub use names::{check_headers, read_host, read_name, star_covers, star_of};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use records::{

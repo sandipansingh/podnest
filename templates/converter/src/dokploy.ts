@@ -81,7 +81,7 @@ export function convertDokploy({ slug, composeText, tomlText, meta, commit }: Do
       domain = `PODNEST_${++made}`;
       variables.push({ name: domain, value: host });
     }
-    return { service: String(d.serviceName), port: Number(d.port), domain, path: String(d.path ?? "/") };
+    return { service: String(d.serviceName), port: Number(d.port), domain, path: String(d.path ?? "/"), ...(d.stripPath === true && { strip: true as const }) };
   });
 
   const mounts = [...(toml.config?.mounts ?? []), ...(toml.config?.mount ?? [])];
