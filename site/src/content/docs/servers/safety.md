@@ -17,6 +17,19 @@ another firewall tool, is left alone.
 A firewall or "no SSH passwords" change takes itself back after 10 minutes, unless you sign in again
 and keep it. So a wrong rule does not lock you out.
 
+## A message when something waits
+
+From version 0.1.5-preview.8, Podnest can look at a server every day. It sends a message when security
+updates have waited for 3 days, or when the server needs a restart to finish an update. A second message
+says when that is over. It installs nothing and restarts nothing.
+
+It is off at first. Open the server under **Server safety**, choose **Look again**, and then switch on
+**Look every day**. It works on Ubuntu and Debian. Messages go to the
+[places](/docs/integrations/notifications/) of the first team that hear about `server.*`.
+
+On Podnest's own server, each look starts a small container with full rights over the server, only for
+this one task. So it happens every day there while this is on.
+
 ## CrowdSec
 
 From version 0.1.5-preview.2, you can switch CrowdSec on in **Server safety**. It blocks attackers

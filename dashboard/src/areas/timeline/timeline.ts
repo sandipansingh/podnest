@@ -53,6 +53,11 @@ const ALERTS: Record<string, [now: string, before: string]> = {
     'Nobody can open the sites on its server',
     'Nobody could open the sites on its server',
   ],
+  'server.updates_wait': [
+    'Security updates for its server wait for days',
+    'Security updates for its server waited for days',
+  ],
+  'server.restart_waits': ['Its server needs a restart', 'Its server needed a restart'],
   'server.dashboard_certificate': [
     'The dashboard gets no new certificate',
     'The dashboard got no new certificate',
