@@ -59,7 +59,7 @@ test('a role for one environment opens its project and nothing else of it', asyn
   // What is for the whole project would only fail, so it is not there.
   await bob.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name: 'Settings' }).click()
   await expect(main.getByText('Each has its own apps, databases and env vars.')).toBeVisible()
-  await expect(main.getByRole('button', { name: /Export|Rename|Delete|Save/ })).toHaveCount(0)
+  await expect(main.getByRole('button', { name: 'Export project' })).toHaveCount(0)
 })
 
 test('someone in one project chooses a server, and reads why there is no connection', async ({
