@@ -190,6 +190,9 @@ check "nothing else goes through them" is "$(echo "$rules6" | grep -- '-j PODNES
 
 echo "== remove"
 iptables -t mangle -A INPUT -s 203.0.113.9 -j ACCEPT
+# As two runs at the same moment leave it.
+eval "iptables -t mangle -A $(size)"
+check "the rule for smaller packets is there twice" is "$(size | wc -l)" 2
 mkdir "$work/bin" "$work/units"; cp "$(dirname "$firewall")"/podnest-firewall.* "$work/units"
 printf '#!/bin/sh\necho "$*" >>%s\n' "$work/systemctl" >"$work/bin/systemctl"; chmod +x "$work/bin/systemctl"
 check "removes the rules" env PATH="$work/bin:$PATH" "$firewall" remove

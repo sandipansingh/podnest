@@ -160,8 +160,9 @@ case ${1:-set} in
       systemctl daemon-reload
     fi
     ip=iptables
+    # Two runs at the same moment can both have added it.
     # shellcheck disable=SC2086
-    tables -D $size 2>/dev/null || true
+    while tables -D $size 2>/dev/null; do :; done
     for ip in iptables ip6tables; do
       [ $ip = iptables ] || has_ip6 || continue
       hooks | while read -r line; do
