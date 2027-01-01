@@ -1,6 +1,16 @@
 {
   "ok": true,
   "version": "1.10.0",
-  "checked_at": "2026-12-30T23:48:24.263Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T06:54:27.700Z",
+  "seconds": 64,
+  "memory_mb": {
+    "api": 188,
+    "bot": 27,
+    "migrate": 0,
+    "minio": 77,
+    "minio-init": 0,
+    "postgres": 59,
+    "web": 141,
+    "worker": 36
+  }
 }

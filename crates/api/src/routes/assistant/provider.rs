@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use podnest_actions::areas::assistant::Account;
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, Secret};
 use podnest_integrations::network::{Reach, Unreachable};
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde::Deserialize;
@@ -52,6 +52,9 @@ impl Provider {
         }
         let body = json!({ "model": self.account.model, "messages": messages, "tools": tools });
         let mut request = self.client.post(self.url.clone());
+        for (name, value) in &self.account.headers {
+            request = request.header(name, value.expose());
+        }
         let key = self.account.key.expose();
         if !key.is_empty() {
             request = request.bearer_auth(key);
@@ -107,8 +110,11 @@ impl Provider {
         let body: Value = serde_json::from_slice(body).ok()?;
         let places = ["/error/message", "/message", "/error"];
         let words = places.iter().find_map(|place| body.pointer(place)?.as_str())?;
-        let key = self.account.key.expose();
-        let words = if key.is_empty() { words.to_owned() } else { words.replace(key, "***") };
+        let headers = self.account.headers.iter().map(|(_, value)| value);
+        let secrets = headers.chain([&self.account.key]).map(Secret::expose);
+        let words = secrets
+            .filter(|secret| !secret.is_empty())
+            .fold(words.to_owned(), |words, secret| words.replace(secret, "***"));
         Some(words.chars().take(300).collect())
     }
 }

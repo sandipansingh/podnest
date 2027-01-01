@@ -1,6 +1,6 @@
 //! Talks to Podnest's API.
 
-use std::time::Duration;
+use std::{net::IpAddr, time::Duration};
 
 use podnest_core::{Error, OrInternal, Result, Secret};
 use reqwest::{Client, Method, Response, StatusCode, Url, header::CONTENT_TYPE, redirect::Policy};
@@ -18,10 +18,12 @@ pub struct Api {
     client: Client,
     base: String,
     key: Secret,
+    /// Who asks, if it is not this program itself.
+    from: Option<IpAddr>,
 }
 
 impl Api {
-    pub fn new(url: &str, key: Secret) -> Result<Self> {
+    pub fn new(url: &str, key: Secret, from: Option<IpAddr>) -> Result<Self> {
         let url = Url::parse(url.trim()).ok().filter(is_safe).ok_or_else(|| {
             Error::invalid(
                 "url",
@@ -42,7 +44,7 @@ impl Api {
             .internal()?;
         let place = url.path().trim_end_matches('/');
         let base = format!("{}{place}/api/v1", url.origin().ascii_serialization());
-        Ok(Self { client, base, key })
+        Ok(Self { client, base, key, from })
     }
 
     /// Makes sure that the key is one for an AI, and returns the ID of its team.
@@ -93,6 +95,9 @@ impl Api {
             .bearer_auth(self.key.expose())
             .header("x-podnest-client", "mcp")
             .query(query);
+        if let Some(from) = self.from {
+            request = request.header("x-forwarded-for", from.to_string());
+        }
         if !body.is_null() {
             request = request.json(body);
         }
@@ -143,12 +148,17 @@ async fn live(mut answer: Response) -> Value {
     let end = Instant::now() + LIVE;
     let mut pause = end;
     let mut bytes = Vec::new();
+    let mut begun = false;
     while let Ok(Ok(Some(chunk))) = timeout_at(pause.min(end), answer.chunk()).await {
         bytes.extend_from_slice(&chunk);
+        // The server says hello with a comment, long before a slow log has its first line.
+        begun = begun || bytes.starts_with(b"data:") || bytes.windows(6).any(|at| at == b"\ndata:");
         // Only the newest lines count.
         let extra = bytes.len().saturating_sub(MOST_BYTES);
         bytes.drain(..extra);
-        pause = Instant::now() + LIVE_PAUSE;
+        if begun {
+            pause = Instant::now() + LIVE_PAUSE;
+        }
     }
     events(&String::from_utf8_lossy(&bytes))
 }

@@ -5,6 +5,7 @@ import type { Deploy, Service } from '../../api/schema'
 import { buttonLook, Empty, Load } from '../../ui'
 import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
+import { CommitId } from '../deploys/CommitId'
 import { useDeploys } from '../deploys/data'
 import { ago, isRunning, lasted, statusOf, summaryOf, troubleOf, waitOf } from '../deploys/words'
 import { StateLine } from '../../ui/State'
@@ -121,7 +122,7 @@ function Line({ deploy, title, children }: LineProps & { children: ReactNode }) 
           {deploy.commit_sha && (
             <>
               {' · '}
-              <code className="font-mono">{deploy.commit_sha.slice(0, 7)}</code>
+              <CommitId of={deploy} />
             </>
           )}
           {deploy.branch && ` on ${deploy.branch}`}

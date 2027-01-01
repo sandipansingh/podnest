@@ -1,6 +1,17 @@
 {
   "ok": true,
   "version": "v2026.11.7",
-  "checked_at": "2026-12-31T08:15:36.079Z",
-  "seconds": 74
+  "checked_at": "2027-01-01T07:03:55.096Z",
+  "seconds": 88,
+  "memory_mb": {
+    "init-volumes": 0,
+    "migrate": 0,
+    "pinokio": 2,
+    "puppetflow": 78,
+    "queue-1": 38,
+    "queue-2": 38,
+    "redis": 6,
+    "scheduler": 35,
+    "stream-server": 36
+  }
 }

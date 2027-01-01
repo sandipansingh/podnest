@@ -107,7 +107,7 @@ async fn nobody_else_does_and_an_ai_must_wait() {
             api_keys::Entity::insert(api_keys::ActiveModel {
                 id: Set(id.clone()),
                 team_id: Set(team.id.clone()),
-                user_id: Set(team.owner.id.clone()),
+                user_id: Set(Some(team.owner.id.clone())),
                 name: Set("key".to_owned()),
                 token_hash: Set(id.clone()),
                 permissions: Set(DbJson(permissions)),

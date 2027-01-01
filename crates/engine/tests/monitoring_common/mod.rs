@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -19,7 +20,8 @@ use podnest_core::{
 use podnest_db::{
     Db,
     entities::{
-        domains, environments, notification_targets, projects, servers, services, settings, teams,
+        domains, environments, notification_targets, projects, servers, service_servers, services,
+        settings, teams,
     },
     kinds::{EnvironmentKind, ServerKind, ServiceKind},
     queue::{self, JobKind},
@@ -55,6 +57,22 @@ pub struct FakeHost {
     /// Whoever holds this keeps a count from ending.
     pub counting: tokio::sync::Mutex<()>,
     pub asked: AtomicUsize,
+}
+
+impl FakeHost {
+    /// The disk has room, and nothing runs.
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            free_bytes: Mutex::new(60 * GB),
+            usage: Mutex::new(Some(Vec::new())),
+            server_usage: Mutex::default(),
+            measured: 0.into(),
+            space: Mutex::default(),
+            counted: Mutex::default(),
+            counting: Default::default(),
+            asked: 0.into(),
+        })
+    }
 }
 
 #[async_trait]
@@ -124,6 +142,8 @@ pub struct Install {
     pub secrets: SecretBox,
     pub clock: TestClock,
     pub host: Arc<FakeHost>,
+    /// The other servers, by ID.
+    pub others: Mutex<HashMap<String, Arc<FakeHost>>>,
     pub meter: tokio::sync::Mutex<Meter>,
     pub site: MockServer,
     pub webhook: MockServer,
@@ -135,6 +155,9 @@ pub struct Install {
 #[async_trait]
 impl Hosts for Install {
     async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
+        if let Some(other) = self.others.lock().unwrap().get(server_id) {
+            return Ok(other.clone());
+        }
         assert_eq!(server_id, self.server_id);
         Ok(self.host.clone())
     }
@@ -151,16 +174,8 @@ impl Install {
             db,
             secrets: SecretBox::load_or_create(&folder.path().join("key")).unwrap(),
             clock: TestClock::new(SystemClock.now_ms()),
-            host: Arc::new(FakeHost {
-                free_bytes: Mutex::new(60 * GB),
-                usage: Mutex::new(Some(Vec::new())),
-                server_usage: Mutex::default(),
-                measured: 0.into(),
-                space: Mutex::default(),
-                counted: Mutex::default(),
-                counting: Default::default(),
-                asked: 0.into(),
-            }),
+            host: FakeHost::new(),
+            others: Mutex::default(),
             meter: Meter::default().into(),
             // Not `MockServer::start`, which keeps its servers for the next test.
             site: MockServer::builder().start().await,
@@ -262,6 +277,34 @@ impl Install {
         install
     }
 
+    /// Another server, which runs a copy of the app.
+    pub async fn add_copy(&self) -> Arc<FakeHost> {
+        let (id, host) = (new_id("srv"), FakeHost::new());
+        let tx = self.db.begin_write().await.unwrap();
+        servers::ActiveModel {
+            id: Set(id.clone()),
+            name: Set("second".into()),
+            kind: Set(ServerKind::Ssh),
+            status: Set("online".into()),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        service_servers::ActiveModel {
+            id: Set(new_id("ssv")),
+            replicas: Set(1),
+            service_id: Set(self.service_id.clone()),
+            server_id: Set(id.clone()),
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        self.others.lock().unwrap().insert(id, host.clone());
+        host
+    }
+
     pub async fn switch(&self, enabled: bool) {
         let tx = self.db.begin_write().await.unwrap();
         settings::Entity::delete_many()
@@ -357,13 +400,18 @@ impl Install {
 
     /// What engine does every minute.
     pub async fn minute(&self) {
+        self.minute_below(None).await;
+    }
+
+    /// The same, where apps have addresses below a domain.
+    pub async fn minute_below(&self, apps_domain: Option<&str>) {
         self.clock.advance(Duration::from_secs(60));
         let watch = Watch {
             db: &self.db,
             clock: &self.clock,
             hosts: self,
             tls: Tls::Off,
-            apps_domain: None,
+            apps_domain: apps_domain.map(str::to_owned),
             dashboard_domain: Some("deploy.test".into()),
         };
         monitoring::check(&watch).await.unwrap();

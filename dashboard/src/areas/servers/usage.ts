@@ -66,3 +66,8 @@ export function sizeOf(sample: ServerUsage): string | undefined {
 export const isFresh = (sample: ServerUsage, now: number) => now - sample.at < 5 * 60_000
 
 export const percent = (part: number) => `${Math.round(part * 100)}%`
+
+/** Such as `Swap: 1.2 GB of 2 GB`. A server that lives from its swap is slow. */
+export function swapOf({ swap_bytes: used, swap_total_bytes: total }: ServerUsage) {
+  return total ? `Swap: ${bytes(used ?? 0)} of ${bytes(total)}` : undefined
+}

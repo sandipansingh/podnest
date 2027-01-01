@@ -13,6 +13,33 @@ pub use podnest_actions::areas::deploys::Hidden;
 
 use crate::deploy::{DEPLOY, SERVICE};
 
+/// The values to hide while the log of one container is followed.
+#[derive(Default)]
+pub(crate) struct Following {
+    last: Option<Hidden>,
+    hidden: Hidden,
+}
+
+impl Following {
+    /// Ask after the lines were read. So a password that is new in them is known.
+    pub(crate) async fn hidden(
+        &mut self,
+        cx: &Cx,
+        labels: &BTreeMap<String, String>,
+    ) -> Result<&Hidden> {
+        // Those of a deploy never change.
+        if self.last.is_none() || !labels.contains_key(DEPLOY) {
+            let now = of_container(cx, labels).await?;
+            self.hidden = now.clone();
+            // The ones before stay too, because lines can be older than a change.
+            if let Some(before) = self.last.replace(now) {
+                self.hidden.add(&before);
+            }
+        }
+        Ok(&self.hidden)
+    }
+}
+
 /// After an error, the lines of this container must not be shown.
 ///
 /// They can change whenever the container starts again, so ask again for each new one.

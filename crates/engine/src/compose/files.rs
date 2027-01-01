@@ -26,22 +26,64 @@ pub(crate) const FOLDER: &str = "project files";
 /// The part of that volume that containers see.
 pub(crate) const LIVE: &str = "files";
 
-/// Reads a tar archive. The arguments are folders that must exist.
+/// Reads a tar archive. The arguments are the mounted paths that are not a file in it. `applied` has
+/// a copy of each file as Podnest last wrote it, so a file that differs belongs to the app.
 const SCRIPT: &str = r#"
 set -e
 cd /project
 rm -rf new
 mkdir -p new files applied
 tar x -C new
-cd new
-find . -type f | while IFS= read -r file; do
-  if cmp -s "$file" "../applied/$file" && [ -e "../files/$file" ]; then continue; fi
-  mkdir -p "../files/${file%/*}" "../applied/${file%/*}"
-  if [ -d "../files/$file" ]; then rmdir "../files/$file"; fi
-  cp -p "$file" "../files/$file"
-  cp -p "$file" "../applied/$file"
+
+# Takes away what stands where something else must go. What the app wrote gets another name.
+clear() {
+  if [ -d "files/$1" ]; then
+    find "files/$1" -depth -type d -exec rmdir {} \; 2>/dev/null || true
+  elif cmp -s "files/$1" "applied/$1"; then
+    rm -f "files/$1"
+  fi
+  rm -rf "applied/$1"
+  if [ -e "files/$1" ]; then
+    to="files/$1.old"
+    while [ -e "$to" ]; do to="$to.old"; done
+    mv "files/$1" "$to"
+  fi
+}
+
+# A file that an earlier version brought and this one does not have. One that is mounted by itself
+# stays: an app needs it, so it is missing by mistake. So does all that no service mounts now.
+find applied -type f | while IFS= read -r file; do
+  file="${file#applied/}"
+  if [ -e "new/$file" ]; then continue; fi
+  below=
+  for folder; do
+    if [ "$folder" = "$file" ]; then below=; break; fi
+    case "$file" in "$folder"/*) below=1 ;; esac
+    if [ -z "$folder" ]; then below=1; fi
+  done
+  if [ -z "$below" ]; then continue; fi
+  if cmp -s "files/$file" "applied/$file"; then rm -f "files/$file"; fi
+  if [ ! -e "files/$file" ]; then rm -f "applied/$file"; fi
 done
-cd ..
+
+find new -type f | while IFS= read -r file; do
+  file="${file#new/}"
+  if cmp -s "new/$file" "applied/$file" && [ -e "files/$file" ]; then continue; fi
+  above=
+  rest="$file"
+  while [ "$rest" != "${rest#*/}" ]; do
+    above="$above${rest%%/*}"
+    rest="${rest#*/}"
+    for place in files applied; do
+      if [ -e "$place/$above" ] && [ ! -d "$place/$above" ]; then clear "$above"; fi
+    done
+    above="$above/"
+  done
+  if [ -d "files/$file" ] || [ -d "applied/$file" ]; then clear "$file"; fi
+  mkdir -p "files/$above" "applied/$above"
+  cp -p "new/$file" "files/$file"
+  cp -p "new/$file" "applied/$file"
+done
 rm -rf new
 for folder; do
   if [ ! -e "files/$folder" ]; then mkdir -p "files/$folder"; fi

@@ -14,8 +14,12 @@ use crate::{Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo, register_
 
 /// Updates Podnest to the newest version. Only for people of the first team, because every team
 /// uses the same install.
-#[derive(Serialize, Deserialize)]
-pub struct UpdatePodnest {}
+#[derive(Default, Serialize, Deserialize)]
+pub struct UpdatePodnest {
+    /// Nobody asked for it. The server then leaves out a version that did not start before.
+    #[serde(default)]
+    pub automatic: bool,
+}
 
 impl UpdatePodnest {
     /// What `payload.handler` of the job says.
@@ -55,7 +59,11 @@ impl Action for UpdatePodnest {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let job = NewJob {
             kind: JobKind::Update,
-            payload: json!({ "handler": Self::HANDLER, "version": "latest" }),
+            payload: json!({
+                "handler": Self::HANDLER,
+                "version": "latest",
+                "automatic": self.automatic,
+            }),
             server_id: LOCAL_SERVER.to_owned(),
             group_key: Some(Self::HANDLER.to_owned()),
             run_at_ms: cx.clock.now_ms(),

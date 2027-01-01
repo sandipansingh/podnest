@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:22:37.420Z",
-  "seconds": 58
+  "checked_at": "2027-01-01T07:32:54.151Z",
+  "seconds": 54,
+  "memory_mb": {
+    "rote-backend": 57,
+    "rote-frontend": 8,
+    "rote-postgres": 32
+  }
 }

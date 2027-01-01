@@ -1,9 +1,8 @@
-import { useMutation } from '@tanstack/react-query'
 import { Database, KeyRound, Lock, Plug, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
-import { api, client } from '../../api/client'
-import type { Connection, EnvVar, NewEnvVar, Project, ScopeType, Service } from '../../api/schema'
+import { api } from '../../api/client'
+import type { Connection, EnvVar, Project, ScopeType, Service } from '../../api/schema'
 import { Button, Field, Load, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
@@ -14,10 +13,13 @@ import { Window } from '../../ui/Window'
 import { canConnect, partName, useBeside } from '../databases/connecting'
 import { ConnectWindow } from '../databases/ConnectWindow'
 import { useRefresh } from './data'
-import { envLine, readEnvFile } from './env-file'
+import { EnvFileNotes } from './EnvFileNotes'
+import { readEnvFile } from './env-file'
+import { type Compared, comparePaste } from './env-paste'
 import { nounOf } from './noun'
 import { changeOf, isReplaced } from './scopes'
 import { StoreFields, storeOf, useStores, WhereFrom } from './StoreFields'
+import { MissingEnv } from './MissingEnv'
 
 type Props = { app: Service; project: Project }
 
@@ -140,6 +142,7 @@ export default function EnvVars(props: Props) {
         )
       }
     >
+      {app.kind === 'app' && <MissingEnv app={app} mayAdd={scopes.includes('service')} />}
       <Load query={vars}>
         {({ items }) => (
           <>
@@ -160,7 +163,9 @@ export default function EnvVars(props: Props) {
         )}
       </Load>
       <AskBeforeLeaving>
-        {open?.what === 'add' && <Add app={app} project={project} scopes={scopes} close={close} />}
+        {open?.what === 'add' && vars.data && (
+          <Add app={app} project={project} items={vars.data.items} scopes={scopes} close={close} />
+        )}
         {open?.what === 'connect' && <ConnectWindow from={app} close={close} />}
         {open?.what === 'change' && (
           <Change app={app} project={project} item={open.item} close={close} />
@@ -218,44 +223,36 @@ const BuildTime = ({ on }: { on: boolean }) => (
   />
 )
 
-type Shared = Pick<NewEnvVar, 'store' | 'secret' | 'build_time' | 'scope_type'>
-type Added = Shared & { vars: { name: string; value?: string }[] }
-type AddProps = Props & { scopes: ScopeType[]; close: () => void }
+type AddProps = Props & { items: EnvVar[]; scopes: ScopeType[]; close: () => void }
 
-const asLine = ({ name, value = '' }: Added['vars'][number]) => envLine({ name, value })
-
-function Add({ app, project, scopes, close }: AddProps) {
+function Add({ app, project, items, scopes, close }: AddProps) {
   const refresh = useRefresh()
   const [text, setText] = useState('')
+  const [scope, setScope] = useState(scopes[0]!)
   const [problem, setProblem] = useState<string>()
   const [fromStore, setFromStore] = useState(false)
   const { may, stores } = useStores(project.team_id)
-  const add = useMutation({
-    mutationFn: async ({ vars, ...rest }: Added) => {
-      const params = { path: { id: app.id } }
-      const left = [...vars]
-      let answer: unknown
-      try {
-        while (left[0]) {
-          const body = { ...left[0], ...rest }
-          answer = (await client.POST('/services/{id}/env-vars', { params, body })).data
-          left.shift()
-        }
-      } catch (error) {
-        // What worked is taken out, so that trying again does not meet it.
-        if (left.length < vars.length) setText(left.map(asLine).join('\n'))
-        throw error
-      } finally {
-        await refresh()
-      }
-      return answer
-    },
-    onSuccess: (answer, { vars }) => {
-      // Each one is a change of its own, so only a single one can be taken back here.
-      if (vars.length === 1) offerUndo(`${vars[0]!.name} was added.`, answer)
-      close()
-    },
+  const params = { path: { id: app.id } }
+  const done = async (said: string, answer: unknown) => {
+    offerUndo(said, answer)
+    await refresh()
+    close()
+  }
+  const addOne = api.useMutation('post', '/services/{id}/env-vars', {
+    onSuccess: (answer, { body }) => done(`${body.name} was added.`, answer),
   })
+  const addMany = api.useMutation('post', '/services/{id}/env-vars/paste', {
+    onSuccess: (answer, { body: { vars } }) =>
+      done(
+        vars.length === 1 ? `${vars[0]!.name} was saved.` : `${vars.length} env vars were saved.`,
+        answer,
+      ),
+  })
+  const add = fromStore ? addOne : addMany
+  const found = comparePaste(
+    readEnvFile(text).vars,
+    items.filter(({ scope_type }) => scope_type === scope),
+  )
   return (
     <Window title="Add env vars" wide close={close}>
       <form
@@ -263,20 +260,27 @@ function Add({ app, project, scopes, close }: AddProps) {
         onSubmit={(event) => {
           event.preventDefault()
           const form = new FormData(event.currentTarget)
-          const scope_type = form.get('scope') as ScopeType
+          const scope_type = scope
           const build_time = form.get('build_time') === 'on'
           if (fromStore) {
             const store = storeOf(form)
-            const vars = [{ name: String(form.get('name')).trim() }]
-            if (store) add.mutate({ vars, store, build_time, scope_type })
+            const name = String(form.get('name')).trim()
+            if (store) addOne.mutate({ params, body: { name, store, build_time, scope_type } })
             return
           }
           const read = readEnvFile(text)
-          const empty = read.vars.length === 0 ? 'Write at least one NAME=value.' : undefined
+          const vars = [...found.added, ...found.replaced]
+          const empty =
+            read.vars.length === 0
+              ? 'Write at least one NAME=value.'
+              : vars.length === 0
+                ? 'There is nothing new in this text.'
+                : undefined
           setProblem(read.problem ?? empty)
           if (read.problem ?? empty) return
           const secret = form.get('secret') === 'on'
-          add.mutate({ vars: read.vars, secret, build_time, scope_type })
+          const replace = found.replaced.length > 0
+          addMany.mutate({ params, body: { vars, replace, secret, build_time, scope_type } })
         }}
       >
         {may && (
@@ -285,7 +289,8 @@ function Add({ app, project, scopes, close }: AddProps) {
             choose={(store) => {
               setFromStore(store)
               setProblem(undefined)
-              add.reset()
+              addOne.reset()
+              addMany.reset()
             }}
           />
         )}
@@ -304,19 +309,27 @@ function Add({ app, project, scopes, close }: AddProps) {
             <StoreFields team_id={project.team_id} error={add.error} />
           </>
         ) : (
-          <TextArea
-            label="Env vars"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder="NAME=value"
-            ref={focus}
-            hint="One on each line, or the text of a .env file."
-          />
+          <div className="flex flex-col gap-2">
+            <TextArea
+              label="Env vars"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="NAME=value"
+              ref={focus}
+              hint="One on each line, or the text of a .env file."
+            />
+            <EnvFileNotes text={text} />
+            <PasteNotes {...found} />
+          </div>
         )}
-        <Select label="Who gets them" name="scope">
-          {scopes.map((scope) => (
-            <option key={scope} value={scope}>
-              {whoGets(app)[scope]}
+        <Select
+          label="Who gets them"
+          value={scope}
+          onChange={(event) => setScope(event.target.value as ScopeType)}
+        >
+          {scopes.map((one) => (
+            <option key={one} value={one}>
+              {whoGets(app)[one]}
             </option>
           ))}
         </Select>
@@ -338,11 +351,31 @@ function Add({ app, project, scopes, close }: AddProps) {
             Cancel
           </Button>
           <Button type="submit" disabled={add.isPending || (fromStore && stores.length === 0)}>
-            Add
+            {!fromStore && found.replaced.length > 0
+              ? found.added.length > 0
+                ? 'Add and replace'
+                : 'Replace'
+              : 'Add'}
           </Button>
         </div>
       </form>
     </Window>
+  )
+}
+
+/** Nothing to say while all of them are new. */
+function PasteNotes({ added, replaced, same, kept }: Compared) {
+  if (replaced.length + same.length + kept.length === 0) return null
+  const names = (all: { name: string }[]) => all.map(({ name }) => name).join(', ')
+  return (
+    <div aria-live="polite" className="flex flex-col gap-1 wrap-anywhere text-muted">
+      {added.length > 0 && <p>New: {names(added)}.</p>}
+      {replaced.length > 0 && <p>Already there, and get this value: {names(replaced)}.</p>}
+      {same.length > 0 && <p>Already there with this value: {names(same)}.</p>}
+      {kept.length > 0 && (
+        <p>Stay as they are, because their value comes from elsewhere: {names(kept)}.</p>
+      )}
+    </div>
   )
 }
 
@@ -357,6 +390,20 @@ function Change({ app, project, item, close }: OneProps & Props) {
   const save = api.useMutation('patch', '/services/{id}/env-vars/{item}', {
     onSuccess: async (answer) => {
       offerUndo(`${item.name} was changed.`, answer)
+      await refresh()
+      close()
+    },
+  })
+  const can = useCan()
+  const place = (scope: ScopeType) => placeOf(scope, { app, project })
+  const mayShare =
+    item.scope_type === 'service' &&
+    !item.database &&
+    can('env_vars.delete', place('service')) &&
+    can('env_vars.create', place('project'))
+  const share = api.useMutation('post', '/services/{id}/env-vars/{item}/share', {
+    onSuccess: async (answer) => {
+      offerUndo(`${item.name} is for all apps in this project now.`, answer)
       await refresh()
       close()
     },
@@ -419,6 +466,24 @@ function Change({ app, project, item, close }: OneProps & Props) {
             }
             error={save.error}
           />
+        )}
+        {mayShare && (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-muted">{whoGets(app).service} gets it.</p>
+              <Button
+                look="plain"
+                disabled={share.isPending}
+                onClick={() => {
+                  const params = { path: { id: app.id, item: item.id } }
+                  share.mutate({ params, body: { scope_type: 'project' } })
+                }}
+              >
+                Share with the project
+              </Button>
+            </div>
+            <Problem error={share.error} />
+          </div>
         )}
         <BuildTime on={item.build_time} />
         <Problem error={save.error} fields={fromStore ? ['connection_id', 'path'] : ['value']} />

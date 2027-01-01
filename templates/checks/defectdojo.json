@@ -1,6 +1,15 @@
 {
   "ok": true,
   "version": "3.6.0",
-  "checked_at": "2026-12-31T09:51:10.044Z",
-  "seconds": 64
+  "checked_at": "2027-01-01T07:27:11.916Z",
+  "seconds": 60,
+  "memory_mb": {
+    "celerybeat": 174,
+    "celeryworker": 176,
+    "initializer": 0,
+    "nginx": 6,
+    "postgres": 52,
+    "uwsgi": 353,
+    "valkey": 5
+  }
 }

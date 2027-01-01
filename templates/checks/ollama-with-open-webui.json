@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v0.13.3",
-  "checked_at": "2026-12-31T07:53:56.429Z",
-  "seconds": 105
+  "checked_at": "2027-01-01T11:46:06.000Z",
+  "seconds": 150,
+  "memory_mb": {
+    "ollama-api": 116,
+    "open-webui": 889
+  }
 }

@@ -13,7 +13,13 @@ use axum::{
 use common::Web;
 use http_body_util::BodyExt;
 use podnest_actions::{
-    Actor, ROLE_ADMIN, ROLE_MEMBER, areas::password::needs_company_login, testing::Team,
+    Actor, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER,
+    areas::{
+        account::{AskForNewEmail, ChangeOwnEmail},
+        password::needs_company_login,
+    },
+    run,
+    testing::Team,
 };
 use podnest_api::guard;
 use podnest_core::new_id;
@@ -452,6 +458,64 @@ async fn the_sign_in_page_finds_the_company_by_email() {
 }
 
 #[tokio::test]
+async fn the_first_team_can_show_its_login_to_everybody() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db).await;
+        let owner = web.session(&team.owner).await;
+        let (read, change) =
+            (format!("GET /sso-connections/{id}"), format!("PATCH /sso-connections/{id}"));
+        let buttons = async || web.call("", "GET /sso/buttons", Value::Null).await.is(200);
+        let this = json!([{ "id": id, "name": "Acme", "kind": "oidc" }]);
+        // Off by default.
+        assert_eq!(buttons().await, json!([]));
+        let shown = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(shown["on_sign_in_page"], false);
+
+        let on = json!({ "on_sign_in_page": true });
+        let admin = web.session(&team.admin).await;
+        web.call(&admin, &change, on.clone()).await.fails(403, "forbidden");
+        let plan = web.call(&owner, &format!("{change}?plan=true"), on.clone()).await.is(200);
+        assert!(plan.to_string().contains("sees the name Acme."), "{plan}");
+        web.call(&owner, &change, on.clone()).await.is(200);
+        assert_eq!(buttons().await, this);
+        // Another change keeps it, it is no setting of the provider, and the login works.
+        let edit = json!({ "settings": { "client_id": "podnest" } });
+        web.call(&owner, &change, edit).await.is(200);
+        assert_eq!(buttons().await, this);
+        let shown = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(shown["on_sign_in_page"], true);
+        assert_eq!(shown["settings"].as_object().unwrap().len(), 2);
+        Browser::default().sign_in(&web, &oidc, &id, person("m", MEMBER)).await.signed_in();
+
+        // A login that is off has no button, and comes back with it.
+        web.call(&owner, &change, json!({ "enabled": false })).await.is(200);
+        assert_eq!(buttons().await, json!([]));
+        web.call(&owner, &change, json!({ "enabled": true })).await.is(200);
+        assert_eq!(buttons().await, this);
+        web.call(&owner, &change, json!({ "on_sign_in_page": false })).await.is(200);
+        assert_eq!(buttons().await, json!([]));
+
+        // One that is not ready has none either.
+        let saml = create(&web, &team, new_saml(&team)).await;
+        web.call(&owner, &format!("PATCH /sso-connections/{saml}"), on.clone()).await.is(200);
+        assert_eq!(buttons().await, json!([]));
+
+        // The page is everybody's, so another team cannot put a name of its choice there.
+        let other = Team::add(&web.cx, "other").await;
+        let theirs = create(&web, &other, new_oidc(&other, &oidc.issuer)).await;
+        let stranger = web.session(&other.owner).await;
+        let line = format!("PATCH /sso-connections/{theirs}");
+        let refused = web.call(&stranger, &line, on).await.is(400);
+        assert_eq!(refused["error"]["field"], "on_sign_in_page", "{refused}");
+        let line = format!("GET /sso-connections/{theirs}");
+        let shown = web.call(&stranger, &line, Value::Null).await.is(200);
+        assert_eq!(shown["on_sign_in_page"], Value::Null);
+        assert_eq!(buttons().await, json!([]));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_team_with_forced_company_login_keeps_its_last_one() {
     both(|db| async move {
         let (web, team, _, id) = with_oidc(db.clone()).await;
@@ -597,7 +661,7 @@ async fn an_answer_must_fit_the_browser_the_connection_and_the_time() {
         );
         victim.get(&web, &start).await;
         let page = victim.get(&web, &format!("/sso/{id}/callback?{back}")).await;
-        assert_eq!(page.problem(), "refused", "it has another state");
+        assert_eq!(page.problem(), "expired", "it has another state");
 
         let browser = Browser::default();
         let page = browser.get(&web, &start).await;
@@ -611,6 +675,66 @@ async fn an_answer_must_fit_the_browser_the_connection_and_the_time() {
         let page = browser.get(&web, &format!("/sso/{id}/callback?{back}")).await;
         assert_eq!(page.problem(), "expired");
         assert_eq!(browser.me(&web).await, None);
+    })
+    .await;
+}
+
+/// Both tabs share one cookie, and it belongs to the newer one.
+#[tokio::test]
+async fn an_older_tab_does_not_end_the_newer_one() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db).await;
+        let other = create(&web, &team, new_oidc(&team, &oidc.issuer)).await;
+        let browser = Browser::default();
+        let callback = format!("/sso/{id}/callback");
+        let older = browser.get(&web, &format!("/sso/{id}/start")).await;
+        let newer = browser.get(&web, &format!("/sso/{id}/start")).await;
+        let kept = browser.cookies.borrow().clone();
+
+        let back = oidc.sign_in(&older.location, person("u1", MEMBER));
+        assert_eq!(browser.get(&web, &format!("{callback}?{back}")).await.problem(), "expired");
+        assert_eq!(*browser.cookies.borrow(), kept, "the newer tab still needs it");
+        // Any website can send the browser here, without a state, with a made-up one, as another
+        // kind of company login, or to another connection.
+        for query in ["", "code=x", "state=", "error=access_denied", "code=x&state=made-up"] {
+            let page = browser.get(&web, &format!("{callback}?{query}")).await;
+            assert_eq!(page.problem(), "expired", "{query}");
+        }
+        assert_eq!(browser.post_answer(&web, &id, &json!("x")).await.problem(), "expired");
+        let back = oidc.sign_in(&newer.location, person("u1", MEMBER));
+        let page = browser.get(&web, &format!("/sso/{other}/callback?{back}")).await;
+        assert_eq!(page.problem(), "expired");
+        assert_eq!(*browser.cookies.borrow(), kept);
+        assert_eq!(browser.me(&web).await, None);
+
+        let back = oidc.sign_in(&newer.location, person("u1", MEMBER));
+        browser.get(&web, &format!("{callback}?{back}")).await.signed_in();
+        assert_eq!(browser.me(&web).await.as_deref(), Some(MEMBER));
+        assert!(!browser.cookies.borrow().contains_key("__Host-podnest_sso"));
+        // The right state counts once, also for a browser that kept the cookie.
+        let thief = Browser { cookies: kept.into(), ..Default::default() };
+        let back = oidc.sign_in(&newer.location, person("u1", MEMBER));
+        assert_eq!(thief.get(&web, &format!("{callback}?{back}")).await.problem(), "expired");
+    })
+    .await;
+}
+
+/// The right state is used up, whatever becomes of the answer.
+#[tokio::test]
+async fn a_no_with_the_right_state_ends_the_sign_in() {
+    both(|db| async move {
+        let (web, _team, oidc, id) = with_oidc(db).await;
+        let browser = Browser::default();
+        let page = browser.get(&web, &format!("/sso/{id}/start")).await;
+        let kept = browser.cookies.borrow().clone();
+        let back = oidc.sign_in(&page.location, person("u1", MEMBER));
+        let state = back.split('&').find(|part| part.starts_with("state=")).unwrap();
+        let no = format!("/sso/{id}/callback?error=access_denied&{state}");
+        assert_eq!(browser.get(&web, &no).await.problem(), "refused");
+        assert!(browser.cookies.borrow().is_empty());
+        let thief = Browser { cookies: kept.into(), ..Default::default() };
+        let back = format!("/sso/{id}/callback?{back}");
+        assert_eq!(thief.get(&web, &back).await.problem(), "expired");
     })
     .await;
 }
@@ -839,6 +963,158 @@ async fn an_invited_person_joins_with_company_login() {
         team.clock.advance(Duration::from_secs(60));
         assert_eq!(try_with("t4").await, "invite");
         assert_eq!(events(&db, "invites.accept").await.len(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn new_people_join_with_the_chosen_role_if_the_owner_allows_it() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let new = || person("new", "new@team.example");
+        // Off by default.
+        let page = Browser::default().sign_in(&web, &oidc, &id, new()).await;
+        assert_eq!(page.problem(), "unknown");
+        let change = format!("PATCH /sso-connections/{id}");
+        let set = |role: &str| json!({ "join_role_id": role });
+        web.call(&owner, &change, set(ROLE_MEMBER)).await.is(200);
+        let read = format!("GET /sso-connections/{id}");
+        // Another change keeps it.
+        let edit = json!({ "name": "New", "settings": { "client_id": "podnest" } });
+        web.call(&owner, &change, edit).await.is(200);
+        let shown = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(shown["join_role_id"], ROLE_MEMBER);
+        assert_eq!(shown["settings"].as_object().unwrap().len(), 2);
+
+        // Neither an unchecked email, nor another domain, nor an account that exists.
+        let unchecked = Person { verified: Some(false), ..new() };
+        let page = Browser::default().sign_in(&web, &oidc, &id, unchecked).await;
+        assert_eq!(page.problem(), "unverified");
+        let page = Browser::default();
+        let page = page.sign_in(&web, &oidc, &id, person("new", "new@else.example")).await;
+        assert_eq!(page.problem(), "unknown");
+        let tx = db.begin_write().await.unwrap();
+        let member = members::Entity::delete_many();
+        let member = member.filter(members::Column::UserId.eq(&team.member.id));
+        member.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let page = Browser::default().sign_in(&web, &oidc, &id, person("member", MEMBER)).await;
+        assert_eq!(page.problem(), "unknown");
+
+        let browser = Browser::default();
+        browser.sign_in(&web, &oidc, &id, new()).await.signed_in();
+        assert_eq!(browser.me(&web).await.unwrap(), "new@team.example");
+        let user = users::Entity::find().filter(users::Column::Email.eq("new@team.example"));
+        let user = user.one(db.read()).await.unwrap().unwrap();
+        let joined = members::Entity::find().filter(members::Column::UserId.eq(&user.id));
+        let joined = joined.all(db.read()).await.unwrap();
+        assert_eq!(joined.len(), 1);
+        assert_eq!((&joined[0].team_id, &*joined[0].role_id), (&team.id, ROLE_MEMBER));
+        assert_eq!(events(&db, "sso.join").await.len(), 1);
+        // The second time they are known.
+        Browser::default().sign_in(&web, &oidc, &id, new()).await.signed_in();
+        assert_eq!(events(&db, "sso.join").await.len(), 1);
+
+        // Whoever was removed does not come back by themselves.
+        web.call(&owner, &format!("DELETE /members/{}", joined[0].id), Value::Null).await.is(200);
+        let page = Browser::default().sign_in(&web, &oidc, &id, new()).await;
+        assert_eq!(page.problem(), "unknown");
+
+        web.call(&owner, &change, set("")).await.is(200);
+        let shown = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(shown["join_role_id"], Value::Null);
+        let page = Browser::default();
+        let page = page.sign_in(&web, &oidc, &id, person("two", "two@team.example")).await;
+        assert_eq!(page.problem(), "unknown");
+    })
+    .await;
+}
+
+/// Otherwise somebody could get rid of their account, and join again with the role for new people.
+#[tokio::test]
+async fn an_email_that_could_join_again_is_not_given_free() {
+    both(|db| async move {
+        let (web, team, _, id) = with_oidc(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let connection = format!("PATCH /sso-connections/{id}");
+        web.call(&owner, &connection, json!({ "join_role_id": ROLE_ADMIN })).await.is(200);
+        let member = web.fresh_session(&team.member).await;
+        let person = Actor::person(&team.member.id, None);
+        let email = || ChangeOwnEmail {
+            user_id: team.member.id.clone(),
+            old: MEMBER.into(),
+            new: "private@else.example".into(),
+        };
+        let ask = || {
+            let new = "private@else.example".to_owned();
+            AskForNewEmail::new(team.member.id.clone(), new, String::new())
+        };
+        for body in [json!({ "enabled": true }), json!({ "enabled": false })] {
+            web.call(&owner, &connection, body).await.is(200);
+            let why = web.call(&member, "DELETE /me", Value::Null).await.fails(409, "conflict");
+            assert!(why.contains("company manages"), "{why}");
+            let refused = run(&web.cx, &person, email()).await.unwrap_err();
+            assert!(refused.to_string().contains("company manages"), "{refused}");
+            assert_eq!(run(&web.cx, &person, ask()).await.unwrap_err().code(), "conflict");
+        }
+        // Another domain is free, and so is this one when new people need an invite.
+        let other = json!({ "domains": ["else.example"] });
+        web.call(&owner, &connection, other).await.is(200);
+        run(&web.cx, &person, ask()).await.unwrap();
+        let none = json!({ "domains": ["team.example"], "join_role_id": "" });
+        web.call(&owner, &connection, none).await.is(200);
+        run(&web.cx, &person, email()).await.unwrap();
+        web.call(&member, "DELETE /me", Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nobody_joins_as_an_owner_or_from_a_public_mail_service() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db.clone()).await;
+        let other = Team::add(&web.cx, "other").await;
+        let owner = web.session(&team.owner).await;
+        let change = format!("PATCH /sso-connections/{id}");
+        let role = |team: &Team, name: &str, gives: &[&str]| {
+            json!({ "team_id": team.id, "name": name, "permissions": gives })
+        };
+        let create = |role| web.call(&owner, "POST /roles", role);
+        let strong = create(role(&team, "Strong", &["*.*"])).await.is(200)["id"].clone();
+        let own = create(role(&team, "Own", &["projects.read"])).await.is(200)["id"].clone();
+        let theirs = web.session(&other.owner).await;
+        let theirs = web.call(&theirs, "POST /roles", role(&other, "Other", &["projects.read"]));
+        let theirs = theirs.await.is(200)["id"].clone();
+        for bad in [json!(ROLE_OWNER), strong, theirs, json!("role_gone")] {
+            let answer = web.call(&owner, &change, json!({ "join_role_id": bad })).await.is(400);
+            assert_eq!(answer["error"]["field"], "join_role_id", "{answer}");
+        }
+        let public = json!({ "join_role_id": own, "domains": ["team.example", "Gmail.com"] });
+        let answer = web.call(&owner, &change, public).await.is(400);
+        assert_eq!(answer["error"]["field"], "domains");
+
+        let plan = format!("{change}?plan=true");
+        let plan = web.call(&owner, &plan, json!({ "join_role_id": own })).await.is(200);
+        assert!(plan["change"]["warnings"][0].as_str().unwrap().contains("joins this team as Own"));
+        web.call(&owner, &change, json!({ "join_role_id": own })).await.is(200);
+        let admin = web.session(&team.admin).await;
+        web.call(&admin, &change, json!({ "join_role_id": ROLE_ADMIN }))
+            .await
+            .fails(403, "forbidden");
+
+        // The role got every right, or is gone, after it was chosen.
+        let path = format!("/roles/{}", own.as_str().unwrap());
+        let more = json!({ "permissions": ["*"] });
+        web.call(&owner, &format!("PATCH {path}"), more).await.is(200);
+        let new = || person("new", "new@team.example");
+        let page = Browser::default().sign_in(&web, &oidc, &id, new()).await;
+        assert_eq!(page.problem(), "unknown");
+        web.call(&owner, &format!("DELETE {path}"), Value::Null).await.is(200);
+        let page = Browser::default().sign_in(&web, &oidc, &id, new()).await;
+        assert_eq!(page.problem(), "unknown");
+        // It can still be switched off.
+        web.call(&owner, &change, json!({ "enabled": false })).await.is(200);
     })
     .await;
 }

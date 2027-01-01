@@ -264,6 +264,87 @@ async fn a_port_only_on_the_server_is_not_called_open() {
 }
 
 /// Also in the audit log: undo compares what is there now with what it saved then.
+/// The same, but only at one address of the server.
+fn set_at(app: &str, server: u16, address: &str) -> SetPorts {
+    let mut set = set(app, &[(1, Some(server))]);
+    set.ports[0].address = Some(address.parse().unwrap());
+    set
+}
+
+#[tokio::test]
+async fn a_port_at_one_address_is_called_what_it_is() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let at = |address: &str| set_at(&shop.app, 3000, address);
+        for address in ["100.101.102.103", "10.8.0.1", "192.168.1.9", "fd7a::7"] {
+            let warnings = shop.warnings(at(address)).await;
+            let named = format!("of that address can reach port 3000 (at {address})");
+            assert!(warnings.contains(&named), "{warnings}");
+            assert!(!warnings.contains("Everyone on the internet"), "{warnings}");
+        }
+        // Everyone reaches the server at this one.
+        for address in ["203.0.113.7", "100.1.2.3", "2001:db8::7"] {
+            let warnings = shop.warnings(at(address)).await;
+            assert!(
+                warnings.contains("Everyone on the internet can reach port 3000"),
+                "{warnings}"
+            );
+        }
+        let wrong = [
+            "0.0.0.0",
+            "::",
+            "127.0.0.1",
+            "127.9.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "224.0.0.1",
+            "169.254.1.1",
+            "fe80::1",
+            "ff02::1",
+            "::ffff:10.0.0.1",
+            "255.255.255.255",
+        ];
+        for address in wrong {
+            let error = run(&shop.cx, &shop.team.owner, at(address)).await.map(drop).unwrap_err();
+            assert_eq!(error.code(), "invalid", "{address}: {error}");
+        }
+        let mut both = at("10.8.0.1");
+        both.ports[0].local_only = true;
+        let error = run(&shop.cx, &shop.team.owner, both).await.map(drop).unwrap_err();
+        assert_eq!(error.code(), "invalid");
+
+        run(&shop.cx, &shop.team.owner, at("10.8.0.1")).await.unwrap();
+        // An older version reads only what it knows, and must not open the port to everyone.
+        let raw = get(shop.cx.db.read(), KEY, &shop.app).await.unwrap().unwrap();
+        assert_eq!(raw[0]["local_only"], json!(true));
+        let now = of(shop.cx.db.read(), &shop.app).await.unwrap();
+        assert_eq!((now[0].local_only, now[0].address.is_some()), (false, true));
+        // People in the VPN do not pass the login page either.
+        let gate = SetLoginGate { service_id: shop.app.clone(), on: true };
+        assert!(shop.warnings(gate).await.contains("3000 (at 10.8.0.1)"));
+        // No other server has this address.
+        let app = Found::find_active(shop.cx.db.read(), &shop.app).await.unwrap();
+        let error = check_move(shop.cx.db.read(), &app, "srv_other").await.unwrap_err();
+        assert!(error.public_message().contains("10.8.0.1"), "{error}");
+        // Still one port of the server.
+        let other = shop.new_app("Mail").await;
+        let error = run(&shop.cx, &shop.team.owner, set_at(&other, 3000, "10.9.0.1"));
+        let error = error.await.map(drop).unwrap_err();
+        assert!(error.public_message().contains("already uses the port"), "{error}");
+        // Going back also takes the address back.
+        let Undo::Run { args, .. } = ({
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            set(&shop.app, &[]).apply(&shop.cx, &tx).await.unwrap().1
+        }) else {
+            panic!("it cannot be undone")
+        };
+        let back: SetPorts = serde_json::from_value(args).unwrap();
+        assert_eq!(back.ports[0].address, Some("10.8.0.1".parse().unwrap()));
+        run(&shop.cx, &shop.team.owner, back).await.unwrap();
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn ports_from_before_the_choice_stay_open_to_everyone() {
     both(|db| async move {

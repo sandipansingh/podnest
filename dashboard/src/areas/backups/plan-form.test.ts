@@ -37,6 +37,12 @@ test('only what changed is sent, and 0 takes a limit away', () => {
   ).toEqual({ schedule: '0 * * * *' })
 })
 
+test('the address to call is sent only if somebody typed one or takes it away', () => {
+  const same = { ...form, keep_count: 7, keep_days: null }
+  expect(planChanges({ ...plan, calls: true }, { ...same, call_url: undefined })).toEqual({})
+  expect(planChanges(plan, { ...same, call_url: '' })).toEqual({ call_url: '' })
+})
+
 const numbers = { count: '7', days: '30', daily: '7', weekly: '4', monthly: '' }
 
 test('only the chosen way to keep backups is sent', () => {

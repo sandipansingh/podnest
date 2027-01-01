@@ -1,14 +1,16 @@
 //! Runs scheduled jobs at their time.
 //!
 //! `start_due` looks for jobs whose time has come, and saves a run for each. A run is a job in the
-//! queue, so it survives a restart. How a run goes is in `run`, and the command itself in `place`.
+//! queue, so it survives a restart. How a run goes is in `run`, and the command itself in `place`, or in
+//! `copy` for an app that only has such jobs.
 
 mod alert;
+pub(crate) mod copy;
 pub(crate) mod output;
-mod place;
+pub(crate) mod place;
 mod run;
 
-use podnest_actions::areas::crons::{OPEN, Owner, Schedule, enqueue, is_full};
+use podnest_actions::areas::crons::{OPEN, Owner, STOPPED, Schedule, enqueue, is_full};
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
@@ -131,6 +133,7 @@ struct Ended {
     state: CronState,
     exit_code: Option<i64>,
     message: Option<String>,
+    /// Empty if nothing is known beyond what was saved while it ran.
     output: Option<String>,
 }
 
@@ -138,16 +141,25 @@ impl Ended {
     fn failed() -> Self {
         Self { state: CronState::Failed, exit_code: None, message: None, output: None }
     }
+
+    fn stopped(output: Option<String>) -> Self {
+        let message = Some(STOPPED.to_owned());
+        Self { state: CronState::Stopped, exit_code: None, message, output }
+    }
 }
 
 /// Saves how a run ended, and tells the team. The first one to say so counts.
 async fn end(engine: &Engine, run: &cron_runs::Model, ended: Ended) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
-    let first = cron_runs::Entity::update_many()
+    let mut change = cron_runs::Entity::update_many();
+    // Otherwise what was saved while it ran stays, such as after a restart.
+    if let Some(output) = &ended.output {
+        change = change.col_expr(cron_runs::Column::Output, Expr::value(output.clone()));
+    }
+    let first = change
         .col_expr(cron_runs::Column::State, Expr::value(ended.state))
         .col_expr(cron_runs::Column::ExitCode, Expr::value(ended.exit_code))
         .col_expr(cron_runs::Column::Message, Expr::value(ended.message.clone()))
-        .col_expr(cron_runs::Column::Output, Expr::value(ended.output.clone()))
         .col_expr(cron_runs::Column::FinishedAt, Expr::value(engine.cx.clock.now_ms()))
         .filter(cron_runs::Column::Id.eq(&run.id))
         .filter(cron_runs::Column::State.is_in(OPEN))

@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "17.0.0-dev",
-  "checked_at": "2026-12-30T23:26:43.680Z",
-  "seconds": 120
+  "checked_at": "2027-01-01T12:18:23.000Z",
+  "seconds": 163,
+  "memory_mb": {
+    "azerothcore": 1078,
+    "azerothcore-auth": 5,
+    "azerothcore-client-data": 0,
+    "azerothcore-database": 744,
+    "azerothcore-db-import": 0,
+    "azerothcore-realm-config": 0
+  }
 }

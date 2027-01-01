@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "7.2",
-  "checked_at": "2026-12-31T07:56:25.442Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:30:34.901Z",
+  "seconds": 29,
+  "memory_mb": {
+    "opencloud": 249
+  }
 }

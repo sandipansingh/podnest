@@ -3,11 +3,13 @@ import type { Backup, BackupPlan, Service } from '../../api/schema'
 import {
   backupStatus,
   canBeChecked,
+  canBeStopped,
   checkStatus,
   checkWarning,
   failures,
   hasOpenWork,
   keepText,
+  leftOutText,
   mainStatus,
   nextPlan,
   nextText,
@@ -16,6 +18,7 @@ import {
   restoredText,
   restoreWarning,
   sizeText,
+  stopLines,
 } from './words'
 
 const at = Date.UTC(2026, 11, 31, 3, 0)
@@ -47,6 +50,14 @@ test('limits read as a sentence', () => {
   expect(keepText({ keep_weekly: 4 })).toBe('Keeps 4 weekly')
   expect(keepText({ keep_days: 30 })).toBe('Keeps 30 days')
   expect(keepText({ keep_count: 7, keep_days: 1 })).toBe('Keeps the newest 7, for up to 1 day')
+})
+
+test('a backup names what it leaves out', () => {
+  expect(leftOutText(undefined)).toBeUndefined()
+  expect(leftOutText([])).toBeUndefined()
+  expect(leftOutText(['the database reports', 'the user reader'])).toBe(
+    'Not in it: the database reports and the user reader. Podnest copies only the database that it made.',
+  )
 })
 
 test('a failed backup says why', () => {
@@ -225,4 +236,20 @@ test('the next backup is the first of the plans that are on', () => {
   expect(nextPlan([])).toBeUndefined()
   expect(nextText(at + 5 * 3_600_000, at)).toBe('in 5 hours')
   expect(nextText(at, at)).toBe('now')
+})
+
+test('only a backup of its own that is not over can be stopped', () => {
+  expect(canBeStopped({ state: 'queued', reason: 'schedule' })).toBe(true)
+  expect(canBeStopped({ state: 'running', reason: 'manual' })).toBe(true)
+  expect(canBeStopped({ state: 'done', reason: 'manual' })).toBe(false)
+  expect(canBeStopped({ state: 'running', reason: 'before_restore' })).toBe(false)
+  expect(canBeStopped({ state: 'running', reason: 'upload' })).toBe(false)
+})
+
+test('the question before a stop says what happens to the app and the deploy', () => {
+  const app = { name: 'blog', kind: 'app' } as const
+  expect(stopLines({ reason: 'manual' }, service)).toHaveLength(1)
+  expect(stopLines({ reason: 'manual' }, { ...app, kind: 'compose', part: 'db' })).toHaveLength(1)
+  expect(stopLines({ reason: 'manual' }, app)[1]).toContain('blog is offline')
+  expect(stopLines({ reason: 'before_deploy' }, service)[1]).toContain('the live version stays')
 })

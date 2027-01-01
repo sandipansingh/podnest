@@ -193,6 +193,24 @@ fn it_ends_when_the_deploy_is_stopped() {
 
 /// After going back, the old version is live for a while. A push must not change its database.
 #[test]
+fn it_is_stopped_at_the_limit_of_its_app() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        app.push_text("version two");
+        app.set(COMMAND, json!("echo looking; sleep 600")).await;
+        app.set("before_live_minutes", json!(1)).await;
+        let two = app.deploy().await;
+        let reason = two.reason.unwrap_or_default();
+        assert_eq!(two.state, DeployState::Failed);
+        assert!(reason.contains("within its limit of 1 minute,"), "{reason}");
+        assert_eq!((container(&app.id), app.live().await), (None, Some(one.id)));
+    });
+}
+
+#[test]
 fn it_does_not_run_while_deploys_are_paused() {
     run(async {
         let world = World::new().await;

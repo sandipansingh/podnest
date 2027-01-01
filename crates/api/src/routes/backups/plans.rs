@@ -6,13 +6,14 @@ use podnest_actions::{
     Ref,
     areas::backups::{
         ByTime, ChangePlan, CreatePlan, DeletePlan, PODNEST, PlanEdit, Schedule, Thing,
-        goes_offline,
+        goes_offline, plans_that_call,
     },
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, Secret};
 use podnest_db::{
-    entities::backup_plans,
-    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
+    entities::{backup_plans, backups},
+    kinds::BackupState,
+    sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -59,6 +60,13 @@ pub struct BackupPlan {
     pub enabled: bool,
     /// Empty while it is switched off
     pub next_run_at: Option<i64>,
+    /// What its newest backup does not hold of the database's server, each in words
+    // Always sent. Optional in the description, so that older programs still fit.
+    #[schema(required = false)]
+    pub left_out: Vec<String>,
+    /// Whether it calls an address after each good backup. The address itself is never shown
+    #[schema(required = false)]
+    pub calls: bool,
 }
 
 impl BackupPlan {
@@ -80,8 +88,28 @@ impl BackupPlan {
             keep_weekly: some(by_time.weekly),
             keep_monthly: some(by_time.monthly),
             enabled: row.enabled,
+            left_out: Vec::new(),
+            calls: false,
         }
     }
+}
+
+async fn add_more(db: &impl ConnectionTrait, plans: &mut [BackupPlan]) -> Result<()> {
+    let calls = plans_that_call(db).await?;
+    for plan in plans.iter_mut() {
+        plan.calls = calls.contains(&plan.id);
+    }
+    for plan in plans.iter_mut().filter(|plan| plan.service_id.is_some() && plan.part.is_none()) {
+        let newest = backups::Entity::find()
+            .filter(backups::Column::PlanId.eq(&plan.id))
+            .filter(backups::Column::State.eq(BackupState::Done))
+            .order_by_desc(backups::Column::Id)
+            .one(db)
+            .await?;
+        let saved = newest.and_then(|backup| backup.left_out);
+        plan.left_out = saved.as_ref().and_then(super::left_out).unwrap_or_default();
+    }
+    Ok(())
 }
 
 /// Only those of one service.
@@ -121,7 +149,9 @@ async fn list_plans(
         Some(BackupPlan::show(row, by_time, now))
     };
     let id = backup_plans::Column::Id;
-    Ok(Json(page.read(db, rows, id, Order::OldestFirst, id_of, show).await?))
+    let mut page = page.read(db, rows, id, Order::OldestFirst, id_of, show).await?;
+    add_more(db, &mut page.items).await?;
+    Ok(Json(page))
 }
 
 /// One backup plan
@@ -138,7 +168,10 @@ async fn read_plan(
     let thing = Thing::find_saved(db, row.service_id.as_deref(), row.part.as_deref()).await?;
     caller.require("backups.read", &thing.target("backup plan", &id))?;
     let by_time = ByTime::of(db, &id).await?;
-    Ok(Json(BackupPlan::show(row, by_time, state.cx.clock.now_ms())))
+    let mut plan = [BackupPlan::show(row, by_time, state.cx.clock.now_ms())];
+    add_more(db, &mut plan).await?;
+    let [plan] = plan;
+    Ok(Json(plan))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -160,6 +193,10 @@ pub struct NewBackupPlan {
     pub keep_weekly: Option<i64>,
     /// The newest backup of so many months
     pub keep_monthly: Option<i64>,
+    /// Called with GET after each good backup, such as the address of a check at healthchecks.io. It
+    /// is kept like a password
+    #[schema(value_type = Option<String>)]
+    pub call_url: Option<Secret>,
 }
 
 /// Back up regularly
@@ -185,6 +222,7 @@ async fn create_plan(
         weekly: new.keep_weekly.unwrap_or(0),
         monthly: new.keep_monthly.unwrap_or(0),
     })
+    .calling(new.call_url)
     .only(new.part)
     .offline(offline);
     caller.change(&state, plan, action).await
@@ -206,6 +244,10 @@ pub struct EditBackupPlan {
     /// `0` keeps none by month
     pub keep_monthly: Option<i64>,
     pub enabled: Option<bool>,
+    /// Called with GET after each good backup, such as the address of a check at healthchecks.io. It
+    /// is kept like a password. An empty text takes it away
+    #[schema(value_type = Option<String>)]
+    pub call_url: Option<Secret>,
 }
 
 /// Change a backup plan
@@ -229,6 +271,7 @@ async fn change_plan(
         keep_weekly: edit.keep_weekly,
         keep_monthly: edit.keep_monthly,
         enabled: edit.enabled,
+        call_url: edit.call_url,
     };
     caller.change(&state, plan, ChangePlan { id, edit }).await
 }

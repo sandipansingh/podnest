@@ -9,6 +9,7 @@ use url::Url;
 
 use super::{
     Choice, CloudOptions, CloudProvider, CloudServer, CloudSize, CloudState, NewServer, Offer,
+    can_set_up,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -84,7 +85,6 @@ fn yes() -> bool {
 struct Image {
     name: Option<String>,
     description: String,
-    os_flavor: String,
 }
 
 #[derive(Deserialize)]
@@ -153,7 +153,7 @@ impl Hetzner {
         name: &str,
         filter: &[(&str, &str)],
     ) -> Result<Vec<T>> {
-        let mut all = Vec::new();
+        let (mut all, mut pages) = (Vec::new(), 0);
         let mut page = Some(1);
         while let Some(number) = page {
             let request = self
@@ -164,6 +164,8 @@ impl Hetzner {
             let items = serde_json::from_value::<Vec<T>>(answer[name].take())
                 .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
             all.extend(items);
+            pages += 1;
+            self.http.check_shown(pages, all.len())?;
             page = answer["meta"]["pagination"]["next_page"].as_u64();
         }
         Ok(all)
@@ -251,7 +253,7 @@ impl CloudProvider for Hetzner {
             let Some(id) = image.name else { continue };
             // Each image is there twice, for x86 and ARM. Hetzner picks the one that fits.
             let new = choices.iter().all(|choice| choice.id != id);
-            if new && matches!(image.os_flavor.as_str(), "ubuntu" | "debian") {
+            if new && can_set_up(&image.description) {
                 choices.push(Choice { id, name: image.description });
             }
         }
@@ -346,6 +348,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_list_of_short_items_has_an_end() {
+        let server = MockServer::start().await;
+        let keys = vec![json!({ "id": 1 }); 20_000];
+        let body = json!({ "ssh_keys": keys, "meta": { "pagination": { "next_page": 2 } } });
+        on(&server, "GET", "/ssh_keys", 200, body).await;
+        let error = hetzner(&server).create(&new_server()).await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
     async fn hetzner_works_against_a_stand_in() {
         let server = MockServer::start().await;
         on(&server, "GET", "/ssh_keys", 200, json!({ "ssh_keys": [] })).await;
@@ -411,6 +424,11 @@ mod tests {
         let images = json!({ "images": [
             { "name": "ubuntu-24.04", "description": "Ubuntu 24.04", "os_flavor": "ubuntu" },
             { "name": "ubuntu-24.04", "description": "Ubuntu 24.04", "os_flavor": "ubuntu" },
+            { "name": "ubuntu-26.04", "description": "Ubuntu 26.04", "os_flavor": "ubuntu" },
+            { "name": "ubuntu-20.04", "description": "Ubuntu 20.04", "os_flavor": "ubuntu" },
+            { "name": "ubuntu-25.10", "description": "Ubuntu 25.10", "os_flavor": "ubuntu" },
+            { "name": "debian-13", "description": "Debian 13", "os_flavor": "debian" },
+            { "name": "debian-11", "description": "Debian 11", "os_flavor": "debian" },
             { "name": "fedora-43", "description": "Fedora 43", "os_flavor": "fedora" },
         ]});
         on(&server, "GET", "/images", 200, images).await;
@@ -419,7 +437,14 @@ mod tests {
         let options = hetzner(&server).options().await.unwrap();
         let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into() };
         assert_eq!(options.locations, [choice("fsn1", "Falkenstein, DE")]);
-        assert_eq!(options.images, [choice("ubuntu-24.04", "Ubuntu 24.04")]);
+        assert_eq!(
+            options.images,
+            [
+                choice("ubuntu-24.04", "Ubuntu 24.04"),
+                choice("ubuntu-26.04", "Ubuntu 26.04"),
+                choice("debian-13", "Debian 13"),
+            ]
+        );
         assert_eq!(
             options.sizes,
             [CloudSize {

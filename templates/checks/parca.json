@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.30.1",
-  "checked_at": "2026-12-30T23:57:55.423Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T07:35:35.535Z",
+  "seconds": 22,
+  "memory_mb": {
+    "parca": 19
+  }
 }

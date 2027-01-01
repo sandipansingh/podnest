@@ -6,7 +6,10 @@ use axum::{
     http::request::Parts,
     response::{IntoResponse, Response},
 };
-use podnest_actions::areas::password::{EndSession, SessionRef};
+use podnest_actions::areas::{
+    account::signed_in_at,
+    password::{EndSession, SessionRef},
+};
 use podnest_core::Result;
 use podnest_db::{
     entities::sessions,
@@ -16,7 +19,6 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use super::SESSION_MS;
 use crate::{
     Answer, ApiError, AppState, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
     later::Id,
@@ -48,7 +50,7 @@ impl FromRequestParts<AppState> for Fresh {
         let id = caller.session_id.as_deref().unwrap_or_default();
         let session = sessions::Entity::find_by_id(id).one(state.cx.db.read()).await;
         let session = session.map_err(|error| ApiError(error.into()).into_response())?;
-        let started = session.map(|session| session.expires_at - SESSION_MS).unwrap_or_default();
+        let started = session.as_ref().map(signed_in_at).unwrap_or_default();
         if started + FRESH_MS <= state.cx.clock.now_ms() {
             let message = "Please sign in again first, to show that it is you.";
             return Err(crate::answer::error(403, "sign_in_again", message, None));

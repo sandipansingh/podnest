@@ -9,7 +9,11 @@ use std::{
 use futures_util::{StreamExt, stream};
 use podnest_actions::{
     areas::{
-        app_sleep::asleep_apps, deploys::stopped_apps, gate, services::Reach as OpenTo, site_rules,
+        app_sleep::asleep_apps,
+        deploys::{is_https, stopped_apps},
+        gate,
+        services::{Reach as OpenTo, free_domain},
+        site_rules,
     },
     instance_team,
 };
@@ -38,7 +42,10 @@ use super::{
     servers::OFFLINE,
     trouble::{Known, Subject, notice},
 };
-use crate::{deploy, routes::Tls};
+use crate::{
+    deploy::{self, check::ask_beside},
+    routes::Tls,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Longer than the script, because Docker has to start it.
@@ -68,6 +75,7 @@ struct Site {
 struct Inside {
     container: String,
     port: u16,
+    https: bool,
     path: String,
 }
 
@@ -161,6 +169,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
     let domains = domains::Entity::find()
         .filter(domains::Column::RedirectTo.is_null())
         .filter(domains::Column::Status.eq("active"))
+        .filter(domains::Column::IsOff.eq(false))
         .order_by_asc(domains::Column::Id);
     for domain in domains.all(db).await? {
         if !domain.host.starts_with('*') {
@@ -187,6 +196,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .collect();
     let owner = instance_team(db).await?;
     let mut guarded: HashSet<String> = gate::all_on(db).await?.into_iter().collect();
+    let with_password = site_rules::with_password(db).await?;
     let mut open = Vec::new();
     for service in services {
         let rules = site_rules::read(db, &service.id).await?;
@@ -196,7 +206,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         }
         let ips = !rules.allow_ips.is_empty() || !rules.block_ips.is_empty();
         // A closed path may be the one that the check asks for.
-        if ips || rules.login.is_some() || !rules.bots.paths.is_empty() {
+        if ips || with_password.contains(&service.id) || !rules.bots.paths.is_empty() {
             guarded.insert(service.id.clone());
         }
         open.push(service);
@@ -218,17 +228,17 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         let (host, path, port) = match own {
             Some(own) => (own.host, own.path, own.port),
             None if is_app => {
-                let domain = watch.apps_domain.as_ref()?;
+                let domain = free_domain(watch.apps_domain.as_deref(), &service.server_id)?;
                 (format!("{}.{domain}", service.slug), "/".to_owned(), None)
             }
             None => return None,
         };
         let url = format!("{scheme}://{host}{path}");
         let deploy = service.live_deploy_id.as_ref().and_then(|id| deploys.remove(id));
-        let behind_guard = deploy.filter(|_| is_app).map(|deploy| Inside {
-            port: port.and_then(|port| port.try_into().ok()).unwrap_or(deploy::port(&deploy)),
-            container: deploy.id,
-            path,
+        let behind_guard = deploy.filter(|_| is_app).map(|deploy| {
+            let usual = deploy::port(&deploy);
+            let port = port.and_then(|port| port.try_into().ok()).unwrap_or(usual);
+            Inside { port, https: port == usual && is_https(&deploy), container: deploy.id, path }
         });
         Some(Site { team_id: team_id.clone(), url, first_team, behind_guard, service })
     };
@@ -355,7 +365,7 @@ async fn answer_inside(watch: &Watch<'_>, server_id: &str, app: &Inside) -> Resu
         return Ok(Some("does not run".to_owned()));
     }
     let command = ["sh", "-c", SCRIPT, "sh", &app.port.to_string(), &app.path];
-    let output = host.run_beside(&app.container, &command.map(str::to_owned)).await?;
+    let output = ask_beside(&*host, &app.container, app.https, &command.map(str::to_owned)).await?;
     Ok(match String::from_utf8_lossy(&output.out).trim().parse::<u16>() {
         Ok(status) if status >= 500 => Some(format!("answers with the error {status}")),
         Ok(_) => None,

@@ -20,7 +20,9 @@ use crate::{
     undo,
 };
 
+mod calls;
 mod files;
+mod stop;
 mod with_deploy;
 
 const PASSWORD: &str = "store-password";
@@ -566,6 +568,7 @@ async fn a_stricter_plan_names_what_it_deletes() {
         assert!(warnings(count(4)).await.is_empty());
         let one = warnings(count(3)).await;
         assert!(one[0].starts_with("The backup from "), "{one:?}");
+        assert!(one[0].ends_with("Undo does not bring it back."), "{one:?}");
         let three = warnings(count(1)).await;
         assert!(three[0].starts_with("3 backups are deleted"), "{three:?}");
         assert!(three[0].contains("Undo does not bring them back. They are from "), "{three:?}");

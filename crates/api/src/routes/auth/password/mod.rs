@@ -18,6 +18,7 @@ use axum::{
 use podnest_actions::{
     Actor, ActorKind, Change, ROLE_OWNER, Target,
     areas::{
+        account::sign_in_lasts_ms,
         password::{AccountRef, ChangePassword, account, strict_teams},
         two_factor::team::required_of,
     },
@@ -43,8 +44,6 @@ use crate::{
     guard, later::Id,
 };
 
-/// 30 days.
-const SESSION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const SHORTEST_PASSWORD: usize = 10;
 /// Hashing a very long password would keep the server busy.
 const LONGEST_PASSWORD: usize = 1000;
@@ -156,8 +155,9 @@ async fn setup(
     Body(new): Body<Setup>,
 ) -> Result<Response, ApiError> {
     let now = state.cx.clock.now_ms();
-    let ip = guard::counted_address(visitor.ip);
-    state.tries.check(&[&ip], now)?;
+    let names = counted_names(&visitor, None);
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    state.tries.check(&names, now)?;
     let done = || Error::conflict("Podnest is already set up. Sign in instead.");
     if users::Entity::find().count(state.cx.db.read()).await? > 0 {
         return Err(done().into());
@@ -167,7 +167,7 @@ async fn setup(
     let token = token.trim();
     // Comparing hashes takes the same time however much of the token is right.
     if token.is_empty() || guard::hash_token(token) != guard::hash_token(&new.token) {
-        state.tries.wrong(&[&ip], now);
+        state.tries.wrong(&names, now);
         let message = "This setup link is not valid. Use the one that the installer showed.";
         return Ok(crate::answer::error(403, "forbidden", message, Some("token")));
     }
@@ -365,11 +365,16 @@ async fn me(State(state): State<AppState>, caller: Caller) -> Answer<Me> {
     }))
 }
 
-/// What the tries of a sign-in are counted under: the account if it is known, then the address.
+/// What the tries of a sign-in are counted under: the account if it is known, then the address if it
+/// stands for one visitor.
+///
+/// Whoever comes with the shared address can try one password on many accounts. Each account still
+/// has its own limit, and a limit for the address would let one visitor lock out all the others.
 pub(super) fn counted_names(visitor: &Visitor, account: Option<&str>) -> Vec<String> {
     let mut names: Vec<_> = account.map(str::to_owned).into_iter().collect();
     // Without an address, as in tests, only the account counts.
-    names.extend(known(visitor).map(guard::counted_address));
+    let own = known(visitor).filter(|ip| Some(*ip) != guard::shared_address());
+    names.extend(own.map(guard::counted_address));
     names
 }
 
@@ -485,6 +490,7 @@ pub async fn start_session(
         .exec(&**tx)
         .await?;
     let token = guard::new_token("")?;
+    let lasts_ms = sign_in_lasts_ms(&**tx).await?;
     sessions::Entity::insert(sessions::ActiveModel {
         id: Set(new_id("ses")),
         user_id: Set(user_id.to_owned()),
@@ -492,11 +498,11 @@ pub async fn start_session(
         ip: Set(known(visitor).map(|ip| ip.to_string())),
         user_agent: Set(visitor.user_agent.clone()),
         last_seen_at: Set(now_ms),
-        expires_at: Set(now_ms + SESSION_MS),
+        expires_at: Set(now_ms + lasts_ms),
     })
     .exec_without_returning(&**tx)
     .await?;
-    Ok(session_cookie(&token, SESSION_MS / 1000))
+    Ok(session_cookie(&token, lasts_ms / 1000))
 }
 
 fn session_cookie(token: &str, seconds: i64) -> String {

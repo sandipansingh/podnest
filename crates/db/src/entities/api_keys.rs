@@ -8,7 +8,8 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: String,
     pub team_id: String,
-    pub user_id: String,
+    /// Empty for a key of the team. It can do what `permissions` says and depends on no person.
+    pub user_id: Option<String>,
     pub name: String,
     pub token_hash: String,
     pub permissions: Json,

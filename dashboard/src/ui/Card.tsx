@@ -45,6 +45,8 @@ export function Card(props: {
   /** Before the title. See `Tile`. */
   icon?: ReactNode
   about?: ReactNode
+  /** A small button at the top right. */
+  action?: ReactNode
   /** The last line, such as `3 apps` and a status. */
   children?: ReactNode
 }) {
@@ -61,6 +63,8 @@ export function Card(props: {
           </Link>
           {props.about && <p className="text-muted wrap-anywhere">{props.about}</p>}
         </div>
+        {/* Over the link, which covers the card. */}
+        {props.action && <div className="relative z-1 ml-auto">{props.action}</div>}
       </div>
       {props.children && (
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4 text-muted">

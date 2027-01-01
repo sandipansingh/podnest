@@ -21,6 +21,12 @@ pub struct Model {
     pub limit_minutes: i64,
     /// When it is due. Empty while it is switched off.
     pub next_at: Option<i64>,
+    /// The user inside the container. Empty means that of the container.
+    pub run_as: Option<String>,
+    /// Starts the command without a shell, in a fresh copy of the container.
+    pub no_shell: bool,
+    /// Runs the command in a fresh copy of the container.
+    pub own_copy: bool,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]

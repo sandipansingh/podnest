@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.22.0",
-  "checked_at": "2026-12-30T23:41:07.182Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T08:19:05.038Z",
+  "seconds": 45,
+  "memory_mb": {
+    "chrome": 68,
+    "meilisearch": 7,
+    "web": 419
+  }
 }

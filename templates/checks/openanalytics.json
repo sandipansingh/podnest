@@ -1,6 +1,22 @@
 {
   "ok": true,
   "version": "v0.5.0",
-  "checked_at": "2026-12-31T07:58:19.535Z",
-  "seconds": 173
+  "checked_at": "2027-01-01T07:28:45.373Z",
+  "seconds": 150,
+  "memory_mb": {
+    "api": 109,
+    "clickhouse": 338,
+    "collector": 203,
+    "edge": 50,
+    "gateway": 101,
+    "geoip": 0,
+    "keygen": 0,
+    "migrate": 0,
+    "postgres": 36,
+    "realtime": 94,
+    "valkey-queue": 5,
+    "valkey-realtime": 5,
+    "web": 103,
+    "worker": 105
+  }
 }

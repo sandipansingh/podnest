@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v2.97.0",
-  "checked_at": "2026-12-31T07:44:46.352Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T08:14:03.901Z",
+  "seconds": 43,
+  "memory_mb": {
+    "netbird-dashboard": 26,
+    "netbird-init": 0,
+    "netbird-server": 113
+  }
 }

@@ -38,7 +38,7 @@ pub use kept::{Storage, save_storage, storage_now};
 pub use who::By;
 
 /// These count from the moment they are saved.
-const AT_ONCE: [&str; 1] = ["undo_on_errors"];
+const AT_ONCE: [&str; 4] = ["undo_on_errors", "stop_first", "newest_build_only", "deploy_by_hand"];
 /// Too long to show in a list.
 const LONG: [&str; 1] = ["patch"];
 /// These hold a sealed text, because it can hold passwords. They only show that they changed.
@@ -94,6 +94,9 @@ pub struct AllPending {
     pub complete: bool,
     /// Whether a deploy that is not over has all of these changes.
     pub on_its_way: bool,
+    /// Why only a new build brings all of them to visitors. Empty if the live version can have them
+    /// without one, see `ApplyEnv`.
+    pub needs_build: Option<&'static str>,
 }
 
 /// What is saved for a service now.
@@ -123,6 +126,9 @@ pub async fn find(cx: &Cx, db: &impl ConnectionTrait, found: &Found) -> Result<A
     if let Some(storage) = &storage {
         changes.extend(storage.compare(&now.storage));
     }
+    // A project has no volumes of its own here.
+    let complete = asked.is_some() && (storage.is_some() || service.kind != ServiceKind::App);
+    let needs_build = needs_build(cx, &live, complete, &changes, &now)?;
     let on_its_way = !changes.is_empty() && has_all(cx, db, &service.id, &now).await?;
     who::add(db, found, &now, asked.as_ref(), storage.as_ref(), &mut changes).await?;
     let from_store = |value: &&EnvValue| value.store.is_some();
@@ -136,11 +142,40 @@ pub async fn find(cx: &Cx, db: &impl ConnectionTrait, found: &Found) -> Result<A
             .cloned()
             .collect(),
         live_deploy_id: Some(live.id),
-        // A project has no volumes of its own here.
-        complete: asked.is_some() && (storage.is_some() || service.kind != ServiceKind::App),
+        complete,
         changes,
         on_its_way,
+        needs_build,
     })
+}
+
+fn needs_build(
+    cx: &Cx,
+    live: &deploys::Model,
+    complete: bool,
+    changes: &[Pending],
+    now: &Now,
+) -> Result<Option<&'static str>> {
+    if changes.is_empty() {
+        return Ok(Some("No env var has changed since the live version."));
+    }
+    if changes.iter().any(|change| change.kind != PendingKind::EnvVar) {
+        return Ok(Some("Not only env vars have changed. Deploy the app instead."));
+    }
+    if !complete || live.image.is_none() {
+        return Ok(Some("The live version is too old for this. Deploy the app instead."));
+    }
+    // Nobody kept which port the image names, and it counts again without this one.
+    if changes.iter().any(|change| change.name == "PORT") {
+        return Ok(Some("The port of the app has changed. Deploy the app instead."));
+    }
+    let had = open_env(cx, live)?;
+    let in_build = |env: &DeployEnv, name: &str| env.get(name).is_some_and(|one| one.build_time);
+    let built_in = |one: &Pending| in_build(&had, &one.name) || in_build(&now.env, &one.name);
+    Ok(changes
+        .iter()
+        .any(built_in)
+        .then_some("The build uses an env var that has changed. Deploy the app instead."))
 }
 
 /// Whether the newest deploy is not over and began with everything that is saved now. It takes the
@@ -197,7 +232,7 @@ fn compare_env(had: &DeployEnv, asked: Option<&Asked>, now: &Now) -> Vec<Pending
                     }
                     // Nobody kept where that version had it from.
                     (None, Some(_)) => true,
-                    _ => old.value == new.value,
+                    _ => old.typed() == new.typed(),
                 };
                 if same && old.build_time == new.build_time {
                     continue;
@@ -211,7 +246,7 @@ fn compare_env(had: &DeployEnv, asked: Option<&Asked>, now: &Now) -> Vec<Pending
         let from_elsewhere = now.asked.place(name).is_some()
             || asked.is_some_and(|asked| asked.place(name).is_some());
         let shown = |value: Option<&EnvValue>| {
-            value.filter(|_| !secret && !from_elsewhere).map(|value| json!(value.value.expose()))
+            value.filter(|_| !secret && !from_elsewhere).map(|value| json!(value.typed().expose()))
         };
         let (before, after) = (shown(old), shown(new));
         changes.push(Pending {

@@ -12,6 +12,7 @@ import { type Item, places } from '../map/facts'
 import { DeployAll } from './DeployAll'
 import { hasMany } from './deploy-all'
 import { More, moreLook } from './More'
+import { PowerAll } from './PowerAll'
 import { projectTabs, Trail } from './tabs'
 
 const ProjectMap = lazy(() => import('../map/ProjectMap'))
@@ -52,6 +53,11 @@ function Page({ project, data }: { project: Project; data: Data }) {
     place !== undefined &&
     hasMany(place.items) &&
     can('deploys.create', { ...project, project_id: project.id, environment_id: place.id })
+  const mayStopAll =
+    path === undefined &&
+    place !== undefined &&
+    hasMany(place.items) &&
+    can('services.update', { ...project, project_id: project.id, environment_id: place.id })
   const mayAddEnvironment = can('environments.create', { ...project, project_id: project.id })
   return (
     <div>
@@ -68,7 +74,7 @@ function Page({ project, data }: { project: Project; data: Data }) {
                 <DeployAll key={place.id} place={place} />
               </div>
             )}
-            {(mayAdd || mayAddDatabase) && (
+            {(mayAdd || mayAddDatabase || mayStopAll) && (
               <More>
                 {mayAdd && (
                   <Link to="/templates" className={moreLook}>
@@ -85,6 +91,7 @@ function Page({ project, data }: { project: Project; data: Data }) {
                     New Compose project
                   </Link>
                 )}
+                {mayStopAll && <PowerAll key={place.id} place={place} />}
               </More>
             )}
             {mayAdd && (

@@ -10,7 +10,7 @@ use common::Web;
 use futures_util::{SinkExt, StreamExt};
 use podnest_actions::{
     Outcome,
-    areas::databases::{CreateDatabase, NewDatabase, Upgrade},
+    areas::databases::{CreateDatabase, Misplaced, NewDatabase, Upgrade, note_misplaced},
     run,
     testing::Team,
 };
@@ -75,7 +75,7 @@ async fn the_connection_shows_everything_but_the_password() {
                 "public_port": null,
                 "tls": false,
                 "tls_only": false,
-                "certificate": null,
+                "certificate": null, "certificate_names": [],
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
                 "is_file": false,
                 "folders": [],
@@ -270,7 +270,7 @@ async fn a_database_is_a_service() {
         assert_eq!(service["url"], Value::Null);
         let shown = |state: &str, problem: Value| {
             json!({ "engine": "postgres", "engine_name": "PostgreSQL", "version": "17", "is_file": false,
-                "state": state, "problem": problem })
+                "state": state, "problem": problem, "misplaced": null })
         };
         assert_eq!(service["database"], shown("starting", Value::Null));
         let end = async |state, error: Option<&str>| {
@@ -290,6 +290,13 @@ async fn a_database_is_a_service() {
         end(JobState::Done, None).await;
         let list = web.call(&owner, "GET /services", Value::Null).await.is(200);
         assert_eq!(list["items"][0]["database"], shown("running", Value::Null));
+        let outside = Misplaced { version: Some("17".into()) };
+        note_misplaced(&web.cx.db, &*web.cx.clock, id, Some(&outside)).await.unwrap();
+        let warned = read().await.is(200);
+        assert_eq!(warned["database"]["misplaced"], json!({ "version": "17" }));
+        assert_eq!(warned["database"]["state"], "running");
+        note_misplaced(&web.cx.db, &*web.cx.clock, id, None).await.unwrap();
+        assert_eq!(read().await.is(200)["database"], shown("running", Value::Null));
         let connection = format!("GET /databases/{id}/connection");
         let connection = web.call(&owner, &connection, Value::Null).await.is(200);
         assert_eq!(connection["url_without_password"], "postgres://app:PASSWORD@shop-db:5432/shop");
@@ -587,9 +594,15 @@ async fn a_tunnel_closes_when_its_owner_loses_access() {
 
         // Also when the database goes to the bin.
         web.call(&owner, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
-        after_the_next_check().await;
-        let closed = async { while let Some(Ok(_)) = stays.next().await {} };
-        timeout(Duration::from_secs(10), closed).await.expect("it is still open");
+        // Its first check may still be running. Then it starts to wait for the next one only after that.
+        for tries in 1.. {
+            after_the_next_check().await;
+            let closed = async { while let Some(Ok(_)) = stays.next().await {} };
+            match timeout(Duration::from_secs(1), closed).await {
+                Ok(()) => break,
+                Err(_) => assert!(tries < 10, "it is still open"),
+            }
+        }
     })
     .await;
 }
@@ -684,6 +697,12 @@ async fn a_database_shows_newer_versions_and_the_way_back() {
         web.call(&owner, &line, back).await.is(200);
         let now = read().await;
         assert_eq!((&now["version"], &now["way_back"]["version"]), (&json!("17"), &json!("18")));
+
+        // An empty one comes back in the same way. Here nothing runs, so there is nothing to empty.
+        let line = format!("POST /databases/{id}/empty");
+        web.call(&member, &line, Value::Null).await.fails(403, "forbidden");
+        let error = web.call(&owner, &line, Value::Null).await.fails(409, "conflict");
+        assert!(error.contains("has not started"), "{error}");
 
         let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
         let line = format!("GET /databases/{id}/versions");

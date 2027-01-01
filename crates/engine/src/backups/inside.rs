@@ -35,7 +35,7 @@ use crate::{
 };
 
 const END: &[u8] = b"podnest-end";
-const PIECE: usize = 64 * 1024;
+pub(super) const PIECE: usize = 64 * 1024;
 /// `about` names every database and account of the server.
 const LONGEST_LINE: u64 = 16 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(180);
@@ -94,6 +94,17 @@ async fn copy_of(
             "This server holds too many databases and accounts to copy them this way.",
         ));
     }
+    written(host, kind, container, part, about)
+}
+
+/// The same for what `about` says. The container must hold that.
+fn written(
+    host: Arc<dyn Host>,
+    kind: Inside,
+    container: String,
+    part: String,
+    about: String,
+) -> Result<BoxRead> {
     let parts = kind.parts(&about)?;
     let engine = kind.id().to_owned();
     let contents = Contents { podnest_database: 1, engine, part, about: about.clone() };
@@ -124,16 +135,62 @@ async fn copy_of(
     Ok(Box::pin(StreamReader::new(Box::pin(all))))
 }
 
+/// An empty database that reads a file of somebody, for one in a project that runs.
+pub(super) struct Reader {
+    pub host: Arc<dyn Host>,
+    pub trial: Trial,
+    /// Of the real one, but only the database that the file is for. So its owner, its rights and its
+    /// settings stay as they are.
+    about: String,
+    database: String,
+    part: String,
+}
+
+impl Reader {
+    pub async fn import(&self, data: BoxRead) -> Result<BoxRead> {
+        let (host, container) = (&*self.host, &self.trial.spec.name);
+        ask(host, container, &self.trial.kind.prepare(&self.about)).await?;
+        let command = self.trial.kind.import(&self.about, &self.database);
+        host.exec_stream_with(container, &command, Some(data)).await
+    }
+
+    pub fn dump(&self) -> Result<BoxRead> {
+        let (host, kind) = (self.host.clone(), self.trial.kind);
+        let (container, part) = (self.trial.spec.name.clone(), self.part.clone());
+        written(host, kind, container, part, self.about.clone())
+    }
+}
+
 /// The rest of a backup, one part after the other.
-struct Pieces {
+pub(super) struct Pieces {
     data: BoxRead,
     /// Whether the part that is read now is at its end.
     ended: bool,
 }
 
+/// The names of the databases in a backup, and their data.
+pub(super) async fn opened(data: BoxRead) -> Result<(Inside, Vec<String>, Pieces)> {
+    let (contents, kind, data) = Contents::read(data).await?;
+    Ok((kind, kind.parts(&contents.about)?, Pieces { data, ended: false }))
+}
+
 impl Pieces {
+    pub fn next_part(&mut self) {
+        self.ended = false;
+    }
+
+    /// After the last part. Fails if the backup is not whole.
+    pub async fn end(&mut self) -> Result<()> {
+        let mut end = Vec::new();
+        self.data.read_to_end(&mut end).await?;
+        if end != END {
+            return Err(Error::conflict("The backup is not complete."));
+        }
+        Ok(())
+    }
+
     /// Nothing at the end of the part.
-    async fn next(&mut self) -> io::Result<Option<Bytes>> {
+    pub async fn next(&mut self) -> io::Result<Option<Bytes>> {
         if self.ended {
             return Ok(None);
         }
@@ -202,7 +259,7 @@ async fn fill(
     ask(host, container, &begin).await?;
     let pieces = Arc::new(Mutex::new(Pieces { data, ended: false }));
     for (number, part) in parts.iter().enumerate() {
-        pieces.lock().await.ended = false;
+        pieces.lock().await.next_part();
         let command = kind.load(about, number, part);
         let data = part_of(pieces.clone());
         let mut output = host.exec_stream_with(container, &command, Some(data)).await?;
@@ -212,11 +269,7 @@ async fn fill(
         let mut pieces = pieces.lock().await;
         while pieces.next().await?.is_some() {}
     }
-    let mut end = Vec::new();
-    pieces.lock().await.data.read_to_end(&mut end).await?;
-    if end != END {
-        return Err(Error::conflict("The backup is not complete."));
-    }
+    pieces.lock().await.end().await?;
     ask(host, container, &kind.finish(about)).await?;
     ask(host, container, &kind.check(about)).await.map_err(|error| {
         let reason = error.public_message();
@@ -318,6 +371,45 @@ impl Backups<'_> {
             restart().await?;
         }
         Err(error)
+    }
+}
+
+impl Backups<'_> {
+    /// `database` is where the file goes, if the server holds several.
+    pub(super) async fn reader(
+        &self,
+        service: &services::Model,
+        part: &str,
+        database: Option<&str>,
+    ) -> Result<Reader> {
+        let InProject { host, database: real, .. } = self.in_project(service, part).await?;
+        let (kind, container) = (real.kind, &*real.container);
+        let about = ask(&*host, container, &kind.look()).await?.trim_end().to_owned();
+        let main = ask(&*host, container, &kind.main()).await?;
+        let mut main = main.lines();
+        let admin = main.next().unwrap_or_default();
+        let database = match (database, &*kind.names(&about)) {
+            (Some(database), _) => database.to_owned(),
+            (None, [one]) => one.clone(),
+            (None, []) => match main.next().filter(|name| !name.is_empty()) {
+                Some(name) => name.to_owned(),
+                None => {
+                    return Err(Error::conflict(format!(
+                        "The server {part} holds no database yet. Say how the one from the file is called."
+                    )));
+                }
+            },
+            (None, several) => {
+                return Err(Error::conflict(format!(
+                    "The server {part} holds several databases: {}. Say which one the file is for.",
+                    several.join(", ")
+                )));
+            }
+        };
+        let about = kind.only(&about, &database, admin)?;
+        let mut trial = Trial::find(self.engine, service, part).await?;
+        trial.spec.env = kind.empty_of(&new_id("pw").into(), admin);
+        Ok(Reader { host, trial, about, database, part: part.to_owned() })
     }
 }
 

@@ -2,8 +2,10 @@
 
 pub mod deploy_hooks;
 pub mod health;
+pub mod renames;
 #[cfg(test)]
 mod tests;
+pub mod webhooks;
 
 use podnest_core::{OrInternal, Result};
 use podnest_db::{
@@ -22,12 +24,19 @@ use serde_json::{Value, json};
 
 use crate::{
     Actor, Change, Cx,
-    areas::{connections::is_github_com, previews, services::Found},
+    areas::{
+        connections::is_github_com,
+        previews,
+        services::{Found, is_by_hand},
+    },
     record,
 };
 
 /// The name of the job's handler.
 pub const HANDLER: &str = "git.push";
+
+/// What the message of a commit holds, in any case, if a push of it is not to be deployed.
+pub const SKIP: [&str; 5] = ["[skip ci]", "[ci skip]", "[no ci]", "[skip cd]", "[skip deploy]"];
 
 /// Asks `engine` to deploy the newest commit of a service's branch, if it is a new one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,7 +153,10 @@ pub async fn received(
         // It first takes over what has changed in its app. See `areas::previews::pushed`.
         let of_branch = found.place.environment.kind == EnvironmentKind::Preview
             && previews::is_of_branch(cx.db.read(), &found.place.environment.id).await?;
-        if found.place.project.team_id == connection.team_id && !of_branch {
+        if found.place.project.team_id == connection.team_id
+            && !of_branch
+            && !is_by_hand(&found.service)
+        {
             services.push((found, source.branch, follows));
         }
     }

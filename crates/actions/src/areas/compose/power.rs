@@ -16,6 +16,29 @@ pub struct StartCompose {
 #[derive(Serialize, Deserialize)]
 pub struct RestartCompose {
     pub id: String,
+    /// Only this service of the project, by its name in the Compose file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+}
+
+impl RestartCompose {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into(), part: None }
+    }
+
+    /// Fails if the version that runs has no such service.
+    async fn check_part(&self, tx: &WriteTx, service: &services::Model) -> Result<()> {
+        let Some(part) = &self.part else { return Ok(()) };
+        let live = match &service.live_deploy_id {
+            Some(id) => deploys::Entity::find_by_id(id).one(&**tx).await?,
+            None => None,
+        };
+        let live = live.map(|live| StackSettings::read(&live.settings.0)).transpose()?;
+        if live.is_some_and(|live| live.images.contains_key(part)) {
+            return Ok(());
+        }
+        Err(Error::not_found("service"))
+    }
 }
 
 async fn stack(tx: &WriteTx, id: &str) -> Result<Found> {
@@ -125,16 +148,27 @@ impl Action for RestartCompose {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        if is_stopped(&stack(tx, &self.id).await?.service)? {
+        let service = stack(tx, &self.id).await?.service;
+        if is_stopped(&service)? {
             return Err(Error::conflict("It is stopped. Start it instead."));
         }
+        self.check_part(tx, &service).await?;
         let warnings = vec!["It does not answer for a moment.".to_owned()];
         Ok(Change { warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let service = stack(tx, &self.id).await?.service;
-        set(cx, tx, service, json!({ "restarted_at": cx.clock.now_ms() })).await?;
+        let now = cx.clock.now_ms();
+        let change = match &self.part {
+            Some(part) => {
+                let mut parts = StackSettings::read(&service.settings.0)?.parts_restarted_at;
+                parts.insert(part.clone(), now);
+                json!({ "parts_restarted_at": parts })
+            }
+            None => json!({ "restarted_at": now }),
+        };
+        set(cx, tx, service, change).await?;
         let reason = "A restart cannot be undone.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }

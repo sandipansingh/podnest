@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-actions"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3295,7 +3295,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-api"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3345,7 +3345,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-cli"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "anyhow",
  "axum",
@@ -3372,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-core"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3388,7 +3388,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-db"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "podnest-core",
  "sea-orm",
@@ -3402,7 +3402,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-engine"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3425,6 +3425,7 @@ dependencies = [
  "hyper-util",
  "instant-acme",
  "inventory",
+ "percent-encoding",
  "podnest-actions",
  "podnest-api",
  "podnest-core",
@@ -3456,7 +3457,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-integrations"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3472,19 +3473,25 @@ dependencies = [
  "httpdate",
  "inventory",
  "lettre",
+ "md-5",
  "openidconnect",
  "percent-encoding",
  "podnest-core",
  "quick-xml",
+ "rcgen",
  "reqwest",
  "russh",
  "russh-sftp",
+ "rustix",
+ "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
@@ -3494,11 +3501,15 @@ dependencies = [
 
 [[package]]
 name = "podnest-mcp"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "axum",
+ "bytes",
  "futures-util",
  "getrandom 0.4.4",
+ "http",
+ "http-body",
+ "http-body-util",
  "percent-encoding",
  "podnest-actions",
  "podnest-api",
@@ -3514,7 +3525,7 @@ dependencies = [
 
 [[package]]
 name = "podnest-server"
-version = "0.1.5-preview.8"
+version = "0.1.5-preview.11"
 dependencies = [
  "async-trait",
  "axum",
@@ -4001,21 +4012,30 @@ version = "3.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1926ae6175835d2965f93664808b54539fee7e5a9a788369c3d23e7424627739"
 dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
  "futures",
+ "http",
+ "http-body",
+ "http-body-util",
  "indexmap 2.15.0",
  "jiff 1.1.1",
  "libc",
  "pastey",
  "percent-encoding",
  "pin-project-lite",
+ "rand 0.10.5",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sse-stream",
  "thiserror 2.0.27",
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tower-service",
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
@@ -5104,6 +5124,19 @@ dependencies = [
  "thiserror 2.0.27",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "pin-project-lite",
 ]
 
 [[package]]

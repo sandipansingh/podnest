@@ -1,5 +1,6 @@
 //! Teams, their people, roles, invites and limits.
 
+mod app_defaults;
 mod invites;
 mod limits;
 mod members;
@@ -38,7 +39,8 @@ pub fn routes() -> Routes {
         .change::<CreateTeam>(routes!(create))
         .change::<ChangeTeam>(routes!(change))
         .change::<DeleteTeam>(routes!(delete));
-    two_factor::add(limits::add(invites::add(roles::add(members::add(teams)))))
+    let teams = two_factor::add(limits::add(invites::add(roles::add(members::add(teams)))));
+    app_defaults::add(teams)
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -150,7 +152,10 @@ async fn create(
         // The person whose key it is.
         Err(_) => {
             let key = api_keys::Entity::find_by_id(&caller.actor.id).one(state.cx.db.read());
-            key.await?.ok_or(Error::SignedOut)?.user_id
+            let person = key.await?.ok_or(Error::SignedOut)?.user_id;
+            person.ok_or_else(|| {
+                Error::conflict("A new team needs an Owner, and this key belongs to no person.")
+            })?
         }
     };
     caller.change(&state, plan, CreateTeam::new(new.name, owner_id)).await

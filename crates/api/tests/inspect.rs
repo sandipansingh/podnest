@@ -398,6 +398,62 @@ async fn a_change_says_whether_it_worked() {
     .await;
 }
 
+#[tokio::test]
+async fn a_large_file_is_passed_on_and_written_down() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::App).await;
+        let member = web.session(&team.member).await;
+        let admin = web.session(&team.admin).await;
+        let stand = stand_in(&web, 200, vec![]);
+        let line = app.files("/content?path=films/one&");
+        let send = async |who: &str, line: &str, size: Option<usize>| {
+            let mut ask = request(who, &format!("PUT {line}"), Value::Null);
+            ask.headers_mut().remove(header::CONTENT_TYPE);
+            if let Some(size) = size {
+                ask.headers_mut().insert(header::CONTENT_LENGTH, size.into());
+            }
+            *ask.body_mut() = vec![7_u8; 6 * 1024 * 1024].into();
+            web.router.clone().oneshot(ask).await.unwrap().status().as_u16()
+        };
+        let size = 6 * 1024 * 1024;
+        assert_eq!(send(&member, &line, Some(size)).await, 403);
+        assert_eq!(send(&admin, &line, None).await, 400);
+        assert_eq!(send(&admin, &line, Some(1024 * 1024 * 1024 + 1)).await, 400);
+        assert_eq!(send(&admin, &format!("{line}&plan=true"), Some(size)).await, 200);
+        assert!(stand.asked().is_empty());
+        let before = records(&web.cx.db, "files.upload").await.len();
+        assert_eq!(send(&admin, &line, Some(size)).await, 200);
+        let asked = stand.asked();
+        assert!(asked.len() == 1 && asked[0].contains(&format!("size_bytes={size}")), "{asked:?}");
+        assert_eq!(records(&web.cx.db, "files.upload").await.len(), before + 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn folders_are_made_and_names_are_changed() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::App).await;
+        let member = web.session(&team.member).await;
+        let admin = web.session(&team.admin).await;
+        for (end, body) in [
+            ("folder", json!({ "volume_id": app.volume, "path": "conf/new" })),
+            ("rename", json!({ "volume_id": app.volume, "path": "conf/a", "name": "b" })),
+        ] {
+            let line = format!("POST /services/{}/files/{end}", app.id);
+            web.call(&member, &line, body.clone()).await.fails(403, "forbidden");
+            finish_next_job(&web, None);
+            let done = web.call(&admin, &line, body.clone()).await.is(200);
+            assert_eq!(done["done"], true, "{done}");
+            finish_next_job(&web, Some("There is already something with this name."));
+            web.call(&admin, &line, body).await.fails(409, "conflict");
+        }
+    })
+    .await;
+}
+
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Opens a terminal over a real connection. The error is the status and the answer.

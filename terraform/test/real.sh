@@ -36,19 +36,9 @@ curl -sSf -c "$work/cookies" -H 'content-type: application/json' "$PODNEST_ENDPO
 me="$(curl -sSf -b "$work/cookies" "$PODNEST_ENDPOINT/api/v1/me")"
 team="$(jq -r '.teams[0].id' <<<"$me")"
 
-# The server cannot make API keys yet, so the test writes one into its database.
-PODNEST_TOKEN="pn_$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')"
+PODNEST_TOKEN="$(curl -sSf -b "$work/cookies" -H 'content-type: application/json' "$PODNEST_ENDPOINT/api/v1/api-keys" \
+  -d "$(jq -n --arg team "$team" '{team_id: $team, name: "test", permissions: ["*"]}')" | jq -r .token)"
 export PODNEST_TOKEN
-python3 - "$work/data/podnest.db" "$team" "$(jq -r .id <<<"$me")" <<'PY'
-import hashlib, os, sqlite3, sys
-db = sqlite3.connect(sys.argv[1], timeout=30)
-db.execute(
-    "INSERT INTO api_keys (id, team_id, user_id, name, token_hash, permissions) VALUES (?, ?, ?, ?, ?, ?)",
-    ("key_terraform_test", sys.argv[2], sys.argv[3], "test",
-     hashlib.sha256(os.environ["PODNEST_TOKEN"].encode()).hexdigest(), '["*"]'),
-)
-db.commit()
-PY
 
 api() { curl -s -o "$work/answer" -w '%{http_code}' -H "Authorization: Bearer $PODNEST_TOKEN" "$PODNEST_ENDPOINT/api/v1$1"; }
 # What the server holds must match, not only what the tool says.

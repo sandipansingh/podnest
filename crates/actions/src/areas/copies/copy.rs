@@ -1,7 +1,7 @@
 //! Copies services with their settings. A copy shares nothing with its original: it has its own
 //! address and empty storage, and it never answers for the original's domains.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
@@ -24,14 +24,16 @@ use super::addresses::Renamed;
 use crate::{
     Cx,
     areas::{
+        app_sleep,
         compose::{Content, Project, StackSettings},
         databases::{APPLY, password_place},
-        deploy_keys, deploy_waits,
+        deploy_keys, deploy_times, deploy_waits, disk,
         env_vars::{open, place},
-        gate, notes, ports,
+        gate, git_polls, image_updates, log_export, notes, old_logs, ports, previews, repo_ids,
+        request_logs, self_heal,
         services::{free_slug, open_dockerfile, seal_dockerfile},
-        site_rules,
-        volumes::{file_content, save_file},
+        site_rules, spread, visitor_access,
+        volumes::{file_content, owner_text, save_file},
     },
 };
 
@@ -132,6 +134,16 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
             warnings.push(format!("The ports that \"{name}\" opens on the server stay with it."));
         }
     }
+    for service in copied.clone() {
+        let off = off_in_copy(tx, &service.id).await?;
+        if !off.is_empty() {
+            warnings.push(format!(
+                "These are off in the copy of \"{}\": {}. Switch on there what you need.",
+                service.name,
+                off.join(", ")
+            ));
+        }
+    }
     let files = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.is_in(ids.clone()))
         .filter(volumes::Column::DeletedAt.is_null())
@@ -157,6 +169,24 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
     Ok(warnings)
 }
 
+/// What the original does and its copy does not. Each of these sends data somewhere, keeps data of
+/// visitors, takes the app offline, or makes more of it, so a person decides it for each app.
+async fn off_in_copy(tx: &WriteTx, id: &str) -> Result<Vec<&'static str>> {
+    let db = &**tx;
+    let previews = previews::Wanted::read(db, id).await?;
+    let updates = image_updates::wanted(db, id).await?.mode;
+    let all = [
+        (app_sleep::of(db, id).await?.is_some(), "sleep without visitors"),
+        (!spread::copies_of(db, id).await?.is_empty(), "copies on other servers"),
+        (previews.pulls || previews.branches.on, "previews"),
+        (updates != image_updates::Mode::Off, "looking for a new image"),
+        (request_logs::is_on(db, id).await?, "the request log"),
+        (old_logs::of(db, id).await?.is_some_and(|keep| keep.on), "keeping older logs"),
+        (!log_export::of(db, id).await?.is_empty(), "sending its log to other places"),
+    ];
+    Ok(all.into_iter().filter(|(on, _)| *on).map(|(_, what)| what).collect())
+}
+
 /// One run of copying. First everything is copied, then `finish` writes the env vars, because only
 /// then all new addresses are known.
 #[derive(Default)]
@@ -164,6 +194,8 @@ pub struct Copy {
     renamed: Renamed,
     /// The scopes whose env vars are still missing.
     scopes: Vec<Scope>,
+    /// What keeps the copies closed, for each pair of environments that apps go from and to.
+    kept: HashMap<(String, String), visitor_access::Kept>,
 }
 
 struct Scope {
@@ -224,7 +256,9 @@ impl Copy {
         name: &str,
         environment_id: &str,
     ) -> Result<()> {
-        let slug = free_slug(tx, &old.slug).await?;
+        // A new name shows in the address too. Without one, the old address gets a number.
+        let wanted = if name == old.name { &old.slug } else { name };
+        let slug = free_slug(tx, wanted).await?;
         self.renamed.add(&old.slug, &slug);
         let mut settings = old.settings.clone();
         let mut own = BTreeSet::new();
@@ -249,10 +283,25 @@ impl Copy {
         .exec_without_returning(&**tx)
         .await?;
         // Without these, everyone could open the copy of an app that keeps people out.
-        gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
+        gate::save(tx, id, gate::is_own_on(&**tx, &old.id).await?).await?;
         site_rules::copy(cx, tx, &old.id, id).await?;
+        let way = (old.environment_id.clone(), environment_id.to_owned());
+        let kept = match self.kept.get(&way) {
+            Some(kept) => kept.clone(),
+            None => {
+                let kept = visitor_access::to_keep(cx, tx, &way.0, &way.1).await?;
+                self.kept.insert(way, kept.clone());
+                kept
+            }
+        };
+        visitor_access::keep_closed(cx, tx, kept, id).await?;
         deploy_waits::copy(tx, &old.id, id).await?;
         deploy_keys::copy(cx, tx, &old.id, id).await?;
+        deploy_times::copy(tx, &old.id, id).await?;
+        git_polls::copy(tx, &old.id, id).await?;
+        self_heal::copy(tx, &old.id, id).await?;
+        disk::copy(cx, tx, &old.id, id).await?;
+        repo_ids::copy(tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
         if let Some(scope) = self.scopes.last_mut() {
             scope.own = own;
@@ -306,9 +355,9 @@ impl Copy {
         if let Some(copied) = self.scopes.iter().find(|scope| scope.from == id) {
             return Ok(Some(copied.to.clone()));
         }
-        let place = async |id: &str| -> Result<Option<String>> {
+        let place = async |id: &str| -> Result<Option<(String, String)>> {
             let row = services::Entity::find_by_id(id).one(&**tx).await?;
-            Ok(row.map(|row| row.environment_id))
+            Ok(row.map(|row| (row.environment_id, row.server_id)))
         };
         Ok((place(id).await? == place(app).await?).then(|| id.to_owned()))
     }
@@ -368,7 +417,9 @@ async fn copy_stack(
     let mut content = settings.open(cx, &old.id)?;
     if settings.sealed.is_some() {
         settings.seal(cx, id, &content)?;
-    } else if let Some(live) = &old.live_deploy_id
+    }
+    if content.compose.expose().is_empty()
+        && let Some(live) = &old.live_deploy_id
         && let Some(live) = deploys::Entity::find_by_id(live).one(&**tx).await?
     {
         // The file is in Git, and here only in the versions that were deployed.
@@ -412,6 +463,7 @@ async fn copy_volumes(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()>
         volumes::Entity::insert(volumes::ActiveModel {
             id: Set(id),
             service_id: Set(to.to_owned()),
+            marker_id: Set(owner_text(&volume)),
             name: Set(volume.name),
             mount_path: Set(volume.mount_path),
             kind: Set(volume.kind),
@@ -441,6 +493,9 @@ async fn copy_crons(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
             overlap: Set(cron.overlap),
             limit_minutes: Set(cron.limit_minutes),
             next_at: Set(None),
+            run_as: Set(cron.run_as),
+            no_shell: Set(cron.no_shell),
+            own_copy: Set(cron.own_copy),
         })
         .exec_without_returning(&**tx)
         .await?;

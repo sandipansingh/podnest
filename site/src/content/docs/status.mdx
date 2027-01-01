@@ -8,8 +8,14 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.6, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
+The newest one is 0.1.5-preview.10, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
 
+- Fixed in this one: a backup of a database with the image `postgis/postgis` can be restored again.
+  That failed in 0.1.5-preview.9, and for a database inside a Compose project in older previews too.
+- New in 0.1.5-preview.9: a restore uses only PostgreSQL's own functions. Please update.
+- Fixed in 0.1.5-preview.8: [three faults with databases](/docs/databases/), two of which could cost data. Update
+  before you restart, change or restore a database.
+- New in 0.1.5-preview.8: Podnest [without the dashboard](/docs/operate/without-dashboard/).
 - This changes by itself with the update: Podnest [makes room on a full disk](/docs/servers/full-disks/).
   It deletes leftovers of failed deploys, the build cache and the oldest versions of your apps. Volumes,
   databases, backups, the live version and the one before it always stay. You can switch this off.

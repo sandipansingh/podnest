@@ -33,7 +33,8 @@ async fn a_look_and_a_change_are_ordered_and_their_end_is_shown() {
         let owner = web.session(&team.owner).await;
         let id = second(&web, &owner).await;
         let read = async || web.call(&owner, &line("GET", &id, ""), Value::Null).await.is(200);
-        let nothing = json!({ "report": null, "working": false, "problem": null });
+        let nothing =
+            json!({ "report": null, "working": false, "problem": null, "daily_look": false });
         assert_eq!(read().await, nothing);
         let own = web.call(&owner, "GET /servers/srv_local/safety", Value::Null).await.is(200);
         assert_eq!(own, nothing);
@@ -101,6 +102,28 @@ async fn others_neither_see_nor_change_anything() {
             web.call(&cookie, &scan, Value::Null).await.fails(403, "forbidden");
             let step = json!({ "what": "keep" });
             web.call(&cookie, &line("POST", &id, "/changes"), step).await.fails(403, "forbidden");
+            let daily = line("PUT", &id, "/daily-look");
+            web.call(&cookie, &daily, json!({ "on": true })).await.fails(403, "forbidden");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_daily_look_is_switched_on_and_off() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let id = second(&web, &owner).await;
+        found(&web, &id, Report { can_change: true, can_update: true, ..Default::default() }).await;
+        let put = line("PUT", &id, "/daily-look");
+        let plan = format!("{put}?plan=true");
+        let shown = web.call(&owner, &plan, json!({ "on": true })).await.is(200);
+        assert!(shown["change"]["warnings"][0].as_str().unwrap().contains("3 days"), "{shown}");
+        for on in [true, false] {
+            web.call(&owner, &put, json!({ "on": on })).await.is(200);
+            let now = web.call(&owner, &line("GET", &id, ""), Value::Null).await.is(200);
+            assert_eq!(now["daily_look"], on);
         }
     })
     .await;

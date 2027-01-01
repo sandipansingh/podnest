@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.16.1",
-  "checked_at": "2026-12-31T07:35:48.033Z",
-  "seconds": 71
+  "checked_at": "2027-01-01T07:46:26.752Z",
+  "seconds": 69,
+  "memory_mb": {
+    "martin": 11,
+    "postgis": 67
+  }
 }

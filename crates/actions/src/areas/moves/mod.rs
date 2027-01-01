@@ -65,10 +65,23 @@ pub async fn all_left(db: &impl ConnectionTrait) -> Result<Vec<(String, Left)>> 
     Ok(all)
 }
 
-/// How many apps a server still serves although they moved away. It must not go before them.
-pub async fn left_on(db: &impl ConnectionTrait, server_id: &str) -> Result<usize> {
-    let all = all_left(db).await?;
-    Ok(all.iter().filter(|(_, left)| left.server_id == server_id).count())
+/// The services that moved away from a server, which still has something of them. It must not go
+/// before them while it can be cleaned up.
+pub async fn left_on(db: &impl ConnectionTrait, server_id: &str) -> Result<Vec<String>> {
+    let all = all_left(db).await?.into_iter();
+    Ok(all.filter(|(_, left)| left.server_id == server_id).map(|(id, _)| id).collect())
+}
+
+/// Lets `engine` forget at its next look what a server still has, because the server goes too.
+pub(super) async fn end_left_on(tx: &WriteTx, server_id: &str) -> Result<()> {
+    for service_id in left_on(&**tx, server_id).await? {
+        let mut all = left(&**tx, &service_id).await?;
+        for left in all.iter_mut().filter(|left| left.server_id == server_id) {
+            left.until_ms = 0;
+        }
+        save_left(tx, &service_id, &all).await?;
+    }
+    Ok(())
 }
 
 /// The servers that one app has left.

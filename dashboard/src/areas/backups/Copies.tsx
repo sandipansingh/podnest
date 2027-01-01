@@ -3,6 +3,7 @@ import {
   Download as DownloadIcon,
   RotateCcw,
   ShieldCheck,
+  Square,
   Trash2,
 } from 'lucide-react'
 import { useMutation } from '@tanstack/react-query'
@@ -30,15 +31,18 @@ import { downloadUrl, readHint, saveFile } from './file'
 import { More, MoreItem, SourceOptions, SourceTile } from './parts'
 import {
   canBeChecked,
+  canBeStopped,
   checkLines,
   checkWarning,
   failures,
+  leftOutText,
   mainStatus,
   reasons,
   restoreProblem,
   restoredText,
   restoreWarning,
   sizeText,
+  stopLines,
   timeText,
 } from './words'
 
@@ -101,7 +105,7 @@ function Copy(props: {
   ofOne: boolean | undefined
 }) {
   const { backup, sources, store, ofOne } = props
-  const [asks, setAsks] = useState<'restore' | 'elsewhere' | 'download' | 'delete'>()
+  const [asks, setAsks] = useState<'restore' | 'elsewhere' | 'download' | 'stop' | 'delete'>()
   const can = useCan()
   const refresh = useRefresh()
   const check = api.useMutation('post', '/backups/{id}/verify', {
@@ -116,6 +120,7 @@ function Copy(props: {
   const status = mainStatus(backup)
   const warning = checkWarning(backup)
   const restored = restoredText(backup)
+  const leftOut = backup.state === 'done' && leftOutText(backup.left_out)
   const about = [
     ofOne && backup.part && `Only the database ${backup.part}`,
     reasons[backup.reason],
@@ -135,7 +140,8 @@ function Copy(props: {
   const mayDelete =
     can('backups.delete', place) && (backup.state === 'done' || backup.state === 'failed')
   // No other program can read the copy of a database inside a project.
-  const mayTake = !own && !backup.part && backup.state === 'done' && mayDownload(can, place)
+  const mayTake = !own && backup.state === 'done' && mayDownload(can, place)
+  const mayStop = can('backups.create', place) && canBeStopped(backup)
   const close = () => setAsks(undefined)
   return (
     <li className="flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-raised">
@@ -174,6 +180,16 @@ function Copy(props: {
             >
               <RotateCcw size={14} />
               Restore
+            </Button>
+          )}
+          {mayStop && (
+            <Button
+              look="warn"
+              aria-label={`Stop the backup of ${name} from ${at}`}
+              onClick={() => setAsks('stop')}
+            >
+              <Square size={14} />
+              Stop
             </Button>
           )}
           {(mayCheck ||
@@ -224,6 +240,7 @@ function Copy(props: {
           {word}: <span className="font-mono text-[13px]">{detail}</span>
         </p>
       ))}
+      {leftOut && <p className={`text-warn wrap-anywhere ${under}`}>{leftOut}</p>}
       {warning && (
         <p role="alert" className={`text-failed ${under}`}>
           {warning}
@@ -246,6 +263,7 @@ function Copy(props: {
       {asks === 'download' && (
         <Download backup={backup} source={source} name={name} from={at} close={close} />
       )}
+      {asks === 'stop' && <Stop backup={backup} source={source} name={name} close={close} />}
       {asks === 'delete' && <Delete backup={backup} name={name} from={at} close={close} />}
     </li>
   )
@@ -407,6 +425,37 @@ function Download(props: {
         </div>
       )}
       <p>The history of the team shows that you downloaded it.</p>
+    </Confirm>
+  )
+}
+
+function Stop(props: {
+  backup: Backup
+  source: Source | undefined
+  name: string
+  close: () => void
+}) {
+  const { backup, source, name, close } = props
+  const refresh = useRefresh()
+  const stop = api.useMutation('post', '/backups/{id}/stop', {
+    onSuccess: async () => {
+      await refresh('/backups')
+      close()
+    },
+  })
+  return (
+    <Confirm
+      look="warn"
+      title={`Stop the backup of ${name}?`}
+      action="Stop backup"
+      pending={stop.isPending}
+      error={stop.error}
+      onConfirm={() => stop.mutate({ params: { path: { id: backup.id } } })}
+      close={close}
+    >
+      {stopLines(backup, source).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
     </Confirm>
   )
 }

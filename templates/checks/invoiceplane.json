@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.7.2.6",
-  "checked_at": "2026-12-30T23:44:19.019Z",
-  "seconds": 37
+  "checked_at": "2027-01-01T08:26:14.248Z",
+  "seconds": 47,
+  "memory_mb": {
+    "invoiceplane": 19,
+    "invoiceplane-db": 84
+  }
 }

@@ -251,6 +251,9 @@ impl Shop {
                     author: None,
                     from_repo: None,
                     changed_at: None,
+                    labels: None,
+                    relabeled: false,
+                    main: None,
                 };
                 run(&self.cx, actor, UpdatePreview::new(&self.app, "gitea", pull)).await
             }
@@ -353,7 +356,7 @@ impl Shop {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(id.clone()),
             team_id: Set(self.team.id.clone()),
-            user_id: Set(self.team.owner.id.clone()),
+            user_id: Set(Some(self.team.owner.id.clone())),
             name: Set("small".into()),
             token_hash: Set(id.clone()),
             permissions: Set(Json(json!(permissions))),

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.60.0",
-  "checked_at": "2026-12-30T23:12:55.162Z",
-  "seconds": 29
+  "checked_at": "2027-01-01T07:47:25.234Z",
+  "seconds": 43,
+  "memory_mb": {
+    "certmate": 147
+  }
 }

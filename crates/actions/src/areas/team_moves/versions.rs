@@ -25,7 +25,7 @@ use super::found::{Found, InUse, only_there, services_of};
 use crate::{
     Cx,
     areas::{
-        compose::{Project, StackSettings, read_env_file},
+        compose::{Project, StackSettings},
         deploys::open_env,
         env_vars::open,
     },
@@ -67,7 +67,8 @@ impl Own {
             match &value.database {
                 // The address or password of a database that comes along.
                 Some(from) => !self.databases.contains(&from.database_id),
-                None => value.store.is_some() || !self.values.contains(value.value.expose()),
+                // Each name that one uses stands in the same version, and is looked at by itself.
+                None => value.store.is_some() || !self.values.contains(value.typed().expose()),
             }
         });
         Ok(outside.map(|(name, _)| name).collect())
@@ -202,14 +203,16 @@ fn folders_in(
     own: BTreeMap<String, Secret>,
     can_run: bool,
 ) -> Result<Option<String>> {
-    let content = StackSettings::read(settings)?.open(cx, &service.id)?;
+    let settings = StackSettings::read(settings)?;
+    let content = settings.open(cx, &service.id)?;
     // It comes from Git, and no deploy has read it yet.
     if content.compose.expose().is_empty() {
         return Ok(None);
     }
     // The same values that `engine` fills in.
     let file = content.files.get(".env");
-    let mut env = file.map(|text| read_env_file(text.expose())).unwrap_or_default();
+    let env = file.map(|text| settings.read_env_file(text.expose(), &own)).transpose()?;
+    let mut env = env.unwrap_or_default();
     env.extend(own);
     let get = |name: &str| env.get(name).map(|value| value.expose().to_owned());
     let name = &service.name;

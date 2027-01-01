@@ -180,10 +180,12 @@ impl World {
         let site = Site {
             host: "shop.test".into(),
             path: None,
+            below: Vec::new(),
             to: SiteTarget::App {
                 environment_id: format!("{}-env", self.id),
                 container: format!("{}-app", self.id),
                 port: 8080,
+                https: false,
             },
             headers: BTreeMap::new(),
             gate: None,
@@ -743,6 +745,8 @@ async fn the_program_starts_and_stops_the_tunnel() {
         let config = Config {
             dashboard_domain: Some("panel.shop.test".into()),
             tls_internal: true,
+            certificate_email: None,
+            proxies: Vec::new(),
             data_dir: world.dir.path().join("podnest"),
             ..Config::default()
         };

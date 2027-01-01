@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.5.10",
-  "checked_at": "2026-12-31T07:53:06.709Z",
-  "seconds": 41
+  "checked_at": "2027-01-01T08:14:57.426Z",
+  "seconds": 44,
+  "memory_mb": {
+    "campfire": 354
+  }
 }

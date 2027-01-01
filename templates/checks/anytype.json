@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:10:08.250Z",
-  "seconds": 29
+  "checked_at": "2027-01-01T10:00:15.499Z",
+  "seconds": 26,
+  "memory_mb": {
+    "any-sync-bundle": 148
+  }
 }

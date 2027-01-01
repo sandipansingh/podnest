@@ -1,5 +1,15 @@
-import type { Deploy, Preview, Service, SourceSpec } from '../../api/schema'
+import type {
+  ChangePreviewSettings,
+  Deploy,
+  NewPreviewEnvVar,
+  Preview,
+  PreviewEnvVar as PreviewVar,
+  Service,
+  SourceSpec,
+} from '../../api/schema'
 import { type Look, statusOf } from '../deploys/words'
+
+export type { PreviewVar }
 
 /** The same as `MOST_OPEN` on the server. */
 export const MOST = 10
@@ -10,6 +20,14 @@ export const MOST = 10
  */
 export const canHear = (source: SourceSpec | null | undefined) =>
   source?.kind === 'github' || (source?.kind === 'git' && Boolean(source.connection_id))
+
+/** Whether it runs an image that somebody else built. */
+export const ofImage = (source: SourceSpec | null | undefined) => source?.kind === 'image'
+
+/** When the preview of an image goes by itself. */
+export const endOf = ({ closes_at }: Preview) =>
+  closes_at &&
+  `Removed on ${new Date(closes_at).toLocaleDateString('en', { day: 'numeric', month: 'long' })} if nobody asks again`
 
 /** `newest` is the newest deploy of the copy. */
 export function stateOf(preview: Preview, newest?: Deploy): { word: string; look: Look } {
@@ -65,3 +83,41 @@ export const liveData = ({ kind }: Service) =>
 /** Where a preview answers. A Compose project can have several pages. */
 export const urlsOf = ({ url, pages }: Preview) =>
   pages.length > 0 ? pages.map((page) => page.url) : url ? [url] : []
+
+/** What was switched, for the offer to undo it. */
+export function changedText(
+  name: string,
+  { on, comments, only_touched, label, any_base }: ChangePreviewSettings,
+) {
+  if (typeof label === 'string') {
+    return label
+      ? `${name} gets previews only for pull requests with the label ${label}.`
+      : `${name} gets previews for pull requests with any label or none.`
+  }
+  if (typeof any_base === 'boolean') {
+    return any_base
+      ? `${name} gets previews for pull requests into any branch.`
+      : `${name} gets previews only for pull requests into its own branch.`
+  }
+  if (typeof only_touched === 'boolean') {
+    return only_touched
+      ? `${name} gets previews only for pull requests that change what it watches.`
+      : `${name} gets previews for all pull requests.`
+  }
+  const what = typeof comments === 'boolean' ? 'Comments about previews' : 'Previews'
+  return `${what} of ${name} were switched ${(comments ?? on) ? 'on' : 'off'}.`
+}
+
+/** Saved ones without a value, so that the server keeps it. */
+const kept = (items: PreviewVar[]): NewPreviewEnvVar[] =>
+  items.map(({ name, secret, build_time }) => ({ name, secret, build_time }))
+
+/** The whole list with these added. One with the same name is replaced. */
+export const varsWith = (items: PreviewVar[], added: NewPreviewEnvVar[]) => [
+  ...kept(items.filter(({ name }) => added.every((one) => one.name !== name))),
+  ...added,
+]
+
+/** The whole list without this one. */
+export const varsWithout = (items: PreviewVar[], name: string) =>
+  kept(items.filter((item) => item.name !== name))

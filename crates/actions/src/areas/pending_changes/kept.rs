@@ -17,7 +17,7 @@ use crate::areas::{
     deploys::scopes,
     gpu,
     services::SourceSpec,
-    volumes::{self, file_content},
+    volumes::{self, file_content, owner_text},
 };
 
 /// Both are in `settings`, followed by the ID of the deploy, a `:` and the ID of its service. What
@@ -75,7 +75,8 @@ impl Asked {
             // Without it, the file comes from Git.
             if stack.sealed.is_some() {
                 let content = stack.open(cx, &service.id)?;
-                asked.compose_file = Some(mark([content.compose.expose()]));
+                let pasted = Some(content.compose.expose()).filter(|text| !text.is_empty());
+                asked.compose_file = pasted.map(|text| mark([text]));
                 let others = content.files.iter().chain(&content.raw);
                 asked.other_files =
                     Some(mark(others.flat_map(|(path, text)| [&**path, text.expose()])));
@@ -205,7 +206,7 @@ pub struct Storage {
 struct Volume {
     name: String,
     path: String,
-    /// Of the text of a config file.
+    /// Of the text of a config file, or of who owns the files.
     mark: Option<String>,
 }
 
@@ -255,7 +256,7 @@ pub async fn storage_now(cx: &Cx, db: &impl ConnectionTrait, found: &Found) -> R
     for row in volumes::of(db, &found.service.id).await? {
         let mark = match row.kind {
             VolumeKind::File => Some(mark([file_content(cx, db, &row.id).await?.expose()])),
-            _ => None,
+            _ => owner_text(&row).map(|owner| mark([&*owner])),
         };
         storage.volumes.insert(row.id, Volume { name: row.name, path: row.mount_path, mark });
     }

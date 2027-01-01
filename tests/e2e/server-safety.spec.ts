@@ -38,14 +38,25 @@ const report = {
 async function play(page: Page) {
   const sent: object[] = []
   const state = { ...report }
+  let daily = false
   await page.route('**/api/v1/servers/srv_paris', (route) =>
     route.fulfill({
       json: { id: 'srv_paris', name: 'Paris', kind: 'ssh', roles: [], status: 'online' },
     }),
   )
   await page.route('**/api/v1/servers/srv_paris/safety', (route) =>
-    route.fulfill({ json: { working: false, problem: null, report: state } }),
+    route.fulfill({ json: { working: false, problem: null, report: state, daily_look: daily } }),
   )
+  await page.route('**/api/v1/servers/srv_paris/safety/daily-look*', (route) => {
+    const { on } = route.request().postDataJSON()
+    if (route.request().url().includes('plan=true')) {
+      const change = { before: null, after: null, warnings: ['Nothing is installed.'] }
+      return route.fulfill({ json: { plan_id: null, change } })
+    }
+    daily = on
+    sent.push({ daily: on })
+    return route.fulfill({ json: { id: 'srv_paris', audit_event_id: 'evt_1' } })
+  })
   await page.route('**/api/v1/servers/srv_paris/safety/changes*', (route) => {
     const step = route.request().postDataJSON()
     if (route.request().url().includes('plan=true')) {
@@ -105,6 +116,21 @@ test('CrowdSec is switched on and an address is let in again', async ({ page, po
   await expect(dialog).toBeHidden()
   const unblocked = { what: 'unblock', address: '203.0.113.77' }
   expect(sent).toEqual([{ what: 'crowd_sec', on: true }, unblocked])
+})
+
+test('a daily look is switched on after a question, and off again', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await needsOneOf(page, podnest, ['system_updates'])
+  const sent = await play(page)
+  await page.goto(`${podnest.url}/server-safety/srv_paris`)
+  const part = page.getByRole('region', { name: 'Look every day' })
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('Nothing is installed.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Switch it on' }).click()
+  await part.getByRole('button', { name: 'Switch off' }).click()
+  await expect(part.getByRole('button', { name: 'Switch on' })).toBeVisible()
+  expect(sent).toEqual([{ daily: true }, { daily: false }])
 })
 
 test('a scan of images is ordered and its result is shown', async ({ page, podnest }) => {

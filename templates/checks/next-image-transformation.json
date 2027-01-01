@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.0.3",
-  "checked_at": "2026-12-31T07:45:51.375Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T08:22:17.648Z",
+  "seconds": 25,
+  "memory_mb": {
+    "imgproxy": 13,
+    "next-image-transformation": 19
+  }
 }

@@ -79,5 +79,6 @@
   "also": {
     "collection": "coolify",
     "path": "templates/compose/argilla.yaml"
-  }
+  },
+  "fixed": true
 }

@@ -36,8 +36,8 @@ pub(crate) async fn put(
         let mut header = tar::Header::new_gnu();
         header.set_entry_type(tar::EntryType::Regular);
         header.set_size(text.expose().len() as u64);
-        // Apps run as any user, and nobody else sees the volume.
-        header.set_mode(0o644);
+        // Apps run as any user, and nobody else sees the volume. A script can be the start command.
+        header.set_mode(if text.expose().starts_with("#!") { 0o755 } else { 0o644 });
         header.set_mtime(1);
         tar.append_data(&mut header, format!("{}/new", row.id), text.expose().as_bytes())
             .internal()?;

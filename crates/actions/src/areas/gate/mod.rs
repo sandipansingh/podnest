@@ -17,7 +17,12 @@ use serde_json::json;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
-    areas::{ports, previews::open_copies, services::Found},
+    areas::{
+        ports,
+        previews::open_copies,
+        services::Found,
+        visitor_access::{self, Shared},
+    },
     register_action,
 };
 
@@ -32,17 +37,25 @@ pub const PERMISSION: &str = "services.read";
 /// `services.settings`, because other actions change those without the approval that this needs.
 const KEY: &str = "login_gate:";
 
-/// Whether visitors have to sign in.
+/// Whether visitors have to sign in, also because of the environment or project.
 pub async fn is_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    Ok(is_own_on(db, service_id).await? || is_shared(db, service_id).await?)
+}
+
+/// Whether the service itself asks for it.
+pub async fn is_own_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     let row = settings::Entity::find().filter(settings::Column::Key.eq(key(service_id)));
     Ok(row.one(db).await?.is_some())
 }
 
-/// The IDs of all services with a gate. `engine` asks this when it builds the routes.
+/// The IDs of all services whose visitors have to sign in, like `is_on`. `engine` asks this when it
+/// builds the routes.
 pub async fn all_on(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
     let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
     let rows = rows.all(db).await?;
-    Ok(rows.iter().filter_map(|row| Some(row.key.strip_prefix(KEY)?.to_owned())).collect())
+    let own = rows.iter().filter_map(|row| Some(row.key.strip_prefix(KEY)?.to_owned()));
+    let shared = visitor_access::All::load(db, None).await?;
+    Ok(own.chain(shared.with_sign_in().cloned()).collect())
 }
 
 /// Only for [`SetLoginGate`], and for actions that make a copy of a service: a copy needs the gate
@@ -63,6 +76,11 @@ pub async fn save(tx: &WriteTx, service_id: &str, on: bool) -> Result<()> {
         .await?;
     }
     Ok(())
+}
+
+async fn is_shared(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let shared = visitor_access::of_service(db, service_id).await?;
+    Ok(matches!(shared, Some((_, Shared::SignIn))))
 }
 
 fn key(service_id: &str) -> String {
@@ -114,8 +132,11 @@ impl Action for SetLoginGate {
         if service.kind == ServiceKind::Database {
             return Err(Error::conflict("A database has no web address, so it needs no gate."));
         }
-        let before = is_on(&**tx, &service.id).await?;
+        let before = is_own_on(&**tx, &service.id).await?;
         let warning = match (before, self.on) {
+            (true, false) if is_shared(&**tx, &service.id).await? => Some(
+                "Visitors still have to sign in, because its environment or project asks for it.",
+            ),
             (true, false) => Some("Everyone on the internet can open it."),
             (false, true) => Some("Visitors have to sign in, and so do other programs."),
             _ => None,
@@ -132,7 +153,7 @@ impl Action for SetLoginGate {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(GateState, Undo)> {
-        let before = is_on(&**tx, &self.service_id).await?;
+        let before = is_own_on(&**tx, &self.service_id).await?;
         let undo = Undo::Run {
             action: Self::NAME,
             args: json!({ "service_id": self.service_id, "on": before }),

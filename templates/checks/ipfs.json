@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:47:40.878Z",
-  "seconds": 54
+  "checked_at": "2027-01-01T06:51:25.722Z",
+  "seconds": 27,
+  "memory_mb": {
+    "ipfs": 60
+  }
 }

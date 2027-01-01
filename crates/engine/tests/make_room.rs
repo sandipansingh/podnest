@@ -107,7 +107,7 @@ fn a_full_disk_costs_only_old_versions_that_a_commit_can_bring_back() {
         let world = World::on(db).await;
         world.wants_messages().await;
         let shop = world.app("shop").await;
-        let old = versions(&shop, 4).await;
+        let old = versions(&shop, 5).await;
         let folder = world.upload_app("folder").await;
         ends_quickly(&folder).await;
         let mut uploads = Vec::new();
@@ -131,18 +131,18 @@ fn a_full_disk_costs_only_old_versions_that_a_commit_can_bring_back() {
         assert_eq!(make_room(&world.engine, LOCAL_SERVER, false).await.unwrap().versions, 0);
         settle(&world).await;
         let done = make_room(&world.engine, LOCAL_SERVER, false).await.unwrap();
-        // One round did not help, so versions are not what fills this disk. Unless a test beside this
-        // one freed something in that moment: then it goes on.
-        if done.versions == 1 {
+        // Two rounds in a row did not help, so versions are not what fills this disk. Unless a test
+        // beside this one freed something in that moment: then it goes on.
+        if done.versions == 2 {
             assert!(done.problem.as_ref().unwrap().contains("not what fills this disk"));
-            assert_eq!(left(&shop.id, &old), [false, true, true, true]);
+            assert_eq!(left(&shop.id, &old), [false, false, true, true, true]);
         }
         assert_eq!(last(world.cx.db.read(), LOCAL_SERVER).await.unwrap(), Some(done.clone()));
-        assert_eq!(done.versions + clean(&world, false).await, 2);
+        assert_eq!(done.versions + clean(&world, false).await, 3);
 
-        assert_eq!(left(&shop.id, &old), [false, false, true, true]);
-        assert_eq!(runs(&old[3].id), Some(true));
-        assert_eq!(shop.visit("/").await, (200, "version 4".into()));
+        assert_eq!(left(&shop.id, &old), [false, false, false, true, true]);
+        assert_eq!(runs(&old[4].id), Some(true));
+        assert_eq!(shop.visit("/").await, (200, "version 5".into()));
         // Nobody else has these files any more.
         assert_eq!(left(&folder.id, &uploads), [true; 3]);
         assert!(has(&foreign) && has(&unknown));
@@ -158,24 +158,24 @@ fn a_full_disk_costs_only_old_versions_that_a_commit_can_bring_back() {
         };
         let before = told().await;
         assert!(before.contains("shop in My Shop #1"), "{before}");
-        assert!(before.contains("#2."), "{before}");
+        assert!(before.contains("#3."), "{before}");
         let events = audit_events::Entity::find()
             .filter(audit_events::Column::Action.eq("versions.remove"))
             .all(world.cx.db.read())
             .await
             .unwrap();
         // One each time the oldest one went.
-        assert_eq!(events.len(), 2);
+        assert_eq!(events.len(), 3);
 
         // The one before still can come back, and a new deploy works without the cache.
-        world.act(Rollback { deploy_id: old[2].id.clone() }).await;
+        world.act(Rollback { deploy_id: old[3].id.clone() }).await;
         world.finish().await;
-        assert_eq!(shop.visit("/").await, (200, "version 3".into()));
+        assert_eq!(shop.visit("/").await, (200, "version 4".into()));
         assert_eq!(folder.visit("/").await, (200, "three".into()));
 
         // There is nothing more to give up, so nobody hears of it again.
         make_room(&world.engine, LOCAL_SERVER, false).await.unwrap();
-        assert_eq!(left(&shop.id, &old), [false, false, true, true]);
+        assert_eq!(left(&shop.id, &old), [false, false, false, true, true]);
         assert_eq!(told().await, before);
 
         settle(&world).await;

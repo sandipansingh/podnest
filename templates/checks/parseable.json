@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.6.5",
-  "checked_at": "2026-12-30T23:58:14.114Z",
-  "seconds": 18
+  "checked_at": "2027-01-01T07:49:34.881Z",
+  "seconds": 25,
+  "memory_mb": {
+    "parseable": 10
+  }
 }

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:39:24.078Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T08:14:08.571Z",
+  "seconds": 48,
+  "memory_mb": {
+    "danmu-app": 304,
+    "postgres": 78
+  }
 }

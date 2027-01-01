@@ -110,6 +110,20 @@ test('an Owner chooses which connection writes to people', async ({ page, podnes
   await expect(mail.getByText('Off', { exact: true })).toBeVisible()
 })
 
+test('an Owner chooses how long a sign-in lasts', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/settings/sign-in`)
+  const length = page.getByRole('list', { name: 'How long a sign-in lasts' })
+  await expect(length.getByText('30 days')).toBeVisible()
+  await length.getByRole('button', { name: 'Change' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('People stay signed in for').selectOption('7 days')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(length.getByText('7 days')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(length.getByText('30 days')).toBeVisible()
+})
+
 test('a forgotten password is replaced with the link', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.context().clearCookies()

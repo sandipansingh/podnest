@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v2.2.5",
-  "checked_at": "2026-12-30T23:16:38.806Z",
-  "seconds": 45
+  "checked_at": "2027-01-01T06:45:33.668Z",
+  "seconds": 59,
+  "memory_mb": {
+    "chiefonboarding": 223,
+    "db": 36
+  }
 }

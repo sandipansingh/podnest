@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Extras, Mount, Result, Secret};
 use url::Url;
 
 use super::{DatabaseEngine, DbSpec, LOCK_LIMIT, Rules};
@@ -31,7 +31,8 @@ struct Postgres;
 const RESTORE: &str = r#"
 set -e
 user=$1 database=$2 new=podnest_restore
-export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s -c lc_messages=C"
+# Without search_path, only what PostgreSQL itself brings is found.
+export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s -c lc_messages=C -c search_path="
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 start=$folder/start all=$folder/all main=$folder/main late=$folder/late log=$folder/log
@@ -66,7 +67,9 @@ createdb -U "$user" --maintenance-db=template1 --template=template0 "$new"
 sql -v new="$new" <<'SQL'
 REVOKE ALL ON DATABASE :"new" FROM PUBLIC;
 SQL
-if ! cat "$start" - | pg_restore -U "$user" -d "$new" --no-owner --exit-on-error "$@"; then fail; fi
+# It sets search_path by itself. Some extensions, such as those of PostGIS, add to the usual one.
+if ! cat "$start" - | PGOPTIONS="${PGOPTIONS% -c search_path=}" \
+    pg_restore -U "$user" -d "$new" --no-owner --exit-on-error "$@"; then fail; fi
 
 if [ -n "$late" ]; then
     pg_restore --no-owner --use-list="$late" -f "$folder/sql" "$start" || fail
@@ -117,7 +120,7 @@ SQL
 /// table: all of it belongs to the user of this database. Anything else that fails is an error.
 ///
 /// It runs as the database's user, because `psql` also runs programs that a file names.
-const IMPORT: &str = r#"
+pub(super) const IMPORT: &str = r#"
 set -e
 if [ "$(id -u)" = 0 ]; then exec su -s /bin/sh -c "$1" postgres import "$@"; fi
 user=$2 database=$3
@@ -172,6 +175,8 @@ if [ "$ended" != 0 ]; then tail -n 5 "$log" >&2; exit 1; fi
 filled() {
     sql -d "$1" -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        -- An index or a type is not listed as part of the extension that made it.
+        AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
         AND NOT EXISTS (SELECT FROM pg_depend d
             WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')"
 }
@@ -292,6 +297,12 @@ exec docker-entrypoint.sh postgres -c ssl=on \
     -c hba_file="$folder/pg_hba.conf" "$@"
 "#;
 
+/// Docker gives 64 MB, which large queries and the indexes of pgvector do not fit into. It uses memory
+/// only when it is needed, and counts in the limit of the container.
+fn shared_bytes(memory_mb: u64) -> u64 {
+    (memory_mb / 4).max(64) * 1024 * 1024
+}
+
 impl Postgres {
     fn script(script: &str, name: &str, db: &DbSpec) -> ContainerCommand {
         ContainerCommand::new(["sh", "-c", script, name, &db.username, &db.database])
@@ -351,6 +362,8 @@ impl DatabaseEngine for Postgres {
                 "ssl_key_file",
                 "ssl_ca_file",
                 "ssl_crl_*",
+                // With `md5`, nobody could sign in any more after a new password.
+                "password_encryption",
                 // The usual log, which Podnest shows, would be empty.
                 "logging_collector",
             ],
@@ -392,6 +405,7 @@ impl DatabaseEngine for Postgres {
             memory_mb: db.memory_mb,
             cpu_milli: db.cpu_milli,
             restart: true,
+            extras: Extras { shm_bytes: Some(shared_bytes(db.memory_mb)), ..Default::default() },
             ..Default::default()
         })
     }
@@ -526,13 +540,18 @@ mod tests {
 
     impl Container {
         fn start(db: &DbSpec) -> Self {
+            let image = Postgres.container(db).unwrap().image;
+            Self::start_image(db, &image)
+        }
+
+        fn start_image(db: &DbSpec, image: &str) -> Self {
             let spec = Postgres.container(db).unwrap();
             let mut docker = Command::new("docker");
             docker.args(["run", "-d", "--rm", "--tmpfs", &spec.mounts[0].target]);
             for (name, value) in &spec.env {
                 docker.arg("-e").arg(format!("{name}={}", value.expose()));
             }
-            let out = docker.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
+            let out = docker.arg(image).args(spec.command.iter().flatten()).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let container = Self(String::from_utf8(out.stdout).unwrap().trim().to_owned());
             container.wait(db);
@@ -728,6 +747,80 @@ mod tests {
         }
     }
 
+    /// The images behind "Extras" in the dashboard, in dashboard/src/areas/databases/extras.ts.
+    #[test]
+    fn what_extras_save_comes_back() {
+        for (version, image, name, make, ask) in [
+            (
+                "18",
+                "pgvector/pgvector:pg18",
+                "vector",
+                "CREATE TABLE t (id int, v vector(2)); CREATE INDEX ON t USING hnsw (v vector_l2_ops);
+                 INSERT INTO t VALUES (1, '[1,1]'), (2, '[9,9]')",
+                "SELECT id FROM t ORDER BY v <-> '[8,8]' LIMIT 1",
+            ),
+            (
+                "17",
+                "postgis/postgis:17-3.6",
+                "postgis",
+                "CREATE TABLE t (id int, v geometry(Point)); CREATE INDEX ON t USING gist (v);
+                 INSERT INTO t VALUES (1, 'POINT(1 1)'), (2, 'POINT(9 9)')",
+                "SELECT id FROM t ORDER BY v <-> 'POINT(8 8)'::geometry LIMIT 1",
+            ),
+        ] {
+            let db = sample(version);
+            let real = Container::start_image(&db, image);
+            let query = |on: &Container, sql: &str| on.query(&db, db.password.expose(), sql);
+            query(&real, &format!("CREATE EXTENSION IF NOT EXISTS {name}; {make}")).unwrap();
+            let copy = real.ok(&Postgres.dump(&db), b"");
+            query(&real, "DELETE FROM t WHERE id = 2").unwrap();
+            real.ok(&Postgres.restore(&db), &copy);
+            assert_eq!(query(&real, ask).unwrap(), "2", "{image}");
+            // As in the check of a backup.
+            let empty = Container::start_image(&db, image);
+            empty.ok(&Postgres.restore(&db), &copy);
+            empty.ok(&Postgres.check(&db), b"");
+            assert_eq!(query(&empty, ask).unwrap(), "2", "{image}");
+        }
+    }
+
+    /// These images make extensions in each new database, and some only come back with the usual
+    /// search_path.
+    #[test]
+    fn extensions_of_other_images_come_back() {
+        for (version, image, name) in [
+            ("14", "postgis/postgis:14-3.5", "postgis_tiger_geocoder"),
+            ("17", "postgis/postgis:17-3.5", "postgis_tiger_geocoder"),
+            ("14", "pgvector/pgvector:pg14", "vector"),
+            ("18", "pgvector/pgvector:pg18", "vector"),
+        ] {
+            let db = sample(version);
+            let real = Container::start_image(&db, image);
+            let query = |on: &Container, sql: &str| on.query(&db, db.password.expose(), sql);
+            let own = format!(
+                "CREATE EXTENSION IF NOT EXISTS {name}; CREATE SCHEMA own;
+                CREATE EXTENSION hstore WITH SCHEMA own; CREATE TABLE own.t (id int, h own.hstore);
+                INSERT INTO own.t VALUES (1, 'a=>1'), (2, 'b=>2')"
+            );
+            query(&real, &own).unwrap();
+            let all =
+                "SELECT string_agg(e.extname || ' in ' || n.nspname, ', ' ORDER BY e.extname) FROM pg_extension e
+                JOIN pg_namespace n ON n.oid = e.extnamespace";
+            let before = query(&real, all).unwrap();
+            assert!(before.contains(name), "{image}: {before}");
+            let copy = real.ok(&Postgres.dump(&db), b"");
+            query(&real, "DELETE FROM own.t WHERE id = 2").unwrap();
+            // A new one is as when a backup is checked.
+            for on in [&real, &Container::start_image(&db, image)] {
+                on.ok(&Postgres.restore(&db), &copy);
+                on.ok(&Postgres.check(&db), b"");
+                assert_eq!(query(on, all).unwrap(), before, "{image}");
+                let asked = "SELECT h OPERATOR(own.->) 'b' FROM own.t WHERE id = 2";
+                assert_eq!(query(on, asked).unwrap(), "2", "{image}");
+            }
+        }
+    }
+
     /// What the tools of PostgreSQL write, from a server with other users and another database.
     #[test]
     fn postgres_reads_files_from_elsewhere() {
@@ -845,6 +938,14 @@ mod tests {
         }
         // This ends the app's connections, and so its locks.
         container.ok(&Postgres.restore(&db), &copy);
+    }
+
+    #[test]
+    fn it_shares_a_quarter_of_its_memory() {
+        for (memory_mb, shared_mb) in [(128, 64), (256, 64), (512, 128), (2048, 512)] {
+            let spec = Postgres.container(&DbSpec { memory_mb, ..sample("17") }).unwrap();
+            assert_eq!(spec.extras.shm_bytes, Some(shared_mb * 1024 * 1024), "{memory_mb}");
+        }
     }
 
     #[test]

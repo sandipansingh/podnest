@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v0.33.0",
-  "checked_at": "2026-12-31T09:15:59.761Z",
-  "seconds": 37
+  "checked_at": "2027-01-01T07:11:43.092Z",
+  "seconds": 40,
+  "memory_mb": {
+    "bdr": 9,
+    "kopia-certs": 0,
+    "kopia-server": 76
+  }
 }

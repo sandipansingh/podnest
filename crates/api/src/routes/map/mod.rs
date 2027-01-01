@@ -13,7 +13,11 @@ use axum::{
 };
 use podnest_actions::{
     Target,
-    areas::{env_vars::open, services::Reach},
+    areas::{
+        deploys::stopped_apps,
+        env_vars::open,
+        services::{Reach, free_domain},
+    },
 };
 use podnest_core::Error;
 use podnest_db::{
@@ -27,7 +31,11 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use super::{projects::Environment, servers};
+use super::{
+    projects::{Environment, opened_by_environments},
+    servers,
+    services::trouble::Trouble,
+};
 use crate::{Answer, AppState, Caller, Places, Routes};
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -48,6 +56,12 @@ pub struct MapService {
     pub engine: Option<String>,
     /// Whether visitors see one of its deploys
     pub live: bool,
+    /// A person stopped it
+    pub stopped: bool,
+    /// Its live version crashes again and again
+    pub crashing: bool,
+    /// No server it runs on answers
+    pub server_lost: bool,
     pub last_deploy: Option<LastDeploy>,
     /// Where it runs. Its own server comes first, and after it those with a copy of the app
     pub servers: Vec<MapServer>,
@@ -112,9 +126,11 @@ async fn read(
         kind: "project",
         id: Some(id.clone()),
     };
-    caller.require("projects.read", &target)?;
-
     let places = Places::load(db, &caller.access).await?;
+    if !opened_by_environments(&places, &caller).contains(&id) {
+        caller.require("projects.read", &target)?;
+    }
+
     // The environments of this project in which the caller has a permission.
     let with = |permission| {
         let mut ids = places.with(&caller.access, permission, "map");
@@ -144,19 +160,26 @@ async fn read(
     let mut last = last_deploys(db, &rows, &with("deploys.read")).await?;
     let mut engines = engines(db, &rows, &with("databases.read")).await?;
 
+    let stopped = stopped_apps(db).await?;
+    let trouble =
+        Trouble::load(db, &rows.iter().collect::<Vec<_>>(), state.cx.clock.now_ms()).await?;
     let mut copies = copies(db, &rows).await?;
     let on: BTreeSet<&str> = rows
         .iter()
         .map(|row| &*row.server_id)
         .chain(copies.values().flatten().map(|id| &**id))
         .collect();
-    let names = servers::names(db, &caller, on).await?;
+    let names = servers::names(db, &caller, &places, on).await?;
 
     let environments = environments.iter().filter_map(|id| places.get(id));
     let services = rows.into_iter().map(|row| MapService {
         engine: engines.remove(&row.id),
         last_deploy: last.remove(&row.id),
         live: row.live_deploy_id.is_some(),
+        // Those that are no app keep it in their settings.
+        stopped: stopped.contains(&row.id) || row.settings.0["stopped"] == true,
+        crashing: trouble.is_crashing(&row),
+        server_lost: trouble.is_lost(&row),
         servers: std::iter::once(row.server_id)
             .chain(copies.remove(&row.id).unwrap_or_default())
             .map(|id| MapServer { name: names.get(&id).cloned(), id })
@@ -288,7 +311,8 @@ async fn links(
     if let Some(domain) = &state.config.apps_domain {
         let apps = rows
             .iter()
-            .filter(|row| row.kind == ServiceKind::App && Reach::of(row) == Reach::Public);
+            .filter(|row| row.kind == ServiceKind::App && Reach::of(row) == Reach::Public)
+            .filter(|row| free_domain(Some(domain), &row.server_id).is_some());
         public.extend(
             apps.map(|row| (format!("{}.{domain}", row.slug).to_ascii_lowercase(), &*row.id)),
         );

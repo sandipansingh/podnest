@@ -1,8 +1,9 @@
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, request, type ServerResponse } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
-import { expect, setUp, test as base, type Podnest } from './podnest.ts'
+import { addressOf, expect, noErrors, type Podnest, setUp, test as base } from './podnest.ts'
 
 type Stand = {
   url: string
@@ -12,27 +13,56 @@ type Stand = {
 
 /** Stands in for the live logs, so that a test decides what comes and when. */
 const test = base.extend<{ stand: Stand }>({
-  stand: async ({}, use) => {
+  stand: async ({ browserName, podnest }, use) => {
     const connections: Stand['connections'] = []
     const server = createServer((request, response) => {
       response.writeHead(200, { 'content-type': 'text/event-stream' })
-      response.flushHeaders()
+      // As the server does. Firefox says that it is connected only after the first byte.
+      response.write(':\n\n')
       connections.push({ response, lastId: request.headers['last-event-id']?.toString() })
     })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-    const { port } = server.address() as AddressInfo
-    await use({ url: `http://127.0.0.1:${port}/`, connections })
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+    // WebKit lets nobody lead a page to another address, so there both have the same one.
+    const both = browserName === 'webkit' ? await inFront(podnest.url, url) : undefined
+    if (both) podnest.url = both.url
+    await use({ url: both ? `${both.url}${STAND_IN}` : url, connections })
+    both?.close()
     server.closeAllConnections()
     server.close()
   },
 })
 
-test.beforeEach(({ page }) => {
-  page.on('console', (message) => {
-    const expected = /Failed to load resource/.test(message.text())
-    expect.soft(message.type() === 'error' && !expected, message.text()).toBe(false)
+const STAND_IN = '/stand-in'
+
+/** One address for both: for `web`, and for the stand-in of the logs. */
+async function inFront(web: string, stand: string) {
+  const server = createServer((asked, answer) => {
+    const to = asked.url === STAND_IN ? new URL(stand) : new URL(asked.url ?? '/', web)
+    const ask = to.protocol === 'https:' ? httpsRequest : request
+    const passed = ask(to, { method: asked.method, headers: asked.headers }, (from) => {
+      answer.writeHead(from.statusCode ?? 502, from.headers)
+      answer.flushHeaders()
+      from.on('error', () => answer.destroy()).pipe(answer)
+    })
+    passed.on('error', () => answer.destroy())
+    answer.on('close', () => passed.destroy())
+    asked.pipe(passed)
   })
-  page.on('pageerror', (error) => expect.soft(error, String(error)).toBeUndefined())
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  const address = await addressOf('webkit', (server.address() as AddressInfo).port)
+  return {
+    url: address.url,
+    close: () => {
+      address.close()
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+test.beforeEach(({ page }) => {
+  noErrors(page)
 })
 
 const START = Date.UTC(2026, 11, 31, 8)
@@ -114,6 +144,21 @@ test('follows new lines, and shows HTML and colors as plain text', async ({
   await expect(log.getByText('line 599', { exact: true })).toBeInViewport()
 })
 
+test('only a line that says it is an error is red', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  const rows = page.getByRole('region', { name: 'Log lines' }).getByRole('listitem')
+  send(stand, line(1, 'start worker processes', { stream: 'err' }))
+  send(stand, line(2, 'ERROR: no route', { stream: 'err' }) + line(3, '{"level":"error"}'))
+  await expect(rows).toHaveCount(3)
+  await expect(rows.nth(0)).toContainText('err')
+  const ground = (at: number) =>
+    rows.nth(at).evaluate((element) => getComputedStyle(element).backgroundColor)
+  const plain = 'rgba(0, 0, 0, 0)'
+  expect(await ground(0)).toBe(plain)
+  expect(await ground(1)).not.toBe(plain)
+  expect(await ground(2)).not.toBe(plain)
+})
+
 test('searches, filters, pauses and downloads', async ({ page, podnest, stand }) => {
   await openLogs(page, podnest, stand)
   const log = page.getByRole('region', { name: 'Log lines' })
@@ -162,6 +207,33 @@ test('a search says from when on there are lines', async ({ page, podnest, stand
   await page.getByLabel('Search').fill('')
   await page.getByLabel('Time').selectOption('Last 24 hours')
   await expect(note).toBeHidden()
+})
+
+test('a search can load older lines', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  const asked: (string | null)[] = []
+  await page.route(/\/api\/v1\/services\/[^/]+\/logs\?/, (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get('lines'))
+    return route.continue({ url: stand.url })
+  })
+  send(stand, lines(5000, 6000))
+  await expect(page.getByText('1,000 lines')).toBeVisible()
+  await page.getByLabel('Search').fill('line 4321')
+  await expect(page.getByText('No line fits.')).toBeVisible()
+  await page.getByRole('button', { name: 'Load older lines' }).click()
+  await expect.poll(() => stand.connections.length).toBe(2)
+  expect(asked).toEqual(['10000'])
+  expect(stand.connections[1]?.lastId).toBeUndefined()
+  // What is here stays until the others come.
+  await expect(page.getByText('0 of 1,000 lines')).toBeVisible()
+  send(stand, lines(0, 6000))
+  await expect(page.getByText('1 of 6,000 lines')).toBeVisible()
+  const log = page.getByRole('region', { name: 'Log lines' })
+  await expect(log.getByText('line 4321')).toBeVisible()
+  // Now the whole log is here.
+  await expect(page.getByRole('button', { name: 'Load older lines' })).toBeHidden()
+  send(stand, line(6000, 'line 4321 again'))
+  await expect(page.getByText('2 of 6,001 lines')).toBeVisible()
 })
 
 test('what Podnest writes itself is marked once', async ({ page, podnest, stand }) => {

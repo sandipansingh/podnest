@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:47:46.241Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T07:33:29.260Z",
+  "seconds": 19,
+  "memory_mb": {
+    "nginx": 6
+  }
 }

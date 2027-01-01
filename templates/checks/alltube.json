@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:34:13.516Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T08:11:19.717Z",
+  "seconds": 37,
+  "memory_mb": {
+    "alltube": 18
+  }
 }

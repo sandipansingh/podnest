@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, openSettings, type Podnest, setUp, test } from "./podnest.ts";
+import { copied, expect, openSettings, type Podnest, setUp, test } from "./podnest.ts";
 
 // Only `web` runs here, and the list, the installation and the deploys are the part of `engine`.
 // So these tests play that part. `crates/engine/tests/template_updates.rs` has the real one.
@@ -29,6 +29,7 @@ const details = {
   license: "MIT",
   checked_at: 1_798_000_000_000,
   compose: "services: {}",
+  uses_address: true,
   variables: [
     { name: "SMTP_HOST", default: null, required: true, secret: false },
     { name: "SMTP_PASSWORD", default: null, required: false, secret: true },
@@ -179,17 +180,51 @@ test("an installation shows its passwords once", async ({ page, podnest }) => {
     "SMTP_HOST",
   ]);
 
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Copy all of them" }).click();
   await expect(
     page.getByRole("status").filter({ hasText: /^Copied$/ }),
   ).toBeAttached();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    "=made-1",
-  );
+  expect(await copied(page)).toContain("=made-1");
   await page.getByRole("button", { name: "I saved them" }).click();
   await expect(page.getByRole("heading", { name: "Our blog" })).toBeVisible();
   await expect(page.getByText("made-1")).toHaveCount(0);
+});
+
+test("an install says how much memory it needs, and warns if the server has less", async ({
+  page,
+  podnest,
+}) => {
+  await start(page, podnest);
+  let uses_mb: number | null = 1552;
+  let too_little = true;
+  const asked: string[] = [];
+  await page.route(/\/api\/v1\/templates\/blog$/, (route) =>
+    route.fulfill({ json: { ...details, uses_mb } }),
+  );
+  await page.route(/\/api\/v1\/templates\/blog\/memory/, (route) => {
+    asked.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: { uses_mb, too_little } });
+  });
+  const warning = page.getByText(/this server has less than that free/);
+  await page.goto(`${podnest.url}/templates/blog`);
+  await expect(page.getByText("About 1.5 GB at the start")).toBeVisible();
+  await expect(warning).toBeVisible();
+  expect(asked[0]).toMatch(/^\?server_id=./);
+  // It is only a warning.
+  await expect(page.getByRole("button", { name: "Install" })).toBeEnabled();
+
+  too_little = false;
+  await page.reload();
+  await expect(page.getByText("About 1.5 GB at the start")).toBeVisible();
+  await expect.poll(() => asked.length).toBeGreaterThan(1);
+  await expect(warning).toHaveCount(0);
+
+  const before = asked.length;
+  uses_mb = null;
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Install" })).toBeVisible();
+  await expect(page.getByText("at the start")).toHaveCount(0);
+  expect(asked).toHaveLength(before);
 });
 
 test("an install has daily backups, unless there is no place or nobody wants them", async ({
@@ -313,9 +348,15 @@ test("an update to a version of the team says what it runs", async ({
   await page.route(/\/api\/v1\/services\/svc_1\/update(\?|$)/, (route) => {
     const { search } = new URL(route.request().url());
     sent.push(search);
-    const after = { images: { app: "example/blog:2" }, open_ports: true };
+    const before = { total_memory_mb: 1024 };
+    const after = {
+      images: { app: "example/blog:2" },
+      open_ports: true,
+      total_memory_mb: 7168,
+      too_little_memory: true,
+    };
     const json = search
-      ? { plan_id: "plan_1", change: { before: {}, after, warnings: [] } }
+      ? { plan_id: "plan_1", change: { before, after, warnings: [] } }
       : { id: "svc_1", audit_event_id: "evt_2" };
     return route.fulfill({ json });
   });
@@ -324,6 +365,10 @@ test("an update to a version of the team says what it runs", async ({
   const question = page.getByRole("dialog");
   await expect(question.getByText("app: example/blog:2")).toBeVisible();
   await expect(question.getByText(/opens ports on the server/)).toBeVisible();
+  await expect(
+    question.getByText(/up to 7 GB of memory. Now it is 1 GB/),
+  ).toBeVisible();
+  await expect(question.getByText(/too little memory free/)).toBeVisible();
   expect(sent).toEqual(["?plan=true"]);
   await question.getByRole("button", { name: "Update to 2.0" }).click();
   await expect(question).toHaveCount(0);
@@ -677,4 +722,62 @@ test("a template starts from a Compose project, without its values", async ({
   await expect(
     page.getByText(/values of its env vars were left out/),
   ).toBeVisible();
+});
+
+test("an own domain becomes the main address of a service", async ({
+  page,
+  podnest,
+}) => {
+  const project = await start(page, podnest);
+  const { service } = await installed(page, project);
+  const domain = {
+    id: "dom_1",
+    host: "shop.example.org",
+    path: "/",
+    port: null,
+    redirect_to: null,
+    headers: {},
+    access_rules: {},
+    status: "waiting_for_dns",
+  };
+  await page.route(/\/services\/svc_1\/domains(\?|$)/, (route) =>
+    route.fulfill({ json: { items: [domain], next: null } }),
+  );
+  await page.route(/\/services\/svc_1\/login-gate$/, (route) =>
+    route.fulfill({ json: { on: false } }),
+  );
+  const asked: unknown[] = [];
+  await page.route(/\/services\/svc_1\/main-address$/, (route) => {
+    asked.push(route.request().postDataJSON());
+    service.settings = {
+      template: "blog",
+      main_addresses: { HOST: "shop.example.org" },
+    };
+    return route.fulfill({ json: { id: "svc_1", audit_event_id: "evt_1" } });
+  });
+  const use = page.getByRole("button", {
+    name: "Use shop.example.org as the main address",
+  });
+  const address = `${podnest.url}/templates/installed/svc_1/domains`;
+  await page.goto(address);
+  await expect(page.getByRole("link", { name: "shop.example.org" })).toBeVisible();
+  await expect(use).toBeHidden();
+
+  domain.status = "live";
+  await page.goto(address);
+  await expect(
+    page.getByText("Our blog uses our-blog.example.com in its links"),
+  ).toBeVisible();
+  await use.click();
+  await page.getByRole("button", { name: "Use it and start again" }).click();
+  await expect(
+    page.getByText("Our blog uses shop.example.org in its links"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Use our-blog.example.com as the main address",
+    }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  expect(asked).toEqual([{ host: "shop.example.org" }]);
 });

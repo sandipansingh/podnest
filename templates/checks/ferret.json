@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2026.11.4",
-  "checked_at": "2026-12-31T00:07:39.079Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:49:25.782Z",
+  "seconds": 39,
+  "memory_mb": {
+    "ferret": 130
+  }
 }

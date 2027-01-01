@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "v4.0.1",
-  "checked_at": "2026-12-30T23:07:23.190Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T12:18:02.000Z",
+  "seconds": 77,
+  "memory_mb": {
+    "app-service": 1504,
+    "couchdb-service": 270,
+    "minio-service": 54,
+    "proxy-service": 7,
+    "redis-service": 8,
+    "worker-service": 288
+  }
 }

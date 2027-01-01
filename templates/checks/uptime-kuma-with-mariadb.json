@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2",
-  "checked_at": "2026-12-31T08:53:38.526Z",
-  "seconds": 65
+  "checked_at": "2027-01-01T07:45:19.936Z",
+  "seconds": 59,
+  "memory_mb": {
+    "mariadb": 92,
+    "uptime-kuma": 117
+  }
 }

@@ -7,6 +7,7 @@ export const area: Area = {
   // The menu it is in has the name Settings already.
   title: 'General',
   nav: 'settings',
+  needs: { right: 'settings.read', in: 'team' },
   group: 'This Podnest',
   icon: SlidersHorizontal,
   order: 6,

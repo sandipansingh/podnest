@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.15.6",
-  "checked_at": "2026-12-30T23:13:09.129Z",
-  "seconds": 47
+  "checked_at": "2027-01-01T07:45:34.960Z",
+  "seconds": 73,
+  "memory_mb": {
+    "castopod": 51,
+    "mariadb": 112,
+    "redis": 6
+  }
 }

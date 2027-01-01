@@ -1,21 +1,24 @@
 import { useNavigate } from '@tanstack/react-router'
-import { Mail, Pencil, Trash2, UserPlus } from 'lucide-react'
+import { Link2, Mail, Pencil, Trash2, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
-import { api } from '../../api/client'
+import { api, client } from '../../api/client'
 import type { Invite, Member, Role, Team } from '../../api/schema'
-import { Button, Field, Load } from '../../ui'
+import { Button, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { focus } from '../../ui/fields'
+import { Check, focus } from '../../ui/fields'
+import { useNow } from '../../ui/now'
 import { Table, Tools } from '../../ui/Table'
 import { BarActions } from '../../ui/Trail'
 import { closeUndo } from '../../ui/undo'
-import { useProjects, useRefresh } from '../projects/data'
+import { readAll, useProjects, useRefresh } from '../projects/data'
 import { useAllEnvironments, useInvites, useMembers, useRoles } from './data'
 import { GrantFields, readGrant } from './Grant'
+import { Help } from './Help'
 import { Face, Filter, FormWindow, IconButton, Named, OnlyOnce, Section, When } from './parts'
 import { byPerson, type Person } from './people'
 import { mayGive } from './permissions'
+import { useQuery } from '@tanstack/react-query'
 
 const WHOLE_TEAM = 'The whole team'
 const FIELDS = ['email', 'project_id', 'environment_id', 'role_id']
@@ -189,6 +192,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
   // Nobody changes someone who has more rights than they have themselves.
   const above = !role || !mayGive(me.data?.teams ?? [], role.permissions, place)
   const text = names.inWords(member)
+  const owns = person.roles.some(({ role_id }) => names.role(role_id)?.permissions.includes('*'))
 
   return (
     <>
@@ -214,6 +218,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
           onClick={() => setOpen('remove')}
         />
       )}
+      {first && !myself && !owns && can('*') && can('*', { team_id }) && <Help person={person} />}
       {open === 'add' && (
         <FormWindow
           title={`Give ${name} another role`}
@@ -260,6 +265,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
           <p className="wrap-anywhere">
             {member.email}: {text}.
           </p>
+          {last && <KeysThatStop person={person} team_id={team_id} />}
           {last && (
             <p>
               {myself ? 'You lose' : 'They lose'} all access to this team, and{' '}
@@ -273,23 +279,87 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
   )
 }
 
-function NewInvite({ team }: { team: Team }) {
+/** Whatever uses these keys stops, such as a script that somebody forgot. */
+function KeysThatStop({ person, team_id }: { person: Person; team_id: string }) {
+  const keys = useQuery({
+    queryKey: ['get', '/api-keys', 'all'],
+    queryFn: () =>
+      readAll(async (after) => {
+        const { data } = await client.GET('/api-keys', { params: { query: { limit: 100, after } } })
+        return data!
+      }),
+  })
+  const names = keys.data
+    ?.filter((key) => key.user_id === person.user_id && key.team_id === team_id)
+    .map((key) => key.name)
+  if (!names?.length) return <Problem error={keys.error} />
+  return (
+    <p className="wrap-anywhere">
+      These API keys stop working: <strong>{names.join(', ')}</strong>. If a program uses one, first
+      give it a key that belongs to the team.
+    </p>
+  )
+}
+
+type Made = { email: string; url: string; sent: boolean }
+
+/** Makes the link of an invite. */
+function useCreateInvite(done: (made?: Made) => void) {
   const refresh = useRefresh()
-  const maySomewhere = useMaySomewhere(team)
-  const [adding, setAdding] = useState(false)
-  const [made, setMade] = useState<{ email: string; url: string }>()
   const create = api.useMutation('post', '/invites', {
-    onSuccess: async (answer, sent) => {
-      if ('url' in answer) {
-        // Without a domain, as on a developer's machine, the answer is only the path.
-        const url = new URL(answer.url, window.location.origin).href
-        setMade({ email: sent.body.email, url })
-      }
+    onSuccess: async (answer, { body }) => {
+      // Without a domain, as on a developer's machine, the answer is only the path.
+      done(
+        'url' in answer
+          ? {
+              email: body.email,
+              url: new URL(answer.url, window.location.origin).href,
+              sent: body.send_email === true,
+            }
+          : undefined,
+      )
       // The link must not stay in memory once it is closed.
       create.reset()
-      setAdding(false)
       await refresh()
     },
+  })
+  return create
+}
+
+/** Only if an Owner has switched on emails to people. */
+function SendEmail() {
+  const mail = api.useQuery('get', '/sign-in/forgot-password')
+  if (!mail.data?.available) return null
+  return <Check label="Also send the link by email" name="send_email" />
+}
+
+const wantsEmail = (form: FormData) => form.has('send_email')
+
+function MadeLink({ made, close }: { made: Made; close: () => void }) {
+  return (
+    <OnlyOnce
+      title={made.sent ? 'The link is on its way' : 'Send this link'}
+      label="Invite link"
+      secret={made.url}
+      close={close}
+    >
+      <p className="wrap-anywhere">
+        {made.sent
+          ? `Podnest sends it to ${made.email} now. If no email arrives, send them the link yourself.`
+          : `Send it to ${made.email}.`}{' '}
+        It works once, for 7 days. It is shown only now.
+      </p>
+    </OnlyOnce>
+  )
+}
+
+function NewInvite({ team }: { team: Team }) {
+  const maySomewhere = useMaySomewhere(team)
+  const [adding, setAdding] = useState(false)
+  const [made, setMade] = useState<Made>()
+  const create = useCreateInvite((link) => {
+    setMade(link)
+    setAdding(false)
   })
   return (
     <>
@@ -307,7 +377,12 @@ function NewInvite({ team }: { team: Team }) {
           fields={FIELDS}
           send={(form) =>
             create.mutate({
-              body: { team_id: team.id, email: String(form.get('email')), ...readGrant(form) },
+              body: {
+                team_id: team.id,
+                email: String(form.get('email')),
+                send_email: wantsEmail(form),
+                ...readGrant(form),
+              },
             })
           }
           close={() => {
@@ -325,21 +400,10 @@ function NewInvite({ team }: { team: Team }) {
             error={create.error}
           />
           <GrantFields team_id={team.id} permission="invites.create" error={create.error} />
+          <SendEmail />
         </FormWindow>
       )}
-      {made && (
-        <OnlyOnce
-          title="Send this link"
-          label="Invite link"
-          secret={made.url}
-          close={() => setMade(undefined)}
-        >
-          <p className="wrap-anywhere">
-            Send it to {made.email}. It works once, for 7 days. It is shown only now, and Podnest
-            sends no email by itself.
-          </p>
-        </OnlyOnce>
-      )}
+      {made && <MadeLink made={made} close={() => setMade(undefined)} />}
     </>
   )
 }
@@ -347,43 +411,102 @@ function NewInvite({ team }: { team: Team }) {
 function OpenInvites({ team }: { team: Team }) {
   const invites = useInvites(team.id)
   const names = useNames(team.id)
+  const now = useNow()
+  const [made, setMade] = useState<Made>()
   return (
     <Load query={invites}>
-      {(items) =>
-        items.length > 0 && (
-          <Section title="Open invites">
-            <Table
-              label="Open invites"
-              rows={items}
-              id={(invite) => invite.id}
-              empty=""
-              columns={[
-                {
-                  title: 'Email',
-                  cell: (invite) => <Named icon={<Face icon={Mail} />}>{invite.email}</Named>,
-                },
-                { title: 'Role', cell: (invite) => <RoleCell {...names.said(invite)} /> },
-                {
-                  title: 'Where',
-                  wideOnly: true,
-                  cell: (invite) => <span className="text-muted">{names.whereOf(invite)}</span>,
-                },
-                {
-                  title: 'Link ends',
-                  wideOnly: true,
-                  cell: (invite) => (
-                    <span className="text-muted">
-                      <When at={invite.expires_at} />
-                    </span>
-                  ),
-                },
-              ]}
-              actions={(invite) => <TakeBack invite={invite} />}
-            />
-          </Section>
-        )
-      }
+      {(items) => (
+        <>
+          {made && <MadeLink made={made} close={() => setMade(undefined)} />}
+          {items.length > 0 && (
+            <Section title="Open invites">
+              <Table
+                label="Open invites"
+                rows={items}
+                id={(invite) => invite.id}
+                empty=""
+                columns={[
+                  {
+                    title: 'Email',
+                    cell: (invite) => <Named icon={<Face icon={Mail} />}>{invite.email}</Named>,
+                  },
+                  { title: 'Role', cell: (invite) => <RoleCell {...names.said(invite)} /> },
+                  {
+                    title: 'Where',
+                    wideOnly: true,
+                    cell: (invite) => <span className="text-muted">{names.whereOf(invite)}</span>,
+                  },
+                  {
+                    title: 'Link ends',
+                    wideOnly: true,
+                    cell: (invite) => (
+                      <span className="text-muted">
+                        {invite.expires_at <= now ? 'Too old' : <When at={invite.expires_at} />}
+                      </span>
+                    ),
+                  },
+                ]}
+                actions={(invite) => (
+                  <>
+                    {invite.expires_at <= now && <NewLink invite={invite} done={setMade} />}
+                    <TakeBack invite={invite} />
+                  </>
+                )}
+              />
+            </Section>
+          )}
+        </>
+      )}
     </Load>
+  )
+}
+
+/** For an invite whose link is too old. */
+function NewLink({ invite, done }: { invite: Invite; done: (made?: Made) => void }) {
+  const [asking, setAsking] = useState(false)
+  const can = useCan()
+  const create = useCreateInvite((link) => {
+    setAsking(false)
+    done(link)
+  })
+  if (!can('invites.create', invite)) return null
+  const { team_id, email, role_id, project_id, environment_id } = invite
+  return (
+    <>
+      <IconButton
+        icon={Link2}
+        label={`Make a new link for ${email}`}
+        onClick={() => setAsking(true)}
+      />
+      {asking && (
+        <FormWindow
+          title={`Make a new link for ${email}?`}
+          action="Make invite link"
+          pending={create.isPending}
+          error={create.error}
+          fields={[]}
+          send={(form) =>
+            create.mutate({
+              body: {
+                team_id,
+                email,
+                role_id,
+                project_id,
+                environment_id,
+                send_email: wantsEmail(form),
+              },
+            })
+          }
+          close={() => {
+            create.reset()
+            setAsking(false)
+          }}
+        >
+          <p>The role and the place stay the same. The link works for 7 days.</p>
+          <SendEmail />
+        </FormWindow>
+      )}
+    </>
   )
 }
 

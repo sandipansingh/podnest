@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:55:17.983Z",
-  "seconds": 143
+  "checked_at": "2027-01-01T07:30:25.762Z",
+  "seconds": 168,
+  "memory_mb": {
+    "paperclip": 509,
+    "postgres": 129
+  }
 }

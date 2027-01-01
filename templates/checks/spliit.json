@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:37:16.211Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T07:03:48.975Z",
+  "seconds": 56,
+  "memory_mb": {
+    "spliit": 60,
+    "spliit-db": 26
+  }
 }

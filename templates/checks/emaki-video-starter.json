@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.0.0",
-  "checked_at": "2026-12-30T23:55:13.291Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T07:15:42.491Z",
+  "seconds": 57,
+  "memory_mb": {
+    "emaki-video-starter": 15
+  }
 }

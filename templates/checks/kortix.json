@@ -1,6 +1,16 @@
 {
   "ok": true,
   "version": "0.14.19",
-  "checked_at": "2026-12-31T00:05:46.144Z",
-  "seconds": 92
+  "checked_at": "2027-01-01T08:12:26.561Z",
+  "seconds": 95,
+  "memory_mb": {
+    "api": 307,
+    "auth": 11,
+    "db": 128,
+    "frontend": 137,
+    "gateway": 44,
+    "kong": 191,
+    "rest": 24,
+    "storage": 150
+  }
 }

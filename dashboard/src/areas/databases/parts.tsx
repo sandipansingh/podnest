@@ -3,7 +3,8 @@ import { Button, Panel, Problem, type Strong } from '../../ui'
 import { CopyButton } from '../../ui/Copy'
 import { type Look, Status } from '../../ui/Status'
 import { Window } from '../../ui/Window'
-import type { State } from './data'
+import { troubleOf } from '../projects/words'
+import type { Database, State } from './data'
 
 const states: Record<State, [word: string, look: Look]> = {
   starting: ['Starting', 'building'],
@@ -14,8 +15,11 @@ const states: Record<State, [word: string, look: Look]> = {
   failed: ['Failed', 'failed'],
 }
 
-export function StateLabel({ state }: { state: State }) {
+export function StateLabel({ of }: { of: Database }) {
+  const { state } = of.database
   const [word, look] = states[state]
+  const trouble = troubleOf(state !== 'stopped', of)
+  if (trouble) return <Status look={trouble.look}>{trouble.word}</Status>
   return <Status look={look}>{word}</Status>
 }
 

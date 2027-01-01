@@ -44,6 +44,16 @@ pub(crate) fn addresses(rules: &Rules, unknown: &[String]) -> Option<Value> {
         message: "This site is not open to your IP address.".into(),
         refresh_seconds: None,
     };
+    if let Some(open) = &rules.open_paths {
+        // As the visitor sent it, so that nobody reads it in another way than this.
+        let open = json!({ "vars_regexp": { "{http.request.uri}": { "pattern": open } } });
+        for case in &mut out {
+            match case["not"].as_array_mut() {
+                Some(not) => not.push(open.clone()),
+                None => case["not"] = json!([open]),
+            }
+        }
+    }
     let routes = json!([{ "match": out, "handle": [static_page(&page)], "terminal": true }]);
     Some(json!({ "handler": "subroute", "routes": routes }))
 }

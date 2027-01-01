@@ -58,23 +58,37 @@ export function settingsOf(form: Form) {
   const submodules = submodulesOf(form)
   return {
     ...(base_images && { base_images }),
-    ...(form.reach && { reach: form.reach }),
+    // One choice for people, and two settings.
+    ...(form.reach && {
+      reach: form.reach === 'jobs' ? 'nobody' : form.reach,
+      only_jobs: form.reach === 'jobs' ? true : null,
+    }),
     ...(submodules && { submodules }),
     ...(form.copies && { copies: Number(form.copies) }),
     ...(form.most_copies !== undefined && { most_copies: number(form.most_copies) }),
     build: buildOf(form),
     build_on: placeOf(form.build_on),
+    start_arguments: form.start_arguments || null,
     install_command: form.install_command || null,
     build_command: form.build_command || null,
     output_dir: form.output_dir || null,
     patch: form.patch || null,
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,
+    before_live_minutes: number(form.before_live_minutes),
+    after_live_command: form.after_live_command || null,
     port: number(form.port),
+    https_inside: form.https_inside ? true : null,
     health_path: form.health_path || null,
     health_timeout_seconds: number(form.health_timeout_seconds),
     memory_mb: number(form.memory_mb),
     save_database: form.save_database ? true : null,
+    newest_build_only: form.newest_build_only ? true : null,
+    keep_git: form.keep_git ? true : null,
+    stop_first: form.stop_first ? true : null,
+    ...(form.deploy_on !== undefined && {
+      deploy_by_hand: form.deploy_on === 'hand' ? true : null,
+    }),
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
@@ -82,7 +96,14 @@ export function settingsOf(form: Form) {
     [
       name in Exclude<
         keyof AppSettings,
-        'base_images' | 'submodules' | 'copies' | 'most_copies' | 'reach' | 'docker'
+        | 'base_images'
+        | 'submodules'
+        | 'copies'
+        | 'most_copies'
+        | 'reach'
+        | 'only_jobs'
+        | 'deploy_by_hand'
+        | 'docker'
       >
     ]: unknown
   }
@@ -155,7 +176,8 @@ function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
   if (form.connection_id !== undefined) next.connection_id = form.connection_id || null
   if (form.branch !== undefined) next.branch = form.branch || null
   if (form.root_dir !== undefined) next.root_dir = form.root_dir
-  if (form.deploy_on !== undefined) {
+  // By hand, the rest stays for when somebody changes it back.
+  if (form.deploy_on !== undefined && form.deploy_on !== 'hand') {
     next.tag_pattern = form.deploy_on === 'tag' ? form.tag_pattern || null : null
   }
   if (form.watch_paths !== undefined) {

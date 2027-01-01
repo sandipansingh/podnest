@@ -10,8 +10,11 @@ Projects, servers and API keys belong to a **team**. Only the owner of the insta
 ## Invite people
 
 Open **Settings**, then **Teams**, and your team. Choose **Invite someone**, enter their email and
-choose a role. Podnest shows
-an invite link. Send it to them yourself. It works for 7 days.
+choose a role. Podnest shows an invite link. Send it to them yourself. It works for 7 days.
+
+If an owner has switched on emails to people, in the settings under **Sign-in**, you can tick **Also
+send the link by email**. When a link is too old, its invite stays in the list. Choose
+**Make a new link** there.
 
 ## Roles
 

@@ -43,8 +43,8 @@ offer instead.
 
 ## From your own computer
 
-While you write an app, you can use the database through a private tunnel. The database stays
-closed to the internet. You need the `podnest` program, the Podnest command line tool.
+You can use the database on your own computer through a private tunnel. It stays closed to the
+internet. You need the `podnest` program, the Podnest command line tool.
 
 Sign in once. The **Connect** tab shows the exact line for your dashboard:
 
@@ -52,11 +52,36 @@ Sign in once. The **Connect** tab shows the exact line for your dashboard:
 podnest login https://podnest.example.com
 ```
 
-Then run this in the folder of an app that uses the database:
+### In a program such as TablePlus or DBeaver
+
+```sh
+podnest db shop-db
+```
+
+- It shows the host, port and username to enter. Podnest never shows the password again, so enter the
+  one you saved.
+- The port is the usual one of the database, or another if that is in use. Choose it yourself with
+  `--port 5433`.
+- The database is open only to programs on your computer, until you press Ctrl+C.
+- It asks before it opens a production database. `--yes` skips the question.
+
+Older versions of `podnest` do not have this command.
+
+### While you write an app
+
+Run this in the folder of an app that uses the database:
 
 ```sh
 podnest dev
 ```
 
-It starts the app on your computer and shows the address of the database there, for as long as it
-runs.
+- It asks once for the password of the database, because Podnest never shows it again. Older versions
+  of `podnest` ask for the whole address, such as `DATABASE_URL`.
+- It asks before it opens a production database.
+- Then it starts the app on your computer and shows the address of the database there, for as long as
+  it runs.
+- Without a script `dev` in `package.json`, write how the app starts: `podnest dev -- node server.js`.
+
+Your answers are in `.podnest/dev.env` in the app's folder. After the password changes, delete its
+line there and run `podnest dev` again. If you did not save the password, choose **Change password** on
+the **Connect** tab.

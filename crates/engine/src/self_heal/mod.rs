@@ -50,7 +50,7 @@ use tokio::{
 
 use crate::{
     Engine, backups, compose,
-    deploy::{self, copies::wanted},
+    deploy::{self, check::ask_beside, copies::wanted},
     host::{ContainerState, Host},
     repair::{away, may_build, tell},
     sites::live,
@@ -406,14 +406,15 @@ async fn ask(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<(Strin
     let Some(before) = runs().await? else { return Ok((String::new(), Answer::Unknown)) };
     let port = deploy::port(row).to_string();
     let command = ["sh", "-c", SCRIPT, "sh", &port, &settings.health_path].map(str::to_owned);
-    let said = match timeout(ASK_TIMEOUT, host.run_beside(name, &command)).await {
-        Ok(Ok(output)) => String::from_utf8_lossy(&output.out).into_owned(),
-        Ok(Err(error)) => {
-            tracing::debug!("{name} could not be asked: {error}");
-            return Ok((before.id, Answer::Unknown));
-        }
-        Err(_) => return Ok((before.id, Answer::Unknown)),
-    };
+    let said =
+        match timeout(ASK_TIMEOUT, ask_beside(host, name, settings.https_inside, &command)).await {
+            Ok(Ok(output)) => String::from_utf8_lossy(&output.out).into_owned(),
+            Ok(Err(error)) => {
+                tracing::debug!("{name} could not be asked: {error}");
+                return Ok((before.id, Answer::Unknown));
+            }
+            Err(_) => return Ok((before.id, Answer::Unknown)),
+        };
     let answer = if said.contains("HTTP/") {
         Answer::Answers
     } else if !said.contains("asked") {

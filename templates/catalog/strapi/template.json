@@ -99,5 +99,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/strapi"
-  }
+  },
+  "fixed": true
 }

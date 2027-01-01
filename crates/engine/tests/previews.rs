@@ -4,7 +4,7 @@
 mod git_host;
 mod world;
 
-use std::{fs, sync::atomic::Ordering};
+use std::{fs, sync::atomic::Ordering, time::Duration};
 
 use git_host::{HOOK_SECRET, Pull, Shop, TOKEN, deleted_message, pull_message};
 use podnest_actions::{
@@ -12,7 +12,11 @@ use podnest_actions::{
     areas::{
         deploys::CreateDeploy,
         env_vars::CreateEnvVar,
-        previews::{ApprovePreview, BRANCHES, Branches, Details, SetPreviews, all_details},
+        previews::{
+            ApprovePreview, BRANCHES, Branches, Details, RequestPreview, SetPreviewVars,
+            SetPreviews, VarValue, WantedVar, all_details, refused,
+        },
+        volumes::{CreateFile, WriteConfigFile},
     },
     run as act,
 };
@@ -25,8 +29,9 @@ use podnest_db::{
     },
     testing::both,
 };
+use podnest_engine::previews::look;
 use serde_json::{Value, json};
-use world::{SITE, World, docker, git, run};
+use world::{SITE, World, docker, git, registry::Registry, run};
 
 const ADDRESS: &str = "shop-pr-7.apps.test";
 
@@ -46,6 +51,49 @@ async fn shop<'a>(world: &'a World, provider: &'static str) -> Shop<'a> {
     shop.shows("/", "main").await;
     world.act(SetPreviews::of_pulls(shop.app.id.clone(), true)).await;
     shop
+}
+
+#[test]
+fn a_preview_can_read_the_config_file_of_its_app() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let (id, place) = (shop.app.id.as_str(), "/app/www/config.txt");
+        let file = CreateFile::new(id, "config", place, Secret::from("color: red"));
+        let file = world.act(file).await.id;
+        tell(&shop, &change(&shop, "blue"), &shop.repo, true).await;
+        shop.shows_at(ADDRESS, "/config.txt", "color: red").await;
+        let content = Secret::from("color: green");
+        world.act(WriteConfigFile { service_id: id.into(), id: file, content }).await;
+        tell(&shop, &change(&shop, "blue two"), &shop.repo, true).await;
+        shop.shows_at(ADDRESS, "/config.txt", "color: green").await;
+    });
+}
+
+#[test]
+fn a_preview_builds_with_its_own_address() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        shop.app.env("APP_URL", "https://shop.com").await;
+        let vars = vec![WantedVar {
+            name: "APP_URL".into(),
+            value: Some(VarValue("${PODNEST_URL}/#${PODNEST_PULL_REQUEST}".into())),
+            secret: false,
+            build_time: true,
+        }];
+        world.act(SetPreviewVars { service_id: shop.app.id.clone(), vars }).await;
+        change(&shop, "blue");
+        let build = SPY.replace("RUN env", "RUN --mount=type=secret,id=APP_URL,env=APP_URL env");
+        let commit = shop.app.push(&[("Dockerfile", &build), ("www/index.html", "two")]);
+        tell(&shop, &commit, &shop.repo, true).await;
+        shop.shows_at(ADDRESS, "/", "two").await;
+        let env = visit(&shop, "/run.txt").await.1;
+        assert!(env.contains(&format!("APP_URL=https://{ADDRESS}/#7\n")), "{env}");
+        // The first build sees it too, which a frontend needs.
+        let env = visit(&shop, "/build.txt").await.1;
+        assert!(env.contains(&format!("APP_URL=https://{ADDRESS}/#7\n")), "{env}");
+    });
 }
 
 /// A commit on another branch than `main`.
@@ -141,10 +189,19 @@ async fn follows_its_pull_request(provider: &'static str) {
     let shop = shop(&world, provider).await;
     let own = shop.repo.clone();
 
+    world.wants(json!(["deploy.live"])).await;
     let one = change(&shop, "blue one");
     tell(&shop, &one, &own, true).await;
     shop.shows_at(ADDRESS, "/", "blue one").await;
     shop.shows("/", "main").await;
+    // Tests of a fresh preview can take its address from the message.
+    let told = world.told_of("deploy.live").await;
+    let facts = told.last().unwrap()["facts"].as_array().unwrap();
+    for (name, value) in
+        [("Commit", &one[..7]), ("Pull request", "#7"), ("Address", &format!("https://{ADDRESS}"))]
+    {
+        assert!(facts.contains(&json!({ "name": name, "value": value })), "{name}: {facts:?}");
+    }
     let answer = world.ask("GET", ADDRESS, "/").send().await.unwrap();
     assert_eq!(answer.headers()["x-robots-tag"], "noindex", "a search could find it");
     // The code is as trusted as the app itself, so it gets the same.
@@ -197,6 +254,34 @@ async fn follows_its_pull_request(provider: &'static str) {
 }
 
 #[test]
+fn github_has_a_button_that_opens_the_preview() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let own = shop.repo.clone();
+        let url = format!("https://{ADDRESS}");
+        let is = |commit: &str, state: &str, url: &str| (commit.into(), state.into(), url.into());
+        let one = change(&shop, "blue one");
+        tell(&shop, &one, &own, true).await;
+        assert_eq!(shop.host.deployments.all(), [is(&one, "success", &url)]);
+        assert!(shop.host.deployments.was_asked());
+
+        // While the next one is built, and if that fails, the button opens what is there.
+        let bad = shop.app.push(&[("Dockerfile", "FROM busybox:1.37\nRUN false\n")]);
+        tell(&shop, &bad, &own, true).await;
+        assert_eq!(shop.host.deployments.all(), [is(&one, "success", &url)]);
+        let two = change(&shop, "blue two");
+        tell(&shop, &two, &own, true).await;
+        let after = [is(&one, "inactive", ""), is(&two, "success", &url)];
+        assert_eq!(shop.host.deployments.all(), after);
+
+        tell(&shop, &two, &own, false).await;
+        let after = [is(&one, "inactive", ""), is(&two, "inactive", "")];
+        assert_eq!(shop.host.deployments.all(), after);
+    });
+}
+
+#[test]
 fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
     run(async {
         let world = World::new().await;
@@ -245,6 +330,9 @@ fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
             on: None,
             branches: None,
             comments: Some(false),
+            only_touched: None,
+            label: None,
+            any_base: None,
         };
         world.act(quiet).await;
         let before = comments(&shop).len();
@@ -298,6 +386,7 @@ async fn asks_before_it_runs_a_fork(provider: &'static str) {
 
     tell(&shop, &two, "stranger/shop", false).await;
     assert_eq!(left(&shop).await, ["", "", ""]);
+    assert!(!shop.host.deployments.was_asked(), "a fork got the button");
 }
 
 const OF_BRANCH: &str = "shop-git-blue.apps.test";
@@ -367,6 +456,51 @@ async fn follows_a_branch(provider: &'static str) {
     assert!(preview(&shop).await.0.closed_at.is_some());
     assert_eq!(left(&shop).await, ["", "", ""]);
     shop.shows("/", "main").await;
+}
+
+/// The names under which the host shows how the deploys of a commit went.
+fn checks_of(shop: &Shop<'_>, commit: &str) -> Vec<String> {
+    let all = shop.host.statuses.lock().unwrap();
+    let of_commit = all.iter().filter(|(path, _)| path.contains(commit));
+    let mut names: Vec<_> =
+        of_commit.map(|(_, body)| body["context"].as_str().unwrap().to_owned()).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[test]
+fn every_preview_of_an_app_has_the_same_check() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let main = git(&shop.app.folder, &["rev-parse", "main"]);
+        let [own] = checks_of(&shop, &main).try_into().unwrap();
+
+        // First a branch without a pull request, which the pull request then takes over.
+        want_branches(&shop, &["blue"]).await;
+        let one = change(&shop, "blue one");
+        push(&shop, "blue", &one).await;
+        remember(&shop).await;
+        let mut wanted = Vec::new();
+        for (number, text) in [(7, "blue two"), (8, "blue three")] {
+            let commit = &change(&shop, text);
+            let from = &*shop.repo;
+            let pull = Pull { number, branch: "blue", commit, from, open: true, at: None };
+            let message = pull_message(shop.provider, HOOK_SECRET, &shop.repo, &pull);
+            assert_eq!(shop.send(message).await.0, 200);
+            for row in all(&shop).await {
+                let mut more = shop.world.more.lock().unwrap();
+                if !more.contains(&row.environment_id) {
+                    more.push(row.environment_id);
+                }
+            }
+            world.finish().await;
+            wanted.push(checks_of(&shop, commit));
+        }
+        assert_eq!(wanted, vec![vec![format!("{own}/preview")]; 2]);
+        assert_eq!(checks_of(&shop, &one), [format!("{own}/preview")]);
+    });
 }
 
 /// These hosts have no place in the repository itself from where a fork can be read.
@@ -690,6 +824,38 @@ fn a_team_with_many_apps_asks_for_one_after_another() {
 }
 
 #[test]
+fn a_person_gets_the_preview_of_a_branch_while_previews_are_off() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        world.act(SetPreviews::of_pulls(shop.app.id.clone(), false)).await;
+        let ask = async |branch: &str| {
+            world.act(RequestPreview::of_branch(&shop.app.id, branch)).await;
+            world.finish().await;
+            refused(&world.cx, world.cx.db.read(), &shop.app.id).await.unwrap()
+        };
+        let [never] = ask("never-was").await.try_into().unwrap();
+        assert_eq!(never.branch.as_deref(), Some("never-was"));
+        assert!(never.reason.contains("no such branch"), "{}", never.reason);
+
+        change(&shop, "blue one");
+        assert_eq!(ask("blue").await, [never]);
+        remember(&shop).await;
+        shop.shows_at(OF_BRANCH, "/", "blue one").await;
+        // It follows its branch, and ends with it.
+        let two = change(&shop, "blue two");
+        push(&shop, "blue", &two).await;
+        shop.shows_at(OF_BRANCH, "/", "blue two").await;
+        git(&shop.app.folder, &["checkout", "-q", "-f", "main"]);
+        git(&shop.app.folder, &["branch", "-q", "-D", "blue"]);
+        let message = deleted_message("github", HOOK_SECRET, &shop.repo, "blue");
+        assert_eq!(shop.send(message).await.0, 200);
+        shop.wait().await;
+        assert!(preview(&shop).await.0.closed_at.is_some());
+    });
+}
+
+#[test]
 fn a_message_about_a_branch_is_only_a_hint() {
     run(both(|db| async move {
         let world = World::on(db).await;
@@ -802,4 +968,143 @@ fn many_made_up_branches_take_one_place() {
         assert_eq!(looks().await, 5);
         assert!(all(&shop).await.is_empty());
     }));
+}
+
+#[test]
+fn only_apps_that_a_pull_request_touches_get_a_preview() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let id = &shop.app.id;
+        shop.follow(|source| source.watch_paths = vec!["www".into(), "Dockerfile".into()]).await;
+        world.act(SetPreviews::of_touched(id, true)).await;
+        let folder = &shop.app.folder;
+        let none = async || {
+            world.finish().await;
+            all(&shop).await.is_empty()
+        };
+        let send = async |commit: &str| {
+            let pull =
+                Pull { number: 7, branch: "blue", commit, from: &shop.repo, open: true, at: None };
+            let message = pull_message("github", HOOK_SECRET, &shop.repo, &pull);
+            assert_eq!(shop.send(message).await, (200, json!({ "accepted": true })));
+        };
+
+        git(folder, &["checkout", "-q", "-B", "blue"]);
+        let site = [("Dockerfile", SPY), ("www/index.html", "main")];
+        let one = shop.app.push(&[&site[..], &[("api/index.js", "of another app")]].concat());
+        // What others changed in the target meanwhile is not a change of the pull request.
+        git(folder, &["checkout", "-q", "main"]);
+        shop.app.push(&[("Dockerfile", SPY), ("www/index.html", "main two")]);
+        git(folder, &["checkout", "-q", "blue"]);
+        send(&one).await;
+        assert!(none().await);
+
+        // A commit can say so for itself.
+        change(&shop, "quiet");
+        git(folder, &["commit", "-q", "--amend", "-m", "Later [skip preview]"]);
+        let quiet = git(folder, &["rev-parse", "HEAD"]);
+        send(&quiet).await;
+        assert!(none().await);
+
+        // A later push that touches it brings the preview.
+        let two = change(&shop, "blue two");
+        send(&two).await;
+        for _ in 0..50 {
+            world.work.look().await.unwrap();
+            if !all(&shop).await.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        remember(&shop).await;
+        world.finish().await;
+        shop.shows_at(ADDRESS, "/", "blue two").await;
+    });
+}
+
+/// One preview too many is better than one that is missing.
+#[test]
+fn a_pull_request_that_cannot_be_compared_gets_its_preview() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        shop.follow(|source| source.watch_paths = vec!["www".into()]).await;
+        world.act(SetPreviews::of_touched(&shop.app.id, true)).await;
+        let commit = &"1".repeat(40);
+        let pull =
+            Pull { number: 7, branch: "blue", commit, from: &shop.repo, open: true, at: None };
+        shop.send(pull_message("github", HOOK_SECRET, &shop.repo, &pull)).await;
+        world.finish().await;
+        assert!(all(&shop).await.is_empty(), "the host may not show the commit yet");
+        shop.wait().await;
+        remember(&shop).await;
+        assert_eq!(preview(&shop).await.1.commit, *commit);
+    });
+}
+
+#[test]
+fn a_commit_that_says_no_is_not_built() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let say = |text: &str, message: &str| {
+            change(&shop, text);
+            git(&shop.app.folder, &["commit", "-q", "--amend", "--allow-empty", "-m", message]);
+            git(&shop.app.folder, &["rev-parse", "HEAD"])
+        };
+        tell(&shop, &say("one", "One [skip ci]"), &shop.repo, true).await;
+        let copy = preview(&shop).await.1.copy_id;
+        assert!(deploys_of(&shop, &copy).await.is_empty());
+        tell(&shop, &say("two", "Two"), &shop.repo, true).await;
+        shop.shows_at(ADDRESS, "/", "two").await;
+        tell(&shop, &say("three", "Three [Skip Preview]"), &shop.repo, true).await;
+        assert_eq!(deploys_of(&shop, &copy).await.len(), 1);
+        tell(&shop, &say("three", "Three"), &shop.repo, false).await;
+
+        // A branch gets none either.
+        world.act(SetPreviews::of_pulls(&shop.app.id, false)).await;
+        want_branches(&shop, &[]).await;
+        git(&shop.app.folder, &["checkout", "-q", "-B", "green"]);
+        let quiet = say("green", "Green [skip preview]");
+        push(&shop, "green", &quiet).await;
+        assert!(all(&shop).await.iter().all(|row| row.closed_at.is_some()));
+    });
+}
+
+#[test]
+fn a_ready_image_runs_as_a_preview_until_nobody_asks_any_more() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let app = world.image_app("shop", &registry.publish("shop:v1", "main")).await;
+        app.deploy().await;
+        registry.publish("shop:pr-7", "blue one");
+        let ask = async || {
+            let id = world.act(RequestPreview::of_image(&app.id, "pr-7", 7, Some(3))).await.id;
+            world.finish().await;
+            id
+        };
+        let id = ask().await;
+        assert_eq!(world.visit(ADDRESS, "/").await.unwrap(), (200, "blue one".into()));
+        // The same tag with a newer image.
+        registry.publish("shop:pr-7", "blue two");
+        world.team.clock.advance(Duration::from_secs(2 * 24 * 3600));
+        assert_eq!(ask().await, id);
+        assert_eq!(world.visit(ADDRESS, "/").await.unwrap(), (200, "blue two".into()));
+        assert_eq!(app.visit("/").await.1, "main");
+
+        let is_open = async |days: u64| {
+            world.team.clock.advance(Duration::from_secs(days * 24 * 3600));
+            look(&world.engine).await.unwrap();
+            world.finish().await;
+            let row = previews::Entity::find_by_id(&id).one(world.cx.db.read()).await;
+            row.unwrap().unwrap().closed_at.is_none()
+        };
+        assert!(is_open(2).await);
+        assert!(!is_open(1).await);
+        let gone = world.visit(ADDRESS, "/").await;
+        assert!(gone.map_or(true, |(status, _)| matches!(status, 404 | 502)));
+        assert_eq!(app.visit("/").await.1, "main");
+    });
 }
