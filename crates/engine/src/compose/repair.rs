@@ -118,6 +118,20 @@ pub(crate) async fn repair_server(engine: &Engine, server_id: &str) -> Result<()
 }
 
 async fn repair_one(engine: &Engine, service_id: &str) -> Result<()> {
+    let repaired = repair_live(engine, service_id).await;
+    // Who removes a deleted project skips it while its lock is held, so whoever held it looks again.
+    // It asks under the lock, because a person may bring the project back.
+    let db = engine.cx.db.read();
+    if let Some(_lock) = try_lock(service_id)
+        && let Err(Error::NotFound { .. }) = Found::find_active(db, service_id).await
+        && Found::find(db, service_id).await.is_ok()
+    {
+        stop(engine, service_id).await?;
+    }
+    repaired
+}
+
+async fn repair_live(engine: &Engine, service_id: &str) -> Result<()> {
     // Somebody is changing it, and leaves it right.
     let Some(_lock) = try_lock(service_id) else { return Ok(()) };
     // `swarm::repair` does it, also while the project's own server is away.
