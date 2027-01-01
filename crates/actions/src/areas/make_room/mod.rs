@@ -146,13 +146,23 @@ pub async fn order(tx: &WriteTx, server_id: &str, by_person: bool, now_ms: i64) 
     queue::enqueue(tx, job).await
 }
 
+/// Orders the removal of the versions above the number, for one app or for all.
+///
+/// Scheduled jobs of everybody use the same places on a server. So the work for one app waits on the
+/// server of that app, and each team has one place at a time.
 async fn trim_later(cx: &Cx, tx: &WriteTx, service_id: Option<&str>) -> Result<()> {
+    let (server_id, line) = match service_id {
+        Some(id) => {
+            let found = Found::find(&**tx, id).await?;
+            (found.service.server_id, found.place.project.team_id)
+        }
+        None => (LOCAL_SERVER.to_owned(), "all".to_owned()),
+    };
     let job = NewJob {
         kind: JobKind::Cron,
         payload: json!({ "handler": TRIM, "service_id": service_id }),
-        server_id: LOCAL_SERVER.to_owned(),
-        // Each app has its own line, so that a slow server holds up only its own apps.
-        group_key: Some(format!("{TRIM}:{}", service_id.unwrap_or("all"))),
+        server_id,
+        group_key: Some(format!("{TRIM}:{line}")),
         run_at_ms: cx.clock.now_ms() + TRIM_AFTER_MS,
     };
     queue::enqueue(tx, job).await?;

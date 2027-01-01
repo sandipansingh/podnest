@@ -1,6 +1,6 @@
 use podnest_db::{
-    entities::{audit_events, deploys, environments, services, sources},
-    kinds::{DeployState, DeployTrigger, SourceKind},
+    entities::{audit_events, deploys, environments, servers, services, sources},
+    kinds::{DeployState, DeployTrigger, ServerKind, SourceKind},
     sea_orm::{ActiveModelTrait, IntoActiveModel},
     testing::both,
 };
@@ -376,6 +376,40 @@ async fn only_a_version_from_a_commit_can_be_built_again() {
             deploys::Entity::delete_many().exec(&*tx).await.unwrap();
             tx.commit().await.unwrap();
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_work_for_one_app_waits_on_its_own_server_and_behind_its_own_team() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("far".into()),
+            team_id: Set(Some(shop.team.id.clone())),
+            name: Set("Far".into()),
+            kind: Set(ServerKind::Ssh),
+            status: Set("online".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let other = shop.service(ServiceKind::App, "Other").await;
+        for id in [&shop.app, &other] {
+            let mut row = shop.row(id).await.into_active_model();
+            row.server_id = Set("far".into());
+            shop.save(row).await;
+            let keep = KeepVersions { service_id: id.clone(), kept: Some(1) };
+            done(run(&shop.cx, &shop.team.owner, keep).await);
+        }
+        let all = jobs::Entity::find().filter(jobs::Column::GroupKey.starts_with(TRIM));
+        let all = all.all(shop.cx.db.read()).await.unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|job| job.server_id == "far"));
+        assert_eq!(all[0].group_key, all[1].group_key);
     })
     .await;
 }

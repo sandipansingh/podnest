@@ -1,6 +1,9 @@
 //! Earlier versions of apps, and the images that are left of them.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 
 use podnest_actions::{
     Actor, Outcome,
@@ -16,7 +19,7 @@ use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, servers, service_servers, services},
     kinds::ServiceKind,
-    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect},
 };
 use tokio::time::timeout;
 
@@ -81,17 +84,27 @@ pub(crate) async fn keep(
 /// The same for one service or for all, after a person chose a smaller number.
 #[doc(hidden)]
 pub async fn trim(engine: &Engine, service_id: Option<&str>) -> Result<()> {
-    let mut all = services::Entity::find().filter(services::Column::Kind.ne(ServiceKind::Database));
+    let mut all = services::Entity::find()
+        .select_only()
+        .columns([services::Column::Id, services::Column::ServerId])
+        .filter(services::Column::Kind.ne(ServiceKind::Database));
     if let Some(id) = service_id {
         all = all.filter(services::Column::Id.eq(id));
     }
-    for service in all.all(engine.cx.db.read()).await? {
-        match timeout(LONGEST_TRIM, keep(engine, &service.id, false, None)).await {
+    let all: Vec<(String, String)> = all.into_tuple().all(engine.cx.db.read()).await?;
+    let mut slow = HashSet::new();
+    for (id, server_id) in all {
+        // The next deploy of an app removes its old versions too.
+        if slow.contains(&server_id) {
+            continue;
+        }
+        match timeout(LONGEST_TRIM, keep(engine, &id, false, None)).await {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::warn!("old versions of {} stay for now: {error}", service.id);
+            Ok(Err(error)) => tracing::warn!("old versions of {id} stay for now: {error}"),
+            Err(_) => {
+                tracing::warn!("old versions on {server_id} stay for now: it is slow");
+                slow.insert(server_id);
             }
-            Err(_) => tracing::warn!("old versions of {} stay: its server is slow", service.id),
         }
     }
     Ok(())
@@ -169,16 +182,18 @@ async fn delete(engine: &Engine, service: &services::Model, rows: &[deploys::Mod
 pub(super) async fn with_earlier(engine: &Engine, server_id: &str) -> Result<Vec<(String, usize)>> {
     let db = engine.cx.db.read();
     let mut found = Vec::new();
-    for service in on(engine, server_id).await? {
+    for id in on(engine, server_id).await? {
+        let Some(service) = find(engine, &id).await? else { continue };
         let count = earlier(db, &service).await?.len();
         if count > 1 {
-            found.push((service.id, count));
+            found.push((id, count));
         }
     }
     Ok(found)
 }
 
-async fn on(engine: &Engine, server_id: &str) -> Result<Vec<services::Model>> {
+/// The IDs of the apps and projects that have something on a server.
+async fn on(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
     let db = engine.cx.db.read();
     let copies: Vec<String> = service_servers::Entity::find()
         .filter(service_servers::Column::ServerId.eq(server_id))
@@ -191,18 +206,20 @@ async fn on(engine: &Engine, server_id: &str) -> Result<Vec<services::Model>> {
         .add(services::Column::ServerId.eq(server_id))
         .add(services::Column::Id.is_in(copies));
     let all = services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
         .filter(there)
         .filter(services::Column::Kind.ne(ServiceKind::Database));
-    Ok(all.all(db).await?)
+    Ok(all.into_tuple().all(db).await?)
 }
 
 /// Deletes the images on a server that failed deploys left behind, and those of versions that were
 /// given up while something was in the way.
 pub async fn leftovers(engine: &Engine, server_id: &str) -> Result<()> {
-    for service in on(engine, server_id).await? {
-        let Some(_lock) = compose::try_lock(&service.id) else { continue };
-        // Another version may be live by now.
-        let Some(service) = find(engine, &service.id).await? else { continue };
+    for id in on(engine, server_id).await? {
+        let Some(_lock) = compose::try_lock(&id) else { continue };
+        // Read after the lock, or another version may be live by now.
+        let Some(service) = find(engine, &id).await? else { continue };
         leftovers_of(engine, &service, server_id, false).await?;
     }
     Ok(())
