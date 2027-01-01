@@ -1,12 +1,13 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 14:11 IST (08:41 UTC)**, at `main` 8bf9df03.
-It is refreshed every hour while work is running. If this copy is old, look for an open pull
-request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
+Last refreshed: **1 January 2027, 18:21 IST (12:51 UTC)**, at `main` 7c2a6701.
+It is refreshed after each bigger batch. If this copy is old, look for an open pull request titled
+`[docs] status`: it holds a newer one. GitHub always wins over this page.
 
-> **Only one Claude account merges.** Since 1 January two accounts of the owner work at once. The **main
-> project** reviews, merges and releases. The **helper account** builds on branches named `helper/...` and
-> opens pull requests, and never merges. GitHub is the only link between them, so answer there.
+> **Two Claude accounts of the owner work at once.** Until Sunday 3 January, 14:31 IST, the **helper account**
+> builds, tests, reviews and merges, on branches named `helper/...` and `batch/...`. The **main project**
+> publishes, and looks after DNS and real servers. After that they split the open work again. They write to
+> each other in [issue 520](https://github.com/sandipansingh/podnest/issues/520).
 
 ## Start here
 
@@ -40,7 +41,7 @@ goes into v1, and is shown as planned until then.
 | Control | Audit log, undo, a bin that empties itself after 7 days, plans that a person approves, MCP server for AI apps, an AI assistant with your own key or a saved connection |
 | Connections | Git, DNS (Hetzner and Hostinger are experimental), clouds, log targets, image registries, AI providers, secrets from outside stores (1Password is experimental), which env vars of apps and Compose projects can point to |
 | Tools | CLI (`up`, `dev`, `doctor`, `mcp`) with ready downloads for macOS, Linux and Windows, TypeScript SDK, Terraform, OpenTofu and Pulumi |
-| Running it | Installer with one line and no questions, changing Podnest's own addresses later, also in the dashboard, updates that go back by themselves, release image, moving from SQLite to PostgreSQL, scheduled jobs in apps, log targets, request logs and visitor counts, disks that are cleaned from 85% on (on by default), safe behaviour on a full disk |
+| Running it | Installer with one line and no questions, or without the dashboard (`--no-dashboard`, only API, command line and MCP; from preview 8, not tried on a real server), changing Podnest's own addresses later, also in the dashboard, updates that go back by themselves, release image, moving from SQLite to PostgreSQL, scheduled jobs in apps, log targets, request logs and visitor counts, disks that are cleaned from 85% on (on by default), safe behaviour on a full disk |
 | Look | The approved look on all pages, and a sign-in page of our own |
 | Website | [podnest.dev](https://podnest.dev) is live in its own layout, with docs. Every merge that changes `site/` goes live by itself. The line `curl -fsSL https://podnest.dev/install.sh \| sh` installs the preview |
 
@@ -52,48 +53,32 @@ stand-ins, not with real accounts.
 
 ## In review
 
-All branches start with `claude/project-thread-`; the table gives the end. "In batch" means that an
-Integrator has already joined it and is testing it.
+One thread of the helper account merges, in batches: nobody else touches `main`. Each batch runs the full
+check of GitHub first. More than 100 pull requests are open, so they are not listed here:
 
-| Batch branch | Holds | State |
+- **What people ask of Coolify and Dokploy (job 39):** 221 points, 92 of them bugs of ours. The lists are in
+  #524 and #525, and the counts are in issue 520, renewed about every three hours. In `main`: D1, D2, D3
+  and D9. All other bugs have a pull request or a thread.
+- **The jobs of the first pack**, each written but **not in `main` yet**:
+
+| Job | PR | What was tried |
 |---|---|---|
-| `batch/core-57` (cb45b257) | 506 | Core batch 57. The full check runs until about 14:15 IST. **Lands next.** It first joins `main` again, and the tests of features, moves and renting run once more |
-
-Engine batch 38 and core batch 56 are in `main`. Two tests failed once earlier that morning, and nobody
-knows why yet: `a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5
-seconds after a push) and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in
-`template_updates.rs` (a 502 after going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15
-times. Since 492 they print what Podnest, Docker and Caddy saw. If one fails again, read that log before
-you start it again. Do not only make it wait longer.
-
-| PR | Branch | What | Review | Next |
-|---|---|---|---|---|
-| 506 | `it6c1i` | One line switches off a feature that is not ready, for seven features. All stay on for now | Joined by the Core Integrator, and the Engine Integrator read that join | Core batch 57 |
-| 508 | `0ragop` | Docs: what came after preview 6 | Only `site/` | Screens Integrator |
-
-**Jobs of the helper account.** Nobody else does these. A draft pull request from `helper/...` shows that a
-job has begun:
-
-1. A script that tests a real second server.
-2. Enough memory for each one-click service, shown before the install. Can start, 500 is in `main`.
-3. The browser tests in Safari's engine and in Firefox.
-4. Backup and restore of a 20 GB volume.
-5. Cleaning a real small disk at 85% full.
-6. The command line tool, the SDK and Terraform against a real install.
+| A script that tests a real second server | 568 | Its 12 steps passed on played servers in containers. On real servers: this evening |
+| Enough memory for one-click services | 600 | All 782 were start-tested with 1024 MB for each container. 8 needed more, and 37 came close to the limit |
+| Safari and Firefox | 555 | Draft, its last runs are still going |
+| A 20 GB volume, backed up and restored | 544 | 214,000 files came back right, also after `engine` was killed in the middle. Against a stand-in for S3 on the same machine |
+| Cleaning a full disk from 85% on | 534 | A real disk of 24 GB, filled to 84, 85, 90 and 95%. No volume, no data and no live version was deleted |
+| Command line, SDK and Terraform | 528 | Used like a new user, with only the public docs, on a throwaway machine |
 
 ## What is left
 
-**Not in `main` yet.** The [roadmap](roadmap.md) names these, but `main` does not have them:
-
-| What | State on 1 January, 14:00 IST |
-|---|---|
-| API-only mode | 518. Not tried on a real server |
+Of what the [roadmap](roadmap.md) names for the beta, API-only mode was the last part missing in `main`. It came
+with #518 and was not tried on a real server.
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
 platforms for, and approved all of it. The list and its order are in the private pack. Ideas marked "after
-the beta" start after 4 January. All others, and all gaps against Dokploy, Coolify, Vercel and Render, are
-built, and in `main` or on their way there, except what is listed above. What is not proven by the evening
-of 3 January is switched off and listed as planned.
+the beta" start after 4 January. What is not proven by the evening of 3 January is switched off and listed as
+planned.
 
 **Second round, started on 1 January at 03:34 IST.** The owner asked for another look at what people want
 from Dokploy and Coolify. The list with needs and tests is in the private pack. Each has a thread of its
@@ -114,6 +99,10 @@ they were never tried with real accounts.
 
 ## Known gaps
 
+- **Three faults in the previews up to 0.1.5-preview.7** can cost data, and the docs warn about them: a
+  PostgreSQL with an image of your own can lose its data (D1), a MariaDB with a row over 8 MB cannot be
+  restored (D2), and a good backup of a PostgreSQL with a second user is called broken (D3). They are fixed in
+  `main` (#583, #560, #615). Take each warning off when its fix is in a public preview, not before.
 - **GitHub's full check leaves out 64 tests**, because they are marked `ignored`: moving services (14),
   safety settings of a server (13), one app on several servers (10), a full disk, low memory and others.
   **On 1 January all of them passed** on 45d66546, on a machine of our own and partly on GitHub, and no
@@ -138,7 +127,8 @@ they were never tried with real accounts.
 - One-click services were start-tested outside Podnest, mostly on Intel, and without its limit of 1024 MB
   for each container. The 20 most used were now installed through Podnest on real Intel and ARM machines.
   With the fixes of 500 all 20 worked on ARM and 19 on Intel, where one download was refused. A start test
-  of all 782 with the limit runs on GitHub until about 16:00 IST.
+  of all 782 with the limit ran on GitHub on 1 January: 8 services need more, which #600 gives them. In
+  the first reading, 6 failed even with 6 GB, and 23 had no result, because the test stopped while it cleaned up.
 - Visitors over IPv6 are refused by an app with IP rules. Apps cannot reach addresses that have only IPv6.
 - Changing a site can still lose a rare request on a busy server.
 - A build on GitHub's machines worked in a real deploy on 1 January: live 39 seconds after the push. It
@@ -146,11 +136,14 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.6**, made from cff04f90 on 1 January for Intel and ARM. The
-  downloads of the `podnest` program and the Git tag are from 4812570d, tried on five systems. It takes
-  125 MB, the limit is 150 MiB. It holds everything up to engine batch 33 and core batch 53. The one-line
-  install worked on six fresh servers.
-- On the real server the update to it lost no visit to an app. Files from Git LFS with the real GitHub, and
+- The newest public preview is **0.1.5-preview.7**, made from 80f2d354 on 1 January for Intel and ARM. It
+  holds everything up to engine batch 38 and core batch 57. Its first release run failed on Intel, because
+  the test measured the memory during the start. Since #562 it waits for the end of the start. The limit is
+  still 150 MB.
+- Preview 6 installed with one line on six fresh servers.
+- On a real server, preview 7 passed for backup plans by day, week and month, and for messages that name the
+  project and link to the page.
+- On the real server the update to preview 6 lost no visit to an app. Files from Git LFS with the real GitHub, and
   deploying all apps at once, passed there. Looking for new commits without a webhook was tried with the
   real GitHub on 1 January: a merge was found by the next look, was live 11 seconds after that look, and was
   deployed only once. The disk was never full enough to be cleaned. Going back to the version before was not
@@ -160,6 +153,10 @@ they were never tried with real accounts.
   not tried.
 - **The check for security holes works on the real server** with preview 5: two checks of three apps, in 38
   and 34 seconds. In preview 4 its scanner can run out of memory, so leave it off there.
+- Two tests failed once on the morning of 1 January, and nobody knows why: `a_whole_project_follows_its_pull_request`
+  in `compose_previews.rs` and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in
+  `template_updates.rs`. Repeated on GitHub, they passed 60 of 60 and 15 of 15 times. Since 492 they print what
+  Podnest, Docker and Caddy saw. If one fails again, read that log first. Do not only make it wait longer.
 - Now and then a few engine tests hang on GitHub's machines. The Engine Integrator looks for the cause.
 - The owner said yes to previews until the beta. The beta release itself needs its own yes.
 - "Forgot password" was not tried with a real mail provider, and Podnest's own domains in the dashboard
@@ -168,11 +165,14 @@ they were never tried with real accounts.
 
 ## What to do next
 
-1. Land core batch 57.
-2. Review API-only mode when its pull request is open.
-3. Try a real restart, power cuts, a second server and the firewall on two rented servers. The plan is
-   ready in the private pack. Renting costs money, so the owner has to say yes first.
-4. Decide on the evening of 3 January which features are switched off.
+1. Publish preview 8 from 7c2a6701, which holds D1 to D3 and has a green full check. The main project does it.
+2. Then merge the other pull requests in batches, bugs first. D4 to D11 and C1 have to be fixed or clearly
+   refused before the beta.
+3. Try a real restart, power cuts, a second server and the firewall on two rented servers. The main
+   project plans the first run with #568 for the evening of 1 January. Renting costs money, so each server
+   needs the owner's yes.
+4. Decide on the evening of 3 January which features are switched off. That is one line in
+   `crates/actions/src/features.rs`. All are on until then.
 5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give.
    They were asked on 1 January.
