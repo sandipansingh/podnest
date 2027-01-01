@@ -23,7 +23,7 @@ export default defineConfig({
       title: 'Podnest',
       description: 'A free, open source, self-hosted deployment platform. In development.',
       logo: { src: '../dashboard/design/logo/logo-white.svg', replacesTitle: true },
-      // Not favicon.svg: it has no background, so it is black on black in a dark browser on a light system.
+      // One picture with its own background, for every browser and tab bar.
       favicon: '/favicon.ico',
       disable404Route: true,
       head: [

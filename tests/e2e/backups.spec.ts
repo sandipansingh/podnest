@@ -744,6 +744,7 @@ test('a backup is downloaded after a question, and a refusal is shown', async ({
   await page.getByRole('button', { name: 'Download' }).click()
   const question = page.getByRole('dialog')
   await expect(question).toContainText('it is not encrypted')
+  await expect(question.getByText('pg_restore -f backup.sql backup.dump')).toBeVisible()
   await question.getByRole('button', { name: 'Download' }).click()
   await expect(question).toContainText('The place does not answer.')
   allowed = true

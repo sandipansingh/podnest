@@ -8,7 +8,7 @@ Picked by the owner on 31 December 2026: the **Dock** logo, in **black and white
 | `logo/logo-white.svg` | Logo with the name, on black |
 | `logo/logo-black.svg` | The same, on white paper or a white page |
 | `logo/mark-white.svg`, `logo/mark-black.svg` | Only the symbol |
-| `logo/favicon.svg` | Browser tab. Turns black or white with the browser's theme |
+| `logo/favicon.svg` | Browser tab. White on its own black tile, so it shows on light and dark tab bars |
 | `logo/app-icon.svg`, `app-icon-180.png`, `app-icon-512.png` | Phone home screen and app icon |
 
 ## Rules
