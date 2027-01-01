@@ -24,6 +24,7 @@ import {
   StackFields,
   useShownSettings,
 } from './StackFields'
+import { KeyComesNext } from '../deploy-keys/DeployKey'
 import { isOverSsh } from '../projects/source'
 import { REPOSITORY, Repository, sourceOf, useGit } from './Repository'
 
@@ -167,6 +168,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
     can('deploys.create', { ...place, environment_id: id }),
   )
   const shown = ['name', 'server_id', ...(kind === 'git' ? REPOSITORY : ['compose'])]
+  const overSsh = kind === 'git' && git.overSsh
   return (
     <form className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]" onSubmit={send}>
       <Card>
@@ -213,12 +215,15 @@ function NewForm({ project, environments }: { project: Project; environments: En
             <Files rows={files} change={setFiles} />
           </>
         ) : (
-          <Repository
-            project={project}
-            here={`/compose/new/${project.id}`}
-            git={git}
-            error={error}
-          />
+          <>
+            <Repository
+              project={project}
+              here={`/compose/new/${project.id}`}
+              git={git}
+              error={error}
+            />
+            {overSsh && <KeyComesNext />}
+          </>
         )}
       </Card>
       <Card>
@@ -255,14 +260,22 @@ function NewForm({ project, environments }: { project: Project; environments: En
         <Problem error={problem ? new Error(problem) : undefined} />
         <Problem error={error} fields={[...shown, ...settings]} />
         <div className="flex flex-wrap gap-2">
-          {mayDeploy && (
+          {overSsh ? (
             <Button look="go" type="submit" disabled={create.pending}>
-              Create and deploy
+              Create and show the key
             </Button>
+          ) : (
+            <>
+              {mayDeploy && (
+                <Button look="go" type="submit" disabled={create.pending}>
+                  Create and deploy
+                </Button>
+              )}
+              <Button type="submit" look="plain" data-deploy="no" disabled={create.pending}>
+                Create without deploying
+              </Button>
+            </>
           )}
-          <Button type="submit" look="plain" data-deploy="no" disabled={create.pending}>
-            Create without deploying
-          </Button>
         </div>
         {create.question}
       </Card>
