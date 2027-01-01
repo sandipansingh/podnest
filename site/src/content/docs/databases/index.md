@@ -9,6 +9,26 @@ nothing to install on the server.
 Podnest is an early preview. These pages describe what is in the main branch, which can be newer
 than the preview.
 
+:::caution[Update to 0.1.5-preview.8 first]
+Three faults with databases are fixed in 0.1.5-preview.8. If your version is 0.1.5-preview.7 or older,
+[update Podnest](/docs/operate/update/) before you restart, change or restore a database:
+`sudo podnest-admin update`.
+
+- **A PostgreSQL with an image of your own could lose its data.** It happened when the image has another
+  main version than the one chosen in Podnest, such as PostGIS 17 while the version says 18, or a
+  pgvector 17 that came from Dokploy. Podnest now refuses such a start and says which version fits. If
+  you already have such a database, it goes on running after the update, but the update does not move
+  its data. Make a backup of it, and restore that into a new database with the right version.
+  **Don't go back to an older preview with such a database**, because its data could be lost there.
+- **Known fault in 0.1.5-preview.9:** it can't restore a backup of a database with the image
+  `postgis/postgis`. The restore stops and changes nothing, and the backup itself stays good. The next
+  preview corrects it, so wait for that one before you move such a database.
+- A MariaDB with a row over 8 MB could not be restored from its backup, and the failed try left the
+  database empty. Now it comes back, or Podnest says what is missing and changes nothing.
+- A good backup of a PostgreSQL could be shown as broken when the database has a second user. This is
+  fixed for databases made in Podnest, not for those inside a Compose project.
+:::
+
 ## Create a database
 
 A database belongs to a project, so create a project first.

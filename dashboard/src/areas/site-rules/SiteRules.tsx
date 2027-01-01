@@ -5,6 +5,7 @@ import type { Project, Service } from '../../api/schema'
 import { Button, Field, Load, Problem } from '../../ui'
 import { Confirm } from '../../ui/changes'
 import { focus, Select, TextArea } from '../../ui/fields'
+import { AskBeforeLeaving } from '../../ui/unsaved'
 import { Bots } from './Bots'
 import { Certificates } from './Certificates'
 import { Compression } from './Compression'
@@ -34,7 +35,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
           // New values from the server, for example after an undo, start each form again.
           const saved = (value: unknown) => JSON.stringify(value)
           return (
-            <>
+            <AskBeforeLeaving>
               <Maintenance {...part} />
               <Password key={`password ${saved(rules.login)}`} {...part} />
               <Addresses key={`ips ${saved([rules.allow_ips, rules.block_ips])}`} {...part} />
@@ -44,7 +45,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
               <SearchEngines {...part} />
               <Headers key={`headers ${saved(rules.headers)}`} {...part} />
               <Pages key={`pages ${saved(rules.pages)}`} {...part} />
-            </>
+            </AskBeforeLeaving>
           )
         }}
       </Load>
