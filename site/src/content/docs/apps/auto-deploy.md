@@ -5,8 +5,8 @@ sidebar:
   order: 7
 ---
 
-Messages from Git hosts were tested with stand-ins, not with real accounts, so treat pushes as
-experimental.
+Pushes from GitHub were tried for real. Messages from other Git hosts were tested with stand-ins only,
+so treat pushes as experimental.
 
 ## On a push or a tag
 

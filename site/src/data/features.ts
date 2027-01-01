@@ -81,7 +81,7 @@ export const features: Feature[] = [
     title: ['Know it', 'before your visitors do.'],
     lead: 'What every server and app uses, live logs, and a message where you read it.',
     cards: [
-      ['chart-line', 'Usage', 'Graphs for each server, and the latest numbers of each app.'],
+      ['chart-line', 'Usage', 'Graphs for each server and each app.'],
       ['scroll-text', 'Live logs', 'Search them, filter them, or download them. Known secrets are hidden.'],
       ['bell', 'Alerts', 'Email, Slack, Discord, Telegram, webhooks and more.'],
       ['hard-drive', 'A full disk', 'Podnest warns you early, and keeps room so that you can still clean up.'],
@@ -89,7 +89,7 @@ export const features: Feature[] = [
       ['send', 'Logs elsewhere', 'Send the logs of an app to Loki and other places.'],
     ],
     steps: [['Look', 'Each server and app has its numbers on its own page.'], ['Choose', 'Say when you want a message, and where.'], ['Act', 'Open the log or a terminal from the same page.']],
-    state: ['Usage (graphs for servers only), request logs, visitor analytics, uptime checks and alerts', 'Live build and app logs', 'Email, Slack, Discord, Telegram and webhook notifications', 'Log and metric export, such as OpenTelemetry, Loki and Prometheus'],
+    state: ['Usage graphs, request logs, visitor analytics, uptime checks and alerts', 'Live build and app logs', 'Email, Slack, Discord, Telegram and webhook notifications', 'Log and metric export, such as OpenTelemetry, Loki and Prometheus'],
   },
   {
     slug: 'access', name: 'Teams and access', icon: 'users', tone: 'violet', shot: app, shows: 'An app, with only what your role may do',
@@ -119,7 +119,7 @@ export const features: Feature[] = [
       ['terminal', 'Or without an AI', 'The same work from the command line, the SDK or Terraform.'],
     ],
     steps: [['Make a key', 'Choose what the AI may do.'], ['Connect', 'Paste a few lines into your AI app.'], ['Approve', 'Risky changes wait in the dashboard until you answer.']],
-    state: ['MCP server, where a person approves what an AI wants to change', 'API keys and generated API docs', 'Command line tool', 'TypeScript SDK and API-only mode'],
+    state: ['MCP server, where a person approves what an AI wants to change', 'API keys and generated API docs', 'Command line tool', 'TypeScript SDK', 'API-only mode'],
   },
   {
     slug: 'servers', name: 'Several servers', icon: 'server', tone: 'orange', shot: server, shows: 'A server that was added over SSH',
