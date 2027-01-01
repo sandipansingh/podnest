@@ -27,6 +27,8 @@ such as `203.0.113.7` or `2001:db8::/32`. Everybody else gets no answer. Empty l
   not about them.
 - The server needs `nftables`. Podnest installs it on Debian and Ubuntu. If the rules cannot be set,
   the database does not open.
+- After a restart of the server, the rules are there before Docker starts. If they can't be loaded then,
+  the port can be open to everybody until Podnest has started and sets them again.
 
 ## TLS
 
