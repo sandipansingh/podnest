@@ -617,7 +617,9 @@ lost_server() {
   remove_all
 }
 
-far_server() { # a server on a cable of its own that has only IPv6, and the router that is there too. Podnest's firewall would close a cable whose name begins with podnest-
+# A server on a cable of its own that has only IPv6, and the router that is there too. The cable must not be
+# called podnest-something, because Podnest's firewall closes those.
+far_server() {
   ip netns add podnest-far && ip link add far-test0 type veth peer name far-test1 netns podnest-far &&
     sysctl -qw net.ipv6.conf.far-test0.accept_ra=1 &&
     ip link set far-test0 up && ip -n podnest-far link set far-test1 up && ip -n podnest-far link set lo up &&
@@ -637,11 +639,23 @@ s.sendto(struct.pack("!BBHBBHII", 134, 0, 0, 64, 0, 1800, 0, 0), ("ff02::1", 0, 
 way_out() { ip -6 route show default dev far-test0 | grep -q .; }
 engine_reaches_far() { docker exec podnest-engine python3 -c 'import urllib.request as r; r.urlopen("http://[2001:db8:7::2]:8022/", timeout=5)'; }
 has_network6() { docker network inspect -f '{{.EnableIPv6}}' podnest-system_engine; }
+full_disk_keeps_settings() ( # no file can grow here, as on a full disk
+  app=$work/full; mkdir -p "$app"; echo PODNEST_A=1 >"$app/.env"
+  eval "$(sed -n '/^save_setting()/,/^}/p' /opt/podnest/podnest-admin)"
+  save_setting PODNEST_B 2 && is "$(tr '\n' ' ' <"$app/.env")" "PODNEST_A=1 PODNEST_B=2 " || return 1
+  trap '' XFSZ; ulimit -f 0
+  if save_setting PODNEST_B 3 2>/dev/null; then return 1; fi
+  [ "$(tr '\n' ' ' <"$app/.env")" = "PODNEST_A=1 PODNEST_B=2 " ] && [ ! -e "$app/.env.new" ]
+)
+older_without_ipv6() { # the newest copy is from a version that does not know the command
+  local copy; copy=$(find /var/lib/podnest/updates -name '*_update' | sort | tail -1)
+  rm "$copy/files/ipv6.yml" && sed -i 's/ || files+=(-f "$app\/files\/ipv6.yml")$/ || fail "asked for a file that is not there"/' "$copy/files/podnest-admin"
+}
 only_ipv6() {
-  local web caddy listen=/proc/sys/net/ipv6/conf/far-test0/accept_ra
-  echo; echo "== a server that has only IPv6"
+  local db=$1 web caddy listen=/proc/sys/net/ipv6/conf/far-test0/accept_ra
+  echo; echo "== $db: a server that has only IPv6"
   newest 0.1.0; forget
-  check "installs" install_podnest
+  check "installs" install_podnest --database "$db"
   check "without IPv6" is "$(has_network6)" false
   check "needs on or off" no admin ipv6
   check "nothing to switch off" admin ipv6 off
@@ -654,6 +668,12 @@ only_ipv6() {
     check "starts although it was switched on before Linux lost IPv6" admin start
     check "really" is "$(version) $(has_network6)" "0.1.0 false"
   fi
+  check "a switch that is killed half way" no breaks "docker\\ network\\ rm\\ podnest-system_engine" env KILL=1 podnest-admin ipv6 off --yes
+  check "it did stop there" really_broke
+  check "leaves engine away" no docker inspect podnest-engine
+  check "the same command goes on with it" admin ipv6 off --yes
+  check "and Podnest runs again" all_is_well 0.1.0 '[]'
+  check "a setting on a full disk" full_disk_keeps_settings
   sed -i /PODNEST_IPV6/d /opt/podnest/.env
   if [ ! -e /proc/net/if_inet6 ]; then
     echo "  SKIP  this machine has no IPv6 at all, so the rest was not tried"
@@ -690,9 +710,16 @@ only_ipv6() {
   check "still reaches it" engine_reaches_far
   check "goes back" admin back --yes
   check "and still reaches it" engine_reaches_far
+  newest 0.2.0
+  check "updates once more" admin update
+  check "a copy from before this command" older_without_ipv6
+  check "goes back to it while IPv6 is on" admin back --yes
+  check "and Podnest runs without IPv6" is "$(version) $(has_network6)" "0.1.0 false"
+  check "updates again" admin update
+  check "and reaches it again" engine_reaches_far
   check "switches it off" admin ipv6 off --yes
   check "Podnest does not reach it any more" no engine_reaches_far
-  check "but answers" is "$(version) $(has_network6)" "0.1.0 false"
+  check "but answers" is "$(version) $(has_network6)" "0.2.0 false"
   check "nothing is left for the next start" test ! -e /etc/sysctl.d/90-podnest-ipv6.conf
   check "a hosted app answers" app_answers
   check "switches it on again" admin ipv6 on --yes
@@ -957,7 +984,7 @@ case ${1:-all} in
   ipv6)
     trap cleanup EXIT
     prepare
-    only_ipv6
+    only_ipv6 "${2:-postgres}"
     ;;
   stopped-sites)
     trap cleanup EXIT
@@ -969,7 +996,7 @@ case ${1:-all} in
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6 postgres; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac
