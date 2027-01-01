@@ -21,6 +21,14 @@ export const MOST = 10
 export const canHear = (source: SourceSpec | null | undefined) =>
   source?.kind === 'github' || (source?.kind === 'git' && Boolean(source.connection_id))
 
+/** Whether it runs an image that somebody else built. */
+export const ofImage = (source: SourceSpec | null | undefined) => source?.kind === 'image'
+
+/** When the preview of an image goes by itself. */
+export const endOf = ({ closes_at }: Preview) =>
+  closes_at &&
+  `Removed on ${new Date(closes_at).toLocaleDateString('en', { day: 'numeric', month: 'long' })} if nobody asks again`
+
 /** `newest` is the newest deploy of the copy. */
 export function stateOf(preview: Preview, newest?: Deploy): { word: string; look: Look } {
   if (preview.needs_approval) return { word: 'Needs approval', look: 'building' }

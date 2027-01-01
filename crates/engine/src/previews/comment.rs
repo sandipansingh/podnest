@@ -89,7 +89,8 @@ async fn write(engine: &Engine, job: Job) -> Result<()> {
         return Ok(());
     }
     let copy = Found::find(db, &details.copy_id).await?;
-    let source = SourceSpec::find(db, &details.copy_id).await?;
+    // Nobody knows which repository an image was made from.
+    let source = SourceSpec::find(db, &details.copy_id).await?.filter(|_| details.tag.is_none());
     let Some((repo, connection)) = source.and_then(|it| it.repo.zip(it.connection_id)) else {
         return Ok(());
     };

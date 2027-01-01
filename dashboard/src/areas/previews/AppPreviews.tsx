@@ -14,11 +14,13 @@ import { PreviewVars } from './PreviewVars'
 import {
   canHear,
   changedText,
+  endOf,
   isBranch,
   linesOf,
   liveData,
   MOST,
   nameOf,
+  ofImage,
   originOf,
   stateOf,
   thingOf,
@@ -141,7 +143,13 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                 </li>
                 <li>Previews count for the limits of the team and the project.</li>
               </ul>
-              {!hears && (
+              {!hears && ofImage(app.source) && (
+                <p className="text-muted">
+                  This app runs a finished image. Your CI job asks for each preview with a tag and
+                  the number of the pull request, or you make one below.
+                </p>
+              )}
+              {!hears && !ofImage(app.source) && (
                 <p className={on ? 'text-failed' : 'text-muted'}>
                   Podnest does not hear about pull requests of this {thing}. Its code has to come
                   from a{' '}
@@ -430,6 +438,7 @@ function List({ app, project }: { app: Service; project: Project }) {
     { refetchInterval: 5_000 },
   )
   const may = useMay(app, project)
+  const mayMake = may('services.create') && may('deploys.create')
   const [making, setMaking] = useState(false)
   return (
     <section aria-labelledby="previews-open" className="flex flex-col gap-3">
@@ -437,13 +446,14 @@ function List({ app, project }: { app: Service; project: Project }) {
         <h2 id="previews-open" className="font-medium">
           Open previews
         </h2>
-        {may('services.create') && may('deploys.create') && canHear(app.source) && (
+        {mayMake && (canHear(app.source) || ofImage(app.source)) && (
           <Button look="plain" onClick={() => setMaking(true)}>
             Make a preview
           </Button>
         )}
       </div>
-      {making && <Make app={app} close={() => setMaking(false)} />}
+      {making && !ofImage(app.source) && <Make app={app} close={() => setMaking(false)} />}
+      {making && ofImage(app.source) && <MakeOfImage app={app} close={() => setMaking(false)} />}
       <Load query={previews}>
         {({ items }) =>
           items.length === 0 ? (
@@ -517,6 +527,69 @@ function Make({ app, close }: { app: Service; close: () => void }) {
   )
 }
 
+/** Asks for the preview of an image that a CI job already pushed. */
+function MakeOfImage({ app, close }: { app: Service; close: () => void }) {
+  const refresh = useRefresh()
+  const make = api.useMutation('post', '/services/{id}/previews', {
+    onSuccess: async (answer, { body }) => {
+      offerUndo(`The preview of pull request ${body.pull_request} is on its way.`, answer)
+      await refresh()
+      close()
+    },
+  })
+  return (
+    <Window title="Make a preview of an image" close={close}>
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          const body = {
+            tag: String(form.get('tag')).trim(),
+            pull_request: Number(form.get('pull_request')),
+          }
+          make.mutate({ params: { path: { id: app.id } }, body })
+        }}
+      >
+        <Field
+          label="Tag of the image"
+          name="tag"
+          required
+          ref={focus}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="pr-12"
+          hint="Push the image first. It is the image of this app with another tag."
+          error={make.error}
+        />
+        <Field
+          label="Number of the pull request"
+          name="pull_request"
+          type="number"
+          min={1}
+          required
+          hint="It gives the preview its name and address. The same number again updates the preview."
+          error={make.error}
+        />
+        <p className="text-muted">
+          The image runs with the env vars of this app. {liveData(app)} The preview is removed after
+          14 days if nobody asks for it again.
+        </p>
+        <Problem error={make.error} fields={['tag', 'pull_request']} />
+        <div className="flex justify-end gap-2">
+          <Button look="quiet" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={make.isPending}>
+            Make it
+          </Button>
+        </div>
+      </form>
+    </Window>
+  )
+}
+
 type RowProps = {
   preview: Preview
   /** The kind of what it is a copy of. */
@@ -539,7 +612,7 @@ function Row({ preview, of, projectId, mayApprove, mayRemove }: RowProps) {
   ).data?.items[0]
   const state = stateOf(preview, newest)
   const name = nameOf(preview)
-  const facts = [originOf(preview), !isBranch(preview) && preview.branch]
+  const facts = [originOf(preview), !isBranch(preview) && preview.branch, endOf(preview)]
     .filter(Boolean)
     .join(' · ')
 
@@ -560,7 +633,13 @@ function Row({ preview, of, projectId, mayApprove, mayRemove }: RowProps) {
             </Link>
           </h3>
           <p className="text-muted wrap-anywhere">
-            {facts || preview.title || 'Branch'} · <CommitId of={preview} />
+            {facts || preview.title || 'Branch'}
+            {preview.commit_sha && (
+              <>
+                {' Â· '}
+                <CommitId of={preview} />
+              </>
+            )}
           </p>
           {urlsOf(preview).map((url) => (
             <a
@@ -695,8 +774,8 @@ function Remove({ preview, close }: { preview: Preview; close: () => void }) {
     >
       <p>
         Its address stops, and what it saved is deleted. You cannot undo this. The{' '}
-        {isBranch(preview) ? 'branch itself stays' : 'pull request itself stays open'}, and the next
-        push to it makes a new preview.
+        {isBranch(preview) ? 'branch itself stays' : 'pull request itself stays open'}, and the next{' '}
+        {preview.tag ? 'call for it' : 'push to it'} makes a new preview.
       </p>
     </Confirm>
   )

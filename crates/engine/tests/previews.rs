@@ -4,7 +4,7 @@
 mod git_host;
 mod world;
 
-use std::{fs, sync::atomic::Ordering};
+use std::{fs, sync::atomic::Ordering, time::Duration};
 
 use git_host::{HOOK_SECRET, Pull, Shop, TOKEN, deleted_message, pull_message};
 use podnest_actions::{
@@ -29,8 +29,9 @@ use podnest_db::{
     },
     testing::both,
 };
+use podnest_engine::previews::look;
 use serde_json::{Value, json};
-use world::{SITE, World, docker, git, run};
+use world::{SITE, World, docker, git, registry::Registry, run};
 
 const ADDRESS: &str = "shop-pr-7.apps.test";
 
@@ -828,8 +829,7 @@ fn a_person_gets_the_preview_of_a_branch_while_previews_are_off() {
         let shop = shop(&world, "github").await;
         world.act(SetPreviews::of_pulls(shop.app.id.clone(), false)).await;
         let ask = async |branch: &str| {
-            let (service_id, branch) = (shop.app.id.clone(), branch.to_owned());
-            world.act(RequestPreview { service_id, branch }).await;
+            world.act(RequestPreview::of_branch(&shop.app.id, branch)).await;
             world.finish().await;
             refused(&world.cx, world.cx.db.read(), &shop.app.id).await.unwrap()
         };
@@ -1068,5 +1068,42 @@ fn a_commit_that_says_no_is_not_built() {
         let quiet = say("green", "Green [skip preview]");
         push(&shop, "green", &quiet).await;
         assert!(all(&shop).await.iter().all(|row| row.closed_at.is_some()));
+    });
+}
+
+#[test]
+fn a_ready_image_runs_as_a_preview_until_nobody_asks_any_more() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let app = world.image_app("shop", &registry.publish("shop:v1", "main")).await;
+        app.deploy().await;
+        registry.publish("shop:pr-7", "blue one");
+        let ask = async || {
+            let id = world.act(RequestPreview::of_image(&app.id, "pr-7", 7, Some(3))).await.id;
+            world.finish().await;
+            id
+        };
+        let id = ask().await;
+        assert_eq!(world.visit(ADDRESS, "/").await.unwrap(), (200, "blue one".into()));
+        // The same tag with a newer image.
+        registry.publish("shop:pr-7", "blue two");
+        world.team.clock.advance(Duration::from_secs(2 * 24 * 3600));
+        assert_eq!(ask().await, id);
+        assert_eq!(world.visit(ADDRESS, "/").await.unwrap(), (200, "blue two".into()));
+        assert_eq!(app.visit("/").await.1, "main");
+
+        let is_open = async |days: u64| {
+            world.team.clock.advance(Duration::from_secs(days * 24 * 3600));
+            look(&world.engine).await.unwrap();
+            world.finish().await;
+            let row = previews::Entity::find_by_id(&id).one(world.cx.db.read()).await;
+            row.unwrap().unwrap().closed_at.is_none()
+        };
+        assert!(is_open(2).await);
+        assert!(!is_open(1).await);
+        let gone = world.visit(ADDRESS, "/").await;
+        assert!(gone.map_or(true, |(status, _)| matches!(status, 404 | 502)));
+        assert_eq!(app.visit("/").await.1, "main");
     });
 }

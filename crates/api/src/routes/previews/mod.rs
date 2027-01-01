@@ -19,7 +19,7 @@ use podnest_actions::{
         services::{Found, free_domain},
     },
 };
-use podnest_core::{Secret, created_at_ms};
+use podnest_core::{Error, Secret, created_at_ms};
 use podnest_db::{
     entities::{deploys, previews, services},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
@@ -54,11 +54,15 @@ pub struct Preview {
     pub from_repo: Option<String>,
     /// Whether the change comes from another repository
     pub from_fork: bool,
-    /// The newest commit of the pull request or branch
+    /// The newest commit of the pull request or branch. Empty for an image
     pub commit_sha: String,
     /// The page of this commit at its Git host. Empty if Podnest does not know it
     #[serde(default)]
     pub commit_url: Option<String>,
+    /// The tag of the image that it runs. Only for an app that runs a finished image
+    pub tag: Option<String>,
+    /// When it is closed if nobody asks for it again. Only for an image
+    pub closes_at: Option<i64>,
     /// Nothing of this commit is built until a person approves it
     pub needs_approval: bool,
     /// Only for a preview with a database of its own
@@ -239,8 +243,16 @@ pub struct NewPreviewEnvVars {
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewPreview {
-    /// A branch of the app's repository
-    pub branch: String,
+    /// A branch of the app's repository. Leave it out for an image
+    pub branch: Option<String>,
+    /// For an app that runs a finished image: the tag to run instead of its own, such as `pr-12`.
+    /// The name of the image always stays
+    pub tag: Option<String>,
+    /// The number of the pull request that the image was made from. Needed with a tag
+    pub pull_request: Option<u64>,
+    /// Only with a tag: after how many days without another call it is closed, from 1 to 90. 14 if
+    /// it is left out
+    pub days: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -262,6 +274,7 @@ pub fn routes() -> Routes {
         .change::<RetryPreviewData>(routes!(retry_data))
         .change::<ApprovePreview>(routes!(approve))
         .change::<ClosePreview>(routes!(close))
+        .change::<ClosePreview>(routes!(close_pull))
 }
 
 /// Only the ones that are open, or only the closed ones.
@@ -351,15 +364,20 @@ impl Preview {
             from_fork: details.from_fork,
             commit_sha: details.commit,
             commit_url: None,
+            tag: details.tag,
+            closes_at: details.until,
             closed_at: row.closed_at,
         }
     }
 }
 
-/// Make a preview of a branch, also while previews are switched off
+/// Make a preview of a branch or an image, also while previews are switched off
 ///
-/// It shows up in the list a moment later. If it cannot be made, `refused` in the settings says why.
-/// It follows each push until the branch is deleted or the preview is closed.
+/// That of a branch shows up in the list a moment later. If it cannot be made, `refused` in the
+/// settings says why. It follows each push until the branch is deleted or the preview is closed.
+///
+/// That of an image belongs to the number of a pull request. The same call again deploys it again,
+/// also if the tag is the same.
 #[utoipa::path(post, path = "/services/{id}/previews", operation_id = "make_preview",
     params(("id" = String, Path)), request_body = NewPreview,
     responses((status = 200, body = Changed<Id>)))]
@@ -370,7 +388,42 @@ async fn request(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewPreview>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, RequestPreview { service_id: id, branch: new.branch }).await
+    let request = match new {
+        NewPreview { tag: Some(tag), branch: None, pull_request, days } => {
+            // Without a number, the action says what is missing.
+            RequestPreview::of_image(id, tag, pull_request.unwrap_or_default(), days)
+        }
+        NewPreview { branch: Some(branch), tag: None, pull_request: None, days: None } => {
+            RequestPreview::of_branch(id, branch)
+        }
+        _ => {
+            let message = "Give a branch, or a tag with the number of a pull request.";
+            return Err(Error::invalid("branch", message).into());
+        }
+    };
+    caller.change(&state, plan, request).await
+}
+
+/// Close the preview of a pull request by its number
+#[utoipa::path(delete, path = "/services/{id}/previews/pull-requests/{number}",
+    operation_id = "close_preview_of_pull_request",
+    params(("id" = String, Path), ("number" = i64, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+async fn close_pull(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, number)): Path<(String, i64)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let db = state.cx.db.read();
+    caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
+    let row = previews::Entity::find()
+        .filter(previews::Column::ServiceId.eq(id))
+        .filter(previews::Column::PullRequest.eq(number))
+        .filter(previews::Column::PullRequest.ne(OF_BRANCH))
+        .filter(previews::Column::ClosedAt.is_null());
+    let row = row.one(db).await?.ok_or_else(|| Error::not_found("preview"))?;
+    caller.change(&state, plan, ClosePreview { id: row.id, changed_at: None }).await
 }
 
 /// What of an app gets previews

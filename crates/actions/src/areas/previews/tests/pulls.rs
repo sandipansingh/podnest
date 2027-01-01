@@ -195,10 +195,7 @@ async fn a_person_can_ask_for_the_preview_of_a_branch() {
     both(|db| async move {
         let shop = Shop::new(db).await;
         shop.act(SetPreviews::of_pulls(&shop.app, false)).await;
-        let ask = |branch: &str| RequestPreview {
-            service_id: shop.app.clone(),
-            branch: branch.to_owned(),
-        };
+        let ask = |branch: &str| RequestPreview::of_branch(&shop.app, branch);
         for wrong in ["", "main", "refs/pull/7/head"] {
             let error = run(&shop.cx, &shop.team.owner, ask(wrong)).await.unwrap_err();
             assert_eq!(error.code(), "invalid", "{wrong}");
@@ -404,7 +401,7 @@ impl Shop {
 async fn who_may_not_deploy_cannot_ask_for_a_preview() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        let ask = || RequestPreview { service_id: shop.app.clone(), branch: "search".to_owned() };
+        let ask = || RequestPreview::of_branch(&shop.app, "search");
         let refused = Some("forbidden".to_owned());
         assert_eq!(shop.ask_as(&["*.read", "services.*"], ask()).await, refused);
         assert_eq!(shop.ask_as(&["*.read", "deploys.create"], ask()).await, refused);
@@ -418,10 +415,7 @@ async fn who_may_not_deploy_cannot_ask_for_a_preview() {
 async fn only_so_many_asked_branches_wait() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        let ask = |number: usize| RequestPreview {
-            service_id: shop.app.clone(),
-            branch: format!("fix/{number}"),
-        };
+        let ask = |number: usize| RequestPreview::of_branch(&shop.app, format!("fix/{number}"));
         for number in 0..20 {
             shop.act(ask(number)).await;
         }
@@ -431,6 +425,124 @@ async fn only_so_many_asked_branches_wait() {
         shop.act(ask(3)).await;
         let [job] = shop.waiting(BRANCHES).await.try_into().unwrap();
         assert_eq!(job["pushes"].as_array().unwrap().len(), 20);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_ready_image_gets_a_preview_for_each_number() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        // An app from Git has no tag.
+        let ask = |tag: &str, number, days| RequestPreview::of_image(&shop.app, tag, number, days);
+        let error = run(&shop.cx, &shop.team.owner, ask("pr-12", 12, None)).await.unwrap_err();
+        assert_eq!(error.code(), "invalid");
+
+        let mut change = ChangeService::new(&shop.app);
+        let repo = Some("registry.acme.com:5000/shop:v1".to_owned());
+        change.source =
+            Some(SourceSpec { repo, connection_id: None, ..SourceSpec::of(SourceKind::Image) });
+        shop.act(change).await;
+        shop.env(ScopeType::Service, &shop.app, "KEY", "hunter2").await;
+        for wrong in [
+            ask("evil/shop", 12, None),
+            ask("v2@sha256:abcd", 12, None),
+            ask("", 12, None),
+            ask("pr-12", 0, None),
+            ask("pr-12", 12, Some(0)),
+            ask("pr-12", 12, Some(91)),
+        ] {
+            let error = run(&shop.cx, &shop.team.owner, wrong).await.unwrap_err();
+            assert_eq!(error.code(), "invalid");
+        }
+        let error = run(&shop.cx, &shop.team.member, ask("pr-12", 12, None)).await.unwrap_err();
+        assert_eq!(error.code(), "forbidden");
+
+        let id = shop.act(ask("pr-12", 12, None)).await.id;
+        let (row, details, copy) = shop.one().await;
+        assert_eq!((&row.id, row.pull_request), (&id, 12));
+        let day = 24 * 60 * 60 * 1000;
+        assert_eq!(details.until, Some(shop.cx.clock.now_ms() + 14 * day));
+        let image_of = async |id: &str| {
+            let source = SourceSpec::find(shop.cx.db.read(), id).await.unwrap().unwrap();
+            source.repo.unwrap()
+        };
+        assert_eq!(image_of(&copy.id).await, "registry.acme.com:5000/shop:pr-12");
+        assert_eq!(image_of(&shop.app).await, "registry.acme.com:5000/shop:v1");
+        let [first] = shop.deploys().await.try_into().unwrap();
+        assert_eq!(first.service_id, copy.id);
+        assert!(shop.env_of(&first.id).await.contains(&("KEY".into(), "hunter2".into())));
+
+        // The same tag can be a newer image, and another tag replaces it.
+        assert_eq!(shop.act(ask("pr-12", 12, Some(3))).await.id, id);
+        assert_eq!(shop.deploys().await.len(), 2);
+        shop.act(ask("pr-12-b", 12, None)).await;
+        assert_eq!(image_of(&copy.id).await, "registry.acme.com:5000/shop:pr-12-b");
+        shop.act(ask("pr-13", 13, None)).await;
+        assert_eq!(shop.all().await.len(), 2);
+
+        // Once closed, the next call brings it back.
+        shop.act(ClosePreview { id: id.clone(), changed_at: None }).await;
+        assert_eq!(shop.act(ask("pr-12", 12, None)).await.id, id);
+        let closed = shop.all().await.iter().filter(|row| row.closed_at.is_some()).count();
+        assert_eq!(closed, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_private_image_needs_the_right_to_its_connection() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut source = SourceSpec::of(SourceKind::Image);
+        source.repo = Some("registry.acme.com/shop:v1".into());
+        source.connection_id = Some(shop.connection.id.clone());
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        source.save(&tx, "src_image", &shop.app).await.unwrap();
+        let ask = RequestPreview::of_image(&shop.app, "pr-12", 12, None);
+        let needs = ask.needs(&tx).await.unwrap();
+        let names: Vec<_> = needs.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["deploys.create", "connections.read"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_image_never_runs_as_the_preview_of_a_fork() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&Pull { number: 12, ..fork(ONE) }).await;
+        let fork = shop.one().await;
+        let mut change = ChangeService::new(&shop.app);
+        let repo = Some("acme/shop:v1".to_owned());
+        change.source = Some(SourceSpec { repo, ..SourceSpec::of(SourceKind::Image) });
+        shop.act(change).await;
+        let ask = || RequestPreview::of_image(&shop.app, "pr-12", 12, None);
+        if shop.one().await.0.closed_at.is_none() {
+            let error = run(&shop.cx, &shop.team.owner, ask()).await.unwrap_err();
+            assert!(error.public_message().contains("another repository"), "{error}");
+            shop.act(ClosePreview { id: fork.0.id.clone(), changed_at: None }).await;
+        }
+        let id = shop.act(ask()).await.id;
+        let (row, details, copy) = shop.one().await;
+        assert!(row.id == id && id != fork.0.id && copy.id != fork.2.id && !details.from_fork);
+        assert_eq!(shop.deploys().await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn who_may_not_deploy_cannot_ask_for_an_image() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut change = ChangeService::new(&shop.app);
+        let repo = Some("acme/shop:v1".to_owned());
+        change.source = Some(SourceSpec { repo, ..SourceSpec::of(SourceKind::Image) });
+        shop.act(change).await;
+        let ask = || RequestPreview::of_image(&shop.app, "pr-12", 12, None);
+        let refused = Some("forbidden".to_owned());
+        assert_eq!(shop.ask_as(&["*.read", "services.*"], ask()).await, refused);
+        assert_eq!(shop.ask_as(&["*.read", "services.*", "deploys.create"], ask()).await, None);
     })
     .await;
 }

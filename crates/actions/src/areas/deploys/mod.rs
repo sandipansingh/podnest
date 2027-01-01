@@ -51,6 +51,7 @@ use crate::{
 pub use address::{Addresses, WAKE, Waking, can_open, may_wake, must_sleep, wake};
 pub use all::{DeployAll, DeployedAll};
 pub use apply_env::{ApplyEnv, same_image_as};
+pub(crate) use from_hook::with_tag;
 pub use from_hook::{LetHookChoose, choosers, tag_of};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use paused::{holds, went_back};
