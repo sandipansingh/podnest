@@ -581,7 +581,8 @@ async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
 
         let list = web.call(&owner, &format!("GET {hooks}"), Value::Null).await;
         assert!(!list.text.contains(token));
-        let hook = json!({ "id": made["id"], "name": "Our CMS", "last_used_at": null });
+        let hook = json!({ "id": made["id"], "name": "Our CMS", "last_used_at": null,
+            "may_choose": false });
         assert_eq!(list.is(200)["items"], json!([hook]));
 
         // Of two calls only the last one deploys, because it has the newest settings.
@@ -611,6 +612,132 @@ async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
         web.call("", &call, Value::Null).await.is(200);
         let history = web.call(&owner, "GET /audit-events", Value::Null).await;
         assert!(!history.text.contains(token));
+    })
+    .await;
+}
+
+/// A service that runs an image, and a deploy hook of it.
+async fn image_with_hook(web: &Web, team: &Team, image: &str) -> (String, String, String) {
+    let service = follow(web, team, None).await;
+    let owner = web.session(&team.owner).await;
+    let source = json!({ "source": { "kind": "image", "repo": image } });
+    web.call(&owner, &format!("PATCH /services/{service}"), source).await.is(200);
+    let (hook, call) = new_hook(web, team, &service).await;
+    (service, hook, call)
+}
+
+async fn new_hook(web: &Web, team: &Team, service: &str) -> (String, String) {
+    let owner = web.session(&team.owner).await;
+    let hooks = format!("POST /services/{service}/deploy-hooks");
+    let made = web.call(&owner, &hooks, json!({ "name": "CI" })).await.is(200);
+    let path = made["url"].as_str().unwrap().split_once("/api/v1").unwrap().1.to_owned();
+    (made["id"].as_str().unwrap().to_owned(), format!("POST {path}"))
+}
+
+#[tokio::test]
+async fn a_deploy_hook_chooses_the_version_only_if_a_person_allows_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (service, hook, call) = image_with_hook(&web, &team, "ghcr.io/acme/shop:v1").await;
+        let owner = web.session(&team.owner).await;
+        let one = format!("/services/{service}");
+        let image = async || {
+            let service = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
+            service["source"]["repo"].as_str().unwrap().to_owned()
+        };
+        let newest = async || {
+            let list = format!("GET /deploys?service_id={service}");
+            web.call(&owner, &list, Value::Null).await.is(200)["items"][0].clone()
+        };
+
+        // Everyone may say what it is.
+        let message = json!({ "message": "Release 1 " });
+        web.call("", &call, message).await.is(200);
+        assert_eq!(newest().await["commit_message"], "Release 1");
+        // What another program sends means nothing.
+        web.call("", &call, json!({ "tag": "v9", "event": "post" })).await.is(200);
+        assert_eq!(newest().await["number"], 2);
+
+        let v2 = json!({ "tag": "v2", "message": "Release 2" });
+        let refused = web.call("", &call, v2.clone()).await;
+        assert!(refused.fails(409, "conflict").contains("may not choose"));
+        assert_eq!(
+            (newest().await["number"].clone(), image().await),
+            (json!(2), "ghcr.io/acme/shop:v1".into())
+        );
+
+        let edit = format!("PUT {one}/deploy-hooks/{hook}");
+        let member = web.session(&team.member).await;
+        let on = json!({ "may_choose": true });
+        web.call(&member, &edit, on.clone()).await.fails(403, "forbidden");
+        let done = web.call(&owner, &edit, on).await.is(200);
+        let list = format!("GET {one}/deploy-hooks");
+        let list = async || web.call(&owner, &list, Value::Null).await.is(200)["items"].clone();
+        assert_eq!(list().await[0]["may_choose"], true);
+
+        web.call("", &call, v2.clone()).await.is(200);
+        assert_eq!(newest().await["commit_message"], "Release 2");
+        // It stays, so the next deploy does not go back to the old one.
+        assert_eq!(image().await, "ghcr.io/acme/shop:v2");
+        for tag in ["evil/shop", "v3@sha256:abcd", "a b"] {
+            web.call("", &call, json!({ "tag": tag })).await.fails(400, "invalid");
+        }
+        let both = json!({ "tag": "v3", "commit": COMMIT });
+        web.call("", &call, both).await.fails(400, "invalid");
+        assert_eq!(image().await, "ghcr.io/acme/shop:v2");
+
+        // A hook that comes back may do what it could before.
+        let delete = format!("DELETE {one}/deploy-hooks/{hook}");
+        let gone = web.call(&owner, &delete, Value::Null).await.is(200);
+        let undo = async |event: &Value| {
+            let line =
+                format!("POST /audit-events/{}/undo", event["audit_event_id"].as_str().unwrap());
+            web.call(&owner, &line, Value::Null).await.is(200);
+        };
+        undo(&gone).await;
+        assert_eq!(list().await[0]["may_choose"], true);
+        undo(&done).await;
+        assert_eq!(list().await[0]["may_choose"], false);
+        web.call("", &call, v2).await.fails(409, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deploy_hook_can_name_a_commit() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = follow(&web, &team, None).await;
+        let owner = web.session(&team.owner).await;
+        let (hook, call) = new_hook(&web, &team, &service).await;
+        let edit = format!("PUT /services/{service}/deploy-hooks/{hook}");
+        web.call(&owner, &edit, json!({ "may_choose": true })).await.is(200);
+        web.call("", &call, json!({ "commit": COMMIT })).await.is(200);
+        let list = format!("GET /deploys?service_id={service}");
+        let list = web.call(&owner, &list, Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["commit_sha"], COMMIT);
+        web.call("", &call, json!({ "commit": "main" })).await.fails(400, "invalid");
+        // Code from Git has no tag of an image.
+        web.call("", &call, json!({ "tag": "v2" })).await.fails(400, "invalid");
+
+        // The hook of one service under the address of another.
+        let other = follow(&web, &Team::add(&web.cx, "other").await, None).await;
+        let wrong = format!("PUT /services/{other}/deploy-hooks/{hook}");
+        web.call(&owner, &wrong, json!({ "may_choose": true })).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn docker_hub_deploys_only_for_the_tag_of_the_app() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (_, _, call) = image_with_hook(&web, &team, "acme/shop:v1").await;
+        for (tag, accepted) in [("latest", false), ("v1", true), ("v1.2", false)] {
+            let body = json!({ "push_data": { "tag": tag }, "repository": { "name": "shop" } });
+            let answer = web.call("", &call, body).await.is(200);
+            assert_eq!(answer, json!({ "accepted": accepted }), "{tag}");
+        }
     })
     .await;
 }
