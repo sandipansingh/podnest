@@ -94,6 +94,19 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
           ) : (
             <Row title={<NoAddress app={app} />} />
           )}
+          {open && app.base_url && (
+            <Row title={app.base_url} about="It is below the base domain of the project.">
+              <a
+                href={app.base_url}
+                target="_blank"
+                rel="noreferrer"
+                className={buttonLook('plain')}
+              >
+                <ExternalLink size={16} />
+                Open
+              </a>
+            </Row>
+          )}
         </List>
       </Section>
 
