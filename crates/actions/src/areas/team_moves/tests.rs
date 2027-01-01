@@ -1634,9 +1634,16 @@ async fn choices_for_an_app_take_their_right_in_the_new_team() {
                 .any(|(name, place)| name == "services.update" && place.team_id == all.client.id)
         };
         assert!(!takes().await);
-        for name in
-            ["site_rules", "app_sleep", "self_heal", "deploy_times", "git_polls", "note", "icon"]
-        {
+        for name in [
+            "site_rules",
+            "app_sleep",
+            "self_heal",
+            "deploy_times",
+            "git_polls",
+            "versions_kept",
+            "note",
+            "icon",
+        ] {
             let key = format!("{name}:{}", all.app);
             all.setting(key.clone(), json!({})).await;
             assert!(takes().await, "{name}");

@@ -244,8 +244,16 @@ async fn kinds_in(tx: &WriteTx, project_id: &str) -> Result<Kinds> {
     let plan = backup_plans::Entity::find().filter(backup_plans::Column::ServiceId.is_in(ids()));
     has.plan = plan.one(db).await?.is_some();
     // What a person chose for an app, each with this same right.
-    let chosen =
-        ["site_rules", "app_sleep", "self_heal", "deploy_times", "git_polls", "note", "icon"];
+    let chosen = [
+        "site_rules",
+        "app_sleep",
+        "self_heal",
+        "deploy_times",
+        "git_polls",
+        "versions_kept",
+        "note",
+        "icon",
+    ];
     let keys = ids().flat_map(|id| chosen.map(|name| format!("{name}:{id}")));
     let rules = settings::Entity::find().filter(settings::Column::Key.is_in(keys));
     has.rules = rules.one(db).await?.is_some();
