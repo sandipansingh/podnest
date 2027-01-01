@@ -257,9 +257,8 @@ async fn the_memory_of_another_server_comes_from_monitoring() {
         let server = web.call(&owner, "POST /servers", new).await.is(200)["id"].clone();
         let server = server.as_str().unwrap();
         let line = format!("GET /templates/ghost/memory?server_id={server}");
-        let too_little = async || {
-            web.call(&owner, &line, Value::Null).await.is(200)["too_little"].clone()
-        };
+        let too_little =
+            async || web.call(&owner, &line, Value::Null).await.is(200)["too_little"].clone();
         assert_eq!(too_little().await, Value::Null);
 
         let now = web.cx.clock.now_ms();
