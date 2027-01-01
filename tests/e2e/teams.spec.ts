@@ -114,6 +114,36 @@ test('the last Owner stays, and the reason is shown', async ({ page, podnest }) 
   await expect(question.getByRole('alert')).toContainText('A team needs at least one Owner')
 })
 
+test('accounts are deleted by their person, or by the owner once they are in no team', async ({
+  page,
+  podnest,
+  browser,
+}) => {
+  await start(page, podnest)
+  const bob = await join(browser, await invite(page, 'bob@example.com', 'Member'), 'Bob')
+  await page.reload()
+  await bob.goto(new URL('/account', page.url()).href)
+  await bob.getByRole('button', { name: 'Delete account' }).click()
+  const sure = bob.getByRole('dialog', { name: 'Delete the account bob@example.com?' })
+  await sure.getByRole('button', { name: 'Delete account' }).click()
+  await expect(bob.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+
+  await join(browser, await invite(page, 'bob@example.com', 'Member'), 'Bob Two')
+  await page.reload()
+  await page.getByRole('button', { name: /^Remove Bob Two/ }).click()
+  await page.getByRole('button', { name: 'Remove from team' }).click()
+  await page.goto(new URL('/teams', page.url()).href)
+  await page.getByRole('button', { name: 'Delete the account of Bob Two' }).click()
+  const last = page.getByRole('dialog', { name: 'Delete the account of Bob Two?' })
+  await last.getByRole('button', { name: 'Delete account' }).click()
+  await expect(page.getByText('People without a team')).toHaveCount(0)
+
+  await page.goto(new URL('/account', page.url()).href)
+  await page.getByRole('button', { name: 'Delete account' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete account' }).click()
+  await expect(page.getByText('You are the last Owner of the team')).toBeVisible()
+})
+
 test('an Admin is only offered what they may give', async ({ page, podnest, browser }) => {
   const team = await start(page, podnest)
   const bob = await join(browser, await invite(page, 'bob@example.com', 'Admin'), 'Bob')

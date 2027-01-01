@@ -260,8 +260,10 @@ impl Routes {
     }
 }
 
+/// The sign-ins have just begun. Otherwise some routes ask for a new one before they look at the
+/// rights.
 async fn filled(web: &Web, team: &Team) -> (Routes, String) {
-    let owner = web.session(&team.owner).await;
+    let owner = web.fresh_session(&team.owner).await;
     let mut routes = Routes::new();
     routes.fill(web, team, &owner).await;
     for list in ["projects", "environments", "services", "env-vars", "deploys"] {
@@ -288,7 +290,7 @@ async fn no_role_can_do_more_than_it_may_on_any_route() {
         let mut wrong = Vec::new();
         let mut refused = 0;
         for (role, person) in [(ROLE_MEMBER, &team.member), (ROLE_ADMIN, &team.admin)] {
-            let cookie = web.session(person).await;
+            let cookie = web.fresh_session(person).await;
             for route in routes.all.iter().filter(|route| !route.is_own_account()) {
                 let Some(permission) = &route.permission else { continue };
                 if route.makes_own() {
@@ -350,7 +352,7 @@ async fn another_team_and_a_stranger_reach_nothing_on_any_route() {
         let (web, team) = Web::with_team(db).await;
         let other = Team::add(&web.cx, "other").await;
         let (routes, owner) = filled(&web, &team).await;
-        let stranger = web.session(&other.owner).await;
+        let stranger = web.fresh_session(&other.owner).await;
         let mut wrong = Vec::new();
         for route in &routes.all {
             let (line, body) = (routes.line(route), routes.body(route));
