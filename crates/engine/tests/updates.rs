@@ -184,14 +184,14 @@ async fn the_first_team_hears_once_about_each_version_that_failed() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;
         let other = Team::add(&cx, "other").await;
-        for team in [&team.team.id, &other.team.id] {
+        for team in [&team.id, &other.id] {
             let tx = cx.db.begin_write().await.unwrap();
             notification_targets::Entity::insert(notification_targets::ActiveModel {
                 id: Set(new_id("ntt")),
                 team_id: Set(team.clone()),
                 provider: Set("webhook".into()),
                 name: Set("Hook".into()),
-                settings_sealed: Set(Vec::new().into()),
+                settings_sealed: Set(String::new().into()),
                 events: Set(Json(json!(["server.*"]))),
             })
             .exec_without_returning(&*tx)
