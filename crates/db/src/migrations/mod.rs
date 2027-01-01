@@ -44,8 +44,8 @@ pub const MAIN: &[Step] = &[
         sql: |_| include_str!("m0015_cron_no_shell.sql").to_owned(),
     },
     Step {
-        name: "m0016_cron_own_copy",
-        sql: |_| include_str!("m0016_cron_own_copy.sql").to_owned(),
+        name: "m0017_cron_own_copy",
+        sql: |_| include_str!("m0017_cron_own_copy.sql").to_owned(),
     },
 ];
 
