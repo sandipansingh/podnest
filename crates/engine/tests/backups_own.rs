@@ -15,8 +15,8 @@ use podnest_actions::{
     Actor, Cx, LOCAL_SERVER, Outcome,
     areas::{
         backups::{
-            CreateBackup, CreatePlan, CreateStore, Fields, OWN_FOLDER, PODNEST, Recovery,
-            hold_data, recovery, store_problems,
+            CreateBackup, CreatePlan, CreateStore, DeletePlan, Fields, OWN_FOLDER, PODNEST,
+            Recovery, Schedule, hold_data, recovery, store_problems,
         },
         compose::{CreateCompose, Stack, StartCompose, StopCompose},
         databases::{CreateDatabase, NewDatabase},
@@ -31,8 +31,13 @@ use podnest_actions::{
 use podnest_core::{Config, Secret, SecretBox, new_id};
 use podnest_db::{
     Db,
-    entities::{backup_stores, backups, deploys, environments, jobs, projects, services, volumes},
-    kinds::{BackupReason, BackupState, JobKind, JobState, ServiceKind, StoreKind, VolumeKind},
+    entities::{
+        alerts, backup_stores, backups, deploys, environments, jobs, projects, services, volumes,
+    },
+    kinds::{
+        AlertState, BackupReason, BackupState, JobKind, JobState, ServiceKind, StoreKind,
+        VolumeKind,
+    },
     queue::{self, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -666,6 +671,180 @@ async fn the_team_hears_once_that_planned_backups_fail_and_when_they_work_again(
         }
     })
     .await;
+}
+
+/// One plan here, one away. A good backup on the server says nothing about the other place.
+#[tokio::test]
+async fn only_the_plan_that_failed_can_say_that_it_works_again() {
+    both(|db| async move {
+        let install = Install::at(db, None).await;
+        let (cx, owner) = (install.cx(), &install.team.owner);
+        hears(&install).await;
+        let folder = tempfile::tempdir().unwrap();
+        let places = folder.path().join("away");
+        let away = add_store(cx, &install.team, &places).await;
+        let plan = async |store: &str| {
+            let (service, store) = (PODNEST.into(), store.to_owned());
+            let plan = CreatePlan::new(service, store, "0 3 * * *".into(), None, None, None);
+            done(cx, owner, plan).await.id
+        };
+        let (_here, there) = (plan(&install.store).await, plan(&away).await);
+        let backups = Backups::new(&install.engine);
+        let day = async || {
+            install.team.clock.advance(Duration::from_secs(24 * 60 * 60));
+            backups.start_due().await.unwrap();
+            let open = backups::Column::State.eq(BackupState::Queued);
+            let rows = backups::Entity::find().filter(open).order_by_desc(backups::Column::Id);
+            let rows = rows.all(cx.db.read()).await.unwrap();
+            assert_eq!(rows.len(), 2);
+            for row in rows {
+                backups.make(&row.id, &CancellationToken::new()).await.ok();
+            }
+        };
+        let gone = places.with_extension("gone");
+        fs::rename(&places, &gone).unwrap();
+        day().await;
+        day().await;
+        let by_hand = CreateBackup::new(PODNEST, &install.store);
+        let by_hand = done(cx, owner, by_hand).await.id;
+        backups.make(&by_hand, &CancellationToken::new()).await.unwrap();
+        assert_eq!(told(cx).await, ["The backup of Podnest failed"]);
+
+        let open = async || {
+            let open = alerts::Column::State.eq(AlertState::Open);
+            let rows = alerts::Entity::find().filter(open).all(cx.db.read()).await.unwrap();
+            rows.into_iter().map(|alert| alert.rule).collect::<Vec<_>>()
+        };
+        assert_eq!(open().await, [format!("backup.failed::{there}")]);
+        fs::rename(&gone, &places).unwrap();
+        day().await;
+        let both = ["The backup of Podnest failed", "The backup of Podnest works again"];
+        assert_eq!(told(cx).await, both);
+        assert!(open().await.is_empty());
+
+        // Nothing would ever close the alert of a plan that is gone, or one from before.
+        fs::rename(&places, &gone).unwrap();
+        day().await;
+        let tx = cx.db.begin_write().await.unwrap();
+        let old = alerts::Entity::find().one(&*tx).await.unwrap().unwrap();
+        let mut old = old.into_active_model().reset_all();
+        old.id = Set(new_id("alr"));
+        old.rule = Set("backup.failed".into());
+        old.state = Set(AlertState::Open);
+        old.insert(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(open().await.len(), 2);
+        backups.tidy().await.unwrap();
+        assert_eq!(open().await, [format!("backup.failed::{there}")]);
+        done(cx, owner, DeletePlan { id: there }).await;
+        backups.tidy().await.unwrap();
+        assert!(open().await.is_empty());
+        assert_eq!(told(cx).await.len(), 3, "nobody is told that it works");
+    })
+    .await;
+}
+
+/// Each try takes an app offline, so there is only one more, and only soon.
+#[tokio::test]
+async fn a_failed_backup_of_files_is_tried_only_once_more() {
+    const MINUTE: u64 = 60;
+    both(|db| async move {
+        let install = Install::at(db, None).await;
+        let (cx, owner, clock) = (install.cx(), &install.team.owner, &install.team.clock);
+        install.project("Shop").await;
+        let environment = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        let mut stack = Stack::new(SITE);
+        stack.web = Vec::new();
+        let id = done(cx, owner, CreateCompose::new(&environment.id, "site", stack)).await.id;
+        // A deploy would make it.
+        let volume = volumes::ActiveModel {
+            id: Set(new_id("vol")),
+            service_id: Set(id.clone()),
+            name: Set("www".into()),
+            mount_path: Set("/www".into()),
+            kind: Set(VolumeKind::Volume),
+            ..Default::default()
+        };
+        let tx = cx.db.begin_write().await.unwrap();
+        volumes::Entity::insert(volume).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let store = install.store.clone();
+        let plan = CreatePlan::new(id, store, "0 3 * * *".into(), None, None, None);
+        done(cx, owner, plan.offline(true)).await;
+        let backups = Backups::new(&install.engine);
+        // Starts what is due after so many minutes, and lets it fail after it took some minutes.
+        let after = async |minutes: u64, took: u64| {
+            clock.advance(Duration::from_secs(minutes * MINUTE));
+            backups.start_due().await.unwrap();
+            let open = jobs::Column::State.eq(JobState::Waiting);
+            let kind = jobs::Column::Kind.eq(JobKind::Backup);
+            let jobs = jobs::Entity::find().filter(open).filter(kind);
+            let Some(job) = jobs.one(cx.db.read()).await.unwrap() else { return false };
+            let began = podnest_core::Clock::now_ms(&**clock);
+            clock.advance(Duration::from_secs(took * MINUTE));
+            let tx = cx.db.begin_write().await.unwrap();
+            let row = backups::ActiveModel {
+                id: Set(job.payload.0["backup_id"].as_str().unwrap().to_owned()),
+                state: Set(BackupState::Failed),
+                ..Default::default()
+            };
+            row.update(&*tx).await.unwrap();
+            let mut job = job.into_active_model();
+            job.state = Set(JobState::Failed);
+            job.claimed_at = Set(Some(began));
+            job.finished_at = Set(Some(podnest_core::Clock::now_ms(&**clock)));
+            job.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            true
+        };
+        let forget = async || {
+            let tx = cx.db.begin_write().await.unwrap();
+            backups::Entity::delete_many().exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let schedule = Schedule::parse("0 3 * * *", "UTC").unwrap();
+        let now = podnest_core::Clock::now_ms(&**clock);
+        let first = (schedule.after(now).unwrap() - now) as u64 / 1000 / MINUTE + 1;
+        assert!(after(first, 1).await);
+        // IDs have the real time, which is before the planned one. Without this it is due again.
+        late(cx, clock).await;
+        assert!(!after(9, 1).await);
+        assert!(after(1, 1).await);
+        late(cx, clock).await;
+        assert!(!after(10, 1).await);
+        assert!(!after(60, 1).await);
+
+        for (took, wait) in [(11, 10), (1, 71)] {
+            forget().await;
+            assert!(after(24 * 60, took).await);
+            late(cx, clock).await;
+            assert!(!after(wait, 1).await, "{took} {wait}");
+        }
+    })
+    .await;
+}
+
+/// Gives the newest backup and its job an ID of now, by the clock of the test. Its ID is the lowest,
+/// because the others have one from here already.
+async fn late(cx: &Cx, clock: &podnest_core::TestClock) {
+    let time = ulid::Ulid::from_parts(podnest_core::Clock::now_ms(clock) as u64, 1);
+    let time = time.to_string().to_lowercase();
+    let tx = cx.db.begin_write().await.unwrap();
+    let row = backups::Entity::find().order_by_asc(backups::Column::Id).one(&*tx).await;
+    let row = row.unwrap().unwrap();
+    let all = jobs::Entity::find().all(&*tx).await.unwrap();
+    let job = all.into_iter().find(|job| job.payload.0["backup_id"] == *row.id).unwrap();
+    backups::Entity::delete_by_id(&row.id).exec(&*tx).await.unwrap();
+    jobs::Entity::delete_by_id(&job.id).exec(&*tx).await.unwrap();
+    let (mut row, mut job) =
+        (row.into_active_model().reset_all(), job.into_active_model().reset_all());
+    row.id = Set(format!("bak_{time}"));
+    job.id = Set(format!("job_{time}x"));
+    job.payload =
+        Set(Json(json!({ "handler": "backups.make", "backup_id": format!("bak_{time}") })));
+    row.insert(&*tx).await.unwrap();
+    job.insert(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 #[tokio::test]
