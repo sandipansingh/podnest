@@ -355,12 +355,22 @@ async fn an_own_domain_becomes_the_main_address() {
 
         // What a person typed under Env vars comes back too.
         install.set("HOST", "typed.example").await;
+        let mut secret = ChangeEnvVar::new(install.var("HOST").await.id);
+        secret.secret = Some(true);
+        done(run(cx, admin, secret).await);
         done(install.update(&made.id).await);
         install.goes_live().await;
         let (_, event) = done(run(cx, admin, action("shop.com")).await);
         install.goes_live().await;
         done(undo(cx, admin, &event).await);
         assert_eq!(now().await.0, "typed.example");
+        // It may be secret, so it stands in the env var and nowhere else.
+        assert!(install.var("HOST").await.secret);
+        let settings = TemplateSettings::of(&install.service().await).unwrap();
+        assert!(settings.main_addresses.is_empty() && settings.own.contains("HOST"));
+        let events = audit_events::Entity::find().all(cx.db.read()).await.unwrap();
+        let text = format!("{events:?} {:?}", install.service().await);
+        assert!(!text.contains("typed.example") && text.contains("typed under Env vars"));
         install.goes_live().await;
         done(run(cx, admin, action("my-blog.apps.test")).await);
         assert_eq!(now().await, first);

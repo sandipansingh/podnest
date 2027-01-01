@@ -53,12 +53,20 @@ impl UpdateTemplateService {
 
 register_action!(UpdateTemplateService);
 
-/// The address that an env var of a template holds.
+/// What an env var of a template gets as its address.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct NewAddress {
     pub variable: String,
-    /// `None` is the address from Podnest.
-    pub host: Option<String>,
+    pub to: AddressOf,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AddressOf {
+    Podnest,
+    Domain(String),
+    /// A person typed it under Env vars. It may be secret, so no record shows it.
+    Typed(#[serde(with = "for_sealing")] Secret),
 }
 
 pub(super) async fn template_of(tx: &WriteTx, found: &Found) -> Result<Definition> {
@@ -196,22 +204,26 @@ impl UpdateTemplateService {
         addresses.retain(|name, _| now.contains_key(name) && !changed.contains(name));
         let back = new.map(|NewAddress { variable, .. }| {
             let typed = now.get(variable).filter(|_| settings.own.contains(variable));
-            let typed = typed.map(|value| value.expose().to_owned());
-            NewAddress {
-                variable: variable.clone(),
-                host: settings.main_addresses.get(variable).cloned().or(typed),
-            }
+            let to = match settings.main_addresses.get(variable) {
+                Some(host) => AddressOf::Domain(host.clone()),
+                None => typed.cloned().map_or(AddressOf::Podnest, AddressOf::Typed),
+            };
+            NewAddress { variable: variable.clone(), to }
         });
-        if let Some(NewAddress { variable, host }) = new {
+        if let Some(NewAddress { variable, to }) = new {
             settings.own.remove(variable);
-            // Without a value, the template's own is made again.
-            now.remove(variable);
-            match host {
-                Some(host) => {
+            settings.main_addresses.remove(variable);
+            match to {
+                // Without a value, the template's own is made again.
+                AddressOf::Podnest => drop(now.remove(variable)),
+                AddressOf::Domain(host) => {
                     now.insert(variable.clone(), host.as_str().into());
                     settings.main_addresses.insert(variable.clone(), host.clone());
                 }
-                None => drop(settings.main_addresses.remove(variable)),
+                AddressOf::Typed(value) => {
+                    now.insert(variable.clone(), value.clone());
+                    settings.own.insert(variable.clone());
+                }
             }
         }
 
