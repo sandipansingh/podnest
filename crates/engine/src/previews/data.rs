@@ -70,7 +70,9 @@ pub async fn fill(
         let removed = |_| Error::conflict("The database of the preview was removed.");
         let (_, place) = connection(engine.cx.db.read(), &own).await.map_err(removed)?;
         let host = engine.host(&place.server_id).await?;
+        let shell = databases::shell(engine, &place.server_id, host.clone()).await?;
         let databases = Databases::new(engine.cx.db.clone(), engine.cx.secrets.clone(), host);
+        let databases = databases.with_shell(shell);
         databases.apply(&own).await?;
         let _hold = timeout(LONGEST_WAIT, databases::hold(&own))
             .await

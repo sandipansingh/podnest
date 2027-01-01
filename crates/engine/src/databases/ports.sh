@@ -1,5 +1,6 @@
 # Lets only some addresses reach the ports of databases that are open to the internet. Runs as root on
-# the server itself. RULES is the whole file for nft, or empty if no database has such a list.
+# the server itself. RULES is the file for nft, or empty if no database has such a list. A long one comes
+# in parts, from PART 0 on, and only after the one with LAST it counts.
 #
 # Docker sends what comes to such a port on to the container before any usual rule of a firewall. So
 # these rules look at it earlier, in a table of their own. Docker never touches that, also not when it
@@ -32,7 +33,9 @@ fi
 has nft || { echo "This server has no nftables. Install it first." >&2; exit 1; }
 
 mkdir -p "$FOLDER"
-printf '%s' "$RULES" >"$FOLDER/new.nft"
+[ "$PART" != 0 ] || : >"$FOLDER/new.nft"
+printf '%s' "$RULES" >>"$FOLDER/new.nft"
+[ -n "${LAST:-}" ] || exit 0
 # After a power cut, an empty file would load as no rules, without an error.
 sync "$FOLDER/new.nft"
 # All of it counts at once, so there is no moment without rules.

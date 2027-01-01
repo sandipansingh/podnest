@@ -12,7 +12,7 @@ mod port;
 pub mod tunnel;
 mod volume;
 
-pub(crate) use jobs::on;
+pub(crate) use jobs::{on, shell};
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -492,7 +492,8 @@ impl Databases {
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
             }
-            self.guard(rows).await?;
+            // Until the container has its port.
+            let _claim = self.guard(rows).await?;
             port::check(&*self.host, &spec, state.as_ref()).await?;
             if let Some(state) = &state {
                 self.remove(state).await?;

@@ -1363,8 +1363,18 @@ async fn only_some_addresses_reach_a_database_from_outside() {
     };
     let both = || (gets_in(&networks[0]), gets_in(&networks[1]));
 
-    // Without a way to the server it does not open at all.
-    shop.settings(json!({ "memory_mb": 512, "allowed": [range(&networks[0])] })).await;
+    // Without a way to the server it does not open at all. What another server had is no proof.
+    let allowed = [range(&networks[0])];
+    shop.settings(json!({ "memory_mb": 512, "allowed": allowed })).await;
+    let tx = shop.db.begin_write().await.unwrap();
+    let old = podnest_db::entities::settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(format!("databases.limited_ports:{}", shop.server)),
+        value: Set(Some(Json(json!({ port.to_string(): allowed })))),
+        ..Default::default()
+    };
+    podnest_db::entities::settings::Entity::insert(old).exec_without_returning(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
     let error = shop.apply().await.unwrap_err();
     assert!(error.public_message().contains("is not in the firewall"), "{error}");
     assert!(shop.container().await.is_none());
@@ -1379,6 +1389,42 @@ async fn only_some_addresses_reach_a_database_from_outside() {
     shop.settings(json!({ "memory_mb": 512, "allowed": [range(&networks[1])] })).await;
     shop.databases.repair(&shop.server).await.unwrap();
     assert_eq!(both(), (false, true));
+
+    // A list that is longer than one command may be.
+    let mut many: Vec<_> = (0..2600)
+        .map(|n| format!("2001:db8:aaaa:bbbb:cccc:dddd:eeee:{:x}/128", 0x1000 + n))
+        .collect();
+    many.push(range(&networks[0]));
+    shop.settings(json!({ "memory_mb": 512, "allowed": many })).await;
+    shop.apply().await.unwrap();
+    assert_eq!(both(), (true, false));
+
+    // Closed during a restore, the old container keeps its port for a while, and so its rule.
+    let public = async |port: Option<u16>| {
+        let tx = shop.db.begin_write().await.unwrap();
+        let mut row = shop.row().await.into_active_model();
+        row.public_port = Set(port.map(i64::from));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let held = podnest_engine::databases::hold(&shop.service).await;
+    public(None).await;
+    let look = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let seen = both();
+        drop(held);
+        seen
+    };
+    let (repaired, seen) = tokio::join!(shop.databases.repair(&shop.server), look);
+    repaired.unwrap();
+    assert_eq!(seen, (true, false));
+    assert_eq!(both(), (false, false));
+    shop.databases.repair(&shop.server).await.unwrap();
+    public(Some(port)).await;
+    shop.apply().await.unwrap();
+    assert_eq!(both(), (true, false));
+
+    let first = shop.container().await.unwrap();
     shop.settings(json!({ "memory_mb": 512 })).await;
     shop.apply().await.unwrap();
     assert_eq!(both(), (true, true));

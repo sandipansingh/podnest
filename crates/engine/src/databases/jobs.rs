@@ -1,5 +1,7 @@
 //! What makes `Databases` run: the jobs of the actions, and a repair every minute.
 
+use std::sync::Arc;
+
 use futures_util::future::join_all;
 use podnest_actions::areas::{
     databases::APPLY,
@@ -15,6 +17,7 @@ use podnest_db::{
 use super::Databases;
 use crate::{
     Engine,
+    host::Host,
     server_safety::Shell,
     work::{Every, Handler},
 };
@@ -38,13 +41,17 @@ inventory::submit! {
 /// The databases on one server.
 pub(crate) async fn on(engine: &Engine, server_id: &str) -> Result<Databases> {
     let host = engine.host(server_id).await?;
-    let shell = match engine.servers.ssh(server_id).await? {
-        Some(server) => Shell::There(server),
-        None => Shell::Here(host.clone()),
-    };
-    let databases = Databases::new(engine.cx.db.clone(), engine.cx.secrets.clone(), host);
-    let databases = databases.with_shell(shell);
+    let databases = Databases::new(engine.cx.db.clone(), engine.cx.secrets.clone(), host.clone());
+    let databases = databases.with_shell(shell(engine, server_id, host).await?);
     Ok(Databases { server_id: Some(server_id.to_owned()), ..databases })
+}
+
+/// The way to the server itself. Whoever starts a database needs it, for its list of addresses.
+pub(crate) async fn shell(engine: &Engine, server_id: &str, host: Arc<dyn Host>) -> Result<Shell> {
+    Ok(match engine.servers.ssh(server_id).await? {
+        Some(server) => Shell::There(server),
+        None => Shell::Here(host),
+    })
 }
 
 /// One server that cannot be reached does not keep the others waiting.
