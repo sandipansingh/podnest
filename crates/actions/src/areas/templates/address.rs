@@ -144,7 +144,8 @@ impl Action for ChangeTemplateAddress {
         let mut warnings = update.warnings;
         if found.service.version.as_ref() != Some(&template.version) {
             let version = &template.version;
-            warnings.push(format!("It is also updated to {version}. An undo does not change that."));
+            warnings
+                .push(format!("It is also updated to {version}. An undo does not change that."));
         }
         warnings.push(
             "Whoever is signed in at the address from before may have to sign in again. What the \

@@ -7507,6 +7507,18 @@
         ],
         "type": "object"
       },
+      "MainAddress": {
+        "properties": {
+          "host": {
+            "description": "A domain of the service that leads to it already, or its address from Podnest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "type": "object"
+      },
       "MakingRoom": {
         "properties": {
           "rules": {
@@ -17566,6 +17578,10 @@
                   "null"
                 ]
               },
+              "uses_address": {
+                "description": "Whether it puts its address in links, sign-ins or the like, so that it has a main address",
+                "type": "boolean"
+              },
               "variables": {
                 "description": "What a person can fill in. Passwords and addresses are made by Podnest",
                 "items": {
@@ -17579,6 +17595,7 @@
               "license",
               "compose",
               "keeps_data",
+              "uses_address",
               "variables"
             ],
             "type": "object"
@@ -38395,6 +38412,99 @@
           }
         },
         "summary": "The log of an app or a database as it is written"
+      }
+    },
+    "/services/{id}/main-address": {
+      "put": {
+        "description": "It uses this one in its links and sign-ins, and starts again at once with the newest tested\nversion. Its other addresses still lead to it. Later updates keep it.",
+        "operationId": "change_template_address",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MainAddress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose the main address of a one-click service",
+        "x-podnest-action": "templates.change_address",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/memory": {

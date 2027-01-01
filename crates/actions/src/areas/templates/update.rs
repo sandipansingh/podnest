@@ -112,12 +112,10 @@ impl UpdateTemplateService {
     pub(super) async fn preview_of(tx: &WriteTx, id: &str) -> Result<Change> {
         let found = find(tx, id, false).await?;
         let template = template_of(tx, &found).await?;
-        if is_busy(&**tx, id).await? || TemplateSettings::of(&found.service)?.update.is_some()
-        {
+        if is_busy(&**tx, id).await? || TemplateSettings::of(&found.service)?.update.is_some() {
             return Err(Error::conflict("It is still being installed or updated."));
         }
-        let there: BTreeSet<String> =
-            rows(tx, id).await?.into_iter().map(|row| row.name).collect();
+        let there: BTreeSet<String> = rows(tx, id).await?.into_iter().map(|row| row.name).collect();
         let missing: Vec<_> = template
             .variables
             .iter()

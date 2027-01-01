@@ -20,8 +20,8 @@ use crate::{
         compose::{Shares, StackSettings, page_addresses},
         connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
-        env_vars::{ChangeEnvVar, CreateEnvVar, open},
         domains::CreateDomain,
+        env_vars::{ChangeEnvVar, CreateEnvVar, open},
         projects::CreateProject,
         teams::limits::{Amounts, ChangeLimit, CreateLimit, NewAmounts},
     },
@@ -310,7 +310,7 @@ async fn an_own_domain_becomes_the_main_address() {
             error(run(cx, admin, action(host)).await).public_message().to_owned()
         };
         assert!(refused("shop.com").await.contains("Add this domain"));
-        let added = CreateDomain::new(made.id.clone(), "shop.com".into());
+        let added = CreateDomain::new(made.id.clone(), "shop.com");
         let domain = done(run(cx, admin, added).await).0.id;
         assert!(refused("shop.com").await.contains("does not lead here yet"));
         let change_domain = async |new: domains::ActiveModel| {

@@ -64,7 +64,9 @@ export function MainAddress({ app, domains }: { app: Service; domains: Domain[] 
             {app.name} is offline while its data is copied and it starts again, with its newest
             tested version. If that does not work, the version you have now comes back.
           </p>
-          <p>Whoever is signed in may have to sign in again. The other addresses still lead to it.</p>
+          <p>
+            Whoever is signed in may have to sign in again. The other addresses still lead to it.
+          </p>
         </Confirm>
       )}
     </>
