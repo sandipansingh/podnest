@@ -57,7 +57,8 @@ pub async fn all_on(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
     Ok(rows.iter().filter_map(|row| Some(row.key.strip_prefix(KEY)?.to_owned())).collect())
 }
 
-fn key(service_id: &str) -> String {
+/// The row that says it is on. Its ID tells since when.
+pub fn key(service_id: &str) -> String {
     format!("{KEY}{service_id}")
 }
 
