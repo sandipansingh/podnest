@@ -69,10 +69,20 @@ pub(crate) async fn of(engine: &Engine, sites: &[Site]) -> Result<Vec<Certificat
     let podnest = instance_team(db).await?;
     let own: HashMap<&str, &String> =
         rows.iter().filter_map(|row| Some((&*row.host, *teams.get(&row.service_id)?))).collect();
-    // Those below the base domain of a project belong to the team of the star.
-    let bases = Bases::load(db).await?;
+    // Those below the base domain of a project belong to the team of the star. Whatever an app is
+    // called, the dashboard and the free addresses are Podnest's.
+    let is_podnests = |host: &str| {
+        let config = &engine.config;
+        let below = |domain: &String| {
+            host.strip_suffix(domain.as_str()).is_some_and(|name| name.ends_with('.'))
+        };
+        config.dashboard_domain.as_deref() == Some(host)
+            || config.apps_domain.as_ref().is_some_and(below)
+    };
+    let hosts = sites.iter().map(|site| &*site.host).filter(|host| !is_podnests(host));
+    let of_bases = Bases::load(db).await?.teams_of(db, hosts).await?;
     let owner =
-        |host: &str| own.get(host).copied().or_else(|| bases.team_of(host)).unwrap_or(&podnest);
+        |host: &str| own.get(host).copied().or_else(|| of_bases.get(host)).unwrap_or(&podnest);
 
     let now = engine.cx.clock.now_ms();
     let mut good = stars;

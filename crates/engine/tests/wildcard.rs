@@ -588,8 +588,12 @@ fn a_base_domain_gives_the_apps_of_one_environment_a_name_and_the_certificate() 
         podnest_actions::run(&world.cx, &other.owner, set).await.unwrap();
         world.engine.apply_routes("srv_local").await.unwrap();
         assert!(has("one.shop.test").await);
-        let bases = Bases::load(world.cx.db.read()).await.unwrap();
-        assert_eq!(bases.team_of("one.shop.test"), Some(&other.id));
+        let db = world.cx.db.read();
+        let bases = Bases::load(db).await.unwrap();
+        // `podnest` could be the dashboard, and no app there has that name.
+        let hosts = ["one.shop.test", "podnest.shop.test", "two.shop.test"];
+        let teams = bases.teams_of(db, hosts).await.unwrap();
+        assert_eq!(teams, [("one.shop.test".to_owned(), other.id.clone())].into());
     });
 }
 

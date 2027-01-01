@@ -95,6 +95,22 @@ async fn apps_of_the_environment_get_a_name_below_it_and_others_do_not() {
         act(&cx, &team.admin, set(Scope::Environment(production), Some(&star))).await;
         assert_eq!(address(&cx, &web).await.as_deref(), Some("web.dev.shop.com"));
 
+        // The code of a stranger shares no domain with the team's sites.
+        let tx = cx.db.begin_write().await.unwrap();
+        settings::Entity::insert(settings::ActiveModel {
+            id: Set(new_id("set")),
+            key: Set(format!("preview_fork:{one}")),
+            value: Set(Some(Json(json!("c0ffee")))),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        act(&cx, &team.admin, set(environment(), Some(&star))).await;
+        assert_eq!(address(&cx, &one).await, None);
+        assert_eq!(address(&cx, &two).await.as_deref(), Some("two.dev.shop.com"));
+
         // Somebody else proved the name since, or it leads to another place.
         set_status(&cx, &star, "waiting").await;
         assert_eq!(address(&cx, &web).await, None);

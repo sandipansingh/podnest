@@ -45,7 +45,7 @@ pub use state::{
     Branches, CLEAN, Details, NUMBER, OF_BRANCH, Wanted, all_details, clean_later, cleaned,
     comment_on, forget_lost, is_fork, save_comment,
 };
-pub(crate) use state::{check_commit, is_of_branch, number_of, open_copies};
+pub(crate) use state::{all_forks, check_commit, is_of_branch, number_of, open_copies};
 
 /// How many previews one app may have at once, those of branches too, because each needs memory. As
 /// many more pull requests from other repositories can wait for an approval.

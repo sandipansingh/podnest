@@ -230,6 +230,13 @@ pub(crate) async fn open_copies(
     Ok(details.into_values().map(|one| one.copy_id).collect())
 }
 
+/// The services that run code from a fork.
+pub(crate) async fn all_forks(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(FORK));
+    let rows = rows.all(db).await?.into_iter();
+    Ok(rows.filter_map(|row| row.key.strip_prefix(FORK).map(str::to_owned)).collect())
+}
+
 /// Whether a service runs code from a fork. It gets no env vars of the team or the project.
 pub async fn is_fork(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     Ok(read(db, &format!("{FORK}{service_id}")).await?.is_some())

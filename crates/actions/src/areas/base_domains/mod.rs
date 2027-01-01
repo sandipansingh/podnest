@@ -27,6 +27,7 @@ use super::{
     domains::{ACTIVE, star_of},
     environments::Place,
     gate::apply_routes,
+    previews::all_forks,
     services::{Found, Reach},
 };
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
@@ -52,7 +53,12 @@ pub struct Base {
 /// The bases that hold now, by environment. One whose star is gone, not proven or another team's
 /// is left out.
 #[derive(Default)]
-pub struct Bases(HashMap<String, Base>);
+pub struct Bases {
+    of_environments: HashMap<String, Base>,
+    /// Services with code of strangers. Below the base they would get the cookies that the team's
+    /// own sites set for the whole domain, and could set such cookies themselves.
+    forks: HashSet<String>,
+}
 
 impl Bases {
     pub async fn load(db: &impl ConnectionTrait) -> Result<Self> {
@@ -91,15 +97,16 @@ impl Bases {
                 bases.insert(row.id, base.clone());
             }
         }
-        Ok(Self(bases))
+        Ok(Self { of_environments: bases, forks: all_forks(db).await? })
     }
 
     /// The base of a service, if it can have an address below it.
     pub fn of(&self, service: &services::Model) -> Option<&str> {
-        let base = self.0.get(&service.environment_id)?;
+        let base = self.of_environments.get(&service.environment_id)?;
+        let is_own = !self.forks.contains(&service.id);
         let has_pages =
             service.kind != ServiceKind::Database && Reach::of(service) == Reach::Public;
-        (has_pages && base.server_id == service.server_id).then_some(&*base.host)
+        (has_pages && is_own && base.server_id == service.server_id).then_some(&*base.host)
     }
 
     /// The address of an app. A Compose project can have more, see `compose::address`.
@@ -107,10 +114,29 @@ impl Bases {
         Some(format!("{}.{}", service.slug, self.of(service)?))
     }
 
-    /// The team that proved the base of this name. Only for names that are no domain of an app.
-    pub fn team_of(&self, host: &str) -> Option<&String> {
-        let (_, above) = host.split_once('.')?;
-        self.0.values().find(|base| base.host == above).map(|base| &base.team_id)
+    /// The teams that proved the base of these names, by name. Only of those that a service really
+    /// has below its base: any other name there, such as the dashboard's, is not the team's.
+    pub async fn teams_of(
+        &self,
+        db: &impl ConnectionTrait,
+        hosts: impl IntoIterator<Item = &str>,
+    ) -> Result<HashMap<String, String>> {
+        if self.of_environments.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let services = services::Entity::find()
+            .filter(services::Column::EnvironmentId.is_in(self.of_environments.keys()))
+            .filter(services::Column::DeletedAt.is_null());
+        let services = services.all(db).await?;
+        let team_of = |host: &str| {
+            let (name, above) = host.split_once('.')?;
+            // The other pages of a Compose project are at `<its short name>--<page>`.
+            let slug = name.split_once("--").map_or(name, |(slug, _)| slug);
+            let mut own = services.iter().filter(|service| service.slug == slug);
+            let service = own.find(|service| self.of(service) == Some(above))?;
+            Some(self.of_environments.get(&service.environment_id)?.team_id.clone())
+        };
+        Ok(hosts.into_iter().filter_map(|host| Some((host.to_owned(), team_of(host)?))).collect())
     }
 }
 
