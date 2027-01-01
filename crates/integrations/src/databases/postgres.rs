@@ -67,7 +67,9 @@ createdb -U "$user" --maintenance-db=template1 --template=template0 "$new"
 sql -v new="$new" <<'SQL'
 REVOKE ALL ON DATABASE :"new" FROM PUBLIC;
 SQL
-if ! cat "$start" - | pg_restore -U "$user" -d "$new" --no-owner --exit-on-error "$@"; then fail; fi
+# It sets search_path by itself. Some extensions, such as those of PostGIS, add to the usual one.
+if ! cat "$start" - | PGOPTIONS="${PGOPTIONS% -c search_path=}" \
+    pg_restore -U "$user" -d "$new" --no-owner --exit-on-error "$@"; then fail; fi
 
 if [ -n "$late" ]; then
     pg_restore --no-owner --use-list="$late" -f "$folder/sql" "$start" || fail
@@ -527,13 +529,18 @@ mod tests {
 
     impl Container {
         fn start(db: &DbSpec) -> Self {
+            let image = Postgres.container(db).unwrap().image;
+            Self::start_image(db, &image)
+        }
+
+        fn start_image(db: &DbSpec, image: &str) -> Self {
             let spec = Postgres.container(db).unwrap();
             let mut docker = Command::new("docker");
             docker.args(["run", "-d", "--rm", "--tmpfs", &spec.mounts[0].target]);
             for (name, value) in &spec.env {
                 docker.arg("-e").arg(format!("{name}={}", value.expose()));
             }
-            let out = docker.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
+            let out = docker.arg(image).args(spec.command.iter().flatten()).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let container = Self(String::from_utf8(out.stdout).unwrap().trim().to_owned());
             container.wait(db);
@@ -726,6 +733,43 @@ mod tests {
             container.ok(&Postgres.restore(&usual), &copy);
             let usual = DbSpec { username: "stranger".into(), ..usual };
             assert_eq!(container.query(&usual, "s", "SELECT 1").unwrap(), "1");
+        }
+    }
+
+    /// These images make extensions in each new database, and some only come back with the usual
+    /// search_path.
+    #[test]
+    fn extensions_of_other_images_come_back() {
+        for (version, image, name) in [
+            ("14", "postgis/postgis:14-3.5", "postgis_tiger_geocoder"),
+            ("17", "postgis/postgis:17-3.5", "postgis_tiger_geocoder"),
+            ("14", "pgvector/pgvector:pg14", "vector"),
+            ("18", "pgvector/pgvector:pg18", "vector"),
+        ] {
+            let db = sample(version);
+            let real = Container::start_image(&db, image);
+            let query = |on: &Container, sql: &str| on.query(&db, db.password.expose(), sql);
+            let own = format!(
+                "CREATE EXTENSION IF NOT EXISTS {name}; CREATE SCHEMA own;
+                CREATE EXTENSION hstore WITH SCHEMA own; CREATE TABLE own.t (id int, h own.hstore);
+                INSERT INTO own.t VALUES (1, 'a=>1'), (2, 'b=>2')"
+            );
+            query(&real, &own).unwrap();
+            let all =
+                "SELECT string_agg(e.extname || ' in ' || n.nspname, ', ' ORDER BY e.extname) FROM pg_extension e
+                JOIN pg_namespace n ON n.oid = e.extnamespace";
+            let before = query(&real, all).unwrap();
+            assert!(before.contains(name), "{image}: {before}");
+            let copy = real.ok(&Postgres.dump(&db), b"");
+            query(&real, "DELETE FROM own.t WHERE id = 2").unwrap();
+            // A new one is as when a backup is checked.
+            for on in [&real, &Container::start_image(&db, image)] {
+                on.ok(&Postgres.restore(&db), &copy);
+                on.ok(&Postgres.check(&db), b"");
+                assert_eq!(query(on, all).unwrap(), before, "{image}");
+                let asked = "SELECT h OPERATOR(own.->) 'b' FROM own.t WHERE id = 2";
+                assert_eq!(query(on, asked).unwrap(), "2", "{image}");
+            }
         }
     }
 
