@@ -1,5 +1,8 @@
 import { expect, setUp, test } from './podnest.ts'
 
+// Other browsers may be tested with less motion, and this is about the motion.
+test.use({ contextOptions: { reducedMotion: 'no-preference' } })
+
 /** Remembers the name of every movement that starts, also of one that is over quickly. */
 const watch = () => {
   const names: string[] = []
