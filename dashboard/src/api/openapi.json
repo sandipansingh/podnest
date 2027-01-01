@@ -43539,6 +43539,34 @@
         "summary": "What everyone can see of a status page"
       }
     },
+    "/status/{id}/badge.svg": {
+      "get": {
+        "description": "An SVG picture, for a README or a website. It needs no session, and says the same as the page.\nWithout a page that is on, there is no badge.",
+        "operationId": "read_status_badge",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/svg+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A badge that says how the apps of a status page are"
+      }
+    },
     "/system/doctor": {
       "get": {
         "operationId": "read_doctor",
