@@ -359,7 +359,8 @@ async fn a_target_that_was_down_gets_every_line_once() {
         // The other one does not wait for it, and the app does not either.
         assert_eq!(up.wait_for(" 3000").await, numbers(1, 3000));
         install.wait_for_status(&a, "failing").await;
-        assert_eq!(install.status(&b).await, "ok");
+        // It is saved only after the lines have arrived.
+        install.wait_for_status(&b, "ok").await;
         down.answers(204).await;
         assert_eq!(down.wait_for(" 3000").await, numbers(11, 3000));
         install.wait_for_status(&a, "ok").await;
