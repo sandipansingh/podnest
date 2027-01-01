@@ -12,7 +12,7 @@ use serde_json::json;
 use super::{
     BranchJob, BranchPush,
     actions::can_have,
-    branches::{LONGEST_NAME, save_job},
+    branches::{LONGEST_NAME, free_line, save_job},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -43,6 +43,11 @@ impl Action for RequestPreview {
         Ok(Found::find_active(&**tx, &self.service_id).await?.target())
     }
 
+    /// It deploys what the caller chooses, with the secrets of an app that is there already.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(vec![("deploys.create".to_owned(), self.target(tx).await?)])
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         can_have(tx, &found.service).await?;
@@ -66,6 +71,7 @@ impl Action for RequestPreview {
         if source.tag_pattern.is_none() && source.branch.as_deref() == Some(branch) {
             return Err(Error::invalid("branch", "This is the branch of the app itself."));
         }
+        free_line(tx, &self.service_id, branch).await?;
         let warnings = vec![
             "The code of this branch gets the env vars and config files of the app, and its real \
              database too, unless previews have a copy."

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{OrInternal, Result};
+use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
     WriteTx,
     entities::{connections, jobs, previews},
@@ -70,7 +70,7 @@ impl BranchJob {
                     self.pushes[index] = push;
                 }
                 Some(index) => self.pushes[index].asked |= push.asked,
-                None if push.asked || self.pushes.len() < MOST_WAITING => self.pushes.push(push),
+                None if self.pushes.len() < MOST_WAITING => self.pushes.push(push),
                 None => tracing::warn!("too many branches of {} wait already", self.service_id),
             }
         }
@@ -154,6 +154,29 @@ pub async fn open_of_branches(cx: &Cx) -> Result<Vec<previews::Model>> {
     Ok(rows.all(cx.db.read()).await?)
 }
 
+/// Fails if no other branch of this app can wait. A message of a Git host is left out then, but a
+/// person gets an answer.
+pub(super) async fn free_line(tx: &WriteTx, service_id: &str, branch: &str) -> Result<()> {
+    let Some(row) = waiting(tx, service_id).await? else { return Ok(()) };
+    let job: BranchJob = serde_json::from_value(row.payload.0).internal()?;
+    if job.pushes.len() < MOST_WAITING || job.pushes.iter().any(|push| push.branch == branch) {
+        return Ok(());
+    }
+    let message = format!("{MOST_WAITING} branches of this app already wait. Try again later.");
+    Err(Error::conflict(message))
+}
+
+fn group(service_id: &str) -> String {
+    format!("{BRANCHES}:{service_id}")
+}
+
+async fn waiting(tx: &WriteTx, service_id: &str) -> Result<Option<jobs::Model>> {
+    let waiting = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(group(service_id)))
+        .filter(jobs::Column::State.eq(JobState::Waiting));
+    Ok(waiting.one(&**tx).await?)
+}
+
 /// Saves the job, together with the one of the same app that waits already.
 pub async fn save_job(
     tx: &WriteTx,
@@ -161,12 +184,8 @@ pub async fn save_job(
     mut job: BranchJob,
     run_at_ms: i64,
 ) -> Result<()> {
-    let group = format!("{BRANCHES}:{}", job.service_id);
-    let waiting = jobs::Entity::find()
-        .filter(jobs::Column::GroupKey.eq(&group))
-        .filter(jobs::Column::State.eq(JobState::Waiting))
-        .one(&**tx)
-        .await?;
+    let group = group(&job.service_id);
+    let waiting = waiting(tx, &job.service_id).await?;
     if let Some(row) = &waiting {
         job.join(serde_json::from_value(row.payload.0.clone()).internal()?);
     }

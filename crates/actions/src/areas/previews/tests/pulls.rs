@@ -1,7 +1,13 @@
-use podnest_db::queue::{JobKind, claim};
+use podnest_db::{
+    entities::members,
+    queue::{Job, JobKind, claim, finish},
+};
 
 use super::*;
-use crate::areas::services::Found;
+use crate::areas::{
+    services::Found,
+    teams::{members::ChangeMember, roles::CreateRole},
+};
 
 impl Shop {
     /// The number and reason of each pull request without a preview of its newest commit.
@@ -234,12 +240,15 @@ async fn a_person_can_ask_for_the_preview_of_a_branch() {
 }
 
 impl Shop {
-    /// `engine` takes the look that waits.
-    async fn take(&self) -> (String, PullJob) {
+    async fn claim(&self) -> Option<Job> {
         let app = Found::find_active(self.cx.db.read(), &self.app).await.unwrap();
         let (server, clock) = (app.service.server_id, &*self.cx.clock);
-        let job = claim(&self.cx.db, clock, "w", &server, JobKind::Check, 9).await;
-        let job = job.unwrap().unwrap();
+        claim(&self.cx.db, clock, "w", &server, JobKind::Check, 9).await.unwrap()
+    }
+
+    /// `engine` takes the look that waits.
+    async fn take(&self) -> (String, PullJob) {
+        let job = self.claim().await.unwrap();
         (job.id, serde_json::from_value(job.payload).unwrap())
     }
 
@@ -264,6 +273,9 @@ async fn a_push_during_a_look_wins() {
         let [job] = shop.waiting(PULL).await.try_into().unwrap();
         assert_eq!(job["pull"]["commit"], json!(TWO));
         assert!(shop.all().await.is_empty() && shop.refused().await.is_empty());
+        // Only one look of an app runs at a time, also if what it looks at is old.
+        assert!(shop.claim().await.is_none());
+        assert!(finish(&shop.cx.db, &*shop.cx.clock, &id, "w", 1, None).await.unwrap());
         let (id, look) = shop.take().await;
         assert!(look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
         assert_eq!(shop.one().await.1.commit, TWO);
@@ -351,6 +363,74 @@ async fn a_label_taken_away_during_a_look_counts() {
         shop.hear(&labels(&[])).await;
         assert!(!look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
         assert!(shop.all().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn news_about_one_pull_request_leave_the_looks_at_others() {
+    both(|db| async move {
+        let (shop, id, look) = Shop::looking(db).await;
+        shop.hear(&numbered(3)).await;
+        shop.hear(&numbered(4)).await;
+        assert!(shop.claim().await.is_none());
+        shop.hear(&Pull { open: false, ..numbered(3) }).await;
+        let [job] = shop.waiting(PULL).await.try_into().unwrap();
+        assert_eq!(job["pull"]["number"], json!(4));
+        assert!(look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
+    })
+    .await;
+}
+
+impl Shop {
+    /// What a role with only these permissions gets for asking for a preview.
+    async fn ask_as<A: Action>(&self, permissions: &[&str], ask: A) -> Option<String> {
+        let member = members::Entity::find()
+            .filter(members::Column::UserId.eq(&self.team.member.id))
+            .one(self.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        let name = permissions.join(" ").replace(['*', '.'], "");
+        let rights = permissions.iter().map(ToString::to_string).collect();
+        let role_id = Some(self.act(CreateRole::new(&self.team.id, name, rights)).await.id);
+        self.act(ChangeMember { role_id, ..ChangeMember::new(&member.id) }).await;
+        let done = run(&self.cx, &self.team.member, ask).await;
+        done.err().map(|error| error.code().to_owned())
+    }
+}
+
+#[tokio::test]
+async fn who_may_not_deploy_cannot_ask_for_a_preview() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let ask = || RequestPreview { service_id: shop.app.clone(), branch: "search".to_owned() };
+        let refused = Some("forbidden".to_owned());
+        assert_eq!(shop.ask_as(&["*.read", "services.*"], ask()).await, refused);
+        assert_eq!(shop.ask_as(&["*.read", "deploys.create"], ask()).await, refused);
+        assert!(shop.waiting(BRANCHES).await.is_empty());
+        assert_eq!(shop.ask_as(&["*.read", "services.*", "deploys.create"], ask()).await, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_so_many_asked_branches_wait() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let ask = |number: usize| RequestPreview {
+            service_id: shop.app.clone(),
+            branch: format!("fix/{number}"),
+        };
+        for number in 0..20 {
+            shop.act(ask(number)).await;
+        }
+        let error = run(&shop.cx, &shop.team.owner, ask(20)).await.unwrap_err();
+        assert!(error.public_message().contains("already wait"), "{error}");
+        // One that waits already needs no other place.
+        shop.act(ask(3)).await;
+        let [job] = shop.waiting(BRANCHES).await.try_into().unwrap();
+        assert_eq!(job["pushes"].as_array().unwrap().len(), 20);
     })
     .await;
 }

@@ -53,7 +53,8 @@ the app's settings. The tick is off at first, because a frontend may need the pr
 - **A button.** **Make a preview** makes one of a branch, also while previews are off. It follows each
   push until the branch is deleted or somebody removes it. If the branch gets a pull request, the preview
   goes on with that one and ends with it. If it cannot be made, the tab says why.
-- **The API.** `POST /services/{id}/previews` with `{ "branch": "feature/search" }` does the same.
+- **The API.** `POST /services/{id}/previews` with `{ "branch": "feature/search" }` does the same. It needs the
+  rights to make services and to deploy.
 
 A pull request from a fork still waits for an approval, with the label too.
 
