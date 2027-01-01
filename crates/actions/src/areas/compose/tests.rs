@@ -134,6 +134,11 @@ async fn a_look_first_names_the_variables_without_a_value() {
         assert!(told(&stack).await);
         let with = Stack { env: [("DB_PASSWORD".to_owned(), "a".into())].into(), ..stack.clone() };
         assert!(!told(&with).await);
+        let files = [(".env".to_owned(), "DB_PASSWORD=a".into())].into();
+        assert!(!told(&Stack { files, ..stack.clone() }).await);
+        // Also if the file cannot be read yet without another one.
+        let text = "services: { db: { image: '${IMAGE}', environment: ['A=${DB_PASSWORD}'] } }";
+        assert!(told(&Stack::new(text)).await);
         // One from around the project is as good.
         let var = CreateEnvVar::new(ScopeType::Team, &shop.team.id, "DB_PASSWORD", "a".into());
         done(run(&shop.cx, owner, var).await);

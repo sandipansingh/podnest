@@ -564,7 +564,7 @@ fn database(
         version,
         username: match engine {
             // Dokploy has no other user, and its addresses name this one.
-            "redis" => Some("default".into()),
+            "redis" | "valkey" => Some("default".into()),
             _ => row.owned("databaseUser"),
         },
         database_name: row.owned("databaseName"),

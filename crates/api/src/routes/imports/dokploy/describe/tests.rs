@@ -258,10 +258,10 @@ fn valkey_that_is_called_redis_stays_valkey() {
         ("redis:8", "redis", Some("8"), None),
     ] {
         let found = one(json!({ "kind": "redis", "dockerImage": image, "databasePassword": "x" }));
-        let What::Database { engine: got, version: tag, limits, .. } = &found.what else {
+        let What::Database { engine: got, version: tag, limits, username, .. } = &found.what else {
             panic!()
         };
-        assert_eq!(got, engine, "{image}");
+        assert_eq!((got.as_str(), username.as_deref()), (engine, Some("default")), "{image}");
         assert_eq!((tag.as_deref(), limits.image.as_deref()), (version, own), "{image}");
     }
 }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::file::{Project, project_path, server_folder};
+use super::file::{Project, project_path, read_env_file, server_folder};
 use crate::{Cx, areas::services::BaseImage};
 
 const MOST_FILES: usize = 200;
@@ -110,7 +110,13 @@ impl Stack {
         let env = |name: &str| self.env.get(name).map(|value| value.expose().to_owned());
         self.settings().check()?;
         check_files(&self.files)?;
-        check_file(self.compose.expose(), &self.web, &self.server_folders, &env)
+        let mut checked = check_file(self.compose.expose(), &self.web, &self.server_folders, &env)?;
+        // Like in Docker Compose, the file .env next to it has values too.
+        let beside = self.files.get(".env").map(|text| read_env_file(text.expose()));
+        for name in beside.unwrap_or_default().keys() {
+            checked.missing.remove(name);
+        }
+        Ok(checked)
     }
 
     /// Without the sealed part.
@@ -158,7 +164,8 @@ pub fn missing_warning(missing: &BTreeSet<String>) -> Option<String> {
     (!missing.is_empty()).then(|| {
         format!(
             "{names} {have} no value, so {they} empty in the file. Add a missing password before the \
-             first deploy, because a database keeps the one of its first start."
+             first deploy, because a database keeps the one of its first start. For a $ that starts \
+             no name, write $$."
         )
     })
 }
@@ -172,7 +179,8 @@ pub fn check_file(
 ) -> Result<Checked> {
     let mut warnings = Vec::new();
     let project = Project::read(text, env).or_else(|error| {
-        let project = Project::read(text, &|name| env(name).or_else(|| Some("1".to_owned())));
+        let made_up = |name: &str| env(name).or_else(|| Some("1".to_owned()));
+        let project = Project::read_with(text, &made_up, env);
         warnings.push(error.public_message());
         project.map_err(|_| error)
     })?;
