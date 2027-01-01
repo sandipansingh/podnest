@@ -19,7 +19,10 @@ use flate2::{Compression, write::GzEncoder};
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result, Secret, new_id};
 use podnest_engine::{
-    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, is_on, newest, tags, unpack},
+    build::{
+        BuildRequest, Builder, Built, IDLE, Method, differ, fetch, history, is_on, newest,
+        says_skip, tags, unpack,
+    },
     host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
 use podnest_integrations::network::{Reach, allow_this_machine};
@@ -1289,12 +1292,18 @@ struct GitServer {
     work: PathBuf,
     connections: Arc<AtomicUsize>,
     signed_in: Arc<Mutex<Vec<String>>>,
+    /// How many of the next answers with code end in the middle.
+    broken: Arc<AtomicUsize>,
 }
 
 const TOKEN: &str = "ghs_hunter2";
 
 impl GitServer {
     async fn start() -> Self {
+        Self::with(&["init", "-q"]).await
+    }
+
+    async fn with(init: &[&str]) -> Self {
         allow_this_machine();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -1302,7 +1311,7 @@ impl GitServer {
         let work = dir.path().join("work");
         fs::create_dir(&work).unwrap();
         let git = |args: &[&str]| git_in(&work, args);
-        git(&["init", "-q"]);
+        git(init);
         let mut commits = vec![];
         for version in ["one", "two"] {
             fs::write(work.join("version"), version).unwrap();
@@ -1317,17 +1326,18 @@ impl GitServer {
 
         let connections = Arc::new(AtomicUsize::new(0));
         let signed_in = Arc::new(Mutex::new(Vec::new()));
-        let (count, seen) = (connections.clone(), signed_in.clone());
+        let broken = Arc::new(AtomicUsize::new(0));
+        let (count, seen, breaks) = (connections.clone(), signed_in.clone(), broken.clone());
         let root = dir.path().to_owned();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 count.fetch_add(1, Ordering::Relaxed);
-                tokio::spawn(answer_git(stream, root.clone(), seen.clone()));
+                tokio::spawn(answer_git(stream, root.clone(), seen.clone(), breaks.clone()));
             }
         });
         let latest = commits.pop().unwrap();
         let first = commits.pop().unwrap();
-        Self { _dir: dir, address, first, latest, work, connections, signed_in }
+        Self { _dir: dir, address, first, latest, work, connections, signed_in, broken }
     }
 
     /// A new commit that has the first one as a submodule at this address.
@@ -1391,6 +1401,7 @@ async fn answer_git(
     stream: TcpStream,
     root: PathBuf,
     signed_in: Arc<Mutex<Vec<String>>>,
+    broken: Arc<AtomicUsize>,
 ) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
@@ -1434,6 +1445,10 @@ async fn answer_git(
             .await;
     }
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    let breaks = method == "POST"
+        && broken
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
+            .is_ok();
     let mut backend = tokio::process::Command::new("git")
         .arg("http-backend")
         .env("GIT_PROJECT_ROOT", root)
@@ -1451,7 +1466,7 @@ async fn answer_git(
     backend.stdin.take().unwrap().write_all(&body).await?;
     let out = backend.wait_with_output().await?.stdout;
     stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n").await?;
-    stream.write_all(&out).await
+    stream.write_all(if breaks { &out[..out.len() - 30] } else { &out }).await
 }
 
 fn refused<T: std::fmt::Debug>(result: Result<T>) -> (Error, String) {
@@ -1470,6 +1485,71 @@ fn fetches_a_commit_without_keeping_the_token() {
             assert_eq!(fs::read_to_string(dir.path().join("version")).unwrap(), version);
             // Only the app's files are left, so there is no place for the token.
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    });
+}
+
+/// Git keeps the two kinds of repository apart: one cannot fetch from the other.
+#[test]
+fn a_repository_with_sha256_works_like_any_other() {
+    run(async {
+        let server = GitServer::with(&["init", "-q", "--object-format=sha256"]).await;
+        let (url, reach) = (server.url(TOKEN), Reach::new(true));
+        let (first, latest) = (&server.first, &server.latest);
+        assert_eq!(latest.len(), 64);
+        let dir = tempfile::tempdir().unwrap();
+        let commit = fetch(&url, latest, dir.path(), reach, &[]).await.unwrap();
+        assert_eq!((commit.id, commit.message), (latest.clone(), "two".into()));
+        assert_eq!(fs::read_to_string(dir.path().join("version")).unwrap(), "two");
+
+        let all = history(&url, latest, reach).await.unwrap();
+        assert_eq!(all, [first.clone(), latest.clone()].into());
+        assert!(is_on(&url, None, first, reach).await.unwrap());
+        for (place, differs) in [("version", true), ("docs/**", false)] {
+            let places = [place.to_owned()];
+            assert_eq!(differ(&url, first, latest, &places, reach).await.unwrap(), differs);
+        }
+        assert!(!says_skip(&url, latest, reach).await.unwrap());
+        git_in(&server.work, &["commit", "-q", "--allow-empty", "-m", "three [skip ci]"]);
+        git_in(&server.work, &["push", "-q", "../repo.git", "HEAD:refs/heads/skipped"]);
+        let skipped = git_in(&server.work, &["rev-parse", "HEAD"]);
+        assert!(says_skip(&url, &skipped, reach).await.unwrap());
+
+        let dir = tempfile::tempdir().unwrap();
+        let missing = "0123456789abcdef".repeat(4);
+        let (error, all) = refused(fetch(&url, &missing, dir.path(), reach, &[]).await);
+        assert!(error.public_message().contains("0123456 is not in"), "{all}");
+    });
+}
+
+#[test]
+fn a_broken_connection_is_tried_again() {
+    run(async {
+        let server = GitServer::start().await;
+        let get = async |token: &str, commit: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let before = server.connections.load(Ordering::Relaxed);
+            let got = fetch(&server.url(token), commit, dir.path(), Reach::new(true), &[]).await;
+            let page = fs::read_to_string(dir.path().join("version")).unwrap_or_default();
+            (got.map(|got| (got.notes, page)), server.connections.load(Ordering::Relaxed) - before)
+        };
+        let (got, usual) = get(TOKEN, &server.latest).await;
+        assert_eq!(got.unwrap(), (vec![], "two".into()));
+        server.broken.store(1, Ordering::Relaxed);
+        let (notes, page) = get(TOKEN, &server.latest).await.0.unwrap();
+        assert_eq!(page, "two");
+        assert!(notes[0].contains("Try 2 worked"), "{notes:?}");
+
+        // It does not go on for ever.
+        server.broken.store(100, Ordering::Relaxed);
+        assert!(get(TOKEN, &server.latest).await.0.is_err());
+        assert!(server.broken.load(Ordering::Relaxed) >= 94);
+        server.broken.store(0, Ordering::Relaxed);
+
+        // What a second try cannot change is asked for once.
+        for (token, commit) in [("wrong", &*server.latest), (TOKEN, &"0123456789".repeat(4))] {
+            let (got, asked) = get(token, commit).await;
+            assert!(got.is_err() && asked <= usual, "{asked} instead of {usual}");
         }
     });
 }
