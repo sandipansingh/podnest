@@ -150,6 +150,43 @@ test('an invite that was taken back does not work', async ({ page, podnest, brow
   await expect(stranger.getByText('This invite does not work.')).toBeVisible()
 })
 
+/** The program refuses mail servers on this machine, so the emails are played here. */
+test('an invite goes out by email, and gets a new link when it is too old', async ({
+  page,
+  podnest,
+}) => {
+  await start(page, podnest)
+  await page.getByRole('button', { name: 'Invite someone' }).click()
+  await expect(page.getByLabel('Also send the link by email')).toHaveCount(0)
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await invite(page, 'bob@example.com', 'Member')
+
+  await page.route('**/api/v1/sign-in/forgot-password', (route) =>
+    route.fulfill({ json: { available: true } }),
+  )
+  await page.route('**/api/v1/invites?*', async (route) => {
+    const answer = await route.fetch()
+    const all = (await answer.json()) as { items: { expires_at: number }[] }
+    const items = all.items.map((one) => ({ ...one, expires_at: 1000 }))
+    await route.fulfill({ json: { ...all, items } })
+  })
+  const sent: unknown[] = []
+  await page.route('**/api/v1/invites', async (route) => {
+    sent.push(route.request().postDataJSON())
+    const url = 'https://deploy.example.com/invite?token=x'
+    await route.fulfill({ json: { id: 'inv_1', url, audit_event_id: 'evt_1' } })
+  })
+  await page.reload()
+  const row = region(page, 'Open invites').getByRole('row', { name: 'bob@example.com' })
+  await expect(row.getByText('Too old')).toBeVisible()
+  await row.getByRole('button', { name: 'Make a new link for bob@example.com' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Also send the link by email').check()
+  await form.getByRole('button', { name: 'Make invite link' }).click()
+  await expect(page.getByText('Podnest sends it to bob@example.com now.')).toBeVisible()
+  expect(sent).toMatchObject([{ email: 'bob@example.com', send_email: true }])
+})
+
 test('an invite for another email asks to sign in with that one', async ({ page, podnest }) => {
   await start(page, podnest)
   const link = await invite(page, 'bob@example.com', 'Member')
