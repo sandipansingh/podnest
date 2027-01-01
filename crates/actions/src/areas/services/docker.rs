@@ -13,6 +13,8 @@ const MOST: usize = 20;
 const LONGEST: usize = 255;
 /// Some apps finish a long piece of work first. Only an old version gets all of this.
 const LONGEST_STOP: u32 = 3600;
+/// The most that one app may hold up a server that turns off.
+const SERVER_OFF: u32 = 60;
 
 /// Options for the app's container. They count for each new version from its deploy on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
