@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 
 use super::{
     env_file::{read_env_file, read_old_env_file},
-    file::{From as Source, Project, project_path, server_folder, shown_path},
+    file::{From as Source, PROFILES, Project, project_path, server_folder, shown_path},
 };
 use crate::{Cx, areas::services::BaseImage};
 
@@ -357,6 +357,10 @@ pub struct StackSettings {
     /// so keep what they started with.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub fills_env_files: bool,
+    /// Only in a deploy: `COMPOSE_PROFILES` chooses services. Versions from before run without them,
+    /// and have no images for them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reads_profiles: bool,
     /// The network name by which visitors reach a service that replaced another without a stop.
     /// The others have the name of their container.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -384,6 +388,7 @@ impl Default for StackSettings {
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
             fills_env_files: false,
+            reads_profiles: false,
             doors: BTreeMap::new(),
         }
     }
@@ -515,6 +520,11 @@ impl StackSettings {
         own: &BTreeMap<String, Secret>,
     ) -> Result<BTreeMap<String, Secret>> {
         if self.fills_env_files { read_env_file(text, own) } else { Ok(read_old_env_file(text)) }
+    }
+
+    /// Whether this version fills in the variable.
+    pub fn reads(&self, name: &str) -> bool {
+        self.reads_profiles || name != PROFILES
     }
 
     /// Empty if the file comes from Git and was not fetched yet.
