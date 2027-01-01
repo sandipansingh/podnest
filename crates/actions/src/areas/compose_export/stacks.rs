@@ -154,7 +154,8 @@ impl Writer<'_> {
     /// One service of the file.
     fn part(&mut self, stack: &Stack, name: &str, service: &Service) -> Vec<(String, Yaml)> {
         let mut out = Entries(Vec::new());
-        let own = stack.settings.images.get(name).filter(|_| service.build.is_some());
+        let is_built = service.build.is_some() || stack.project.built_by(name).is_some();
+        let own = stack.settings.images.get(name).filter(|_| is_built);
         if let Some(image) = own {
             out.text("image", plain(image));
             self.own_image(&mut out.0, image, &stack.named(name));

@@ -24,6 +24,7 @@ use podnest_actions::{
         },
         copies::DuplicateService,
         deploys::{CreateDeploy, Rollback},
+        env_vars::CreateEnvVar,
         gate,
         services::{BaseImage, SourceSpec},
         site_rules::ChangeSiteRules,
@@ -32,7 +33,7 @@ use podnest_actions::{
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
     entities::{deploys, domains, services, volumes},
-    kinds::{DeployState, ServiceKind, SourceKind},
+    kinds::{DeployState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -456,6 +457,68 @@ services:
         assert_eq!(shop.live().await, Some(first.id));
         assert_eq!(shop.visit("/").await, ok("one"));
         assert_eq!(shop.sh("web", "cat /conf/a /conf/b /data/x"), "a1mine\nkept");
+    });
+}
+
+/// Somebody else has an image with the same name in the registry.
+#[test]
+fn services_share_the_image_that_one_of_them_builds() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let image = registry.publish("acme/shop:1", "a stranger");
+        let file = format!(
+            "services:\n  web: {{ build: ., image: '{image}', expose: [3000] }}\n  \
+             another: {{ image: '{image}' }}\n"
+        );
+        let mut stack = Stack::new(file);
+        let dockerfile = "FROM busybox:1.37\nRUN mkdir /www && echo ours > /www/index.html\n\
+                          CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]\n";
+        stack.files.insert("Dockerfile".into(), dockerfile.into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        let deploy = shop.works().await;
+        let log = world.log(&deploy.id).await.join("\n");
+        assert!(log.contains("another uses the image that web builds"), "{log}");
+        assert!(!log.contains("Downloading"), "{log}");
+        let id = |name: &str| docker(&["inspect", "-f", "{{.Image}}", &shop.container(name)]);
+        assert_eq!(id("web"), id("another"));
+        assert_eq!(shop.visit("/").await, ok("ours"));
+        assert_eq!(shop.sh("another", "cat /www/index.html"), "ours");
+
+        // It is not downloaded later either.
+        docker(&["rm", "-f", &shop.container("web"), &shop.container("another")]);
+        docker(&["rmi", "-f", &format!("podnest-app/{}:{}-web", shop.id, deploy.id)]);
+        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&shop.container("another")), None);
+    });
+}
+
+#[test]
+fn a_build_gets_only_the_env_vars_that_are_for_it() {
+    run(async {
+        let world = World::new().await;
+        let file = "services: { web: { build: { context: ., args: [CHOSEN] }, expose: [80], \
+                    environment: [RUNS] } }";
+        let mut stack = Stack::new(file);
+        let dockerfile = "FROM busybox:1.37\nARG CHOSEN\n\
+            RUN --mount=type=secret,id=BUILDS --mount=type=secret,id=RUNS \
+            --mount=type=secret,id=FILE mkdir /www; cd /run/secrets; \
+            echo $(ls) ${#CHOSEN} > /www/index.html\n\
+            CMD echo $RUNS > /www/runs; exec httpd -f -h /www\n";
+        stack.files.insert("Dockerfile".into(), dockerfile.into());
+        stack.files.insert(".env".into(), "FILE=from a file\n".into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        for (name, build_time) in [("BUILDS", true), ("RUNS", false), ("CHOSEN", false)] {
+            let value = Secret::from(format!("value-of-{name}"));
+            let mut var = CreateEnvVar::new(ScopeType::Service, &shop.id, name, value);
+            var.build_time = build_time;
+            world.act(var).await;
+        }
+        shop.works().await;
+        // The file itself passes one on, so that one arrives.
+        assert_eq!(shop.visit("/").await, ok("BUILDS FILE 15"));
+        assert_eq!(shop.visit("/runs").await, ok("value-of-RUNS"));
     });
 }
 

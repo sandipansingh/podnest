@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
-    compose::{Content, MOST_FILLED_IN, Project, StackSettings, read_env_file},
+    compose::{Content, MOST_FILLED_IN, Project, Service, StackSettings, read_env_file},
     deploys::{DeployEnv, Hidden, open_env},
     services::Found,
 };
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_db::entities::deploys;
 
+use super::prepare::own_image;
 use crate::{
     Engine,
     deploy::{newer_env, save_newer, values},
@@ -92,6 +93,22 @@ impl Version {
         let registries = settings.registries.clone();
         let id = id.to_owned();
         Ok(Self { id, settings, registries, project, files, env, restarted_at: None })
+    }
+
+    /// The image that a service runs, by the name that only this version uses.
+    pub fn image_of(&self, service_id: &str, name: &str) -> Result<String> {
+        let is_built = |service: &Service| service.build.is_some();
+        let service = self.project.services.get(name);
+        if service.is_some_and(is_built) || self.project.built_by(name).is_some() {
+            let image = self.settings.images.get(name).cloned();
+            return image.ok_or_else(|| {
+                Error::conflict(
+                    "This version is not on the server any more. Please deploy it again.",
+                )
+            });
+        }
+        // `run::apply` downloads it again if it was removed.
+        Ok(own_image(service_id, &self.id, name))
     }
 
     /// What `env_file` gives a service.
