@@ -22,6 +22,7 @@ const domain: Domain = {
   headers: { 'X-Frame-Options': 'DENY' },
   access_rules: {},
   status: 'live',
+  is_off: false,
 }
 
 test('reads a DNS record into its parts', () => {

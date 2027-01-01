@@ -102,6 +102,7 @@ async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
         .filter(domains::Column::ServiceId.eq(&found.service.id))
         // The other states wait for the person to prove that the domain is theirs.
         .filter(domains::Column::Status.eq("active"))
+        .filter(domains::Column::IsOff.eq(false))
         .filter(domains::Column::RedirectTo.is_null())
         .filter(domains::Column::Path.eq("/"))
         // Such as `*.shop.com`, which nobody can open.

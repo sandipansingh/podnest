@@ -42,6 +42,7 @@ pub const MAIN: &[Step] = &[
         name: "m0013_domain_service",
         sql: |_| include_str!("m0013_domain_service.sql").to_owned(),
     },
+    Step { name: "m0016_domain_off", sql: |_| include_str!("m0016_domain_off.sql").to_owned() },
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.

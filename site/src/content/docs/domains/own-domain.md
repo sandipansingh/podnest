@@ -61,6 +61,12 @@ Open an added domain to change:
   of this domain see.
 - **Headers:** added to every answer, one on each line, such as `X-Frame-Options: DENY`.
 
+## Switch a domain off for a while
+
+Choose the power button next to a domain. Visitors then see a page that says the address is switched
+off. The domain keeps its settings and its certificate, and nobody else can take it. The same button
+switches it on again at once. Other addresses of the app stay as they are.
+
 ## Behind Cloudflare's proxy
 
 An app works behind Cloudflare's proxy, without a redirect loop. Set the record to "DNS only" until

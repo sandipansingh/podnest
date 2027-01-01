@@ -54,6 +54,10 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     let by_id: HashMap<&str, _> = live.iter().map(|(s, d)| (&*s.id, (s, d))).collect();
     for domain in of_apps {
         let Some((service, deploy)) = by_id.get(&*domain.service_id) else { continue };
+        if domain.is_off {
+            add(switched_off(domain));
+            continue;
+        }
         let to = match domain.redirect_to {
             Some(to) => SiteTarget::Redirect(to),
             None => app(service, deploy, domain.port),
@@ -185,6 +189,26 @@ fn stopped_page() -> SiteTarget {
         message: "Its owner can start it again.".into(),
         refresh_seconds: None,
     })
+}
+
+/// What a domain shows that a person switched off. Nothing of its app counts here: nobody has to sign
+/// in for this page, and it wakes nothing.
+pub(crate) fn switched_off(domain: domains::Model) -> Site {
+    Site {
+        host: domain.host,
+        path: Some(domain.path).filter(|path| path != "/"),
+        to: SiteTarget::Page(StaticPage {
+            status: 503,
+            title: "This address is switched off".into(),
+            message: "Its owner can switch it on again.".into(),
+            refresh_seconds: None,
+        }),
+        headers: BTreeMap::new(),
+        gate: None,
+        log: None,
+        sleep: None,
+        rules: Rules::default(),
+    }
 }
 
 /// The same for other kinds of services.
