@@ -1,6 +1,8 @@
 import { X } from 'lucide-react'
-import { type ReactNode, useEffect, useId, useRef } from 'react'
+import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from 'react'
+import { Button } from '.'
 import { useModal } from './modal'
+import { useTyped } from './typed'
 
 type WindowProps = {
   title: string
@@ -10,19 +12,20 @@ type WindowProps = {
   children: ReactNode
 }
 
-/** A window over the page. Show it only while it is open. */
+/**
+ * A window over the page. Show it only while it is open. Escape asks before typed text is lost.
+ * `close` closes it at once, for a button such as Cancel and after saving.
+ */
 export function Window({ title, close, wide, children }: WindowProps) {
-  const dialog = useModal()
+  const [asks, setAsks] = useState(false)
+  const place = useRef<HTMLDialogElement>(null)
+  const typed = useTyped(place)
+  const dialog = useModal(place, () => (typed() ? setAsks(true) : close()))
   const id = useId()
   return (
     <dialog
-      ref={dialog}
+      {...dialog}
       aria-labelledby={id}
-      onCancel={(event) => {
-        // The parent takes it away, so that both never disagree.
-        event.preventDefault()
-        close()
-      }}
       className={`m-auto w-[calc(100%-2rem)] rounded-lg border border-line-strong bg-panel p-6 whitespace-normal text-text shadow-over backdrop:bg-page/70 backdrop:backdrop-blur-[2px] ${wide ? 'max-w-2xl' : 'max-w-md'}`}
     >
       <div className="flex flex-col gap-4">
@@ -31,7 +34,25 @@ export function Window({ title, close, wide, children }: WindowProps) {
         </h2>
         {children}
       </div>
+      {asks && <KeepTyped keep={() => setAsks(false)} close={close} />}
     </dialog>
+  )
+}
+
+/** Asks before typed text is lost. Escape means "Keep writing" here. */
+function KeepTyped({ keep, close }: { keep: () => void; close: () => void }) {
+  return (
+    <Window title="Close without saving?" close={keep}>
+      <p className="text-muted">What you typed will be lost.</p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button look="plain" onClick={keep}>
+          Keep writing
+        </Button>
+        <Button look="danger" onClick={close}>
+          Close
+        </Button>
+      </div>
+    </Window>
   )
 }
 
@@ -83,16 +104,24 @@ export function SidePanel({ title, icon, status, actions, close, children }: Sid
       if (before instanceof HTMLElement) before.focus()
     }
   }, [])
+  const panel = useRef<HTMLElement>(null)
+  const typed = useTyped(panel)
+  const [asks, setAsks] = useState(false)
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    // A window that is open over the panel closes first, and says so.
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+    if (document.querySelector('dialog[open]')) return
+    if (!typed()) return close()
+    event.preventDefault()
+    setAsks(true)
+  })
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      // A window that is open over the panel closes first.
-      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) close()
-    }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [close])
+  }, [])
   return (
     <section
+      ref={panel}
       aria-labelledby={id}
       className="fixed inset-y-0 right-0 z-20 flex w-full flex-col border-line-strong bg-panel shadow-over md:top-14 md:right-0 md:w-[min(44rem,62vw)] md:rounded-tl-lg md:border-t md:border-l motion-safe:animate-panel"
     >
@@ -124,6 +153,7 @@ export function SidePanel({ title, icon, status, actions, close, children }: Sid
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-8 pb-8 max-md:px-5">
         {children}
       </div>
+      {asks && <KeepTyped keep={() => setAsks(false)} close={close} />}
     </section>
   )
 }

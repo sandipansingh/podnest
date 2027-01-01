@@ -1,13 +1,12 @@
 use podnest_db::{
-    entities::{deploys, previews, volumes},
+    entities::{previews, volumes},
     queue::{self, JobKind, NewJob},
     sea_orm::{ActiveModelTrait, IntoActiveModel, PaginatorTrait},
 };
 
 use super::*;
 use crate::areas::{
-    backups::refuse_while_going_back,
-    deploys::{RUNNING, switch_group},
+    backups::refuse_while_going_back, deploy_times::refuse_any_deploy, deploys::switch_group,
     env_vars::refuse_connected,
 };
 
@@ -86,12 +85,8 @@ impl Action for ChangeEnvironment {
         if open.count(&**tx).await? > 0 {
             return Err(Error::conflict("Close its previews first."));
         }
-        let running = deploys::Entity::find()
-            .filter(deploys::Column::ServiceId.eq(&*service.id))
-            .filter(deploys::Column::State.is_in(RUNNING));
-        if running.count(&**tx).await? > 0 {
-            return Err(Error::conflict("Wait until its deploy is over, or stop it."));
-        }
+        let message = "Wait until its deploy is over, or stop it.";
+        refuse_any_deploy(&**tx, &service.id, message).await?;
         refuse_while_going_back(&**tx, &service.id).await?;
         refuse_connected(tx, &service).await?;
         let mut warnings = Vec::new();

@@ -26,6 +26,7 @@ use utoipa::ToSchema;
 use crate::{
     Cx,
     areas::{
+        deploy_times::held,
         deploys::{DeployEnv, EnvValue, RUNNING, current_env, open_env},
         services::{AppSettings, Found},
     },
@@ -153,6 +154,10 @@ async fn has_all(cx: &Cx, db: &impl ConnectionTrait, service_id: &str, now: &Now
     let Some(newest) = newest.filter(|deploy| RUNNING.contains(&deploy.state)) else {
         return Ok(false);
     };
+    // One that waits for its time takes everything when it starts.
+    if held(db, service_id).await?.is_some_and(|held| held.deploy_id == newest.id) {
+        return Ok(true);
+    }
     let asked = kept::asked(cx, db, &newest).await?;
     Ok(asked.is_some() && compare(cx, &newest, asked.as_ref(), now)?.is_empty())
 }

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use podnest_db::{
-    entities::{environments, members, roles},
+    entities::{deploys, environments, members, roles},
     kinds::{DeployState, DeployTrigger, ServerKind, VolumeKind},
     sea_orm::{ActiveModelTrait, sea_query::Expr},
     testing::both,
