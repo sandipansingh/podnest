@@ -36,6 +36,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         databases,
+        deploy_waits::apps,
         deploys::{
             DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env, same_image_as,
         },
@@ -104,7 +105,12 @@ inventory::submit! {
         name: "deploy",
         run: |engine, job, stop| Box::pin(async move {
             let on = job.payload[build_servers::ON].as_str();
-            deploy_on(&engine, deploy_id(&job)?, on, stop).await.map(drop)
+            let refused = match apps::look(&engine.cx, &job.payload).await? {
+                apps::Look::Go => None,
+                apps::Look::Wait => return Ok(()),
+                apps::Look::Refuse(reason) => Some(reason),
+            };
+            deploy_on(&engine, deploy_id(&job)?, on, refused, stop).await.map(drop)
         }),
     }
 }
@@ -121,14 +127,15 @@ pub async fn deploy(
     deploy_id: &str,
     stop: CancellationToken,
 ) -> Result<DeployState> {
-    deploy_on(engine, deploy_id, None, stop).await
+    deploy_on(engine, deploy_id, None, None, stop).await
 }
 
-/// `on` is the build server that has a place for it.
+/// `on` is the build server that has a place for it. `refused` says why it must not go live.
 async fn deploy_on(
     engine: &Engine,
     deploy_id: &str,
     on: Option<&str>,
+    refused: Option<String>,
     stop: CancellationToken,
 ) -> Result<DeployState> {
     let mut row = find(engine, deploy_id).await?;
@@ -147,6 +154,9 @@ async fn deploy_on(
     let hidden = env.as_ref().map(values).unwrap_or_default();
     let log = log::Writer::start(engine, deploy_id, &hidden).await?;
     let result = async {
+        if let Some(reason) = refused {
+            return Err(Error::conflict(reason));
+        }
         // Again after an interruption: what the last try left behind is in the way.
         remove_container(engine, &row).await?;
         steps(engine, &found?, row.clone(), &env?, on, &log, &stop).await

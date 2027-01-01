@@ -22,6 +22,8 @@ use crate::{
     register_action,
 };
 
+pub mod apps;
+
 /// How long Podnest looks at the tests of one commit.
 pub const LOOKS_MS: i64 = 2 * 60 * 60 * 1000;
 /// How long a commit may be without any test before Podnest believes that it has none.

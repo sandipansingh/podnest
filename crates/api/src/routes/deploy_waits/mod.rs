@@ -1,11 +1,16 @@
-//! Whether the pushes of an app wait for their tests, and which version waits now.
+//! Whether the pushes of an app wait for their tests, and which version waits now. Also which apps go
+//! live before another one.
 
 use axum::{
     Json,
     extract::{Path, State},
 };
 use podnest_actions::areas::{
-    deploy_waits::{Held, HeldState, SetDeployWait, WaitState, held, is_possible, rule},
+    deploy_waits::{
+        Held, HeldState, SetDeployWait, WaitState,
+        apps::{AppsBefore, SetAppsBefore, apps_before},
+        held, is_possible, rule,
+    },
     services::{Found, SourceSpec},
 };
 use serde::{Deserialize, Serialize};
@@ -64,8 +69,19 @@ pub struct DeployWaitState {
     pub without_tests: bool,
 }
 
+/// The services that go live before this one when they are deployed at the same time
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct DeployAfter {
+    /// The IDs of apps and Compose projects in the same environment. Empty means none, as at the start
+    pub services: Vec<String>,
+}
+
 pub fn routes() -> Routes {
-    Routes::new().read(routes!(read)).change::<SetDeployWait>(routes!(change))
+    Routes::new()
+        .read(routes!(read))
+        .change::<SetDeployWait>(routes!(change))
+        .read(routes!(read_before))
+        .change::<SetAppsBefore>(routes!(change_before))
 }
 
 fn show(held: Held) -> HeldVersion {
@@ -122,4 +138,35 @@ async fn change(
 ) -> Result<ChangeAnswer<WaitState>, ApiError> {
     let EditDeployWait { on, without_tests } = edit;
     caller.change(&state, plan, SetDeployWait { service_id: id, on, without_tests }).await
+}
+
+/// Which services go live before this one
+#[utoipa::path(get, path = "/services/{id}/deploy-after", operation_id = "read_deploy_after",
+    params(("id" = String, Path)), responses((status = 200, body = DeployAfter)))]
+async fn read_before(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<DeployAfter> {
+    let db = state.cx.db.read();
+    caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
+    Ok(Json(DeployAfter { services: apps_before(db, &id).await? }))
+}
+
+/// Let an app wait until others are live
+///
+/// It counts when they are deployed at the same time, such as by one push or by deploying a whole
+/// environment. If one of them fails, this app is not deployed. Apps cannot wait for each other in a
+/// circle.
+#[utoipa::path(put, path = "/services/{id}/deploy-after", operation_id = "set_deploy_after",
+    params(("id" = String, Path)), request_body = DeployAfter,
+    responses((status = 200, body = Changed<DeployAfter>)))]
+async fn change_before(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(edit): Body<DeployAfter>,
+) -> Result<ChangeAnswer<AppsBefore>, ApiError> {
+    caller.change(&state, plan, SetAppsBefore { service_id: id, services: edit.services }).await
 }

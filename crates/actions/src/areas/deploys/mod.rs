@@ -38,7 +38,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
-        deploy_times,
+        deploy_times, deploy_waits,
         env_vars::{FromDatabase, FromStore, maybe_sealed, open, uses_others},
         pending_changes, previews,
         services::{AppSettings, Found, Reach, SourceSpec},
@@ -323,6 +323,7 @@ impl Action for CreateDeploy {
         if self.no_cache {
             payload[NO_CACHE] = true.into();
         }
+        deploy_waits::apps::note(tx, &self.service_id, &mut payload).await?;
         if self.at_any_time || !deploy_times::hold(cx, tx, &found, &payload).await? {
             // Not for one that waits itself, or nothing would go live meanwhile.
             if self.trigger == DeployTrigger::Push && newest_build_only(&found.service)? {
