@@ -22,7 +22,7 @@ switch **Site checks and usage** on under **What is checked**.
 
 ## Memory and processor alerts
 
-After version 0.1.5-preview.5, with **Site checks and usage** on, Podnest sends a message when a server, app or
+From version 0.1.5-preview.6, with **Site checks and usage** on, Podnest sends a message when a server, app or
 database uses 90% of its memory for 10 minutes, or of its processor time for 30 minutes. It sends one
 more when it is below 80% again. The same message comes at most once an hour.
 

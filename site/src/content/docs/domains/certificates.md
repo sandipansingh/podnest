@@ -29,7 +29,7 @@ they were not tried with a real account.
 
 ## Hetzner and Hostinger
 
-After version 0.1.5-preview.5 you can connect these under DNS too. Both are **experimental**: neither
+From version 0.1.5-preview.6 you can connect these under DNS too. Both are **experimental**: neither
 was tried with a real account.
 
 - **Hetzner:** make a read and write token in the Cloud Console project that holds your zones. Tokens
@@ -41,7 +41,7 @@ was tried with a real account.
 
 ## Messages about domains
 
-After version 0.1.5-preview.5, Podnest [tells your team](/docs/integrations/notifications/) when:
+From version 0.1.5-preview.6, Podnest [tells your team](/docs/integrations/notifications/) when:
 
 - a certificate of your own ends in 14 days, and again in 3 days,
 - a domain has no certificate an hour after it went live, or its DNS has not led to your server for

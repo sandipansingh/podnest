@@ -82,7 +82,7 @@ You need the right to use that connection. In the API, the setting is `submodule
 
 ## Large files (Git LFS)
 
-After version 0.1.5-preview.5, Podnest fetches files that `.gitattributes` puts in Git LFS, for apps and Compose
+From version 0.1.5-preview.6, Podnest fetches files that `.gitattributes` puts in Git LFS, for apps and Compose
 projects from Git. There is nothing to switch on. It was tried with Gitea, not with GitHub or GitLab.
 
 - One deploy takes at most 2 GB and 20,000 files, and 2 GB of the server's disk stay free.

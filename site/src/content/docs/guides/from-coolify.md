@@ -28,7 +28,7 @@ Valkey, and it does not start in Podnest. A fix is being made.
 
 ## Scheduled tasks
 
-After version 0.1.5-preview.5, Coolify's scheduled tasks come over as
+From version 0.1.5-preview.6, Coolify's scheduled tasks come over as
 [scheduled jobs](/docs/apps/scheduled-jobs/), switched off, with the time zone of their old server.
 
 - Switch a job on in Podnest only after the task is off in Coolify, or it runs twice.
@@ -38,7 +38,7 @@ After version 0.1.5-preview.5, Coolify's scheduled tasks come over as
 
 ## After the import
 
-- **Nothing is deployed yet.** Check each app, then deploy it from its own page. After version 0.1.5-preview.5,
+- **Nothing is deployed yet.** Check each app, then deploy it from its own page. From version 0.1.5-preview.6,
   [**Deploy all**](/docs/apps/applications/#deploy-all) does them together.
 - **Databases start empty.** Move the data yourself, and check the new passwords and addresses.
 - **Domains are added, but still lead to the old server.** Each one starts to work here once you
