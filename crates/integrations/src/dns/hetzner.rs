@@ -226,6 +226,7 @@ impl DnsProvider for Hetzner {
     async fn zones(&self) -> Result<Vec<Zone>> {
         let mut zones = Vec::new();
         let mut page = Some(1);
+        let mut pages = 0;
         while let Some(number) = page {
             // Those in the mode "secondary" are copies of a zone at another place.
             let query = [("mode", "primary"), ("per_page", "50"), ("page", &number.to_string())];
@@ -235,6 +236,8 @@ impl DnsProvider for Hetzner {
                 answer.zones.into_iter().map(|z| Zone { id: z.id.to_string(), name: z.name }),
             );
             page = answer.meta.pagination.next_page.filter(|next| *next > number);
+            pages += 1;
+            self.http.check_length(pages, zones.len())?;
         }
         Ok(zones)
     }
@@ -489,6 +492,25 @@ mod tests {
         let zones = hetzner(&server).zones().await.unwrap();
         assert_eq!(zones.len(), 3);
         assert_eq!(zones[2], Zone { id: "3".into(), name: "3.test".into() });
+    }
+
+    #[tokio::test]
+    async fn a_list_of_zones_without_an_end_is_an_error() {
+        let server = MockServer::start().await;
+        Mock::given(path("/zones"))
+            .respond_with(|request: &wiremock::Request| {
+                let page = request.url.query_pairs().find(|(name, _)| name == "page").unwrap().1;
+                let next = page.parse::<u64>().unwrap() + 1;
+                // Without the limit, this ends too late instead of never.
+                let next = (next < 6_000).then_some(next);
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "zones": [], "meta": { "pagination": { "next_page": next } },
+                }))
+            })
+            .mount(&server)
+            .await;
+        let error = hetzner(&server).zones().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
     }
 
     #[tokio::test]
