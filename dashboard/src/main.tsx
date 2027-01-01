@@ -1,4 +1,4 @@
-import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createRootRoute,
   createRoute,
@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-router'
 import { StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
-import { codeOf } from './api/client'
+import { client, codeOf } from './api/client'
 import { areas } from './areas'
 import { takeNext } from './areas/sign-in/next'
 import { Screen } from './ui'
@@ -18,6 +18,7 @@ import { OwnColors } from './ui/branding'
 import { AllFailed, PageFailed } from './ui/Failed'
 import { Frame } from './ui/Frame'
 import { watchLostFiles } from './ui/lost'
+import { isSignedIn, SignedOut, wasSignedOut } from './ui/signed-out'
 import './style.css'
 
 watchLostFiles()
@@ -27,7 +28,20 @@ const queries = new QueryClient({
     onError: (error) => {
       const { pathname, href } = router.state.location
       if (codeOf(error) !== 'signed_out' || pathname === '/sign-in') return
+      if (wasSignedOut('read')) return
       void router.navigate({ to: '/sign-in', search: { next: href } })
+    },
+    onSuccess: (_, { queryKey }) => {
+      if (queryKey[1] === '/me') isSignedIn()
+    },
+  }),
+  mutationCache: new MutationCache({
+    onError: (error) => {
+      if (codeOf(error) !== 'signed_out') return
+      // A wrong password has the same code, also when somebody only shows again who they are.
+      client.GET('/me').catch((now) => {
+        if (codeOf(now) === 'signed_out') wasSignedOut('save')
+      })
     },
   }),
   defaultOptions: {
@@ -78,6 +92,7 @@ const signedIn = createRoute({
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
         <Outlet />
       </Suspense>
+      <SignedOut />
     </Frame>
   ),
 })
