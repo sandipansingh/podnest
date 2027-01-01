@@ -16,12 +16,12 @@ settings at GitHub, and then accept that where it is installed. Gitea and Forgej
 issues. Without it, previews work and only the comment is missing. Take away the tick on the
 **Previews** tab if you want no comments.
 
-A preview gets the env vars of the app, and from version 0.1.5-preview.8 also its config files. It never
+A preview gets the env vars of the app, and from version 0.1.5-preview.10 also its config files. It never
 gets its volumes. What you set on the preview itself wins. If a pull request got no preview, the **Previews** tab says why.
 
 ## Leave out some pull requests
 
-This works from version 0.1.5-preview.8.
+This works from version 0.1.5-preview.10.
 
 - Write `[skip preview]` in the title of a pull request, and it gets none. `[skip ci]` and the other
   words of [automatic deploys](/docs/apps/auto-deploy/) count too. In a commit message they count for that
@@ -33,11 +33,11 @@ This works from version 0.1.5-preview.8.
 ## Previews of stacked pull requests
 
 Only pull requests into the branch of the app get a preview. If yours build on each other, tick **Also pull
-requests into other branches** on the **Previews** tab. This works from version 0.1.5-preview.8.
+requests into other branches** on the **Previews** tab. This works from version 0.1.5-preview.10.
 
 ## Make a preview only when you ask for it
 
-This works from version 0.1.5-preview.8.
+This works from version 0.1.5-preview.10.
 
 - Write a label into **Only with this label**, such as `preview`. A pull request then gets its preview
   when it gets that label, and loses it with the label. This works with GitHub, GitLab, Gitea and
@@ -53,7 +53,7 @@ curl -X POST https://deploy.example.com/api/v1/services/<app ID>/previews \
 
 ## Previews of an image that your CI builds
 
-This works from version 0.1.5-preview.8, for apps that run a finished image. Let the CI job push the image
+This works from version 0.1.5-preview.10, for apps that run a finished image. Let the CI job push the image
 with a tag for the pull request, then ask Podnest for the preview:
 
 ```sh
@@ -77,7 +77,7 @@ Without CI, **Make a preview** on the **Previews** tab does the same.
 ## Give previews other env vars
 
 Under **Env vars only for previews**, add values that only previews get, such as the key of a test
-account. They go before those of the app. This works from version 0.1.5-preview.8.
+account. They go before those of the app. This works from version 0.1.5-preview.10.
 
 If the app needs its own address, write:
 
