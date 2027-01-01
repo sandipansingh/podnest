@@ -36,6 +36,7 @@ async fn on_server(db: &Db) -> String {
         overlap: false,
         limit_minutes: 60,
         next_at: None,
+        run_as: None,
     };
     crons::Entity::insert(row.into_active_model()).exec_without_returning(&*tx).await.unwrap();
     tx.commit().await.unwrap();
@@ -70,6 +71,13 @@ async fn a_job_of_an_app_from_start_to_end() {
         assert_eq!(list["items"], json!([one]));
         assert_eq!((&one["limit_minutes"], &one["overlap"]), (&json!(60), &json!(false)));
         assert!(one["next_at"].as_i64().unwrap() > web.cx.clock.now_ms());
+
+        for (user, shown) in [("www-data", json!("www-data")), ("", Value::Null)] {
+            let change = json!({ "user": user });
+            web.call(&owner, &format!("PATCH {crons}/{cron}"), change).await.is(200);
+            let one = web.call(&owner, &format!("GET {crons}/{cron}"), Value::Null).await.is(200);
+            assert_eq!(one["user"], shown);
+        }
 
         let off = json!({ "enabled": false });
         web.call(&owner, &format!("PATCH {crons}/{cron}"), off).await.is(200);

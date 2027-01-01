@@ -64,6 +64,8 @@ pub struct Cron {
     pub command: String,
     /// The service inside a Compose project that runs the command.
     pub part: Option<String>,
+    /// The user inside the container. Empty means that of the container.
+    pub user: Option<String>,
     /// Whether it may start while the last run still goes on.
     pub overlap: bool,
     /// Whether it runs once, late, when its time passed while the server was off.
@@ -84,6 +86,7 @@ impl From<crons::Model> for Cron {
             time_zone: row.time_zone,
             command: row.command,
             part: row.part,
+            user: row.run_as,
             overlap: row.overlap,
             run_if_missed: row.run_if_missed,
             limit_minutes: row.limit_minutes,
@@ -107,6 +110,9 @@ pub struct NewCron {
     pub command: String,
     /// The service inside a Compose project that runs the command. Others have none.
     pub part: Option<String>,
+    /// The user inside the container that runs the command, such as `33` or `www-data`. Empty means
+    /// that of the container. A server always uses root.
+    pub user: Option<String>,
     /// Whether it may start while the last run still goes on, up to 4 at once. Empty means no.
     pub overlap: Option<bool>,
     /// Whether it runs once, late, when its time passed while the server was off. Empty means no.
@@ -123,6 +129,7 @@ impl From<NewCron> for CronSpec {
         Self {
             time_zone: new.time_zone.unwrap_or(usual.time_zone),
             part: new.part,
+            user: new.user,
             overlap: new.overlap.unwrap_or(usual.overlap),
             run_if_missed: new.run_if_missed.unwrap_or(usual.run_if_missed),
             limit_minutes: new.limit_minutes.unwrap_or(usual.limit_minutes),
@@ -140,6 +147,8 @@ pub struct EditCron {
     pub time_zone: Option<String>,
     pub command: Option<String>,
     pub part: Option<String>,
+    /// An empty text goes back to the user of the container. Not while the job runs.
+    pub user: Option<String>,
     pub overlap: Option<bool>,
     pub run_if_missed: Option<bool>,
     pub limit_minutes: Option<i64>,
@@ -154,6 +163,7 @@ impl EditCron {
         action.time_zone = self.time_zone;
         action.command = self.command;
         action.part = self.part;
+        action.user = self.user;
         action.overlap = self.overlap;
         action.run_if_missed = self.run_if_missed;
         action.limit_minutes = self.limit_minutes;

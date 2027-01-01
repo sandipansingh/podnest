@@ -168,6 +168,7 @@ impl LocalHost {
             attach_stdout: Some(true),
             attach_stderr: Some(true),
             cmd: Some(command.args.clone()),
+            user: command.user.clone(),
             env: Some(command.env.iter().map(|(k, v)| format!("{k}={}", v.expose())).collect()),
             ..Default::default()
         };

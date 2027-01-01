@@ -69,15 +69,24 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+fn plain(text: &str, also: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= LONGEST
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || also.contains(c))
+}
+
+/// A user inside a container, with or without a group.
+pub(crate) fn check_user(user: &str) -> Result<()> {
+    if plain(user, "_.-:") && !user.starts_with('-') {
+        return Ok(());
+    }
+    Err(wrong("user", "It looks like 1000, node or 1000:1000."))
+}
+
 impl DockerOptions {
     pub(super) fn check(&self, memory_mb: u64) -> Result<()> {
-        let plain = |text: &str, also: &str| {
-            !text.is_empty()
-                && text.len() <= LONGEST
-                && text.chars().all(|c| c.is_ascii_alphanumeric() || also.contains(c))
-        };
-        if self.user.as_deref().is_some_and(|user| !plain(user, "_.-:") || user.starts_with('-')) {
-            return Err(wrong("user", "It looks like 1000, node or 1000:1000."));
+        if let Some(user) = &self.user {
+            check_user(user)?;
         }
         if self.working_dir.as_deref().is_some_and(|path| {
             !path.starts_with('/') || path.len() > LONGEST || path.chars().any(char::is_control)

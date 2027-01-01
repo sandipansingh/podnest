@@ -7,8 +7,8 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use podnest_actions::areas::{crons::Owner, services::Found};
-use podnest_core::{Error, Result, Secret};
-use podnest_db::kinds::ServiceKind;
+use podnest_core::{ContainerCommand, Error, Result, Secret};
+use podnest_db::{entities::crons, kinds::ServiceKind};
 use tokio::{
     io::AsyncReadExt,
     time::{Instant, sleep, timeout},
@@ -52,13 +52,21 @@ const SHOWN: [&str; 9] =
     ["HOME", "HOSTNAME", "LANG", "OLDPWD", "PATH", "PODNEST_RUN", "PWD", "SHLVL", "TERM"];
 
 pub enum Place {
-    Container { host: Arc<dyn Host>, id: String },
-    Server { host: Arc<dyn Host> },
+    /// Only the user of a run can find its processes, also when it is not root and root looks.
+    Container {
+        host: Arc<dyn Host>,
+        id: String,
+        user: Option<String>,
+    },
+    Server {
+        host: Arc<dyn Host>,
+    },
 }
 
 impl Place {
     /// The error is for the person who made the job.
-    pub async fn find(engine: &Engine, owner: &Owner, part: Option<&str>) -> Result<Self> {
+    pub async fn find(engine: &Engine, owner: &Owner, cron: &crons::Model) -> Result<Self> {
+        let (part, user) = (cron.part.as_deref(), cron.run_as.clone());
         let host = engine.host(owner.server_id()).await?;
         let Owner::Service(found) = owner else { return Ok(Self::Server { host }) };
         let mut there = containers(&*host, found).await?;
@@ -73,7 +81,7 @@ impl Place {
         });
         there.sort_by(|a, b| a.name.cmp(&b.name));
         match there.into_iter().next() {
-            Some(state) => Ok(Self::Container { host, id: state.id }),
+            Some(state) => Ok(Self::Container { host, id: state.id, user }),
             None => {
                 let name = part.unwrap_or(&found.service.name);
                 Err(Error::conflict(format!("{name} is not running, so the command cannot run.")))
@@ -82,27 +90,37 @@ impl Place {
     }
 
     /// Every place where a command of this job can still go on.
-    pub async fn all(engine: &Engine, owner: &Owner) -> Result<Vec<Self>> {
+    pub async fn all(engine: &Engine, owner: &Owner, cron: &crons::Model) -> Result<Vec<Self>> {
         let host = engine.host(owner.server_id()).await?;
         let Owner::Service(found) = owner else { return Ok(vec![Self::Server { host }]) };
         let there = containers(&*host, found).await?;
         Ok(there
             .into_iter()
-            .map(|state| Self::Container { host: host.clone(), id: state.id })
+            .map(|state| {
+                let user = cron.run_as.clone();
+                Self::Container { host: host.clone(), id: state.id, user }
+            })
             .collect())
     }
 
     /// Makes sure that commands can run here. Returns the values of the env vars they see, which
     /// must not be shown.
     pub async fn secrets(&self) -> Result<BTreeMap<String, Secret>> {
-        let (host, id) = match self {
-            Self::Container { host, id } => (host, id),
+        let (host, id, user) = match self {
+            Self::Container { host, id, user } => (host, id, user),
             Self::Server { .. } => {
                 self.goes_on("none").await?;
                 return Ok(BTreeMap::new());
             }
         };
-        let answer = host.exec(id, &shell("env -0", &[])).await?;
+        let answer = host.exec_with(id, &inside(shell("env -0", &[]), user)).await;
+        let answer = answer.map_err(|error| match no_user(&error) {
+            true => Error::conflict(format!(
+                "This container has no user {}.",
+                user.as_deref().unwrap_or_default()
+            )),
+            false => error,
+        })?;
         if answer.exit_code != 0 {
             return Err(Error::conflict(
                 "Commands need /bin/sh and env, and this container does not have them.",
@@ -121,8 +139,9 @@ impl Place {
 
     pub async fn start(&self, run_id: &str, command: &str) -> Result<BoxRead> {
         match self {
-            Self::Container { host, id } => {
-                host.exec_stream(id, &shell(START, &[run_id, command]), None).await
+            Self::Container { host, id, user } => {
+                let command = inside(shell(START, &[run_id, command]), user);
+                host.exec_stream_with(id, &command, None).await
             }
             Self::Server { host } => {
                 let script = format!("{ON_SERVER}{START}");
@@ -163,19 +182,22 @@ impl Place {
     async fn signal(&self, run_id: &str, signal: &str) -> Result<bool> {
         let command = shell(SIGNAL, &[run_id, signal]);
         let found = match self {
-            Self::Container { host, id } => match host.exec(id, &command).await {
-                // Without a shell no command ever started. A project may have such containers.
-                Ok(answer) if no_shell(&answer) => return Ok(false),
-                Ok(answer) => answer.out,
-                Err(error) => {
-                    // A container that stopped took its processes with it.
-                    let state = host.state(id).await?;
-                    if state.is_some_and(|state| state.running) {
-                        return Err(error);
+            Self::Container { host, id, user } => {
+                match host.exec_with(id, &inside(command, user)).await {
+                    // Without a shell no command ever started. A project may have such containers.
+                    Ok(answer) if no_shell(&answer) => return Ok(false),
+                    Ok(answer) => answer.out,
+                    Err(error) if no_user(&error) => return Ok(false),
+                    Err(error) => {
+                        // A container that stopped took its processes with it.
+                        let state = host.state(id).await?;
+                        if state.is_some_and(|state| state.running) {
+                            return Err(error);
+                        }
+                        return Ok(false);
                     }
-                    return Ok(false);
                 }
-            },
+            }
             Self::Server { host } => {
                 let read = async {
                     let mut found = Vec::new();
@@ -213,6 +235,16 @@ async fn containers(host: &dyn Host, found: &Found) -> Result<Vec<ContainerState
     let mut all = host.list().await?;
     all.retain(|state| state.running && state.labels.get(SERVICE) == Some(&found.service.id));
     Ok(all)
+}
+
+fn inside(command: Vec<String>, user: &Option<String>) -> ContainerCommand {
+    ContainerCommand::new(command).user(user.clone())
+}
+
+/// Docker looks a name up in the container. Without such a user no command ever started there.
+fn no_user(error: &Error) -> bool {
+    let said = error.public_message();
+    said.contains("unable to find user") || said.contains("unable to find group")
 }
 
 fn shell(script: &str, values: &[&str]) -> Vec<String> {

@@ -55,6 +55,12 @@ test('a run that is being stopped is not over, and cannot be stopped again', () 
   expect([isOpen(run('stopped')), mayStop(run('stopped'))]).toEqual([false, false])
 })
 
+test('a user is only sent when a person writes one or takes it away', () => {
+  expect(changesOf({ ...old, user: null }, { ...old, user: '' })).toEqual({})
+  expect(changesOf({ ...old, user: null }, { ...old, user: '33' })).toEqual({ user: '33' })
+  expect(changesOf({ ...old, user: '33' }, { ...old, user: '' })).toEqual({ user: '' })
+})
+
 test('says how long a run took', () => {
   const run = { started_at: 1_000, finished_at: 126_000 } as CronRun
   expect(took(run)).toBe('2 min 5 s')

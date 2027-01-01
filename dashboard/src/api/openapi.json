@@ -3289,6 +3289,13 @@
           },
           "time_zone": {
             "type": "string"
+          },
+          "user": {
+            "description": "The user inside the container. Empty means that of the container.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4740,6 +4747,13 @@
               "string",
               "null"
             ]
+          },
+          "user": {
+            "description": "An empty text goes back to the user of the container. Not while the job runs.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -5738,6 +5752,13 @@
           },
           "time_zone": {
             "type": "string"
+          },
+          "user": {
+            "description": "The user inside the container. Empty means that of the container.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -8508,6 +8529,13 @@
           },
           "time_zone": {
             "description": "Such as `Asia/Kolkata`. Empty means UTC.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "The user inside the container that runs the command, such as `33` or `www-data`. Empty means\nthat of the container. A server always uses root.",
             "type": [
               "string",
               "null"
