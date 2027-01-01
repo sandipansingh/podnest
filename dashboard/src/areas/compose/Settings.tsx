@@ -270,7 +270,11 @@ function Delete({ service }: { service: Service }) {
     onSuccess: async (answer) => {
       offerUndo(`${service.name} was deleted.`, answer)
       // First away from here, because this page is gone when it is read again.
-      await navigate({ to: `/projects/${service.project_id}`, ignoreBlocker: true })
+      await navigate({
+        to: `/projects/${service.project_id}`,
+        search: { environment: service.environment_id },
+        ignoreBlocker: true,
+      })
       await refresh()
     },
   })
