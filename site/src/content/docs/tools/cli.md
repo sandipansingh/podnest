@@ -57,6 +57,7 @@ forgets a key, and `use` switches between servers.
 |---|---|
 | `podnest up` | Deploys this folder, without Git. A new app and project are made if needed |
 | `podnest dev` | Runs the app on your computer, with its settings and a private tunnel to its databases |
+| `podnest db` | Opens a database on your computer through a private tunnel |
 | `podnest doctor` | Finds problems with the server. `--fix` repairs what it can, asking first |
 | `podnest list` | Lists apps, databases and services |
 | `podnest link` | Chooses which app this folder is |
@@ -77,6 +78,9 @@ forgets a key, and `use` switches between servers.
 `podnest dev -- node server.js`. The server never shows secrets, so `dev` asks for them once and keeps
 them in `.podnest/dev.env` in the app's folder. Git leaves that folder out. For a
 [connected database](/docs/databases/connect/#from-your-own-computer) it asks only for the password.
+
+`podnest db <name>` keeps a [database](/docs/databases/connect/#from-your-own-computer) open until you
+press Ctrl+C. It asks first if the database is in production.
 
 `env` and `dev` never get values from a [secret store](/docs/apps/secret-stores/). `dev` asks you to
 type them.

@@ -40,7 +40,7 @@ test('a database is found by its name, its kind and its project', () => {
 })
 
 test('the sign-in command allows an open address only where it has to', () => {
-  const signIn = (url: string) => ownComputer(new URL(url)).signIn
+  const signIn = (url: string) => ownComputer(new URL(url), 'shop-db').signIn
   expect(signIn('https://deploy.example.com/databases/svc_1')).toBe(
     'podnest login https://deploy.example.com',
   )
@@ -48,6 +48,11 @@ test('the sign-in command allows an open address only where it has to', () => {
     'podnest login http://203.0.113.7:3000 --allow-http',
   )
   expect(signIn('http://localhost:3000/')).toBe('podnest login http://localhost:3000')
+})
+
+test('the tunnel is opened by the short name, which is there only once', () => {
+  const { open } = ownComputer(new URL('https://deploy.example.com'), 'shop-db-2')
+  expect(open).toBe('podnest db shop-db-2')
 })
 
 test('the kinds that most people look for come first', () => {
