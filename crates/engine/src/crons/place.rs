@@ -125,7 +125,16 @@ pub enum Place {
 impl Place {
     /// The error is for the person who made the job.
     pub async fn find(engine: &Engine, owner: &Owner, cron: &crons::Model) -> Result<Self> {
-        let (part, user) = (cron.part.as_deref(), cron.run_as.clone());
+        Self::of(engine, owner, cron.part.as_deref(), cron.run_as.clone()).await
+    }
+
+    /// `part` is a service of a Compose project. Without `user`, it is the one of the container.
+    pub async fn of(
+        engine: &Engine,
+        owner: &Owner,
+        part: Option<&str>,
+        user: Option<String>,
+    ) -> Result<Self> {
         let host = engine.host(owner.server_id()).await?;
         let Owner::Service(found) = owner else { return Ok(Self::Server { host }) };
         let mut there = containers(&*host, found).await?;

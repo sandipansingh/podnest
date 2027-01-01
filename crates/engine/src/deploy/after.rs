@@ -106,7 +106,7 @@ async fn in_app(
     command: &str,
     stop: &CancellationToken,
 ) -> Result<(String, Ended)> {
-    let place = Place::find(engine, &Owner::Service(Box::new(found)), None).await?;
+    let place = Place::of(engine, &Owner::Service(Box::new(found)), None, None).await?;
     let mut hidden = place.secrets().await?;
     hidden.extend(super::values(&super::open_env(&engine.cx, row)?));
     let mut output = Output::new(&row.id);
