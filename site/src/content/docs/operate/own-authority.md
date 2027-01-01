@@ -5,7 +5,7 @@ sidebar:
   order: 6
 ---
 
-From version 0.1.5-preview.9. Inside a company, servers often have a certificate that only the company's own
+From version 0.1.5-preview.10. Inside a company, servers often have a certificate that only the company's own
 computers trust. Podnest then refuses them with a message such as `UnknownIssuer`. Give it the certificate
 of your authority, as a PEM file that begins with `-----BEGIN CERTIFICATE-----`:
 
