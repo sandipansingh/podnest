@@ -47,9 +47,26 @@ export default function Settings({ service, project }: Props) {
     project_id: project.id,
     environment_id: service.environment_id,
   }
-  const { path, web, open_ports, server_folders, registries, build_on, memory_mb, timeout_seconds } =
-    settingsOf(service)
-  const chosen = { path, web, open_ports, server_folders, registries, build_on, memory_mb, timeout_seconds }
+  const {
+    path,
+    web,
+    open_ports,
+    server_folders,
+    registries,
+    build_on,
+    memory_mb,
+    timeout_seconds,
+  } = settingsOf(service)
+  const chosen = {
+    path,
+    web,
+    open_ports,
+    server_folders,
+    registries,
+    build_on,
+    memory_mb,
+    timeout_seconds,
+  }
   // New values from the server, for example after an undo, start the form again.
   const saved = JSON.stringify([service.name, service.source, chosen])
   return (
