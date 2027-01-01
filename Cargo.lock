@@ -3405,6 +3405,7 @@ name = "podnest-engine"
 version = "0.1.5-preview.8"
 dependencies = [
  "aes-gcm",
+ "aho-corasick",
  "anyhow",
  "async-trait",
  "aws-lc-rs",

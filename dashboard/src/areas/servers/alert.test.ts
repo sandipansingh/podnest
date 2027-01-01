@@ -77,6 +77,9 @@ test('an alert says what is wrong, also when the name is not known', () => {
     'The Cloudflare Tunnel is away',
   )
   expect(describeAlert({ ...alert, rule: 'app.crashing' }, 'Shop')).toBe('Shop keeps crashing')
+  expect(describeAlert({ ...alert, rule: 'app.public_secret' }, 'Shop')).toBe(
+    'Shop has a secret in its public pages',
+  )
   expect(describeAlert({ ...alert, rule: 'app.restarted' }, 'Shop')).toBe(
     'Shop hung and was restarted',
   )

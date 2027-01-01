@@ -35,6 +35,7 @@ pub mod network;
 pub mod old_logs;
 mod patches;
 pub mod previews;
+pub mod public_secrets;
 pub mod purge;
 pub mod repair;
 mod repo_settings;

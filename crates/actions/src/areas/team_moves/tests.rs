@@ -1651,6 +1651,7 @@ async fn choices_for_an_app_take_their_right_in_the_new_team() {
             "site_rules",
             "app_sleep",
             "self_heal",
+            "public_secrets",
             "deploy_times",
             "git_polls",
             "versions_kept",

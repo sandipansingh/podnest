@@ -75,6 +75,9 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   if (alert.rule === 'app.unresponsive') {
     return `${name ?? 'An app'} ${closed ? 'did' : 'does'} not answer, and restarts ${closed ? 'did' : 'do'} not help`
   }
+  if (alert.rule === 'app.public_secret') {
+    return `${name ?? 'An app'} ${closed ? 'had' : 'has'} a secret in its public pages`
+  }
   if (alert.rule === 'app.disk_almost') return `${name ?? 'An app'} almost reached its disk space`
   if (alert.rule === 'app.disk_reached') {
     return `${name ?? 'An app'} ${closed ? 'used' : 'uses'} too much disk space`
