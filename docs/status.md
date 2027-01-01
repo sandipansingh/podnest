@@ -151,8 +151,8 @@ Keeping backups by day, week and month comes after the beta.
   passed a real try: apps without a web page, private apps, a pasted Dockerfile, changes not live, the
   timeline, one-off commands, sleeping apps, a backup of one database in a Compose project, compression
   and the status page.
-- **The check for security holes failed on the real server** with preview 4: its scanner ran out of memory
-  while downloading. Leave it off until preview 5, which has the fix.
+- **The check for security holes works on the real server** with preview 5: two checks of three apps, in 38
+  and 34 seconds. In preview 4 its scanner can run out of memory while downloading, so leave it off there.
 - **Preview 5** (0.1.5-preview.5) is being published from 22caaa83: 124 MB after 480 requests, and the
   update from preview 4 passed 27 of 27 checks. It comes out by itself if all tests pass on Intel and ARM,
   about 07:10 IST.
@@ -165,7 +165,7 @@ Keeping backups by day, week and month comes after the beta.
 ## What to do next
 
 1. When preview 5 is public: install it on fresh servers, publish the downloads, update the test server, and
-   try there what is new, first the check for security holes.
+   try there what is new. The check for security holes is tried already.
 2. Land core batch 51 with 466, then 469, then core batch 52.
 3. Then 458 and 468, after a review and a fix.
 4. Publish the sixth preview from that commit, and try it on the test server too.
