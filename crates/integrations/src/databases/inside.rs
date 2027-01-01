@@ -322,8 +322,9 @@ mod tests {
 
         fn start_with(kind: Inside, image: &str, env: &[(&str, &str)], command: &[&str]) -> Self {
             let mut docker = Command::new("docker");
-            // As most Compose files do. MongoDB runs twice at its first start, and sometimes the
-            // second one finds the port still taken by the first and ends.
+            // As in Podnest. At its first start, the image of MongoDB runs it twice. `--shutdown` comes
+            // back about 20 ms before the first one lets go of the port, so the second one sometimes
+            // finds it taken and ends.
             docker.args(["run", "-d", "--restart", "unless-stopped"]);
             docker.args(
                 env.iter().flat_map(|(name, value)| ["-e".into(), format!("{name}={value}")]),
@@ -338,11 +339,17 @@ mod tests {
                 }
                 sleep(Duration::from_millis(250));
             }
-            let logs = Command::new("docker").args(["logs", "--tail", "20", &container.1]).output();
-            let logs = logs.unwrap();
-            let (out, err) =
-                (String::from_utf8_lossy(&logs.stdout), String::from_utf8_lossy(&logs.stderr));
-            panic!("{image} did not start: {out}{err}");
+            let ask = |args: &[&str]| {
+                let out = Command::new("docker").args(args).arg(&container.1).output().unwrap();
+                [out.stdout, out.stderr]
+                    .map(|text| String::from_utf8_lossy(&text).into_owned())
+                    .concat()
+            };
+            panic!(
+                "{image} did not start: {}{}",
+                ask(&["inspect", "-f", "{{json .State}}"]),
+                ask(&["logs", "--tail", "40"]),
+            );
         }
 
         fn empty(kind: Inside, image: &str) -> Self {
