@@ -119,7 +119,15 @@ impl<'a> Blog<'a> {
             answer = self.world.visit("blog.apps.test", "/").await;
         }
         let (status, text) = answer.unwrap();
-        assert_eq!(status, 200, "{text}");
+        if status != 200 {
+            let trouble = self.world.trouble().await;
+            let mut later = vec![];
+            for _ in 0..20 {
+                later.push(format!("{:?}", self.world.visit("blog.apps.test", "/").await));
+                sleep(Duration::from_millis(250)).await;
+            }
+            panic!("{status} {text}\n{trouble}\nlater: {later:#?}");
+        }
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 

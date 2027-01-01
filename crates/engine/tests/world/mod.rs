@@ -373,6 +373,35 @@ impl World {
     }
 
     /// Works until no job is left that is due.
+    /// Everything that tells why a visitor got the wrong answer.
+    pub async fn trouble(&self) -> String {
+        let run = |command: String| {
+            let out = Command::new("sh").args(["-c", &command]).output().unwrap();
+            let all = [out.stdout, out.stderr].concat();
+            format!("$ {command}\n{}\n", String::from_utf8_lossy(&all))
+        };
+        let caddy = self.caddy();
+        let mut said = String::new();
+        for deploy in deploys::Entity::find().all(self.cx.db.read()).await.unwrap() {
+            said += &format!(
+                "deploy {} of {}: number {} {:?} {:?}\n{}\n",
+                deploy.id,
+                deploy.service_id,
+                deploy.number,
+                deploy.state,
+                deploy.reason,
+                self.log(&deploy.id).await.join("\n")
+            );
+        }
+        said += &run("date -u +%T.%N; df -h /; uptime".into());
+        said += &run(format!("docker exec {caddy} sh -c 'cd /config/podnest/targets; for f in *; do echo $f $(cat $f); t=$(cat $f); getent hosts ${{t%:*}}; wget -T 3 -qO- http://$t/; done'"));
+        said += &run("docker ps -a --no-trunc --format '{{.Names}} {{.Status}} {{.Image}} {{.CreatedAt}}'".into());
+        said += &run("docker inspect $(docker ps -aq) --format '{{.Name}} {{.State.StartedAt}} {{.State.FinishedAt}} {{range $n, $e := .NetworkSettings.Networks}}{{$n}}={{$e.IPAddress}} {{end}}'".into());
+        said += &run("for c in $(docker ps -q --filter label=dev.podnest.service); do echo \"== $c\"; docker logs -t --tail 15 $c; done".into());
+        said += &run(format!("docker logs --tail 60 {caddy}"));
+        said
+    }
+
     pub async fn finish(&self) {
         let start = Instant::now();
         loop {
