@@ -52,6 +52,14 @@ test('a quoted value may have several lines, such as a key', () => {
   ])
 })
 
+test('a name may have dots and dashes, but not at the start', () => {
+  expect(vars('discovery.type=single-node\nmy-app=1')).toEqual([
+    ['discovery.type', 'single-node'],
+    ['my-app', '1'],
+  ])
+  for (const line of ['.a=1', '-a=1']) expect(readEnvFile(line).problem).toContain('a name')
+})
+
 test('an equals sign belongs to the value', () => {
   expect(vars('URL=postgres://u:p@h/db?a=b')).toEqual([['URL', 'postgres://u:p@h/db?a=b']])
 })
@@ -66,7 +74,7 @@ test('a name that is there twice has its last value', () => {
 test('says which line it cannot read, and never repeats a value', () => {
   expect(readEnvFile('A=1\nsecret words').problem).toBe('Line 2 is not NAME=value.')
   expect(readEnvFile('2A=hush').problem).toBe(
-    'Line 1: a name has only letters, digits and _, and does not start with a digit.',
+    'Line 1: a name has only letters, digits, _, . and -, and starts with a letter or _.',
   )
   expect(readEnvFile('A=1\nB="hush').problem).toBe('Line 2: the quote is never closed.')
   for (const line of ['A="hu"sh', "A='hu'sh", 'A=`hu` sh']) {
