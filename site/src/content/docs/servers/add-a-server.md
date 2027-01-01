@@ -42,6 +42,9 @@ off at first.
 - Podnest's own server cannot be behind another one, and neither can a server that already receives
   visitors for others.
 - A visitor whose address the first server cannot tell, such as one with IPv6, appears as `0.0.0.0`.
+- The server that receives the visitors can see what they send, so choose one that you trust.
+- An older version of Podnest does not know this choice. After going back to one, the websites are
+  away until their domains lead to their own server.
 
 Changing this can take the websites away for some minutes, until the new certificates are there. It
 was tested with two web servers on one machine, not yet with two real servers.
