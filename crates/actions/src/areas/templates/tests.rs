@@ -4,7 +4,7 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     Db,
     entities::*,
-    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, StoreKind},
+    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServerKind, ServiceKind, StoreKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
@@ -28,6 +28,7 @@ use crate::{
         domains::CreateDomain,
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
         projects::CreateProject,
+        servers::ONLINE,
         teams::limits::{Amounts, ChangeLimit, CreateLimit, NewAmounts},
     },
     preview, run,
@@ -385,6 +386,46 @@ async fn an_own_domain_becomes_the_main_address() {
         install.goes_live().await;
         done(run(cx, admin, action("my-blog.apps.test")).await);
         assert_eq!(now().await, first);
+    })
+    .await;
+}
+
+/// Podnest's own addresses lead to its own server only.
+#[tokio::test]
+async fn on_another_server_only_an_own_domain_is_the_main_address() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, admin) = (&install.cx, &install.team.admin);
+        let tx = cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("two".into()),
+            name: Set("Two".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("192.0.2.7".into())),
+            roles: Set(Json(json!(["run", "build"]))),
+            status: Set(ONLINE.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let there = || {
+            let mut action = install.action();
+            action.server_id = "two".into();
+            action
+        };
+        let change = preview(cx, admin, there()).await.unwrap();
+        assert_eq!(change.after["addresses"], json!([]));
+        assert!(change.warnings.iter().any(|one| one.contains("another server")));
+        let (made, _) = done(run(cx, admin, there()).await);
+        install.goes_live().await;
+
+        // This name may lead there with a DNS record of its own, but only as a domain.
+        let mut action = ChangeTemplateAddress::new(&made.id, "my-blog.apps.test");
+        action.apps_domain = Some("apps.test".into());
+        let refused = error(run(cx, admin, action).await);
+        assert!(refused.public_message().contains("Add this domain"), "{refused}");
     })
     .await;
 }

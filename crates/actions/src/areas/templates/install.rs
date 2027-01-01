@@ -31,7 +31,7 @@ use crate::{
         env_vars::CreateEnvVar,
         environments::Place,
         servers::check_place,
-        services::{Found, free_slug},
+        services::{Found, free_domain, free_slug},
         teams::limits,
     },
     register_action,
@@ -224,6 +224,15 @@ impl Action for InstallTemplate {
         }
         let Checked { images, data, .. } = stack.check()?;
         let mut warnings = Vec::new();
+        let is_reached = free_domain(Some(""), &self.server_id).is_some();
+        let addresses = if is_reached { addresses } else { Vec::new() };
+        if !is_reached && !stack.web.is_empty() {
+            warnings.push(
+                "It runs on another server, so Podnest gives it no address that works. Add a \
+                 domain of your own after the install, and choose it there as the main address."
+                    .to_owned(),
+            );
+        }
         if stack.open_ports {
             warnings.push(OPENS_PORTS.to_owned());
         }

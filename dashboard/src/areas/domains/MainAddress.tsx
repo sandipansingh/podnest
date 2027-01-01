@@ -36,7 +36,7 @@ export function MainAddress({ app, domains }: { app: Service; domains: Domain[] 
             about={
               now
                 ? `${app.name} uses ${now} in its links and sign-ins.`
-                : `${app.name} uses another address in its links and sign-ins.`
+                : `Before that, ${app.name} uses an address that does not lead to it in its links and sign-ins.`
             }
           >
             <Button look="plain" onClick={() => setChosen(host)}>
