@@ -246,26 +246,23 @@ for (const spot of all('[data-spot]')) {
   }, 0);
 }
 
-// One push on its way down: the pod follows the page, and says where it is.
+// One push on its way down: the styles hold the pod beside the text, and here it only says where it is.
 for (const way of all('[data-way]')) {
   const lift = way.querySelector<HTMLElement>('[data-lift]')!;
   const stops = all('.stop', way);
+  const words = lift.querySelector('b')!;
   if (calm) {
-    lift.textContent = 'live';
+    words.textContent = 'live';
     continue;
   }
   way.classList.add('moves');
   onScroll(way, () => {
-    const { top, height } = way.getBoundingClientRect();
-    const line = innerHeight * 0.55;
-    way.style.setProperty('--p', String(Math.min(Math.max((line - top) / height, 0), 1)));
-    let says = stops[0];
-    for (const stop of stops) {
-      const here = stop.getBoundingClientRect().top < line + 40;
-      stop.classList.toggle('on', here);
-      if (here) says = stop;
-    }
-    lift.textContent = says.dataset.liftSays!;
+    // Read everything first, then write, so that the browser measures the page once.
+    const line = lift.getBoundingClientRect().top + 50;
+    const passed = stops.map((stop) => stop.getBoundingClientRect().top < line);
+    stops.forEach((stop, i) => stop.classList.toggle('on', passed[i]));
+    const says = stops[Math.max(passed.lastIndexOf(true), 0)].dataset.liftSays!;
+    if (words.textContent !== says) words.textContent = says;
   });
 }
 for (const box of all('[data-pull]')) {
