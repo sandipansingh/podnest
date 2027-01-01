@@ -333,6 +333,12 @@ test('the certificate names the address, and a new one names another', async ({ 
   await question.getByRole('button', { name: 'New certificate' }).click()
   await expect(question).toHaveCount(0)
   await expect(page.getByText('It is good for db.shop.com.')).toBeVisible()
+  // The next one keeps the address, unless somebody takes it away.
+  await page.getByRole('button', { name: 'New certificate' }).click()
+  await expect(question.getByLabel('Another address')).toHaveValue('db.shop.com')
+  await question.getByRole('button', { name: 'New certificate' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('It is good for db.shop.com.')).toBeVisible()
 })
 
 test('a database is emptied, and its data comes back', async ({ page, podnest }) => {
