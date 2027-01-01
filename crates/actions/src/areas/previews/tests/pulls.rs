@@ -1,4 +1,4 @@
-use podnest_db::queue::{JobKind, claim};
+use podnest_db::queue::{Job, JobKind, claim, finish};
 
 use super::*;
 use crate::areas::services::Found;
@@ -132,12 +132,15 @@ async fn an_app_that_wants_it_gets_a_look_before_its_preview() {
 }
 
 impl Shop {
-    /// `engine` takes the look that waits.
-    async fn take(&self) -> (String, PullJob) {
+    async fn claim(&self) -> Option<Job> {
         let app = Found::find_active(self.cx.db.read(), &self.app).await.unwrap();
         let (server, clock) = (app.service.server_id, &*self.cx.clock);
-        let job = claim(&self.cx.db, clock, "w", &server, JobKind::Check, 9).await;
-        let job = job.unwrap().unwrap();
+        claim(&self.cx.db, clock, "w", &server, JobKind::Check, 9).await.unwrap()
+    }
+
+    /// `engine` takes the look that waits.
+    async fn take(&self) -> (String, PullJob) {
+        let job = self.claim().await.unwrap();
         (job.id, serde_json::from_value(job.payload).unwrap())
     }
 
@@ -162,6 +165,9 @@ async fn a_push_during_a_look_wins() {
         let [job] = shop.waiting(PULL).await.try_into().unwrap();
         assert_eq!(job["pull"]["commit"], json!(TWO));
         assert!(shop.all().await.is_empty() && shop.refused().await.is_empty());
+        // Only one look of an app runs at a time, also if what it looks at is old.
+        assert!(shop.claim().await.is_none());
+        assert!(finish(&shop.cx.db, &*shop.cx.clock, &id, "w", 1, None).await.unwrap());
         let (id, look) = shop.take().await;
         assert!(look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
         assert_eq!(shop.one().await.1.commit, TWO);
@@ -193,6 +199,21 @@ async fn a_look_that_cannot_wait_again_is_named() {
         assert!(shop.refused().await.is_empty());
         look.again(&shop.cx, &id, 0).await.unwrap();
         assert_eq!(shop.refused().await[0].0, 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn news_about_one_pull_request_leave_the_looks_at_others() {
+    both(|db| async move {
+        let (shop, id, look) = Shop::looking(db).await;
+        shop.hear(&numbered(3)).await;
+        shop.hear(&numbered(4)).await;
+        assert!(shop.claim().await.is_none());
+        shop.hear(&Pull { open: false, ..numbered(3) }).await;
+        let [job] = shop.waiting(PULL).await.try_into().unwrap();
+        assert_eq!(job["pull"]["number"], json!(4));
+        assert!(look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
     })
     .await;
 }
