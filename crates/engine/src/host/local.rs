@@ -43,7 +43,7 @@ use super::{
     check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
-    on_server, registry, space,
+    on_server, owner, registry, space,
     usage::{of_container, of_server},
 };
 use crate::{
@@ -255,6 +255,18 @@ impl LocalHost {
         )))
     }
 
+    /// Gives the files of volumes to the owners that the container asks for.
+    async fn give_volumes(&self, spec: &ContainerSpec) -> Result<()> {
+        if spec.extras.owners.0.is_empty() {
+            return Ok(());
+        }
+        self.pull_image(beside::IMAGE).await?;
+        for wanted in &spec.extras.owners.0 {
+            owner::give(self.docker().await?, wanted).await?;
+        }
+        Ok(())
+    }
+
     /// `true` if the network exists as asked.
     async fn has_network(&self, name: &str, subnet: &str) -> Result<bool> {
         let docker = self.docker().await?;
@@ -333,6 +345,13 @@ impl Host for LocalHost {
             .create_container(Some(options), body(spec, network, all_labels, runtime))
             .await
             .map_err(|error| explain(error, "image"))?;
+        // Docker has copied the files of the image into an empty volume by now.
+        if let Err(error) = self.give_volumes(spec).await {
+            if let Err(error) = self.remove(&created.id).await {
+                tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
+            }
+            return Err(error);
+        }
         if let Err(error) = docker.start_container(&created.id, None).await {
             // Otherwise its name would be taken at the next try.
             if let Err(error) = self.remove(&created.id).await {

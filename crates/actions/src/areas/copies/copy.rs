@@ -31,7 +31,7 @@ use crate::{
         gate, notes, ports,
         services::{free_slug, open_dockerfile, seal_dockerfile},
         site_rules,
-        volumes::{file_content, save_file},
+        volumes::{file_content, owner_text, save_file},
     },
 };
 
@@ -416,6 +416,7 @@ async fn copy_volumes(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()>
         volumes::Entity::insert(volumes::ActiveModel {
             id: Set(id),
             service_id: Set(to.to_owned()),
+            marker_id: Set(owner_text(&volume)),
             name: Set(volume.name),
             mount_path: Set(volume.mount_path),
             kind: Set(volume.kind),

@@ -21,7 +21,7 @@ use podnest_actions::{
         },
         gate::SetLoginGate,
         services::{ChangeService, CreateService, SourceSpec},
-        volumes::{CreateVolume, DeleteVolume, RestoreVolume},
+        volumes::{ChangeVolume, CreateVolume, DeleteVolume, RestoreVolume},
     },
     set_instance_team,
 };
@@ -793,6 +793,16 @@ fn the_files_in_a_volume_stay() {
         let label = r#"{{index .Labels "dev.podnest.environment"}}"#;
         let label = docker(&["volume", "inspect", "-f", label, &volume]);
         assert_eq!(label.trim(), environment);
+
+        // Its files get an owner once a person chose one.
+        assert_eq!(inside(&one, "stat -c %u:%g /srv/uploads/picture").trim(), "0:0");
+        let owner = Some("1000:1001".to_owned());
+        let (service_id, id) = (app.id.clone(), volume.clone());
+        world.act(ChangeVolume { service_id, id, name: None, mount_path: None, owner }).await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        let owners = inside(&one, "stat -c %u:%g /srv/uploads /srv/uploads/picture");
+        assert_eq!(owners, "1000:1001\n1000:1001");
     }));
 }
 

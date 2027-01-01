@@ -5744,6 +5744,13 @@
               "string",
               "null"
             ]
+          },
+          "owner": {
+            "description": "As for a new volume. An empty text means that Podnest leaves the files alone",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -9886,6 +9893,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "owner": {
+            "description": "The numbers of the user and the group that get its files, such as `1000:1000`. One number is\nboth. Docker decides if it is left out",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -14344,6 +14358,13 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "owner": {
+                  "description": "Who owns its files, such as `1000:1000`. Nothing if nobody chose it",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "read_only": {
                   "description": "The app cannot write there",
@@ -19546,6 +19567,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "owner": {
+            "description": "Who owns its files, such as `1000:1000`. Nothing if nobody chose it",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "read_only": {
             "description": "The app cannot write there",

@@ -9,6 +9,7 @@ mod local;
 pub(crate) mod logs;
 mod on_server;
 mod one_image;
+mod owner;
 pub mod registry;
 mod space;
 mod usage;
