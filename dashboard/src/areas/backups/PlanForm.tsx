@@ -74,8 +74,8 @@ export function PlanForm(props: {
   const create = api.useMutation('post', '/backup-plans', { onSuccess })
   const change = api.useMutation('patch', '/backup-plans/{id}', { onSuccess })
   const stricter = useAskFirst<EditBackupPlan>({
-    title: 'Delete older backups?',
-    action: 'Save and delete them',
+    title: 'Save this plan?',
+    action: 'Save anyway',
     send: async (body, look) => {
       const params = { path: { id: plan?.id ?? '' }, query: { plan: look } }
       return (await client.PATCH('/backup-plans/{id}', { params, body })).data
@@ -143,7 +143,7 @@ export function PlanForm(props: {
         numbers={numbers}
         error={error}
         choose={setWay}
-        change={(part) => setNumbers({ ...numbers, ...part })}
+        change={(typed) => setNumbers({ ...numbers, ...typed })}
       />
     </FormWindow>
   )

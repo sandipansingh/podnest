@@ -341,7 +341,7 @@ test('a plan keeps some by day, week and month, and shows first what goes', asyn
   await question.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByLabel('Weeks')).toHaveValue('4')
   await page.getByRole('button', { name: 'Save' }).click()
-  await question.getByRole('button', { name: 'Save and delete them' }).click()
+  await question.getByRole('button', { name: 'Save anyway' }).click()
   await expect(question).toBeHidden()
   await expect(row).toContainText('7 daily and 4 weekly')
   const body = { keep_count: 0, keep_daily: 7, keep_weekly: 4 }
