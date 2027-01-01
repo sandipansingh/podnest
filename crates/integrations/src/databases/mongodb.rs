@@ -394,7 +394,8 @@ mod tests {
                 sleep(Duration::from_millis(500));
             }
             let state = docker(&["inspect", "-f", "{{json .State}}", &self.id]);
-            let logs = Command::new("docker").args(["logs", "-n", "40", &self.id]).output().unwrap();
+            let logs =
+                Command::new("docker").args(["logs", "-n", "40", &self.id]).output().unwrap();
             let asked = self.run(&MongoDb.ready(db), b"");
             panic!(
                 "MongoDB did not start: {state}\n{}{}\nIts answer: {}",
