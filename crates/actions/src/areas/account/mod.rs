@@ -19,6 +19,7 @@ use serde_json::json;
 use super::{
     notifications::{is_secret, notifier, read_settings},
     password::{AccountRef, account, find_user, needs_company_login},
+    sso::check_cannot_join_again,
 };
 use crate::{
     Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, instance_team, mark, register_action,
@@ -347,7 +348,8 @@ impl Action for AskForNewEmail {
         Ok(Change { after: json!({ "code_sent_to": self.email }), ..Default::default() })
     }
 
-    async fn apply(&self, _cx: &Cx, _tx: &WriteTx) -> Result<(NewEmailAsked, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(NewEmailAsked, Undo)> {
+        check_cannot_join_again(cx, tx, &find_user(tx, &self.user_id).await?.email).await?;
         let asked =
             NewEmailAsked { id: self.user_id.clone(), ticket: self.ticket.expose().to_owned() };
         let reason = "Nothing has changed yet, and a sent email cannot be taken back.".to_owned();
@@ -393,7 +395,8 @@ impl Action for ChangeOwnEmail {
         })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+        check_cannot_join_again(cx, tx, &self.old).await?;
         let mut user = find_user(tx, &self.user_id).await?.into_active_model();
         user.email = Set(self.new.clone());
         user.update(&**tx).await?;

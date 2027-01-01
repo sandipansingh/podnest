@@ -69,7 +69,10 @@ passkeys are deleted. Projects stay with the team, and so does the history of wh
 name and email in the entry about the deletion. It cannot be undone.
 
 - If you are the last owner of a team, make somebody else an owner first, or delete the team.
-- An account that your company manages can only be deleted there.
+- An account that your company manages can only be deleted there. If a
+  [company login](/docs/teams/company-login/) lets new people join, that is also so for every account
+  with an email of its domains. Only the owner of the install can delete those, once they are in no
+  team. Their people also cannot change their email.
 
 Somebody who was removed from their last team still has an account, but can reach nothing. The owner
 of the install finds these accounts on the **Teams** page, under **People without a team**, and can

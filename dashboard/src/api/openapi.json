@@ -5542,6 +5542,13 @@
               "null"
             ]
           },
+          "join_role_id": {
+            "description": "People with a checked email of one of the domains then join with this role, without an\ninvite. It cannot be one with every right. An empty text switches it off again",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": [
               "string",
@@ -13814,6 +13821,13 @@
                 "id": {
                   "type": "string"
                 },
+                "join_role_id": {
+                  "description": "The role of people who sign in here for the first time. Empty: they need an invite",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "kind": {
                   "$ref": "#/components/schemas/SsoKind"
                 },
@@ -17674,6 +17688,13 @@
           },
           "id": {
             "type": "string"
+          },
+          "join_role_id": {
+            "description": "The role of people who sign in here for the first time. Empty: they need an invite",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "$ref": "#/components/schemas/SsoKind"

@@ -86,7 +86,8 @@ function Delete({ id, name, email }: { id: string; name: string; email: string }
           }}
         >
           <p className="wrap-anywhere">
-            {email} cannot sign in any more. You can invite them again. This cannot be undone.
+            {email} cannot sign in any more. You can invite them again. If a company login lets new
+            people join, they can also come back with that. This cannot be undone.
           </p>
         </Confirm>
       )}

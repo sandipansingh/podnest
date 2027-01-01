@@ -16,6 +16,7 @@ use serde_json::json;
 use super::{
     account::is_run_by_company,
     password::{AccountRef, account, find_user},
+    sso::check_cannot_join_again,
 };
 use crate::{Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, instance_team, register_action};
 
@@ -121,7 +122,9 @@ impl Action for DeleteOwnAccount {
         preview(tx, &self.user_id).await
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+        // Not in the preview, which cannot open the settings of a company login.
+        check_cannot_join_again(cx, tx, &find_user(tx, &self.user_id).await?.email).await?;
         delete(tx, &self.user_id).await
     }
 }
@@ -156,7 +159,10 @@ impl Action for DeleteAccount {
                 "This person is still in a team. Only they can delete their account.",
             ));
         }
-        preview(tx, &self.user_id).await
+        let mut change = preview(tx, &self.user_id).await?;
+        let again = "If a company login lets new people join, this person can come back with it.";
+        change.warnings.push(again.to_owned());
+        Ok(change)
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
