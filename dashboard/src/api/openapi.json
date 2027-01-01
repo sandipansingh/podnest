@@ -13434,6 +13434,22 @@
                   "description": "Not measured for servers yet, so always 0.",
                   "format": "int64",
                   "type": "integer"
+                },
+                "swap_bytes": {
+                  "description": "The part of the disk that the server uses as memory. Empty if it was not saved then.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "swap_total_bytes": {
+                  "description": "0 if the server has none.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -16801,6 +16817,22 @@
             "description": "Not measured for servers yet, so always 0.",
             "format": "int64",
             "type": "integer"
+          },
+          "swap_bytes": {
+            "description": "The part of the disk that the server uses as memory. Empty if it was not saved then.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "swap_total_bytes": {
+            "description": "0 if the server has none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [

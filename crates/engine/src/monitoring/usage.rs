@@ -228,6 +228,8 @@ fn of_service(service_id: String, sum: &Sum, traffic: &Traffic) -> usage_samples
         cpu_total_milli: Set(None),
         memory_total_bytes: Set(None),
         disk_total_bytes: Set(None),
+        swap_bytes: Set(None),
+        swap_total_bytes: Set(None),
     }
 }
 
@@ -285,6 +287,8 @@ impl Last {
             cpu_total_milli: Set(Some(cores(busy_ns + idle_ns, at - last.at) * 1000)),
             memory_total_bytes: Set(Some(usage.memory_total_bytes as i64)),
             disk_total_bytes: Set(Some(disk.total_bytes as i64)),
+            swap_bytes: Set(Some(usage.swap_used_bytes as i64)),
+            swap_total_bytes: Set(Some(usage.swap_total_bytes as i64)),
         })
     }
 }

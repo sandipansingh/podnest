@@ -21,7 +21,7 @@ import { orderWord, priceOf } from './order'
 import { Box, Details } from './parts'
 import { commandFor, runsOn, workOf } from './server'
 import { mayChange, mayMeasure } from './tabs'
-import { amountOf, isFresh, isFull, type Kind, KINDS, percent, sizeOf } from './usage'
+import { amountOf, isFresh, isFull, type Kind, KINDS, percent, sizeOf, swapOf } from './usage'
 
 /** The first tab: what the server is, what it does right now, and what runs on it. */
 export function ServerOverview({ server }: { server: ServerDetails }) {
@@ -168,6 +168,9 @@ function Ring({ sample, kind, live }: { sample: ServerUsage; kind: Kind; live: b
         <p className="text-muted">
           {kind === 'cpu' ? `${Number.parseFloat(used)} of ${total}` : `of ${total}`}
         </p>
+      )}
+      {live && kind === 'memory' && swapOf(sample) && (
+        <p className="text-[13px] text-muted">{swapOf(sample)}</p>
       )}
     </div>
   )

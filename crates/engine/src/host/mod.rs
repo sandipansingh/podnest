@@ -357,6 +357,9 @@ pub struct ServerUsage {
     pub memory_total_bytes: u64,
     /// Without cached files.
     pub memory_used_bytes: u64,
+    /// The part of the disk that is used as memory. 0 without one.
+    pub swap_total_bytes: u64,
+    pub swap_used_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
