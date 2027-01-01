@@ -239,7 +239,7 @@ async fn backups(
         .select_only()
         .columns([Id, ServiceId, State, VerifyResult])
         .filter(ServiceId.is_in(ids))
-        .filter(Id.gte(first_id("bkp", from)))
+        .filter(Id.gte(first_id("bak", from)))
         .filter(Reason.is_not_in([BackupReason::BeforeRestore, BackupReason::Upload]));
     Ok(rows.into_tuple().all(db).await?)
 }

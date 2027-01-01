@@ -3,12 +3,15 @@
 mod common;
 
 use common::Web;
-use podnest_actions::testing::Team;
-use podnest_core::new_id;
+use podnest_actions::{
+    areas::backups::{NewBackup, enqueue},
+    testing::Team,
+};
+use podnest_core::{created_at_ms, new_id};
 use podnest_db::{
     entities::{alerts, backup_stores, backups, deploys, uptime_checks, visitor_counts},
     kinds::{AlertState, BackupReason, BackupState, DeployState, DeployTrigger, StoreKind},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
     values::Json,
 };
@@ -84,7 +87,7 @@ async fn one_page_tells_what_happened_in_a_project() {
             (5, 31, BackupState::Done, BackupReason::Schedule, None),
         ] {
             let backup = backups::ActiveModel {
-                id: Set(id_at("bkp", now - days * DAY, number)),
+                id: Set(id_at("bak", now - days * DAY, number)),
                 service_id: Set(Some(id.clone())),
                 store_id: Set("sto_1".into()),
                 state: Set(state),
@@ -94,6 +97,20 @@ async fn one_page_tells_what_happened_in_a_project() {
             };
             backup.insert(&*tx).await.unwrap();
         }
+        // One that Podnest's own code makes, so that its ID is a real one.
+        let new = NewBackup {
+            service_id: id.clone(),
+            part: None,
+            store_id: "sto_1".into(),
+            plan_id: None,
+            reason: BackupReason::Manual,
+            expires_at: None,
+        };
+        let real = enqueue(&web.cx, &tx, new).await.unwrap();
+        let row = backups::Entity::find_by_id(&real).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.state = Set(BackupState::Done);
+        row.update(&*tx).await.unwrap();
         for (rule, opened, closed) in [
             ("site.down", now - 50 * DAY, Some(now - 49 * DAY)),
             ("site.down", now - 2 * DAY, Some(now - 2 * DAY + 60_000)),
@@ -147,8 +164,8 @@ async fn one_page_tells_what_happened_in_a_project() {
         assert_eq!(app["name"], "Shop");
         assert_eq!(app["uptime"], 66.66);
         assert_eq!((&app["deploys"], &app["failed_deploys"]), (&json!(2), &json!(1)));
-        assert_eq!((&app["backups"], &app["failed_backups"]), (&json!(1), &json!(2)));
-        assert_eq!(app["last_backup_at"], now - 3 * DAY);
+        assert_eq!((&app["backups"], &app["failed_backups"]), (&json!(2), &json!(2)));
+        assert_eq!(app["last_backup_at"], created_at_ms(&real).unwrap());
         assert_eq!((&app["visitors"], &app["views"]), (&json!(7), &json!(20)));
         // Nothing is known about this one, and it must not look like 0 or 100 percent.
         let worker = &month["services"][1];
