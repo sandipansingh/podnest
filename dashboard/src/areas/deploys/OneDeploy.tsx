@@ -16,7 +16,7 @@ import type { Deploy, Project, Service } from '../../api/schema'
 import { Button, buttonLook, Load, Problem, Screen } from '../../ui'
 import { Facts } from '../../ui/Card'
 import { StateIcon, StateLine } from '../../ui/State'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { BarActions, Trail } from '../../ui/Trail'
 import { clean } from '../logs/clean'
 import { LiveLog } from '../logs/LiveLog'
@@ -71,7 +71,7 @@ function Page({ id }: { id: string }) {
         icon={
           app && (
             <span className="self-start">
-              <Tile size="large" of={[app.source?.kind, app.kind]} />
+              <AppTile id={app.id} size="large" of={[app.source?.kind, app.kind]} />
             </span>
           )
         }

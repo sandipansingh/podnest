@@ -8,7 +8,7 @@ import { Button, Load } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
 import { type Column, Table } from '../../ui/Table'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { ConnectWindow } from './ConnectWindow'
 import { type Database, type Place, targetOf, useChanged, useConnection } from './data'
 import { Waits } from './parts'
@@ -93,7 +93,7 @@ const columnsOf = (place: Place): Column<ConnectedApp>[] => [
           params={{ projectId: place.project.id, serviceId: service_id }}
           className="flex items-center gap-3 wrap-anywhere hover:underline"
         >
-          <Tile of={['app']} size="small" />
+          <AppTile id={service_id} of={['app']} size="small" />
           {app}
         </Link>
         <span className="mt-1 block font-mono text-[13px] font-normal wrap-anywhere text-muted md:hidden">

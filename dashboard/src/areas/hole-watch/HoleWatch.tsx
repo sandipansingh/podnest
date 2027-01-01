@@ -8,7 +8,7 @@ import { Section } from '../../ui/Card'
 import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { type Column, Table, Tools } from '../../ui/Table'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { Named } from '../teams/parts'
 import { when } from '../teams/when'
 import { Holes } from './Holes'
@@ -19,7 +19,10 @@ const columns: Column<CheckedApp>[] = [
   {
     title: 'App',
     cell: ({ service_id, name, kind, project, environment }) => (
-      <Named icon={<Tile of={[kind]} size="small" />} about={`${project}, ${environment}`}>
+      <Named
+        icon={<AppTile id={service_id} of={[kind]} size="small" />}
+        about={`${project}, ${environment}`}
+      >
         <Link
           to="/security-holes/$serviceId"
           params={{ serviceId: service_id }}
