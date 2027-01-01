@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Every app already has an address under your apps domain. You can add domains of your own too.
+Every app on Podnest's own server already has an address under your apps domain. You can add domains of your own too.
 
 ## Add a domain
 

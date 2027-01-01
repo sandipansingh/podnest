@@ -13,7 +13,7 @@ use podnest_actions::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
             StackSettings, Web, address, databases_in,
         },
-        services::{BaseImage, Found, SourceSpec},
+        services::{BaseImage, Found, SourceSpec, free_domain},
         swarm,
     },
 };
@@ -169,7 +169,8 @@ async fn services(
     let url = |name: &str| {
         let at = settings.web.iter().position(|web| web.service == name).filter(|_| is_live)?;
         let web = Web { host: None, ..settings.web[at].clone() };
-        let host = address(&service.slug, state.config.apps_domain.as_ref()?, &web, at)?;
+        let domain = free_domain(state.config.apps_domain.as_deref(), &service.server_id)?;
+        let host = address(&service.slug, domain, &web, at)?;
         Some(format!("https://{host}"))
     };
     let show = |name: String| {

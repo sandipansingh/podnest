@@ -13,7 +13,7 @@ use utoipa::ToSchema;
 
 use super::docker::DockerOptions;
 use crate::{
-    Target,
+    LOCAL_SERVER, Target,
     areas::connections::{find_in_team, target_of},
 };
 
@@ -124,6 +124,13 @@ impl Reach {
     pub fn opens_no_port(deploy: &deploys::Model) -> bool {
         Self::read(&deploy.settings.0) == Self::Nobody
     }
+}
+
+/// The domain below which everything on this server has an address by itself. The `*` record leads to
+/// Podnest's own server, whose Caddy does not know what runs on others. There, only a domain of a
+/// person leads to an app.
+pub fn free_domain<'a>(apps_domain: Option<&'a str>, server_id: &str) -> Option<&'a str> {
+    apps_domain.filter(|_| server_id == LOCAL_SERVER)
 }
 
 /// A private image that a Dockerfile starts from or copies from.

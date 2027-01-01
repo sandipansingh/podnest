@@ -17,7 +17,7 @@ use podnest_actions::areas::{
         LEAST_MINUTES, MOST_MINUTES, SetAppSleep, SleepState, blocker, is_asleep, is_waking, of,
         wake,
     },
-    services::Found,
+    services::{Found, free_domain},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -178,7 +178,8 @@ async fn read(
     let found = Found::find_active(db, &id).await?;
     caller.require("services.read", &found.target())?;
     let mut cannot = blocker(db, &found.service).await?;
-    if cannot.is_none() && state.config.apps_domain.is_none() {
+    let free = free_domain(state.config.apps_domain.as_deref(), &found.service.server_id);
+    if cannot.is_none() && free.is_none() {
         let own = domains::Entity::find()
             .filter(domains::Column::ServiceId.eq(&id))
             .filter(domains::Column::Status.eq("active"));

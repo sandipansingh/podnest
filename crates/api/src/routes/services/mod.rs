@@ -32,7 +32,7 @@ use podnest_actions::{
         moves::{LastMove, MoveService as Move, last_move},
         services::{
             AppSettings, ChangeService, CreateService, DeleteService, Found, Reach, ShowDockerfile,
-            ShownDockerfile, SourceSpec,
+            ShownDockerfile, SourceSpec, free_domain,
         },
         templates::{DeleteTemplateService, RenameTemplateService},
     },
@@ -66,7 +66,8 @@ pub struct Service {
     pub kind: ServiceKind,
     pub name: String,
     pub slug: String,
-    /// The address that always shows the live deploy. Empty if visitors may not open it
+    /// The address that always shows the live deploy. Empty if visitors may not open
+    /// it, and on another server, where it needs a domain of its own
     pub url: Option<String>,
     /// Only for a database
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -255,7 +256,7 @@ impl Service {
             ServiceKind::Compose => StackSettings::read(&service.settings.0).map(|all| all.shown()),
             ServiceKind::Database | ServiceKind::Template => Ok(service.settings.0.clone()),
         };
-        let domain = state.config.apps_domain.as_ref();
+        let domain = free_domain(state.config.apps_domain.as_deref(), &service.server_id);
         let why = if went_back.contains(&service.id) {
             PausedWhy::WentBack
         } else {

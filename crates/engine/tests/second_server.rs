@@ -22,6 +22,7 @@ use podnest_actions::{
         databases::{CreateDatabase, NewDatabase},
         deploy_times::{DeployTimes, QuietTime, SetDeployTimes, StartNow},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
+        domains::{ChangeDomain, DeleteDomain},
         gate::SetLoginGate,
         moves::{MoveService, is_moving, left},
         ports::{SetPorts, WantedPort},
@@ -33,7 +34,7 @@ use podnest_actions::{
 };
 use podnest_core::{Result as Answer, Secret};
 use podnest_db::{
-    entities::{jobs, servers, service_servers, services, templates},
+    entities::{domains, jobs, servers, service_servers, services, templates},
     kinds::{DeployState, JobKind, JobState},
     queue::{NewJob, enqueue},
     sea_orm::{
@@ -190,6 +191,39 @@ impl Drop for Second {
         there(&["network", "rm", &format!("podnest-{}", self.environment)]).ok();
         there(&["network", "rm", &self.places.network]).ok();
     }
+}
+
+/// No visitor finds `shop.apps.test` there, so the app is not told that this is its address.
+#[test]
+fn an_app_on_a_second_server_knows_only_a_domain_of_its_own() {
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app_on(&second.id, "shop").await;
+        app.push_text("version one");
+        let url_of = |deploy: &podnest_db::entities::deploys::Model| {
+            assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+            let format = "{{range .Config.Env}}{{println .}}{{end}}";
+            let env = there(&["inspect", "-f", format, &deploy.id]).unwrap();
+            env.lines().find(|line| line.starts_with("PODNEST_URL=")).map(str::to_owned)
+        };
+        assert_eq!(url_of(&app.deploy().await), None);
+        // Somebody led the name there by hand, and gave the domain settings.
+        assert_eq!(second.visit("shop.apps.test"), "version one");
+        app.domain("shop.apps.test").await;
+        let id = domains::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap().id;
+        let mut change = ChangeDomain::new(&id);
+        change.port = Some(Some(1));
+        world.act(change).await;
+        world.finish().await;
+        assert!(second.try_visit("shop.apps.test", "").is_err());
+        world.act(DeleteDomain { id }).await;
+        world.finish().await;
+        app.domain("shop.example.com").await;
+        app.push_text("version two");
+        let url = url_of(&app.deploy().await);
+        assert_eq!(url.as_deref(), Some("PODNEST_URL=https://shop.example.com"));
+    });
 }
 
 #[test]

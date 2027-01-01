@@ -13,7 +13,11 @@ use axum::{
 };
 use podnest_actions::{
     Target,
-    areas::{deploys::stopped_apps, env_vars::open, services::Reach},
+    areas::{
+        deploys::stopped_apps,
+        env_vars::open,
+        services::{Reach, free_domain},
+    },
 };
 use podnest_core::Error;
 use podnest_db::{
@@ -307,7 +311,8 @@ async fn links(
     if let Some(domain) = &state.config.apps_domain {
         let apps = rows
             .iter()
-            .filter(|row| row.kind == ServiceKind::App && Reach::of(row) == Reach::Public);
+            .filter(|row| row.kind == ServiceKind::App && Reach::of(row) == Reach::Public)
+            .filter(|row| free_domain(Some(domain), &row.server_id).is_some());
         public.extend(
             apps.map(|row| (format!("{}.{domain}", row.slug).to_ascii_lowercase(), &*row.id)),
         );

@@ -481,7 +481,8 @@ function Row({ preview, of, projectId, mayApprove, mayRemove }: RowProps) {
       )}
       {!preview.url && newest?.live && (
         <p className="text-muted">
-          It has no address, because it has no web page or this install has no domain for apps.
+          It has no address, because it has no web page, runs on another server, or this install has
+          no domain for apps.
         </p>
       )}
       {approving && <Approve preview={approving} close={() => setApproving(undefined)} />}
