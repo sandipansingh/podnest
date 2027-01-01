@@ -37,7 +37,7 @@ test('a person finds the deploys of one project, and those that run', async ({ p
   await filters.getByLabel('Project').selectOption('Shop')
   await expect(blog!).toBeHidden()
   await expect(shop!).toBeVisible()
-  await filters.getByLabel('State').selectOption('Running')
+  await filters.getByLabel('State').selectOption('In progress')
   await expect(page.getByText('No deploys fit these filters.')).toBeVisible()
   await filters.getByLabel('Project').selectOption('All projects')
   await expect(blog!).toBeVisible()

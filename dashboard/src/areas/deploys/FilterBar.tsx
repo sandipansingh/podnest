@@ -29,7 +29,7 @@ export function FilterBar(props: { filters: Filters; choose: (filters: Filters) 
       )}
       <Filter label="State" value={filters.state ?? ''} onChange={set('state')}>
         <option value="">All states</option>
-        <option value="running">Running</option>
+        <option value="running">In progress</option>
         <option value="failed">Failed</option>
       </Filter>
       {Object.keys(filters).length > 0 && (
