@@ -8,10 +8,22 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.11, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
-and ARM. It is the largest step so far. Please update.
+The newest one is 0.1.5-preview.12, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
+and ARM.
 
-- These change by themselves with the update:
+- New: [what you would lose](/docs/databases/backups/#what-you-would-lose) if a server breaks now, and a message
+  [when a backup is suddenly much smaller](/docs/databases/backups/#when-a-backup-is-suddenly-much-smaller).
+- New and experimental: a warning before [a domain runs out](/docs/domains/registrations/), off until you
+  switch it on, [room to save](/docs/servers/room-to-save/) and
+  [a project's month on one page](/docs/servers/month/).
+- New: [several apps behind one domain](/docs/domains/own-domain/#several-apps-behind-one-domain),
+  [gRPC](/docs/apps/settings/#grpc), and
+  [servers that only another server reaches](/docs/servers/add-a-server/#a-server-that-only-another-server-reaches).
+- Backups of files are smaller, and an app is offline for a shorter time while one is made. **An older version
+  can't restore these backups**, so think of that before you [go back](/docs/operate/update/#go-back).
+- Podnest asks Cloudflare for the server's own address only after a restart of the server, and
+  [you can switch that off](/docs/security/#who-your-server-talks-to).
+- These changed by themselves with 0.1.5-preview.11, the largest step so far:
   - Every app gets the visitor's address in the header `X-Real-IP`. What a visitor writes into `X-Real-IP`,
     `Forwarded`, `True-Client-IP` or `X-Client-IP` no longer reaches the app. An app that reads one of the
     last three should read `X-Real-IP` or `X-Forwarded-For`.
@@ -19,7 +31,8 @@ and ARM. It is the largest step so far. Please update.
   - An `ARG` in a Dockerfile gets the app's env var of the same name, but never a secret one.
   - An app stays with the Git repository of its first deploy after the update, also if another repository
     gets the same name later.
-- New: Ubuntu 26.04 and Debian 13, tried in containers and on GitHub's machines (Debian 13 only in containers).
+- New in 0.1.5-preview.11: Ubuntu 26.04 and Debian 13. Ubuntu was tried on GitHub's machines, Debian 13 only
+  in containers.
 - New: [take a server off Podnest](/docs/servers/remove-a-server/), [give a domain to a program that Podnest does
   not run](/docs/domains/other-programs/) and share the server with
   [another web server](/docs/domains/behind-a-proxy/).
@@ -44,7 +57,7 @@ and ARM. It is the largest step so far. Please update.
 - Known fault: after a failed update of a [one-click service](/docs/compose/one-click/), its site can
   answer with error 502 for a moment, before the old version is back.
 - Most of what is new was tried only on test machines, not with real accounts of every provider.
-- Podnest's own parts needed about 125 MB of memory together after some use, measured on an Intel server
+- Podnest's own parts needed up to 135 MB of memory together after some use, measured on an Intel server
   and not counting Docker.
 - Without your own domains, Podnest starts on a free address from sslip.io, which somebody else runs.
   Use your own domain before you put anything important on it.

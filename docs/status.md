@@ -51,6 +51,18 @@ certificate for all apps from Cloudflare DNS. A push to a real GitHub repository
 later. **Everything else that talks to an outside service is experimental:** it was tested against
 stand-ins, not with real accounts.
 
+## New in preview 12
+
+`batch/core-73` holds `core-69` and the small work after it. Little of it was tried on a real server:
+
+- **New features of our own (job 40):** what you would lose, a backup that shrinks, domains that run out, room to
+  save, and a project's month on one page (#719, #717, #727, #728, #729). The last three are experimental.
+- **Backups:** smaller backups of files, a shorter time offline (#756, #776), faster uploads to S3 (#775). Versions
+  before preview 12 refuse the new backups of files.
+- **Domains and servers:** several apps behind one domain (#704), gRPC (#687), a server that only another one
+  reaches (#759), a new SSH key for a server (#716).
+- **Updates:** one that is killed while Compose makes a container is repaired at the first try (#788).
+
 ## New in preview 11
 
 `batch/core-62`, `core-64`, `core-68`, `core-70` and `core-72` brought about 290 pull requests in the night to
@@ -77,12 +89,10 @@ stand-ins, not with real accounts.
 One thread of the helper account merges, in batches: nobody else touches `main`. Each batch runs the full
 check of GitHub first. The open pull requests are not listed here:
 
-- **`batch/core-69`** goes in next, for preview 12, with the small new features of job 40.
 - **What people ask of Coolify and Dokploy (job 39):** 221 points. At 02:25 IST on 2 January 208 were in `main`,
   12 had an open pull request, and D118 (one API key for several teams) had none. The counts are in
   issue 520, renewed about every three hours.
-- **12 new features of our own (job 40):** the owner decided that the five small ones may go in before the feature
-  stop (#717, #719, #727, #728, #729). The seven large ones come after the beta.
+- **12 new features of our own (job 40):** the five small ones are in preview 12. The seven large ones come after the beta.
 - **The first pack is done.** Merged are Safari and Firefox (#555), the script for a real second server
   (#568), memory for one-click services (#600), a 20 GB volume (#544), cleaning a full disk (#534), and the
   command line (#528).
@@ -153,7 +163,8 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.11**, made from 6f2b0da3 on 2 January.
+- The newest public preview is **0.1.5-preview.12**, made from COMMIT on 2 January.
+- **0.1.5-preview.11** was made from 6f2b0da3 and is public since 2 January, 03:55 IST.
 - **0.1.5-preview.10** was made from dda5f6b0 and is public since 2 January, 00:29 IST: preview 9 and #747, so a
   backup of a database with the image `postgis/postgis` can be restored again.
 - **0.1.5-preview.9** was made from 7c1c9cae on 1 January: preview 8 and #712, so a restore uses only
