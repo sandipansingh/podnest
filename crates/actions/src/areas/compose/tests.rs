@@ -308,7 +308,7 @@ async fn a_project_is_stopped_started_and_restarted() {
         let (_, event) = done(run(cx, &team.owner, StopCompose { id: id.clone() }).await);
         assert!(state().await.stopped);
         assert!(run(cx, &team.owner, StopCompose { id: id.clone() }).await.is_err());
-        assert!(run(cx, &team.owner, RestartCompose { id: id.clone() }).await.is_err());
+        assert!(run(cx, &team.owner, RestartCompose::new(&id)).await.is_err());
 
         // Taking back an older change does not start it.
         let mut change = ChangeCompose::new(&id);
@@ -321,8 +321,13 @@ async fn a_project_is_stopped_started_and_restarted() {
         assert!(undo(cx, &team.owner, &event).await.is_err());
 
         // A member may restart, but not stop.
-        done(run(cx, &team.member, RestartCompose { id: id.clone() }).await);
+        done(run(cx, &team.member, RestartCompose::new(&id)).await);
         assert!(state().await.restarted_at.is_some());
+        // Nothing runs yet, so there is no service to restart alone.
+        let part = Some("web".to_owned());
+        let alone = RestartCompose { id: id.clone(), part };
+        let error = run(cx, &team.member, alone).await.unwrap_err();
+        assert_eq!(error.code(), "not_found");
         assert!(run(cx, &team.member, StopCompose { id: id.clone() }).await.is_err());
         let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
         let asked = run(cx, &ai, StopCompose { id: id.clone() }).await.unwrap();

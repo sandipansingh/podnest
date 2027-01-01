@@ -346,6 +346,9 @@ pub struct StackSettings {
     /// Only in a service. A newer time makes all containers again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restarted_at: Option<i64>,
+    /// The same for one service of it alone.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts_restarted_at: BTreeMap<String, i64>,
     /// Only in a deploy: the images made for it, by service.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub images: BTreeMap<String, String>,
@@ -403,6 +406,7 @@ impl Default for StackSettings {
             swarm: false,
             stopped: false,
             restarted_at: None,
+            parts_restarted_at: BTreeMap::new(),
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
             fills_env_files: false,
@@ -435,6 +439,7 @@ impl StackSettings {
         self.swarm = false;
         self.stopped = false;
         self.restarted_at = None;
+        self.parts_restarted_at = BTreeMap::new();
         // Its pages get addresses of their own, each once.
         let mut pages: Vec<Web> = Vec::new();
         for web in std::mem::take(&mut self.web) {
@@ -453,7 +458,10 @@ impl StackSettings {
 
     /// What a person can change, without whether it runs and what a deploy found out.
     pub fn chosen(&self) -> Value {
-        let mut chosen = Self { stopped: false, restarted_at: None, ..self.clone() };
+        let mut chosen = self.clone();
+        chosen.stopped = false;
+        chosen.restarted_at = None;
+        chosen.parts_restarted_at = BTreeMap::new();
         chosen.count(None);
         chosen.shown()
     }

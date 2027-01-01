@@ -35,6 +35,8 @@ pub(crate) struct Version {
     pub(super) pasted: BTreeMap<String, Secret>,
     /// When a person last restarted the project. Not part of what was saved with the version.
     pub restarted_at: Option<i64>,
+    /// The same for one of its services.
+    pub parts_restarted_at: BTreeMap<String, i64>,
     /// The values for `${NAME}`.
     pub env: BTreeMap<String, Secret>,
 }
@@ -68,6 +70,7 @@ impl Version {
         let now = StackSettings::read(&found.service.settings.0)?;
         let mut version = Self::read(&row.id, settings, &content, env)?;
         version.restarted_at = now.restarted_at;
+        version.parts_restarted_at = now.parts_restarted_at;
         version.registries.retain(|id| now.registries.contains(id));
         Ok(version)
     }
@@ -107,7 +110,18 @@ impl Version {
         }
         let registries = settings.registries.clone();
         let id = id.to_owned();
-        Ok(Self { id, settings, registries, project, files, pasted, env, restarted_at: None })
+        let parts_restarted_at = BTreeMap::new();
+        Ok(Self {
+            id,
+            settings,
+            registries,
+            project,
+            files,
+            pasted,
+            env,
+            restarted_at: None,
+            parts_restarted_at,
+        })
     }
 
     /// The image that a service runs, by the name that only this version uses.

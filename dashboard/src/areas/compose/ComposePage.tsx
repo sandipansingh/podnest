@@ -275,7 +275,12 @@ function Overview(props: Props) {
           id={({ name }) => name}
           empty="They are known after the first deploy."
           columns={COLUMNS}
-          actions={logLinkOf(service.id)}
+          actions={(part) => (
+            <>
+              {live_deploy_id && !stopped && <RestartPart {...props} name={part.name} />}
+              {logLinkOf(service.id)(part)}
+            </>
+          )}
         />
         {noPage && (
           <p className="text-muted">
@@ -324,7 +329,44 @@ function Newest({ deploy }: { deploy: Deploy }) {
   )
 }
 
-/** One log at a time, because each service writes its own. */
+/** Restarts one service of the project, while the others keep running. */
+function RestartPart(props: Props & { name: string }) {
+  const { service, name } = props
+  const [asking, setAsking] = useState(false)
+  const can = useCan()
+  const refresh = useRefresh()
+  const restart = api.useMutation('post', '/compose/{id}/services/{name}/restart', {
+    onSuccess: async () => {
+      setAsking(false)
+      await refresh()
+    },
+  })
+  if (!can('services.restart', placeOf(props))) return null
+  return (
+    <>
+      <Button look="plain" aria-label={`Restart ${name}`} onClick={() => setAsking(true)}>
+        Restart
+      </Button>
+      {asking && (
+        <Confirm
+          look="warn"
+          title={`Restart ${name}?`}
+          action="Restart service"
+          pending={restart.isPending}
+          error={restart.error}
+          onConfirm={() => restart.mutate({ params: { path: { id: service.id, name } } })}
+          close={() => {
+            restart.reset()
+            setAsking(false)
+          }}
+        >
+          <p>It does not answer for a moment. The other services keep running.</p>
+        </Confirm>
+      )}
+    </>
+  )
+}
+
 /** Stop, start and restart without a new version. */
 function Power(props: Props) {
   const { service } = props

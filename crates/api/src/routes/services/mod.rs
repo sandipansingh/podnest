@@ -506,7 +506,7 @@ async fn restart(
         return caller.change(&state, plan, RestartDatabase { id }).await;
     }
     if is_stack(&state, &id).await? {
-        return caller.change(&state, plan, RestartCompose { id }).await;
+        return caller.change(&state, plan, RestartCompose::new(id)).await;
     }
     caller.change(&state, plan, RestartApp { id }).await
 }

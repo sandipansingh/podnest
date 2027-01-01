@@ -144,7 +144,7 @@ fn planned(
     }
     // The same image has another name in each version.
     let image = settings.image_ids.get(name).unwrap_or(&spec.image);
-    let made_from = fingerprint(&spec, image, service, version);
+    let made_from = fingerprint((name, service), &spec, image, version);
     spec.labels.insert(MADE_FROM.to_owned(), made_from);
     spec.labels.insert(FILES.to_owned(), files_seen(service, version));
     if let Some(door) = settings.doors.get(name) {
@@ -238,7 +238,12 @@ fn extras(service: &Service) -> Extras {
 }
 
 /// Changes when the container must be made again.
-fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &Version) -> String {
+fn fingerprint(
+    (part, service): (&str, &Service),
+    spec: &ContainerSpec,
+    image: &str,
+    version: &Version,
+) -> String {
     let mut hash = Fingerprint::default();
     let ContainerSpec {
         name,
@@ -280,6 +285,9 @@ fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &V
     add_files(&mut hash, service, version);
     if let Some(at) = version.restarted_at {
         hash.add(&at);
+    }
+    if let Some(at) = version.parts_restarted_at.get(part) {
+        hash.add(&("part", at));
     }
     hex(&hash.0.finalize())
 }
