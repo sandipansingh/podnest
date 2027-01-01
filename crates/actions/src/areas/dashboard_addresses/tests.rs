@@ -103,6 +103,8 @@ fn only_what_everyone_needs_stays_open() {
         "/api/v1/projects/%2e%2e/hooks/github",
         "/api/v1/hooks/..%2fprojects",
         "/api/v1/hooks/",
+        "/api/v1/hooks/../projects",
+        "/assets/../api/v1/projects",
         "/api/v1/sign-in-providers",
         "/api/v1/sso-connections",
     ] {

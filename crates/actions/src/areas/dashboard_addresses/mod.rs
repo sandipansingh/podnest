@@ -33,8 +33,8 @@ const KEY: &str = "dashboard.allow_ips";
 /// - the answer that `podnest-admin` waits for after an update,
 /// - public status pages and the pictures, colors and scripts of every page,
 /// - the step of the login gate that leads back to an app.
-const OPEN: &str = "assets/[\\w./-]+|favicon\\.svg|app-icon-180\\.png|status/[\\w-]+\
-                    |api/v1/(?:hooks/[\\w./-]+|system/health|status/[\\w-]+|branding(?:/logo)?|gate/[a-z]+)";
+const OPEN: &str = "assets(?:/\\w[\\w.-]*)+|favicon\\.svg|app-icon-180\\.png|status/[\\w-]+\
+                    |api/v1/(?:hooks(?:/[\\w-][\\w.-]*)+|system/health|status/[\\w-]+|branding(?:/logo)?|gate/[a-z]+)";
 /// Only while an app has a login gate: its visitors sign in at the dashboard's address.
 const SIGN_IN: &str = "|sign-in(?:/[a-z-]+)?|api/v1/(?:sign-in|sso)(?:/[\\w-]+)*";
 
@@ -62,7 +62,7 @@ pub async fn rules(db: &impl ConnectionTrait) -> Result<Rules> {
 }
 
 /// A pattern for what stays open, for the address as the visitor sent it. So it has no `%`: another
-/// program could read a path with one differently.
+/// program could read a path with one differently. No part starts with a dot, such as `..`.
 pub fn open_paths(sign_in: bool) -> String {
     format!("^/(?:{OPEN}{})(?:\\?.*)?$", if sign_in { SIGN_IN } else { "" })
 }

@@ -77,8 +77,7 @@ fn others_get_only_to_what_has_to_stay_open() {
 
         allow(&world, &["203.0.113.0/24"]).await;
         let (mine, answers) = visit(&world, &closed);
-        // `..` stays in the address, so `web` finds no route there either.
-        assert!(answers.iter().enumerate().all(|(at, status)| *status == 403 || at == 3));
+        assert_eq!(answers, [403; 8]);
         assert_eq!(all(&open), [502; 6]);
         assert_eq!(all(&sign_in), [403; 2]);
         assert_eq!(app.visit("/").await, (200, "hello".into()), "apps are as open as before");
