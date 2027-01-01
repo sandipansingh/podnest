@@ -18,7 +18,12 @@ use podnest_db::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{count, missing::missing, remove_images, save, version::Version};
+use super::{
+    count,
+    missing::{self, missing},
+    remove_images, save,
+    version::Version,
+};
 use crate::{
     Engine,
     build::{BuildRequest, Method, file, folder},
@@ -113,8 +118,8 @@ pub(super) async fn prepare(
     let is_there = |path: &str| {
         version.project.files.contains_key(path) || base.join(path).symlink_metadata().is_ok()
     };
-    for missing in missing(&version.project, is_there) {
-        log.say(&missing.line(from.is_some())).await;
+    for line in missing::lines(&missing(&version.project, is_there), from.is_some()) {
+        log.say(&line).await;
     }
 
     settings.images = version
