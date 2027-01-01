@@ -201,7 +201,7 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
     leave = () => void socket.close({ code: 1000 })
     socket.send(
       Buffer.from(
-        '\x1b[38;2;1;200;3mgreen\x1b[0m \x1b[31mred\x1b[0m \x1b[38;2;1;200;3m漢\x1b[0m $ ',
+        '\x1b[38;2;1;200;3mgreen\x1b[0m \x1b[31mred\x1b[0m \x1b[38;2;1;200;3m漢\x1b[0m \x1b[30mblack\x1b[0m $ ',
       ),
     )
     socket.onMessage((message) => {
@@ -229,6 +229,37 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
   await page.keyboard.type('ls ü')
   await page.keyboard.press('Enter')
   await expect.poll(() => typed).toBe('ls ü\r')
+
+  // Black on the dark page would be invisible.
+  const [r = 0, g = 0, b = 0] = (await color('black')).match(/\d+/g)!.map(Number)
+  expect(r + g + b).toBeGreaterThan(300)
+
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const copied = () => page.evaluate(() => navigator.clipboard.readText())
+  // The terminal has a layer over the text, so the click goes to the place and not to the text.
+  const choose = async (word: string) => {
+    const box = await page.locator('.xterm-rows span', { hasText: word }).first().boundingBox()
+    await page.mouse.dblclick(box!.x + box!.width / 2, box!.y + box!.height / 2)
+  }
+  await choose('green')
+  await page.keyboard.press('Control+Shift+C')
+  await expect.poll(copied).toBe('green')
+  await choose('red')
+  await page.keyboard.press('Control+c')
+  await expect.poll(copied).toBe('red')
+  expect(typed).toBe('ls ü\r')
+  // Nothing is selected any more, so now it stops the program.
+  await page.keyboard.press('Control+c')
+  await expect.poll(() => typed).toBe('ls ü\r\x03')
+  // Without HTTPS the browser has no clipboard.
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }),
+  )
+  await choose('green')
+  await page.keyboard.press('Control+c')
+  await page.evaluate(() => Reflect.deleteProperty(navigator, 'clipboard'))
+  await expect.poll(copied).toBe('green')
+  expect(typed).toBe('ls ü\r\x03')
   const before = sizes
   await page.setViewportSize({ width: 700, height: 700 })
   await expect.poll(() => sizes).toBeGreaterThan(before)
