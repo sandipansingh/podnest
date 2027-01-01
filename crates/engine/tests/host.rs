@@ -962,6 +962,57 @@ async fn taking_an_image_leaves_no_second_name() {
     docker(&["rmi", &own, image]);
 }
 
+/// Docker where other apps, one after another, just removed the image that gets a second name.
+fn docker_with_others(folder: &Path, others: usize) -> LocalHost {
+    let socket = folder.join("docker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let left = Arc::new(AtomicUsize::new(others));
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let left = left.clone();
+            tokio::spawn(async move {
+                let mut docker = UnixStream::connect(DOCKER).await.unwrap();
+                let (mut asked, mut answer) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+                loop {
+                    let sent = tokio::select! {
+                        Ok(read @ 1..) = client.read(&mut asked) => {
+                            let text = String::from_utf8_lossy(&asked[..read]);
+                            let line = text.lines().next().unwrap_or_default();
+                            let is_tag = line.starts_with("POST") && line.contains("/tag?");
+                            if is_tag && left.load(Ordering::SeqCst) > 0 {
+                                left.fetch_sub(1, Ordering::SeqCst);
+                                let no = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+                                client.write_all(no.as_bytes()).await
+                            } else {
+                                docker.write_all(&asked[..read]).await
+                            }
+                        }
+                        Ok(read @ 1..) = docker.read(&mut answer) => {
+                            client.write_all(&answer[..read]).await
+                        }
+                        else => return,
+                    };
+                    if sent.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    LocalHost::new(socket, &config(Path::new("/srv/podnest-test")))
+}
+
+#[tokio::test]
+async fn many_can_take_the_same_image_at_the_same_moment() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = docker_with_others(folder.path(), 7);
+    let own = format!("podnest-app/{}:dep_1", new_id("svc"));
+    let taken = host.take_image(IMAGE, None, &own).await;
+    let there = try_docker(&["rmi", &own]);
+    taken.unwrap();
+    there.unwrap();
+}
+
 #[tokio::test]
 async fn a_port_can_be_opened_to_the_outside() {
     let host = local();

@@ -446,6 +446,8 @@ fn a_small_disk_of_another_server_gets_room_and_stops_there() {
         let root = there(&["info", "-f", "{{.DockerRootDir}}"]).unwrap();
         let mut world = World::new().await;
         world.wants_messages().await;
+        // As it is for everybody. The world switches it off.
+        rules(&world, Rules::default()).await;
         let folder = tempfile::tempdir().unwrap();
         let disk = format!("{root}:{root}:ro");
         let (machine, places) = Machine::with_places_and(folder.path(), &[disk]).await;

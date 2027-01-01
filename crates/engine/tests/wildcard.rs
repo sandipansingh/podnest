@@ -39,7 +39,7 @@ use podnest_integrations::{
     dns::{DnsProvider, Record, RecordKind, Zone},
 };
 use tokio::time::sleep;
-use world::{Names, World, docker, run};
+use world::{Names, World, docker, run, runs};
 
 /// What each stand-in for a DNS provider writes to, by its token.
 static ACCOUNTS: LazyLock<Mutex<HashMap<String, Account>>> = LazyLock::new(Mutex::default);
@@ -114,6 +114,17 @@ struct Authority {
 
 impl Authority {
     async fn start(dns: SocketAddr) -> Self {
+        // Another test can take a free port before this one uses it.
+        for _ in 0..4 {
+            if let Ok(authority) = Self::try_start(dns).await {
+                return authority;
+            }
+        }
+        Self::try_start(dns).await.unwrap_or_else(|why| panic!("it did not start: {why}"))
+    }
+
+    /// Or what it said.
+    async fn try_start(dns: SocketAddr) -> std::result::Result<Self, String> {
         let container = new_id("podnest-test-acme");
         let dir = tempfile::tempdir().unwrap();
         let free = || TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -140,20 +151,30 @@ impl Authority {
         let from = format!("{}:/data/caddy/pki/authorities/local/root.crt", authority.container);
         let to = authority.root();
         for _ in 0..100 {
+            // Whoever has its port could answer in its place, or never.
+            if runs(&authority.container) == Some(false) {
+                break;
+            }
             let copied = Command::new("docker").args(["cp", &from, to.to_str().unwrap()]).output();
             if copied.unwrap().status.success() && authority.answers().await {
-                return authority;
+                return Ok(authority);
             }
             sleep(Duration::from_millis(100)).await;
         }
-        panic!("it did not start: {}", docker(&["logs", &authority.container]));
+        let said = Command::new("docker").args(["logs", &authority.container]).output().unwrap();
+        Err(String::from_utf8_lossy(&said.stderr).into_owned())
     }
 
     /// An open port is not enough: its own certificate may come a moment later.
     async fn answers(&self) -> bool {
         let root = reqwest::Certificate::from_pem(&std::fs::read(self.root()).unwrap());
-        let client = root
-            .and_then(|root| reqwest::Client::builder().no_proxy().tls_certs_only([root]).build());
+        let client = root.and_then(|root| {
+            reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(2))
+                .tls_certs_only([root])
+                .build()
+        });
         let Ok(client) = client else { return false };
         let answer = client.get(self.acme().directory).send().await;
         answer.is_ok_and(|answer| answer.status().is_success())

@@ -11,9 +11,9 @@ use podnest_actions::areas::{
 };
 use podnest_core::Clock;
 use podnest_db::{
-    entities::{alerts, deploys, services},
+    entities::{alerts, deploys, servers, services},
     kinds::{AlertState, ServiceKind},
-    sea_orm::{EntityTrait, sea_query::Expr},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, sea_query::Expr},
     testing::both,
     values::Json,
 };
@@ -385,6 +385,30 @@ async fn an_app_whose_limit_was_taken_away_is_fine_again() {
         app_minutes(&install, 3, 100, 495).await;
         assert_eq!(install.events().await, ["app.cpu_high", "app.cpu_ok"]);
         assert!(open_alerts(&install).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_says_nothing_about_an_app_that_runs_elsewhere() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        set_live(&install, json!({ "memory_mb": 500 })).await;
+        let tx = install.db.begin_write().await.unwrap();
+        let here = servers::Entity::find_by_id(&install.server_id).one(&*tx).await.unwrap();
+        let mut other = here.unwrap().into_active_model().reset_all();
+        other.id = Set("srv_other".into());
+        other.name = Set("Other".into());
+        other.status = Set("waiting".into());
+        servers::Entity::insert(other).exec_without_returning(&*tx).await.unwrap();
+        services::Entity::update_many()
+            .col_expr(services::Column::ServerId, Expr::value("srv_other"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        app_minutes(&install, 14, 480, 0).await;
+        assert!(install.events().await.is_empty());
     })
     .await;
 }
