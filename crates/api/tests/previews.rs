@@ -104,7 +104,7 @@ async fn previews_are_switched_on_listed_and_closed() {
         assert_eq!(
             web.call(&shop.member, &read, Value::Null).await.is(200),
             json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "comments": true, "data": null,
-                    "only_touched": false, "label": null, "refused": [] })
+                    "only_touched": false, "label": null, "any_base": false, "refused": [] })
         );
         assert_eq!(shop.hear(7, ONE, false).await, 0);
 
@@ -200,7 +200,7 @@ async fn branches_have_settings_of_their_own() {
         let now = web.call(&shop.member, &read, Value::Null).await.is(200);
         let expected = json!({
             "on": false, "branches": wanted, "comments": true, "data": null,
-            "only_touched": false, "label": null, "refused": [],
+            "only_touched": false, "label": null, "any_base": false, "refused": [],
         });
         assert_eq!(now, expected);
         let wrong = json!({ "branches": { "on": true, "names": [], "most": 11 } });
