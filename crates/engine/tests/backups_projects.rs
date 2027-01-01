@@ -45,6 +45,39 @@ services:
 volumes: { data: {}, files: {} }
 "#;
 
+/// A place for backups that never takes a file.
+async fn slow_place(world: &World) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/backups", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((mut connection, _)) = listener.accept().await {
+            let mut start = vec![0; 1024];
+            let read = connection.read(&mut start).await.unwrap();
+            let start = String::from_utf8_lossy(&start[..read]).into_owned();
+            let mut words = start.split(' ');
+            let (method, path) = (words.next().unwrap(), words.next().unwrap());
+            if method != "PUT" {
+                // Every folder is there.
+                let text = format!(
+                    r#"<multistatus xmlns="DAV:"><response><href>{path}</href><propstat><prop>
+                    <resourcetype><collection/></resourcetype></prop></propstat></response>
+                    </multistatus>"#
+                );
+                let head = "HTTP/1.1 207 Multi-Status\r\nconnection: close";
+                let answer = format!("{head}\r\ncontent-length: {}\r\n\r\n{text}", text.len());
+                connection.write_all(answer.as_bytes()).await.unwrap();
+            }
+            open.push(connection);
+        }
+    });
+    let settings = [("url", &*url), ("username", "me"), ("password", "secret")];
+    let settings = settings.map(|(name, value)| (name.into(), Some(Secret::from(value))));
+    let team = world.team.id.clone();
+    let new = CreateStore::new(team, StoreKind::Webdav, "slow".into(), settings.into());
+    world.act(new).await.id
+}
+
 struct Shop<'a> {
     world: &'a World,
     id: String,
@@ -132,39 +165,6 @@ impl<'a> Shop<'a> {
         let jobs = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(kind));
         jobs.exec(&*tx).await.unwrap();
         tx.commit().await.unwrap();
-    }
-
-    /// A place for backups that never takes a file.
-    async fn slow_place(&self) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/backups", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            let mut open = Vec::new();
-            while let Ok((mut connection, _)) = listener.accept().await {
-                let mut start = vec![0; 1024];
-                let read = connection.read(&mut start).await.unwrap();
-                let start = String::from_utf8_lossy(&start[..read]).into_owned();
-                let mut words = start.split(' ');
-                let (method, path) = (words.next().unwrap(), words.next().unwrap());
-                if method != "PUT" {
-                    // Every folder is there.
-                    let text = format!(
-                        r#"<multistatus xmlns="DAV:"><response><href>{path}</href><propstat><prop>
-                        <resourcetype><collection/></resourcetype></prop></propstat></response>
-                        </multistatus>"#
-                    );
-                    let head = "HTTP/1.1 207 Multi-Status\r\nconnection: close";
-                    let answer = format!("{head}\r\ncontent-length: {}\r\n\r\n{text}", text.len());
-                    connection.write_all(answer.as_bytes()).await.unwrap();
-                }
-                open.push(connection);
-            }
-        });
-        let settings = [("url", &*url), ("username", "me"), ("password", "secret")];
-        let settings = settings.map(|(name, value)| (name.into(), Some(Secret::from(value))));
-        let team = self.world.team.id.clone();
-        let new = CreateStore::new(team, StoreKind::Webdav, "slow".into(), settings.into());
-        self.world.act(new).await.id
     }
 
     /// Returns why it failed.
@@ -275,7 +275,7 @@ fn a_project_never_stays_down_because_of_a_backup() {
         std::fs::rename(&away, shop.places.path()).unwrap();
 
         // Nobody knows how long a place for backups takes.
-        let slow = shop.slow_place().await;
+        let slow = slow_place(&world).await;
         world.act(CreateBackup::new(&shop.id, &slow).offline(true)).await;
         shop.forget_jobs(JobKind::Backup).await;
         let late = shop.rows().await.pop().unwrap();
@@ -480,4 +480,105 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         repair(&world.engine).await.unwrap();
         assert_eq!(runs(&two), Some(false));
     }));
+}
+
+#[test]
+fn an_app_keeps_running_if_its_files_do_not_fit() {
+    run(async {
+        let world = World::new().await;
+        let places = tempfile::tempdir().unwrap();
+        let folder = Secret::from(places.path().to_str().unwrap());
+        let settings = Fields::from([("folder".into(), Some(folder))]);
+        let team = world.team.id.clone();
+        let store = CreateStore::new(team, StoreKind::Local, "places".into(), settings);
+        let store = world.act(store).await.id;
+        let app = world.app("photos").await;
+        world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        let started = || docker(&["inspect", "-f", "{{.State.StartedAt}}", &one]);
+        let newest = async || {
+            let rows = backups::Entity::find().order_by_desc(backups::Column::Id);
+            rows.one(world.cx.db.read()).await.unwrap().unwrap()
+        };
+        let why = async || {
+            let jobs = jobs::Entity::find().filter(jobs::Column::Error.is_not_null());
+            let job = jobs.order_by_desc(jobs::Column::Id).one(world.cx.db.read()).await;
+            job.unwrap().unwrap().error.unwrap()
+        };
+
+        // It is all hole, so it takes nothing here. In a backup it would be as long as it says.
+        inside(&one, "echo cat > picture; truncate -s 15T holes");
+        let before = started();
+        world.act(CreateBackup::new(&app.id, &store).offline(true)).await;
+        world.finish().await;
+        assert_eq!(newest().await.state, BackupState::Failed);
+        let error = why().await;
+        assert!(error.contains("The place for backups has no room for these files"), "{error}");
+        assert_eq!(started(), before, "it was never stopped");
+
+        inside(&one, "rm holes");
+        // A place that is away is noticed before the app stops too.
+        let team = world.team.id.clone();
+        let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let settings = [
+            ("url", format!("http://{nobody}/backups")),
+            ("username", "me".into()),
+            ("password", "secret".into()),
+        ];
+        let settings = settings.map(|(name, value)| (name.into(), Some(Secret::from(value))));
+        let away = CreateStore::new(team, StoreKind::Webdav, "away".into(), settings.into());
+        let away = world.act(away).await.id;
+        world.act(CreateBackup::new(&app.id, &away).offline(true)).await;
+        world.finish().await;
+        assert_eq!(newest().await.state, BackupState::Failed);
+        assert_eq!(started(), before, "it was never stopped");
+
+        world.act(CreateBackup::new(&app.id, &store).offline(true)).await;
+        world.finish().await;
+        let made = newest().await;
+        assert_eq!(made.state, BackupState::Done);
+        inside(&one, "echo dog > picture");
+
+        // A place that takes long to finish a file keeps the app offline only until it is read.
+        let slow = slow_place(&world).await;
+        world.act(CreateBackup::new(&app.id, &slow).offline(true)).await;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let (late, stop) = (newest().await.id, CancellationToken::new());
+        let backups = Backups::new(&world.engine).busy_at_most(Duration::from_secs(20));
+        let (before, runs_again) = (started(), async {
+            sleep(Duration::from_secs(12)).await;
+            world.finish().await;
+            (runs(&one), started(), newest().await.state)
+        });
+        let (made_late, (up, after, state)) = tokio::join!(backups.make(&late, &stop), runs_again);
+        assert_eq!((up, state), (Some(true), BackupState::Running));
+        assert_ne!(after, before, "it was stopped while its files were read");
+        assert!(made_late.unwrap_err().public_message().contains("took more than"));
+        assert_eq!(newest().await.state, BackupState::Failed);
+        world.finish().await;
+
+        let size = async |bytes: i64| {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            let mut row = made.clone().into_active_model();
+            row.size_bytes = Set(Some(bytes));
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        size(1 << 50).await;
+        let before = started();
+        world.act(RestoreData::new(&made.id, false)).await;
+        world.finish().await;
+        let error = why().await;
+        assert!(error.contains("The server has no room for these files"), "{error}");
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert_eq!((started(), inside(&one, "cat picture")), (before, "dog".into()));
+
+        size(made.size_bytes.unwrap()).await;
+        world.act(RestoreData::new(&made.id, false)).await;
+        world.finish().await;
+        assert_eq!(inside(&one, "cat picture"), "cat");
+    });
 }

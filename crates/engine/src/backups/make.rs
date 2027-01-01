@@ -1,11 +1,12 @@
 use std::{
     io,
+    pin::pin,
     sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
     time::Duration,
 };
 
 use bytes::Bytes;
-use futures_util::TryStreamExt;
+use futures_util::{TryStreamExt, stream};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::backups::{self as area, OWN_FOLDER},
@@ -18,7 +19,7 @@ use podnest_db::{
 };
 use podnest_integrations::backup_stores::BackupStore;
 use sha2::{Digest, Sha256};
-use tokio::time::timeout;
+use tokio::{io::AsyncReadExt, sync::oneshot, time::timeout};
 use tokio_util::{
     io::{ReaderStream, StreamReader},
     sync::CancellationToken,
@@ -84,6 +85,16 @@ fn watch(data: BoxRead, seen: Arc<Mutex<Seen>>) -> BoxRead {
             lock(&failed, &|seen| seen.error = Some(error.to_string()));
         });
     Box::pin(StreamReader::new(data))
+}
+
+/// Tells when all of the data was read without an error.
+fn tell_end(data: BoxRead) -> (BoxRead, oneshot::Receiver<()>) {
+    let (tell, told) = oneshot::channel();
+    let end = stream::once(async move {
+        tell.send(()).ok();
+        Ok::<_, io::Error>(Bytes::new())
+    });
+    (Box::pin(data.chain(StreamReader::new(Box::pin(end)))), told)
 }
 
 /// Backups on the server itself must not fill its last space.
@@ -216,7 +227,11 @@ impl Backups<'_> {
         let name = format!("{folder}/{}.backup", file_name(&row.id));
         self.start(&row.id, &name).await?;
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
-        forget(&*store, &name).await;
+        let removed = timeout(PATIENCE, store.remove(&name)).await;
+        if let Of::Files(_) = &of {
+            // A place that does not answer now would only be noticed once the app is offline.
+            removed.map_err(|_| Error::conflict("The place for backups does not answer."))??;
+        }
 
         match &of {
             Of::Database(source) => {
@@ -239,11 +254,21 @@ impl Backups<'_> {
                 saved.map_err(|failed| failed.about("database", str::to_owned))
             }
             Of::Files(service) => {
-                let mut late = false;
+                // Before a restore it stays stopped: what it writes now would be lost.
+                let runs_again = row.reason != BackupReason::BeforeRestore;
+                let (mut late, mut woken) = (false, false);
                 let saved = async {
-                    let (copying, data) = self.copy_project(&service.id).await?;
-                    let saving = self.save_file(&row.id, &*store, &name, data);
-                    let saved = timeout(self.longest_rest, saving).await;
+                    let (copying, data) = self.copy_project(&service.id, &*store).await?;
+                    let (data, read) = tell_end(data);
+                    let mut saving = pin!(self.save_file(&row.id, &*store, &name, data));
+                    let reading = async {
+                        tokio::select! {
+                            biased;
+                            saved = &mut saving => Some(saved),
+                            Ok(()) = read, if runs_again => None,
+                        }
+                    };
+                    let saved = timeout(self.longest_rest, reading).await;
                     copying.end().await?;
                     let Ok(saved) = saved else {
                         late = true;
@@ -254,11 +279,22 @@ impl Backups<'_> {
                             kind_name(service)
                         )));
                     };
+                    let saved = match saved {
+                        Some(saved) => saved,
+                        // All files are read. A store can need long to put a large one together.
+                        None => {
+                            woken = self.wake(&service.id).await.is_ok();
+                            let Ok(saved) = timeout(self.limits.longest, saving).await else {
+                                late = true;
+                                return Err(self.limits.too_long());
+                            };
+                            saved
+                        }
+                    };
                     saved.map_err(|failed| failed.about(kind_name(service), str::to_owned))
                 }
                 .await;
-                // Before a restore it stays stopped: what it writes now would be lost.
-                if row.reason != BackupReason::BeforeRestore {
+                if runs_again && !woken {
                     self.wake(&service.id).await?;
                 }
                 // Last, because the store may take its time for this too.

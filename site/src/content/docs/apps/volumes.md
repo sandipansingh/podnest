@@ -22,6 +22,10 @@ services. This is experimental.
 **The app is offline while its files are copied**, so plan it for a quiet hour. A copy that takes more
 than an hour is stopped.
 
+Podnest checks first whether the files fit, and leaves the app running if they don't. This works for a
+place on the same server, and for a restore. Files with holes, such as images of virtual machines, take
+their full length in a backup and after a restore.
+
 To bring files back, restore a backup from the same tab. All files in the volumes are replaced, and
 the app is offline until they are back. You can also **Restore into another service**, such as a new
 app after the first one was deleted.
