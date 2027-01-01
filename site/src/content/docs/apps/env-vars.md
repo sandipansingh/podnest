@@ -31,6 +31,8 @@ DATABASE_URL=postgres://shop:${{DB_PASSWORD}}@${{DB_HOST}}:5432/shop
 
 - The values are put in at each deploy. So after you change `DB_HOST`, deploy again.
 - If one of them is a secret, live logs hide the whole value.
+- A value that the build sees takes the others along, also those that only the running app should
+  get.
 - If a name has no env var, or some use each other in a circle, the deploy stops and says which. The
   version before goes on.
 - `${NAME}` and `$NAME` are not touched. To keep `${{NAME}}` as text, write `$${{NAME}}`.

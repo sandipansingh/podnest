@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use podnest_core::{Error, Result, Secret};
 
-use super::{LONGEST_VALUE, check_name};
+use super::LONGEST_VALUE;
 use crate::areas::deploys::DeployEnv;
 
 /// One that uses another that uses another, and so on.
@@ -22,6 +22,14 @@ pub(crate) fn uses_others(text: &str) -> bool {
     parts(text) != [Part::Text(text)] && !text.is_empty()
 }
 
+/// Narrower than what an env var may be called. `${{ github.sha }}` and the like belong to other
+/// programs.
+fn is_name(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with(|c: char| c.is_ascii_digit())
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn parts(text: &str) -> Vec<Part<'_>> {
     let mut parts = Vec::new();
     // Where the text begins that is in no part yet, and where to look for the next name.
@@ -32,7 +40,7 @@ fn parts(text: &str) -> Vec<Part<'_>> {
         let Some((inside, _)) = text[at..].split_once("}}") else { break };
         let end = at + inside.len() + 2;
         let name = inside.trim_matches([' ', '\t']);
-        if check_name(name).is_err() {
+        if !is_name(name) {
             continue;
         }
         if text[from..start].ends_with('$') {
@@ -167,8 +175,15 @@ mod tests {
 
     #[test]
     fn everything_else_stays_as_it_is() {
-        let others = ["", "$", "${A}", "$A", "${{", "${{A", "${{ }}", "${{a.b}}", "${{A B}}"];
-        for text in others.into_iter().chain(["{{A}}", "${{1A}}", "a }} ${{", "é${{é}}"]) {
+        let others = ["", "$", "${A}", "$A", "${{", "${{A", "${{ }}", "${{a.b}}", "${{a-b}}"];
+        for text in others.into_iter().chain([
+            "{{A}}",
+            "${{A B}}",
+            "${{ github.sha }}",
+            "${{1A}}",
+            "a }} ${{",
+            "é${{é}}",
+        ]) {
             assert!(!uses_others(text), "{text}");
             assert_eq!(filled(&[("A", "1", false), ("B", text, false)], "B").0, text);
         }

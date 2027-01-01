@@ -67,7 +67,8 @@ impl Own {
             match &value.database {
                 // The address or password of a database that comes along.
                 Some(from) => !self.databases.contains(&from.database_id),
-                None => value.store.is_some() || !self.values.contains(value.value.expose()),
+                // Each name that one uses stands in the same version, and is looked at by itself.
+                None => value.store.is_some() || !self.values.contains(value.typed().expose()),
             }
         });
         Ok(outside.map(|(name, _)| name).collect())

@@ -29,8 +29,8 @@ use crate::{
         databases::{CreateDatabase, NewDatabase},
         deploy_keys::{self, CreateDeployKey, DeleteDeployKey},
         deploy_times::{PlanDeploy, UnplanDeploy, planned},
-        deploys::{CreateDeploy, DeployEnv, EnvValue, seal_env},
-        env_vars::{CreateEnvVar, DatabasePart, FromDatabase},
+        deploys::{CreateDeploy, DeployEnv, EnvValue, open_env, seal_env},
+        env_vars::{CreateEnvVar, DatabasePart, FromDatabase, fill_others},
         git::{Pushed, received},
         old_logs, pending_changes,
         projects::{CreateProject, RenameProject},
@@ -1290,6 +1290,39 @@ async fn texts_that_may_hold_values_of_the_old_team_go() {
         assert!(build_logs::Entity::find().all(db.read()).await.unwrap().is_empty());
         let runs = cron_runs::Entity::find().all(db.read()).await.unwrap();
         assert_eq!(runs.iter().map(|run| &run.output).collect::<Vec<_>>(), [&None]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_value_that_uses_others_is_its_own_if_they_are() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let typed = "http://${{HOST}}";
+        let scope = ScopeType::Service;
+        all.go(CreateEnvVar::new(scope, &all.app, "URL", typed.into())).await;
+        all.go(CreateEnvVar::new(scope, &all.app, "HOST", "own-host".into())).await;
+        for (host, stops) in [("own-host", None), ("host-of-the-agency", Some("HOST"))] {
+            let id = all.version(&all.app, true, &[("HOST", host), ("URL", typed)]).await;
+            let row = deploys::Entity::find_by_id(&id).one(db.read()).await.unwrap().unwrap();
+            let mut env = open_env(&all.cx, &row).unwrap();
+            env.get_mut("URL").unwrap().template = Some(typed.into());
+            fill_others(&mut env).unwrap();
+            assert_eq!(env["URL"].value.expose(), format!("http://{host}"));
+            all.save(async |tx| {
+                let mut row = row.into_active_model();
+                row.env_sealed = Set(Some(seal_env(&all.cx, &id, &env).unwrap()));
+                row.update(&**tx).await.unwrap();
+            })
+            .await;
+            let blockers = all.look().await.blockers.join(" ");
+            match stops {
+                None => assert_eq!(blockers, ""),
+                Some(name) => {
+                    assert!(blockers.contains(&format!("own: {name}. Give")), "{blockers}");
+                }
+            }
+        }
     })
     .await;
 }
