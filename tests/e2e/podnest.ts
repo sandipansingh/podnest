@@ -146,13 +146,19 @@ export async function openSettings(page: Page, name: string) {
 
 /** Fails the test when the page writes an error to the console. */
 export function noErrors(page: Page) {
-  const isWebKit = page.context().browser()?.browserType().name() === 'webkit'
+  const browser = page.context().browser()?.browserType().name()
+  const isWebKit = browser === 'webkit'
   page.on('console', (message) => {
     const text = message.text()
     // WebKit also complains about what is still on its way when a page is left, and about a style
     // sheet of Playwright itself, for a screenshot.
     const inWebKit = /^Refused to apply a stylesheet|due to access control checks\.$/
-    const expected = /Failed to load resource/.test(text) || (isWebKit && inWebKit.test(text))
+    // Firefox says it of a font that is still on its way.
+    const inFirefox = /^downloadable font: download failed/
+    const expected =
+      /Failed to load resource/.test(text) ||
+      (isWebKit && inWebKit.test(text)) ||
+      (browser === 'firefox' && inFirefox.test(text))
     expect.soft(message.type() === 'error' && !expected, text).toBe(false)
   })
   page.on('pageerror', (error) => {
