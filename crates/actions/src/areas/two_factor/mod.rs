@@ -33,26 +33,31 @@ struct Saved {
     recovery: Vec<String>,
 }
 
+/// What authenticator apps call the entry.
+const NAME: &str = "Podnest";
+
 /// A new secret, in the form that authenticator apps take.
 pub fn new_secret() -> Secret {
     totp_rs::Secret::generate().to_base32().into()
 }
 
-/// The address behind the QR code.
-pub fn url(secret: &Secret, email: &str) -> Result<String> {
+/// The address behind the QR code. Without the domain, somebody with two Podnests could not tell
+/// their entries apart. It only changes what the app shows, never the codes.
+pub fn url(secret: &Secret, email: &str, domain: Option<&str>) -> Result<String> {
+    let name = domain.map_or_else(|| NAME.to_owned(), |domain| format!("{NAME} ({domain})"));
     // The standard does not allow a colon in either name.
-    let totp = build(secret.expose(), &email.replace(':', " "))?;
+    let totp = build(secret.expose(), &email.replace(':', " "), &name.replace(':', " "))?;
     totp.to_url().internal()
 }
 
-fn build(secret: &str, email: &str) -> Result<Totp> {
+fn build(secret: &str, email: &str, name: &str) -> Result<Totp> {
     let secret = totp_rs::Secret::try_from_base32(secret);
     // Its text could hold the secret.
     let secret = secret.map_err(|_| anyhow::anyhow!("a two-factor secret is damaged"))?;
     let totp = totp_rs::Builder::new()
         .with_secret(secret)
         .with_account_name(email)
-        .with_issuer(Some("Podnest"));
+        .with_issuer(Some(name));
     totp.build().map_err(|_| anyhow::anyhow!("a two-factor secret is not usable").into())
 }
 
@@ -62,7 +67,7 @@ fn step(secret: &str, code: &str, now_ms: i64) -> Result<Option<u64>> {
     if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
         return Ok(None);
     }
-    Ok(build(secret, "account")?.check(&code, now_ms.max(0) as u64 / 1000))
+    Ok(build(secret, "account", NAME)?.check(&code, now_ms.max(0) as u64 / 1000))
 }
 
 fn place(user_id: &str) -> String {

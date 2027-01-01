@@ -16,5 +16,6 @@ services:
       - 3001
     volumes:
       - openseo-data:/app/.wrangler
+    mem_limit: 6g
 volumes:
   openseo-data: {}

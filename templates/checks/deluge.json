@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.2.0",
-  "checked_at": "2026-12-30T23:35:03.514Z",
-  "seconds": 21
+  "checked_at": "2027-01-01T07:40:09.835Z",
+  "seconds": 25,
+  "memory_mb": {
+    "deluge": 86
+  }
 }

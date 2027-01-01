@@ -37,17 +37,36 @@ export function readName(text: string): Answer {
 
 export const isStar = (host: string) => host.startsWith('*.')
 
+/** Endings such as `.co.uk`, below which people buy their domains. The whole list has thousands. */
+const COMMON_ENDING = /^(ac|co|com|edu|gob|gov|net|org)\.[a-z]{2}$/
+const OTHER_ENDINGS = new Set(
+  (
+    'me.uk ltd.uk plc.uk id.au geek.nz or.jp ne.jp or.kr or.at or.id web.id my.id web.za ' +
+    'gen.tr web.tr gen.in firm.in ind.in ind.br'
+  ).split(' '),
+)
+
+/** The domain that somebody bought, such as `shop.com` for `blog.shop.com`. */
+function bought(host: string) {
+  const parts = host.split('.')
+  const ending = parts.slice(-2).join('.')
+  const isLong = COMMON_ENDING.test(ending) || OTHER_ENDINGS.has(ending)
+  return parts.slice(isLong ? -3 : -2).join('.')
+}
+
 /** `www.shop.com` for `shop.com` and the other way round. Nothing for other subdomains. */
 export function otherWww(host: string): string | undefined {
   if (host.startsWith('www.')) return host.slice(4)
-  return host.split('.').length === 2 ? `www.${host}` : undefined
+  return bought(host) === host ? `www.${host}` : undefined
 }
 
 /**
  * What to type as the name of a DNS record. Most providers want only the part before the domain.
- * For endings such as `.co.uk` the short form is a guess, so the full name is always shown too.
+ * `zone` is the domain at the DNS provider, if Podnest knows it. Without it, the short form is a
+ * guess for rare endings, so the full name is always shown too.
  */
-export function recordNames(host: string): [short: string, full: string] {
-  const short = host.split('.').slice(0, -2).join('.')
-  return [short || '@', host]
+export function recordNames(host: string, zone?: string): [short: string, full: string] {
+  const isBelow = zone && (host === zone || host.endsWith(`.${zone}`))
+  const domain = isBelow ? zone : bought(host)
+  return [host === domain ? '@' : host.slice(0, -domain.length - 1), host]
 }

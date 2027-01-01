@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "8.6",
-  "checked_at": "2026-12-30T23:23:43.536Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T11:34:13.409Z",
+  "seconds": 51,
+  "memory_mb": {
+    "confluence": 1516
+  }
 }

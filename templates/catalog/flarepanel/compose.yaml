@@ -83,6 +83,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 30
+    mem_limit: 2g
   migrate:
     image: ghcr.io/flarepanel-dev/flarepanel-api:1.0.0
     restart: no

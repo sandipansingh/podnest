@@ -124,6 +124,8 @@ impl World {
             dashboard_domain: Some(DASHBOARD.to_owned()),
             apps_domain: Some("test".to_owned()),
             tls_internal: true,
+            certificate_email: None,
+            proxies: Vec::new(),
             ..Config::default()
         };
         let engine = EngineClient::new(folder.path().join("engine.sock"));
@@ -185,6 +187,7 @@ impl World {
         let site = |host: &str, to, gate| Site {
             host: host.into(),
             path: None,
+            below: Vec::new(),
             to,
             headers: BTreeMap::new(),
             gate,

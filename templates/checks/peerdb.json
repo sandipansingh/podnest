@@ -1,6 +1,18 @@
 {
   "ok": true,
   "version": "v0.35.5",
-  "checked_at": "2026-12-31T09:51:04.281Z",
-  "seconds": 57
+  "checked_at": "2027-01-01T08:03:46.211Z",
+  "seconds": 62,
+  "memory_mb": {
+    "catalog": 154,
+    "flow-api": 19,
+    "flow-snapshot-worker": 20,
+    "flow-worker": 21,
+    "minio": 67,
+    "peerdb": 4,
+    "peerdb-ui": 46,
+    "temporal": 68,
+    "temporal-admin-tools": 1,
+    "temporal-ui": 7
+  }
 }

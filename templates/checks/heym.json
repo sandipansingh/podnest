@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.0.188",
-  "checked_at": "2026-12-30T23:28:34.313Z",
-  "seconds": 76
+  "checked_at": "2027-01-01T08:12:58.803Z",
+  "seconds": 99,
+  "memory_mb": {
+    "heym": 676,
+    "postgres": 78
+  }
 }

@@ -24,7 +24,7 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, compose, deploy,
+    Engine, compose, deploy, outside_sites,
     routes::{Site, SiteTarget, Sleep, StaticPage},
     server_moves,
 };
@@ -37,6 +37,12 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
+    if server_id == LOCAL_SERVER {
+        // First, so that an app wins if it has the same name.
+        for site in outside_sites::sites(engine).await? {
+            add(site);
+        }
+    }
     let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
     live.retain(|(service, deploy)| Reach::lets_visitors_in(service, deploy));
     let stopped = stopped_apps(engine.cx.db.read()).await?;
@@ -54,6 +60,10 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     let by_id: HashMap<&str, _> = live.iter().map(|(s, d)| (&*s.id, (s, d))).collect();
     for domain in of_apps {
         let Some((service, deploy)) = by_id.get(&*domain.service_id) else { continue };
+        if domain.is_off {
+            add(switched_off(domain));
+            continue;
+        }
         let to = match domain.redirect_to {
             Some(to) => SiteTarget::Redirect(to),
             None => app(service, deploy, domain.port),
@@ -66,12 +76,14 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         add(site);
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
-    // dashboard's pass the check of an own domain too.
+    // dashboard's pass the check of an own domain too. Not on another server: there, the address is
+    // only a name that somebody led to it by hand, and may have added as a domain with settings.
+    let mut free = Vec::new();
     if let Some(domain) = &engine.config.apps_domain {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
             let to = app(service, deploy, None);
-            add(guards.free_site(&service.id, host, to));
+            free.push(guards.free_site(&service.id, host, to));
         }
     }
     let addresses =
@@ -82,6 +94,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             host: format!("*.{domain}"),
             path: None,
             to: SiteTarget::Deploys,
+            below: Vec::new(),
             headers,
             gate: None,
             log: None,
@@ -89,8 +102,11 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             rules: Rules::default(),
         });
     }
-    for site in compose::addresses(engine, server_id, &guards).await? {
-        add(site);
+    free.extend(compose::addresses(engine, server_id, &guards).await?);
+    for site in free {
+        if server_id == LOCAL_SERVER || !sites.contains_key(&site.host) {
+            sites.insert(site.host.clone(), site);
+        }
     }
     // Whatever the database says. Browsers may still send their sign-ins to these.
     for host in dashboard_names(engine.cx.db.read()).await? {
@@ -102,7 +118,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         let (headers, rules) = Default::default();
         let (gate, log, sleep) = (None, None, None);
         let to = SiteTarget::Dashboard;
-        let dashboard = Site { host, path: None, to, headers, gate, log, sleep, rules };
+        let dashboard =
+            Site { host, path: None, to, below: Vec::new(), headers, gate, log, sleep, rules };
         sites.insert(dashboard.host.clone(), dashboard);
     }
     Ok(sites.into_values().collect())
@@ -161,7 +178,7 @@ impl Guards {
         // One that sleeps when this is switched off still has to wake up.
         let sleep = (now || self.may_sleep.contains(service_id))
             .then(|| Sleep { service_id: service_id.to_owned(), now });
-        Site { host, path: None, to, headers, gate, log, sleep, rules }
+        Site { host, path: None, to, below: Vec::new(), headers, gate, log, sleep, rules }
     }
 }
 
@@ -185,6 +202,27 @@ fn stopped_page() -> SiteTarget {
         message: "Its owner can start it again.".into(),
         refresh_seconds: None,
     })
+}
+
+/// What a domain shows that a person switched off. Nothing of its app counts here: nobody has to sign
+/// in for this page, and it wakes nothing.
+pub(crate) fn switched_off(domain: domains::Model) -> Site {
+    Site {
+        host: domain.host,
+        path: Some(domain.path).filter(|path| path != "/"),
+        to: SiteTarget::Page(StaticPage {
+            status: 503,
+            title: "This address is switched off".into(),
+            message: "Its owner can switch it on again.".into(),
+            refresh_seconds: None,
+        }),
+        below: Vec::new(),
+        headers: BTreeMap::new(),
+        gate: None,
+        log: None,
+        sleep: None,
+        rules: Rules::default(),
+    }
 }
 
 /// The same for other kinds of services.

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v2.11.2",
-  "checked_at": "2026-12-31T07:13:14.100Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T08:24:37.067Z",
+  "seconds": 32,
+  "memory_mb": {
+    "gitea-mirror": 21
+  }
 }

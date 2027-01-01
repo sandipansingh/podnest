@@ -40,12 +40,13 @@ services:
       redis:
         condition: service_healthy
   mongodb:
-    image: mongo:8.0.17
+    image: mongo:8.0.40
     restart: unless-stopped
     environment:
       MONGO_INITDB_ROOT_USERNAME: corsfix
       MONGO_INITDB_ROOT_PASSWORD: ${MONGODB_PASSWORD}
       MONGO_INITDB_DATABASE: db
+      GLIBC_TUNABLES: glibc.pthread.rseq=1
     volumes:
       - mongodb-data:/data/db
       - mongodb-config:/data/configdb

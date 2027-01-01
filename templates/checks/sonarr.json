@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4.0.20.3014-ls5",
-  "checked_at": "2026-12-31T08:35:33.278Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T08:28:05.573Z",
+  "seconds": 32,
+  "memory_mb": {
+    "sonarr": 101
+  }
 }

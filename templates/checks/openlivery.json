@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "v0.4.0",
-  "checked_at": "2026-12-31T07:58:15.446Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T08:15:58.374Z",
+  "seconds": 52,
+  "memory_mb": {
+    "api": 94,
+    "db": 33,
+    "openlivery": 13,
+    "web": 39,
+    "whatsapp": 5
+  }
 }

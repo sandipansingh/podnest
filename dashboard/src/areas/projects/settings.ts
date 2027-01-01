@@ -64,6 +64,7 @@ export function settingsOf(form: Form) {
     ...(form.most_copies !== undefined && { most_copies: number(form.most_copies) }),
     build: buildOf(form),
     build_on: placeOf(form.build_on),
+    start_arguments: form.start_arguments || null,
     install_command: form.install_command || null,
     build_command: form.build_command || null,
     output_dir: form.output_dir || null,
@@ -75,6 +76,7 @@ export function settingsOf(form: Form) {
     health_timeout_seconds: number(form.health_timeout_seconds),
     memory_mb: number(form.memory_mb),
     save_database: form.save_database ? true : null,
+    stop_first: form.stop_first ? true : null,
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),

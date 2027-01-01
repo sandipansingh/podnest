@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v2.22.0",
-  "checked_at": "2026-12-30T23:45:39.334Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T06:47:14.299Z",
+  "seconds": 72,
+  "memory_mb": {
+    "database": 39,
+    "documenso": 355
+  }
 }

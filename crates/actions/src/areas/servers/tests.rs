@@ -232,6 +232,25 @@ async fn the_local_server_stays() {
             let wrong = UpdateServer { builds_at_once: Some(count), ..edit(LOCAL_SERVER) };
             assert_eq!(run(&cx, &team.owner, wrong).await.unwrap_err().code(), "invalid");
         }
+        for limit in [0, 255, 1_048_577] {
+            let wrong = UpdateServer { build_memory_mb: Some(Some(limit)), ..edit(LOCAL_SERVER) };
+            assert_eq!(run(&cx, &team.owner, wrong).await.unwrap_err().code(), "invalid");
+            let wrong = UpdateServer { build_minutes: Some(Some(limit)), ..edit(LOCAL_SERVER) };
+            assert_eq!(run(&cx, &team.owner, wrong).await.is_ok(), limit == 255);
+        }
+        let limits = async || {
+            let row = row(&cx, LOCAL_SERVER).await;
+            (row.build_memory_mb, row.build_minutes)
+        };
+        let more = UpdateServer {
+            build_memory_mb: Some(Some(3000)),
+            build_minutes: Some(None),
+            ..edit(LOCAL_SERVER)
+        };
+        let (_, event) = done(run(&cx, &team.owner, more).await);
+        assert_eq!(limits().await, (Some(3000), None));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(limits().await, (None, Some(255)));
         let fine = UpdateServer { roles: Some(vec!["run".into()]), ..edit(LOCAL_SERVER) };
         done(run(&cx, &team.owner, fine).await);
         assert_eq!(row(&cx, LOCAL_SERVER).await.roles.0, serde_json::json!(["run"]));

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T00:06:42.366Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T07:21:47.790Z",
+  "seconds": 54,
+  "memory_mb": {
+    "ezbookkeeping": 9,
+    "mysql": 378
+  }
 }

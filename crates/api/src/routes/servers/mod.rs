@@ -1,9 +1,10 @@
 //! Servers, and what runs on them.
 
 mod cloud;
+mod heaviest;
 mod tunnel;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::{
     Json,
@@ -15,6 +16,7 @@ use podnest_actions::{
         AddServer, CheckServer, Credentials, DeleteServer, ServerRef, TrustNewKey, UpdateServer,
         check_group, fingerprint,
     },
+    areas::teams::given,
     instance_team,
 };
 use podnest_core::{Error, Result, Secret};
@@ -29,7 +31,8 @@ use utoipa_axum::routes;
 
 use super::services::usage_history::{self, Of, Since, UsageHistory};
 use crate::{
-    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
+    Routes,
     later::Id,
     list::{Order, PageQuery},
 };
@@ -40,6 +43,7 @@ pub fn routes() -> Routes {
         .read(routes!(read))
         .read(routes!(usage))
         .read(routes!(usage_history))
+        .read(routes!(heaviest::heaviest))
         .change::<AddServer>(routes!(create))
         .change::<UpdateServer>(routes!(change))
         .change::<DeleteServer>(routes!(delete))
@@ -47,7 +51,8 @@ pub fn routes() -> Routes {
         .change::<TrustNewKey>(routes!(trust_new_key))
 }
 
-/// Other teams see a shared server too, but its address stays empty for them.
+/// Other teams see a shared server too, and so does everyone who can make something on it, but its
+/// address stays empty for them.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Server {
     pub id: String,
@@ -61,6 +66,10 @@ pub struct Server {
     /// `run`, `build` or both.
     pub roles: Vec<String>,
     pub builds_at_once: i64,
+    /// Memory for one build. Empty means half of the server's, at least 1024 and at most 8192.
+    pub build_memory_mb: Option<i64>,
+    /// After this, a build is stopped. Empty means 60.
+    pub build_minutes: Option<i64>,
     /// `waiting` until it was checked, then `online` or `offline`.
     pub status: String,
     pub last_seen_at: Option<i64>,
@@ -78,6 +87,8 @@ impl From<servers::Model> for Server {
             username: row.username,
             roles: serde_json::from_value(row.roles.0).unwrap_or_default(),
             builds_at_once: row.builds_at_once,
+            build_memory_mb: row.build_memory_mb,
+            build_minutes: row.build_minutes,
             status: row.status,
             last_seen_at: row.last_seen_at,
         }
@@ -111,31 +122,52 @@ fn target(server: &servers::Model, instance_team: &str) -> Target {
     }
 }
 
-/// Whether someone may see that a shared server exists, because their team can use it.
-fn may_use(caller: &Caller, server: &servers::Model) -> bool {
+/// The teams in which the caller can make something that runs on a server, maybe in only one
+/// project or environment.
+fn makes_in(places: &Places, caller: &Caller) -> HashSet<String> {
+    let ids = ["services.create", "databases.create"]
+        .into_iter()
+        .flat_map(|permission| places.with(&caller.access, permission, "server"));
+    ids.filter_map(|id| Some(places.get(&id)?.project.team_id.clone())).collect()
+}
+
+/// Whether someone may see that a server exists, without its address. Either it is shared and their
+/// team can use it, or they have to choose where something new of them runs.
+fn may_use(caller: &Caller, makes_in: &HashSet<String>, server: &servers::Model) -> bool {
     let own = |team_id| {
         let target = Target { team_id, ..target(server, "") };
         caller.access.allows("servers.read", &target)
     };
-    server.team_id.is_none() && caller.access.team_ids().into_iter().any(own)
+    match &server.team_id {
+        Some(team_id) => makes_in.contains(team_id),
+        None => !makes_in.is_empty() || caller.access.team_ids().into_iter().any(own),
+    }
 }
 
 fn without_address(server: Server) -> Server {
     Server { host: None, port: None, username: None, ..server }
 }
 
+async fn find(db: &impl ConnectionTrait, id: &str) -> Result<servers::Model> {
+    let row = servers::Entity::find_by_id(id).one(db).await?;
+    row.ok_or_else(|| Error::not_found("server"))
+}
+
 /// The names of those servers that the caller may see, by ID.
 pub(super) async fn names(
     db: &impl ConnectionTrait,
     caller: &Caller,
+    places: &Places,
     ids: BTreeSet<&str>,
 ) -> podnest_core::Result<HashMap<String, String>> {
     let first = instance_team(db).await?;
     let rows = servers::Entity::find().filter(servers::Column::Id.is_in(ids)).all(db).await?;
+    let makes_in = makes_in(places, caller);
     Ok(rows
         .into_iter()
         .filter(|row| {
-            caller.access.allows("servers.read", &target(row, &first)) || may_use(caller, row)
+            caller.access.allows("servers.read", &target(row, &first))
+                || may_use(caller, &makes_in, row)
         })
         .map(|row| (row.id, row.name))
         .collect())
@@ -156,11 +188,12 @@ async fn list(
             .add(servers::Column::TeamId.is_null())
             .add(servers::Column::TeamId.is_in(caller.access.team_ids())),
     );
+    let makes_in = makes_in(&Places::load(db, &caller.access).await?, &caller);
     let show = |row: servers::Model| {
         if caller.access.allows("servers.read", &target(&row, &first)) {
             Some(row.into())
         } else {
-            may_use(&caller, &row).then(|| without_address(row.into()))
+            may_use(&caller, &makes_in, &row).then(|| without_address(row.into()))
         }
     };
     let id_of = |row: &servers::Model| row.id.clone();
@@ -177,10 +210,10 @@ async fn read(
     Path(id): Path<String>,
 ) -> Answer<ServerDetails> {
     let db = state.cx.db.read();
-    let row = servers::Entity::find_by_id(id).one(db).await?;
-    let row = row.ok_or_else(|| Error::not_found("server"))?;
+    let row = find(db, &id).await?;
     let allowed = caller.require("servers.read", &target(&row, &instance_team(db).await?));
-    if allowed.is_err() && may_use(&caller, &row) {
+    let makes_in = makes_in(&Places::load(db, &caller.access).await?, &caller);
+    if allowed.is_err() && may_use(&caller, &makes_in, &row) {
         return Ok(Json(ServerDetails {
             server: without_address(row.into()),
             public_key: None,
@@ -269,6 +302,14 @@ pub struct EditServer {
     pub username: Option<String>,
     pub roles: Option<Vec<String>>,
     pub builds_at_once: Option<i64>,
+    /// Between 256 and 1048576. `null` goes back to half of the server's memory
+    #[serde(default, deserialize_with = "given")]
+    #[schema(value_type = Option<i64>)]
+    pub build_memory_mb: Option<Option<i64>>,
+    /// Between 1 and 1440. `null` goes back to an hour
+    #[serde(default, deserialize_with = "given")]
+    #[schema(value_type = Option<i64>)]
+    pub build_minutes: Option<Option<i64>>,
 }
 
 /// Change a server. After a new address, port or user it must be checked again
@@ -290,6 +331,8 @@ async fn change(
         username: edit.username,
         roles: edit.roles,
         builds_at_once: edit.builds_at_once,
+        build_memory_mb: edit.build_memory_mb,
+        build_minutes: edit.build_minutes,
     };
     caller.change(&state, plan, action).await
 }
@@ -357,6 +400,10 @@ pub struct ServerUsage {
     pub cpu_total_milli: Option<i64>,
     pub memory_total_bytes: Option<i64>,
     pub disk_total_bytes: Option<i64>,
+    /// The part of the disk that the server uses as memory. Empty if it was not saved then.
+    pub swap_bytes: Option<i64>,
+    /// 0 if the server has none.
+    pub swap_total_bytes: Option<i64>,
 }
 
 impl From<usage_samples::Model> for ServerUsage {
@@ -371,6 +418,8 @@ impl From<usage_samples::Model> for ServerUsage {
             cpu_total_milli: row.cpu_total_milli,
             memory_total_bytes: row.memory_total_bytes,
             disk_total_bytes: row.disk_total_bytes,
+            swap_bytes: row.swap_bytes,
+            swap_total_bytes: row.swap_total_bytes,
         }
     }
 }

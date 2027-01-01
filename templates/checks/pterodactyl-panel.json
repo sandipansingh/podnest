@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v1.15.2",
-  "checked_at": "2026-12-31T08:13:43.218Z",
-  "seconds": 38
+  "checked_at": "2027-01-01T08:25:14.157Z",
+  "seconds": 47,
+  "memory_mb": {
+    "mariadb": 101,
+    "pterodactyl": 100,
+    "redis": 7
+  }
 }

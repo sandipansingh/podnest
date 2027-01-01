@@ -22,6 +22,9 @@ open previews, and is where a person approves one from a fork.
 - An app can have 10 previews at once, those of branches too. 10 more pull requests from forks can wait for an approval.
   Previews count for the limits of the team and the project.
 
+- The state of a preview is shown next to its commit as `podnest/<project>/<environment>/<app>/preview`, with
+  the app's own environment. It is the same for every pull request, so GitHub can require it before a merge.
+
 ## The number of the pull request
 
 The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number, such

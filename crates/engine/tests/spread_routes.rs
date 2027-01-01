@@ -291,6 +291,7 @@ impl World {
                 port: 8080,
             },
             path: None,
+            below: Vec::new(),
             headers: BTreeMap::new(),
             gate: None,
             rules,

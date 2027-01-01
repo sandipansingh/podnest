@@ -9,6 +9,18 @@ nothing to install on the server.
 Podnest is an early preview. These pages describe what is in the main branch, which can be newer
 than the preview.
 
+:::caution[Known faults in the previews up to 0.1.5-preview.7]
+- **You can lose the data of a PostgreSQL that uses an image of your own.** It happens when the
+  image has another main version than the one chosen in Podnest, such as PostGIS 17 while the version
+  says 18, or a pgvector 17 that came from Dokploy. The data is gone when Podnest replaces the
+  container, for example after **Restart** or a new memory limit. Don't use such an image for now. If
+  you already have such a database, don't restart or change it, and save a copy of its data outside of
+  Podnest first. Databases with Podnest's own PostgreSQL images are not affected.
+- A MariaDB with a row over 8 MB can't be restored from its backup, and the failed try leaves the
+  database empty. Don't restore such a backup into a database that you still need.
+- A good backup of a PostgreSQL can be shown as broken when the database has a second user.
+:::
+
 ## Create a database
 
 A database belongs to a project, so create a project first.
@@ -26,6 +38,13 @@ empty to get the username `app`, a database called `app` and a strong password. 
 password it made only once, so copy it.
 
 A database gets 1 GB of memory unless you choose another limit.
+
+PostgreSQL can have **Extras**, also under **More choices**: pgvector for vector search, or PostGIS for
+maps. Podnest picks the image that fits the version. Then run `CREATE EXTENSION vector` or
+`CREATE EXTENSION postgis` once in the database. There is no PostGIS image for ARM servers.
+
+Before you take an extra away, run `DROP EXTENSION` for it, or backups fail. Podnest shows the exact
+command when you change it. An update to version 19 with PostGIS also needs one, which Podnest shows.
 
 ## What you can do with one
 

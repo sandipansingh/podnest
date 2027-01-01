@@ -87,8 +87,9 @@ async fn completions(
     Json(request): Json<Value>,
 ) -> (axum::http::StatusCode, Json<Value>) {
     ai.asked.lock().unwrap().push(request);
-    let key = headers.get("authorization").map(|key| key.to_str().unwrap().to_owned());
-    ai.keys.lock().unwrap().push(key.unwrap_or_default());
+    let sent = ["authorization", "x-gate"].iter().filter_map(|name| headers.get(*name));
+    let sent: Vec<_> = sent.map(|value| value.to_str().unwrap()).collect();
+    ai.keys.lock().unwrap().push(sent.join(" and "));
     let next = || {
         let mut script = ai.script.lock().unwrap();
         if script.len() > 1 { script.remove(0) } else { script[0].clone() }
@@ -848,6 +849,25 @@ async fn an_own_server_without_a_key_gets_none() {
         let question = world.question("Hi");
         let answer = world.web.call(&world.owner, "POST /assistant/ask", question).await;
         assert_eq!(answer.fails(409, "conflict"), "The AI provider answered: no such model");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn more_headers_of_a_connection_go_along_and_are_never_shown() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let settings = json!({ "url": world.url, "api_key": KEY, "headers": "X-Gate: gate-4711" });
+        let id = world.connection(settings).await;
+        world.owner_does("PUT /assistant", world.through(&id)).await;
+        world.ai.says([text("Hi")]);
+        world.ask(&world.owner).await;
+        assert_eq!(*world.ai.keys.lock().unwrap(), [format!("Bearer {KEY} and gate-4711")]);
+        world.ai.fails(400, &format!("gate-4711 may not use {KEY}"));
+        let question = world.question("Hi");
+        let answer = world.web.call(&world.owner, "POST /assistant/ask", question).await;
+        let said = answer.fails(409, "conflict");
+        assert_eq!(said, "The AI provider answered: *** may not use ***");
     })
     .await;
 }

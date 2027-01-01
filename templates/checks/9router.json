@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.5.116",
-  "checked_at": "2026-12-30T22:32:08.976Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T06:43:51.610Z",
+  "seconds": 54,
+  "memory_mb": {
+    "9router": 67
+  }
 }

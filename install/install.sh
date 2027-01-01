@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Podnest on Ubuntu 22.04, Ubuntu 24.04 or Debian 12:
+# Installs Podnest on Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13:
 #
 #   curl -fsSL https://podnest.dev/install.sh | sh
 #
@@ -33,7 +33,9 @@ Usage: install.sh [options]
   --database KIND      sqlite (the default) or postgres, for Podnest's own data
   --version X          Install this version instead of the newest one
   --server-ip IP       Public address of this server, if it cannot be found
+  --bind IP            Use only this IPv4 address of the server, so that another web server can use the others
   --tls internal       Certificates that browsers do not trust. For tests only
+  --no-dashboard       Only the API, for the podnest program and scripts
   --image NAME         Use another image
   --restore FILE       Fill the new Podnest from the backups of a lost server. FILE is its recovery file
   --yes                Do not wait for DNS records
@@ -60,8 +62,8 @@ check_system() {
   local id version
   id=$(. /etc/os-release && echo "${ID:-}") version=$(. /etc/os-release && echo "${VERSION_ID:-}")
   case "$id $version" in
-    "ubuntu 22.04" | "ubuntu 24.04" | "debian 12") ;;
-    *) fail "This is ${id:-an unknown system} $version. Podnest supports Ubuntu 22.04, Ubuntu 24.04 and Debian 12." ;;
+    "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04" | "debian 12" | "debian 13") ;;
+    *) fail "This is ${id:-an unknown system} $version. Podnest supports Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13." ;;
   esac
   case $(uname -m) in
     x86_64 | aarch64) ;;
@@ -72,14 +74,26 @@ check_system() {
   [ "$(df -Pk /var | awk 'NR == 2 { print int($4 / 1048576) }')" -ge 5 ] || fail "Podnest needs at least 5 GB of free disk space."
 }
 
+valid_ip() { # IPv4
+  local part parts
+  [[ $1 =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && $1 != 0.0.0.0 ]] || return 1
+  IFS=. read -ra parts <<<"$1"
+  for part in "${parts[@]}"; do [ "$((10#$part))" -le 255 ] || return 1; done
+}
+
 check_ports() {
-  local port
+  local port at='.*'
   ! docker inspect podnest-caddy >/dev/null 2>&1 || return 0 # they are ours
   # Without IPv6 there is no tcp6 file, so "cat" may fail. Only the answer of awk counts.
   set +o pipefail
+  if [ -n "$bind" ]; then
+    # Only who listens there or everywhere is in the way. The kernel writes the four parts from back to front.
+    at=$(printf '%02X' $(awk -F. '{ print $4, $3, $2, $1 }' <<<"$bind"))
+    at="(0000000000000000FFFF0000)?$at|(00000000)+"
+  fi
   for port in 80 443; do
     # State 0A is "listening". This works without any extra program.
-    if cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v p=":$(printf %04X $port)$" '$4 == "0A" && $2 ~ p { found = 1 } END { exit !found }'; then
+    if cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v p="^($at):$(printf %04X $port)$" '$4 == "0A" && $2 ~ p { found = 1 } END { exit !found }'; then
       fail "Port $port is already used by another program, such as nginx, Apache or another platform. Stop it, then run this again."
     fi
   done
@@ -178,10 +192,11 @@ private_ip() { [[ $1 =~ ^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3
 
 find_ip() {
   [ -z "$server_ip" ] || return 0
+  if [ -n "$bind" ] && ! private_ip "$bind"; then server_ip=$bind; return; fi
   server_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1) || true
   # Many clouds give the server only a private address. Then a web page has to tell us.
   if [ -z "$server_ip" ] || private_ip "$server_ip"; then
-    server_ip=$(curl -fsS -4 -m 10 https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p') || true
+    server_ip=$(curl -fsS -4 -m 10 ${bind:+--interface "$bind"} https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p') || true
   fi
   [ -n "$server_ip" ] || server_ip="(this server's public address)"
 }
@@ -218,14 +233,18 @@ old_setting() { # reads an answer from an unfinished or removed install
 read_old_answers() {
   : "${domain:=$(old_setting PODNEST_DASHBOARD_DOMAIN)}" "${apps_domain:=$(old_setting PODNEST_APPS_DOMAIN)}"
   : "${image:=$(old_setting PODNEST_IMAGE)}" "${tls:=$(old_setting PODNEST_TLS)}"
+  : "${dashboard:=$(old_setting PODNEST_DASHBOARD)}"
+  : "${dashboard:=on}"
   local kept
   kept=$(old_setting PODNEST_DATABASE)
   [ -z "$kept" ] || [ -z "$database" ] || [ "$kept" = "$database" ] || fail "The data in $data uses $kept, so --database $database would not find it."
   database=${kept:-${database:-sqlite}}
   password=$(old_setting PODNEST_POSTGRES_PASSWORD)
+  : "${bind:=$(old_setting PODNEST_BIND)}"
   : "${image:=ghcr.io/sandipansingh/podnest}" "${tls:=public}"
   : "${password:=$(random_hex)}"
   case $database in sqlite | postgres) ;; *) fail "--database must be sqlite or postgres." ;; esac
+  case $dashboard in on | off) ;; *) fail "PODNEST_DASHBOARD in the kept settings must be on or off." ;; esac
   case $tls in public | internal) ;; *) fail "--tls must be public or internal." ;; esac
 }
 random_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
@@ -262,12 +281,14 @@ PODNEST_VERSION=$found
 PODNEST_DASHBOARD_DOMAIN=$domain
 PODNEST_APPS_DOMAIN=$apps_domain
 PODNEST_TLS=$tls
+PODNEST_DASHBOARD=$dashboard
 PODNEST_DATABASE=$database
 PODNEST_DATABASE_URL=$url
 PODNEST_POSTGRES_PASSWORD=$password
 PODNEST_CADDY_IMAGE=$caddy
 PODNEST_POSTGRES_IMAGE=$postgres
 T
+    [ -z "$bind" ] || echo "PODNEST_BIND=$bind" >>$app/.env.new
     mkdir -p $data/data
     chmod 700 $data $data/data
     # A new install gets a link that works once, so no stranger can claim it first.
@@ -286,7 +307,7 @@ finish() {
     until=$((SECONDS + ${PODNEST_CERTIFICATE_SECONDS:-60}))
     while [ $SECONDS -lt $until ]; do
       # Asked on this server, because many servers cannot reach their own public address.
-      if curl -fsS -m 5 -o /dev/null --noproxy '*' --resolve "$domain:443:127.0.0.1" "$site/api/v1/system/health" 2>/dev/null; then ok=1; break; fi
+      if curl -fsS -m 5 -o /dev/null --noproxy '*' --resolve "$domain:443:${bind:-127.0.0.1}" "$site/api/v1/system/health" 2>/dev/null; then ok=1; break; fi
       sleep 2
     done
     if [ $ok = 0 ] && [[ $domain == *.sslip.io ]]; then
@@ -299,7 +320,11 @@ finish() {
       say "  podnest-admin change-domain --tls public"
     fi
   fi
-  if [ -s $data/data/setup-token ]; then
+  if [ -s $data/data/setup-token ] && [ "$dashboard" = off ]; then
+    step "Ready, without the dashboard: $site/api/v1"
+    say "Nobody has an account yet. This code makes the first one, once: $(cat $data/data/setup-token)"
+    say "How to use it: https://podnest.dev/docs/operate/without-dashboard/"
+  elif [ -s $data/data/setup-token ]; then
     step "Ready: $site/setup?token=$(cat $data/data/setup-token)"
     say "This link works once. Open it to create your account."
   else
@@ -325,12 +350,13 @@ finish() {
 }
 
 main() {
-  domain='' apps_domain='' database='' version=latest server_ip='' tls='' image='' restore='' yes=0
+  domain='' apps_domain='' database='' version=latest server_ip='' bind='' tls='' image='' restore='' dashboard='' yes=0
   while [ $# -gt 0 ]; do
     case $1 in
       --yes) yes=1 ;;
+      --no-dashboard) dashboard=off ;;
       -h | --help) usage; exit 0 ;;
-      --domain | --apps-domain | --database | --version | --server-ip | --tls | --image | --restore)
+      --domain | --apps-domain | --database | --version | --server-ip | --bind | --tls | --image | --restore)
         [ $# -ge 2 ] || fail "$1 needs a value."
         case $1 in
           --domain) domain=$2 ;;
@@ -338,6 +364,7 @@ main() {
           --database) database=$2 ;;
           --version) version=$2 ;;
           --server-ip) server_ip=$2 ;;
+          --bind) bind=$2 ;;
           --tls) tls=$2 ;;
           --image) image=$2 ;;
           --restore) restore=$2 ;;
@@ -363,12 +390,14 @@ main() {
 
   [ -z "$restore" ] || { [ -s "$restore" ] && [ -r "$restore" ]; } || fail "The recovery file $restore is missing or empty."
   check_system
-  check_ports
   read_old_answers
+  [ -z "$bind" ] || valid_ip "$bind" || fail "--bind must be one IPv4 address of this server, not \"$bind\"."
+  check_ports
   [ -z "$restore" ] || [ "$database" = sqlite ] || fail "--restore works only with SQLite. Move to PostgreSQL afterwards with: podnest-admin use-postgres"
   [ -z "$domain$apps_domain" ] || ask_domains
   add_swap
   install_docker
+  [ -z "$bind" ] || [[ $(ip -4 route get "$bind" 2>/dev/null) == local\ * ]] || fail "This server does not have the address $bind. See: ip -4 address"
   if [ -z "$domain" ]; then free_addresses; fi
   find_ip
   if [[ $domain == *.sslip.io ]]; then dns_ready=1; else check_dns; fi

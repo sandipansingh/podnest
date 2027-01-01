@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { Link, Navigate, useParams } from '@tanstack/react-router'
 import {
   CirclePause,
@@ -10,6 +11,7 @@ import {
   type LucideIcon,
   Package,
   Rocket,
+  Server,
 } from 'lucide-react'
 import { type ReactNode, useEffect } from 'react'
 import { useCan } from '../../api/access'
@@ -19,16 +21,20 @@ import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
 import { Status } from '../../ui/Status'
 import { AppTile } from '../notes/AppTile'
 import { Note } from '../notes/Note'
+import { LOCAL_SERVER } from '../domains/tunnel'
 import { AppPower } from '../deploys/AppPower'
 import { useStartDeploy } from '../deploys/parts'
 import { isRunning } from '../deploys/words'
+import { domainsOf } from '../domains/data'
 import { marksOf, shortOf } from '../map/more'
 import { PanelDeploys } from '../map/PanelDeploys'
 import { PendingChanges } from '../pending-changes/PendingChanges'
 import { useEnvironments, useRefresh } from './data'
 import { NoAddress, reachOf } from './Reach'
+import { useRunsOn } from './runs-on'
 import { sourceName } from './source'
 import { appTabs, TabLinks, Trail } from './tabs'
+import { addressOf } from './visit'
 import { stateOfApp } from './words'
 
 export default function AppPage() {
@@ -92,25 +98,31 @@ function Page({ app, project }: { app: Service; project: Project }) {
   const can = useCan()
   const place = { ...app, team_id: project.team_id }
   const state = stateOfApp(app, newest)
+  const domains = useQuery({ ...domainsOf(app.id), enabled: can('domains.read', place) })
+  const address = addressOf(app, domains.data?.items)
   const tab = appTabs.find((one) => one.path === path)
   return (
     <div>
       <Trail
         steps={[
           { to: '/projects', title: 'Projects' },
-          { to: `/projects/${project.id}`, title: project.name },
+          {
+            to: `/projects/${project.id}`,
+            title: project.name,
+            search: { environment: app.environment_id },
+          },
         ]}
       />
       <Screen
         title={app.name}
         icon={<AppTile id={app.id} size="large" of={marksOf(app)} />}
         status={deploys.data && <Status look={state.look}>{state.word}</Status>}
-        about={<About app={app} />}
+        about={<About app={app} address={address} />}
         actions={
           <>
             <AppPower app={app} project={project} />
-            {app.url && app.live_deploy_id && (
-              <a href={app.url} target="_blank" rel="noreferrer" className={buttonLook('plain')}>
+            {address && app.live_deploy_id && (
+              <a href={address} target="_blank" rel="noreferrer" className={buttonLook('plain')}>
                 <ExternalLink size={16} />
                 Visit
               </a>
@@ -137,7 +149,7 @@ function Page({ app, project }: { app: Service; project: Project }) {
         />
         <PendingChanges app={app} project={project} base={base} />
         {path === undefined ? (
-          <Overview app={app} project={project} base={base} />
+          <Overview app={app} address={address} project={project} base={base} />
         ) : tab ? (
           <tab.Component app={app} project={project} />
         ) : (
@@ -149,32 +161,35 @@ function Page({ app, project }: { app: Service; project: Project }) {
 }
 
 /** Where its code is. On a phone the facts are far below, so there it is the address. */
-function About({ app }: { app: Service }) {
+function About({ app, address }: { app: Service; address: string | null }) {
   const source = shortOf(sourceName(app.source))
-  if (!app.url || !app.live_deploy_id || app.stopped) return source
+  if (!address || !app.live_deploy_id || app.stopped) return source
   return (
     <>
       <span className="max-lg:hidden">{source}</span>
-      <a href={app.url} target="_blank" rel="noreferrer" className="hover:underline lg:hidden">
-        {hostOf(app.url)}
+      <a href={address} target="_blank" rel="noreferrer" className="hover:underline lg:hidden">
+        {hostOf(address)}
       </a>
     </>
   )
 }
 
+type OverviewProps = { app: Service; address: string | null; project: Project; base: string }
+
 /** The deploys at the left, and what the app is at the right. */
-function Overview({ app, project, base }: { app: Service; project: Project; base: string }) {
+function Overview({ app, address, project, base }: OverviewProps) {
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <PanelDeploys app={app} />
-      <Details app={app} project={project} base={base} />
+      <Details app={app} address={address} project={project} base={base} />
     </div>
   )
 }
 
-function Details({ app, project, base }: { app: Service; project: Project; base: string }) {
+function Details({ app, address, project, base }: OverviewProps) {
   const environments = useEnvironments(project.id)
   const environment = environments.data?.find(({ id }) => id === app.environment_id)
+  const server = useRunsOn(app.server_id)
   const { source } = app
   const { memory_mb, cpu_milli } = app.settings as AppSettings
   return (
@@ -185,20 +200,28 @@ function Details({ app, project, base }: { app: Service; project: Project; base:
             <NoAddress app={app} />
           </Item>
         )}
-        {app.url && (
+        {reachOf(app) === 'public' && !address && app.server_id !== LOCAL_SERVER && (
+          <Item icon={Globe} title="Address">
+            <Link to={`${base}/domains`} className="hover:underline">
+              Only its own domains
+            </Link>
+            <p className="text-muted">It runs on another server, so Podnest gives it no address.</p>
+          </Item>
+        )}
+        {address && (
           <Item icon={Globe} title="Address">
             {app.live_deploy_id && !app.stopped ? (
               <a
-                href={app.url}
+                href={address}
                 target="_blank"
                 rel="noreferrer"
                 className="font-medium break-all hover:underline"
               >
-                {hostOf(app.url)}
+                {hostOf(address)}
               </a>
             ) : (
               <>
-                <span className="break-all">{hostOf(app.url)}</span>
+                <span className="break-all">{hostOf(address)}</span>
                 {!app.live_deploy_id && (
                   <p className="text-muted">It answers after the first deploy.</p>
                 )}
@@ -228,6 +251,13 @@ function Details({ app, project, base }: { app: Service; project: Project; base:
         {environment && (
           <Item icon={Layers} title="Environment">
             {environment.name}
+          </Item>
+        )}
+        {server && (
+          <Item icon={Server} title="Server">
+            <Link to={`/servers/${server.id}`} className="break-all hover:underline">
+              {server.name}
+            </Link>
           </Item>
         )}
         <Item icon={Gauge} title="Limits">

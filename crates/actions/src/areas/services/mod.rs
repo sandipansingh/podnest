@@ -5,6 +5,7 @@ mod docker;
 mod dockerfile;
 mod settings;
 mod source;
+mod start;
 #[cfg(test)]
 mod tests;
 
@@ -40,14 +41,16 @@ use crate::{
     mark, register_action,
 };
 
+pub(crate) use docker::check_user;
 pub use docker::{DockerOptions, Ulimit};
 pub use dockerfile::{FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_dockerfile};
 pub(crate) use dockerfile::{refused_dockerfile, seal_dockerfile};
 pub use settings::{
     AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, PrivateSubmodule, Reach, copies,
-    most_copies,
+    free_domain, most_copies,
 };
 pub use source::SourceSpec;
+pub use start::start_line;
 
 /// A service with everything around it.
 #[derive(Clone, Debug)]

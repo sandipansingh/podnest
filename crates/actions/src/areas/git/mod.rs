@@ -2,6 +2,7 @@
 
 pub mod deploy_hooks;
 pub mod health;
+pub mod renames;
 #[cfg(test)]
 mod tests;
 

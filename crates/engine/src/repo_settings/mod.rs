@@ -61,6 +61,10 @@ pub fn apply(code: &Path, root_dir: &str, settings: &mut AppSettings) -> Result<
     }
     let names = file.keys().cloned().collect();
     let mut all = json!(settings);
+    if file.contains_key("start_command") {
+        // Only one of them can count.
+        all["start_arguments"] = Value::Null;
+    }
     for (name, value) in file {
         all[name] = value;
     }

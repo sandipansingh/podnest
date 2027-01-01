@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.8.0",
-  "checked_at": "2026-12-31T08:54:38.943Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T08:41:27.963Z",
+  "seconds": 53,
+  "memory_mb": {
+    "versitygw": 11
+  }
 }

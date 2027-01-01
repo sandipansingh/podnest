@@ -7,11 +7,12 @@ app=/opt/podnest
 data=/var/lib/podnest
 copies=$data/updates
 marker=$copies/in-progress # exists only while an update runs. Says what to do if it is cut off
-refused=$copies/did-not-start # the last version that did not start. Automatic updates leave it out
+left_out=$copies/left-out # a version that automatic updates leave out, and why: "failed" or "back"
 units=/etc/systemd/system
 request=$data/run/engine/update-request # written by engine, when someone presses "Update"
 answer=$data/run/engine/update-status.json # our answer to it
 domains_request=$data/run/engine/domains-request # the same two files, for other domains
+trusted=$data/certificates # own.pem from "trust", and all.pem, which web and engine use
 saved=$app/domains-before # the domains that "change-domain --back" uses again
 domains_answer=$data/run/engine/domains-status.json
 version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
@@ -52,6 +53,9 @@ Usage: podnest-admin <command>
                                that. All sites pause for a few seconds
   ipv6 on | off                Let Podnest reach other servers that have only an IPv6 address, or stop that.
                                Only Podnest itself restarts. Hosted sites are not touched
+  trust FILE                   Also trust the certificate authorities in FILE, such as your company's own.
+                               FILE holds all of them, and replaces those from before
+  trust --remove               Trust only the public ones again
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
@@ -158,6 +162,7 @@ start() {
   chown "$user:$user" "$data/data" "$data/backups" "$data/run/engine" "$data/run/caddy"
   find "$data/data" -maxdepth 1 -type f -exec chown -h "$user:$user" {} +
   chown -R "$user:$user" "$data/caddy"
+  join_certificates
   save_setting PODNEST_DOCKER_GROUP "$(stat -c %g /var/run/docker.sock)"
 
   sed -e "s|@DASHBOARD_DOMAIN@|$(setting PODNEST_DASHBOARD_DOMAIN)|" -e "s|@ISSUERS@|$issuer|" \
@@ -194,6 +199,59 @@ start() {
     pass_on remember-address "$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved")" </dev/null >/dev/null ||
       say "Warning: Podnest could not note the dashboard's old domain. Do not give it to an app."
   fi
+}
+
+# The list of the image changes with updates, so it is joined with the own ones at each start.
+join_certificates() {
+  mkdir -p "$trusted"
+  chmod 755 "$trusted"
+  if [ ! -s "$trusted/own.pem" ]; then
+    rm -f "$trusted/all.pem" "$app/certificates.env"
+    return
+  fi
+  { docker run --rm --network none --entrypoint cat "$(setting PODNEST_IMAGE):$(setting PODNEST_VERSION)" /etc/ssl/certs/ca-certificates.crt &&
+    echo && cat "$trusted/own.pem"; } >"$trusted/all.new" || fail "The list of certificate authorities could not be read from Podnest's image."
+  chmod 644 "$trusted/all.new"
+  mv "$trusted/all.new" "$trusted/all.pem"
+  # Git does not look at the first one.
+  printf '%s\n' "SSL_CERT_FILE=$trusted/all.pem" "GIT_SSL_CAINFO=$trusted/all.pem" >"$app/certificates.env"
+}
+
+trust() { # file, or --remove
+  local part rest count=0 new=$trusted/own.new before=$trusted/own.before
+  [ $# = 1 ] || fail "Use: podnest-admin trust /path/to/authority.pem"
+  mkdir -p "$trusted"
+  rm -f "$new" "$before"
+  if [ "$1" = --remove ]; then
+    [ -s "$trusted/own.pem" ] || { say "Podnest trusts only the public authorities already."; return; }
+  else
+    [ -f "$1" ] && [ -r "$1" ] || fail "The file $1 is missing."
+    # Only the certificates are taken, so a private key in the same file never gets to Podnest.
+    rest=$(tr -d '\r' <"$1" | sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p')
+    while [[ $rest == *"-----END CERTIFICATE-----"* ]]; do
+      part=${rest%%-----END CERTIFICATE-----*} rest=${rest#*-----END CERTIFICATE-----}
+      # Each is base64, and what is inside begins with the byte 30.
+      [[ $(sed '/^-----/d' <<<"$part" | base64 -d 2>/dev/null | od -An -v -tx1 && echo whole) == " 30 "*whole ]] ||
+        fail "The certificate number $((count + 1)) in $1 is damaged. Nothing was changed."
+      printf '%s\n' "${part#$'\n'}-----END CERTIFICATE-----" >>"$new"
+      count=$((count + 1))
+    done
+    [ $count -gt 0 ] || fail "$1 holds no certificate in the PEM format, which begins with -----BEGIN CERTIFICATE-----. Nothing was changed."
+  fi
+  trap '' HUP INT TERM
+  [ ! -e "$trusted/own.pem" ] || mv "$trusted/own.pem" "$before"
+  [ $count = 0 ] || mv "$new" "$trusted/own.pem"
+  # Both read the list only when they start.
+  compose stop -t 30 web engine >/dev/null 2>&1 || true
+  if ! "$app/podnest-admin" start; then
+    rm -f "$trusted/own.pem"
+    [ ! -e "$before" ] || mv "$before" "$trusted/own.pem"
+    "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-web"
+    fail "Podnest did not start with them. It trusts the same authorities as before."
+  fi
+  rm -f "$before"
+  if [ $count = 0 ]; then say "Podnest trusts only the public authorities again."
+  else say "Podnest now trusts $count more certificate authorities. This stays through updates."; fi
 }
 
 answers() { curl -fsS -m 3 -o /dev/null "$@" 2>/dev/null; }
@@ -386,7 +444,7 @@ need_space() { # for two copies of the database and 1 GB more. Saved logs are no
   [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
 }
 
-is_refused() { [ "$(cat "$refused" 2>/dev/null)" = "$1" ]; } # version
+is_left_out() { [ "$(cut -d " " -f 1 "$left_out" 2>/dev/null)" = "$1" ]; } # version
 
 update() {
   local version=latest with_caddy=0 automatic=0 now name why
@@ -408,8 +466,8 @@ update() {
     say "Podnest is already on version $now."
   elif [ $automatic = 1 ] && is_older "$found" "$now"; then
     say "Podnest $now is newer than the newest release, $found."
-  elif [ $automatic = 1 ] && is_refused "$found"; then
-    say "$found did not start before, so it is left out."
+  elif [ $automatic = 1 ] && is_left_out "$found"; then
+    say "$found did not start before, or somebody went back from it, so it is left out."
   elif is_older "$found" "$now"; then
     fail "$found is older than $now. To go back, run: podnest-admin back"
   else
@@ -428,7 +486,7 @@ update() {
     # The new version starts itself: only it knows what it needs.
     if ! "$app/podnest-admin" start; then
       # On a full disk nothing starts, which says nothing about the version.
-      [ "$(free_kb "$data")" -lt 102400 ] || echo "$found" >"$refused"
+      [ "$(free_kb "$data")" -lt 102400 ] || echo "$found failed" >"$left_out"
       why=$copies/failed-$found.log
       show_why | tee "$why"
       say "Version $found did not start. Going back to $now..."
@@ -439,7 +497,7 @@ update() {
       clean_up_copies
       fail "The update to $found failed. Podnest is back on $now with its data. The reason is in $why"
     fi
-    rm -f "$marker" "$refused"
+    rm -f "$marker" "$left_out"
     clean_up_copies
     trap - HUP INT TERM
     say "Podnest is now on version $found. To go back: podnest-admin back"
@@ -461,13 +519,13 @@ update_caddy() {
     return 0
   fi
   if [ "$1" = 0 ]; then
-    say "$new Installing it pauses all sites for a few seconds."
+    say "$new Installing it pauses all sites for a few seconds, also those on your other servers."
     say "When that suits you, run: podnest-admin update --with-caddy"
     return 0
   fi
   ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
   docker pull -q "$wanted" >/dev/null || fail "Could not download $wanted. Caddy was not changed."
-  confirm "Replace Caddy now? All sites pause for a few seconds."
+  confirm "Replace Caddy now? All sites pause for a few seconds. Your other servers follow within minutes."
   networks=$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' podnest-caddy)
   if replace_caddy "$wanted" "$networks"; then
     say "Caddy is updated."
@@ -520,7 +578,9 @@ requested_update() {
   tell running "The update to $version is running."
   if output=$("$app/podnest-admin" update --version "$version" "${options[@]}" 2>&1); then
     found=$(cat "$app/.found")
-    if [ "$who" = automatic ] && is_refused "$found"; then
+    if [ "$who" = automatic ] && grep -qsxF "$found back" "$left_out"; then
+      tell "done" "Podnest is on version $(setting PODNEST_VERSION). Somebody went back from $found, so automatic updates leave it out and wait for the next one."
+    elif [ "$who" = automatic ] && is_left_out "$found"; then
       tell failed "Version $found did not start before, so automatic updates leave it out and wait for the next one."
     else
       tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
@@ -624,12 +684,13 @@ domains_of_now() { grep -E '^PODNEST_(DASHBOARD_DOMAIN|APPS_DOMAIN|TLS)=' "$app/
 use_domains() { # what domains_of_now printed. All at once, so a cut in between leaves no mix
   replace_settings '^PODNEST_(DASHBOARD_DOMAIN|APPS_DOMAIN|TLS)=' "$1"
 }
+front() { local ip; ip=$(setting PODNEST_BIND); echo "${ip:-127.0.0.1}"; } # where this server reaches Caddy
 dashboard_answers() { # as a browser sees it: with a certificate that it trusts
   local domain trust=()
   domain=$(setting PODNEST_DASHBOARD_DOMAIN)
   [ "$(setting PODNEST_TLS)" != internal ] || trust=(-k)
   # Caddy says 200 with nothing in it for a name that it does not know yet.
-  [[ $(curl -fsS -m 3 "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/system/health" 2>/dev/null) == "{"* ]]
+  [[ $(curl -fsS -m 3 "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:$(front)" "https://$domain/api/v1/system/health" 2>/dev/null) == "{"* ]]
 }
 
 caddy_api() { # method, path under the apps in its config. Reads the new value from standard input
@@ -643,7 +704,7 @@ behind_tunnel() { # Caddy then has no HTTPS of its own, and this server needs no
 has_certificate() { # name, tls
   local trust=()
   [ "$2" != internal ] || trust=(-k)
-  curl -sS -m 5 "${trust[@]}" -o /dev/null --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1/" 2>/dev/null
+  curl -sS -m 5 "${trust[@]}" -o /dev/null --noproxy "$1" --resolve "$1:443:$(front)" "https://$1/" 2>/dev/null
 }
 
 # Without this, every site would be away for the seconds that Let's Encrypt needs. It asks Caddy for the
@@ -822,7 +883,13 @@ back() {
   make_copy "$undone"
   mark switching "$undone"
   put_copy_back "$name"
+  # A version from before "left-out" would update again within minutes. After a failed update it does not,
+  # until a person asks. Before its engine starts, because that reads this.
+  if is_older "$old" "$now" && ! grep -qs left-out "$app/podnest-admin"; then
+    report "$answer" "$now" failed "Somebody went back from $now. Automatic updates start again after the next update by hand."
+  fi
   if ! "$app/podnest-admin" start; then
+    rm -f "$answer"
     show_why
     put_back "$undone"
     "$app/podnest-admin" start || fail "Version $now did not start either. Its copy is in $copies/$undone"
@@ -830,10 +897,26 @@ back() {
     rm -rf "$marker" "${copies:?}/$undone"
     fail "Version $old did not start. Podnest is still on $now."
   fi
+<<<<<<< HEAD
+  leave_out_after_back "$now" "$old"
+=======
   join_networks_again
+>>>>>>> 30b1eb161 ([install] ipv6-visitors: the network that is there decides, and going back to an older version works)
   rm -rf "$marker" "$dir"
   clean_up_copies
   say "Podnest is on version $old. To undo this: podnest-admin back --to $undone"
+}
+
+# Automatic updates must not bring back what somebody just left. They go on with the next version.
+leave_out_after_back() { # version before, version now
+  local other
+  if is_older "$1" "$2"; then # forward again, with "back --to"
+    ! is_left_out "$2" || rm -f "$left_out"
+    return 0
+  fi
+  # After going back twice, the newest one is what an update would bring.
+  other=$(cut -d " " -f 1 "$left_out" 2>/dev/null) || other=
+  [ "$1" = "$2" ] || { [ -n "$other" ] && is_older "$1" "$other"; } || echo "$1 back" >"$left_out" || true
 }
 
 # The program copies the data itself, because only it knows its tables. It fails unless everything
@@ -1225,7 +1308,7 @@ main() {
     reset-password | reset-two-factor | change-email | tunnel-off) pass_on "$command" "${everything[@]}" ;;
     requested-update) requested_update ;;
     requested-domains) requested_domains ;;
-    start | update | back | recover | ipv6 | uninstall)
+    start | update | back | recover | ipv6 | uninstall | trust)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "$command" "$@"

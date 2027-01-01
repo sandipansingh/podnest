@@ -242,6 +242,26 @@ async fn a_copied_project_works_on_its_own() {
 }
 
 #[tokio::test]
+async fn a_copy_with_a_new_name_has_it_in_its_address() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let mut slugs = Vec::new();
+        for (from, name) in [
+            (&shop.app, "Billing"),
+            (&shop.app, "Billing"),
+            (&shop.app, "shop"),
+            (&shop.database, "Test DB"),
+        ] {
+            let copy = shop.go(DuplicateService::new(from, name)).await.0.id;
+            let row = services::Entity::find_by_id(copy).one(db.read()).await.unwrap().unwrap();
+            slugs.push(row.slug);
+        }
+        assert_eq!(slugs, ["billing", "billing-2", "shop-2", "test-db"]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_copied_database_has_its_own_empty_storage() {
     both(|db| async move {
         let shop = Shop::new(db.clone()).await;
@@ -324,6 +344,7 @@ async fn what_must_not_be_shared_stays_with_the_original() {
             overlap: Set(true),
             limit_minutes: Set(5),
             next_at: Set(Some(1)),
+            run_as: Set(Some("33".into())),
         })
         .await;
 
@@ -343,6 +364,7 @@ async fn what_must_not_be_shared_stays_with_the_original() {
         let cron = cron.one(db.read()).await.unwrap().unwrap();
         assert_eq!((&*cron.command, cron.enabled), ("send-bills", false));
         assert_eq!((cron.overlap, cron.limit_minutes, cron.next_at), (true, 5, None));
+        assert_eq!(cron.run_as.as_deref(), Some("33"));
     })
     .await;
 }

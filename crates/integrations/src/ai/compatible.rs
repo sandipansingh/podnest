@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret};
+use reqwest::header::HeaderName;
 use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
@@ -32,6 +33,14 @@ inventory::submit! {
             ),
             Field::secret("api_key", "API key", "Leave empty if your own server needs none.")
                 .optional(),
+            Field::secret(
+                "headers",
+                "More headers",
+                "Only if your provider or a gateway in front of it wants them, such as \
+                 cf-access-client-id: abc; cf-access-client-secret: xyz. Put a semicolon between \
+                 two.",
+            )
+            .optional(),
         ],
         open: |settings| {
             let url = own_address(&settings)?;
@@ -91,9 +100,14 @@ impl Compatible {
             *key = Secret::from(key.expose().trim());
         }
         let key = settings.optional("api_key");
+        let headers = headers(&settings)?;
+        // Errors hide every value here, so each header counts for itself.
+        for (name, value) in &headers {
+            settings.insert(format!("headers: {name}"), value.clone());
+        }
         Ok(Self {
             http: Http::new(name, &settings)?,
-            chat: Chat { url, key },
+            chat: Chat { url, key, headers },
             list: List::default(),
         })
     }
@@ -120,6 +134,9 @@ impl AiProvider for Compatible {
         for (name, value) in self.list.headers {
             request = request.header(*name, *value);
         }
+        for (name, value) in &self.chat.headers {
+            request = request.header(name, value.expose());
+        }
         if let Some(key) = &self.chat.key {
             request = request.bearer_auth(key.expose());
         }
@@ -128,6 +145,51 @@ impl AiProvider for Compatible {
         let usable = models.into_iter().filter(|model| model.may_use_tools());
         Ok(usable.map(|model| model.id).filter(|id| seen.insert(id.clone())).collect())
     }
+}
+
+/// What Podnest writes itself. Another value would break the request.
+const OWN: [&str; 7] = [
+    "accept-encoding",
+    "connection",
+    "content-length",
+    "content-type",
+    "host",
+    "te",
+    "transfer-encoding",
+];
+
+/// Reads `name: value; name: value`, or one on each line.
+fn headers(settings: &Settings) -> Result<Vec<(String, Secret)>> {
+    let wrong = |message: &str| Error::invalid("headers", message);
+    let typed = settings.optional("headers").unwrap_or_default();
+    let mut all: Vec<(String, Secret)> = Vec::new();
+    for one in typed.expose().split([';', '\n']).map(str::trim).filter(|one| !one.is_empty()) {
+        let (name, value) = one.split_once(':').unwrap_or_default();
+        let (name, value) = (name.trim().to_ascii_lowercase(), value.trim());
+        // Neither message shows what was typed, because it is a secret.
+        if HeaderName::from_bytes(name.as_bytes()).is_err()
+            || value.is_empty()
+            || !value.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' ')
+        {
+            return Err(wrong(
+                "Write each header as its name, a colon and its value, with a semicolon between \
+                 two.",
+            ));
+        }
+        if OWN.contains(&&*name) {
+            return Err(wrong("Podnest sets one of these headers itself. Take it out."));
+        }
+        if name == "authorization" && settings.contains_key("api_key") {
+            return Err(wrong(
+                "The API key is sent in the header Authorization. Fill in only one of them.",
+            ));
+        }
+        if all.iter().any(|(other, _)| *other == name) {
+            return Err(wrong("One of these headers is there twice."));
+        }
+        all.push((name, value.into()));
+    }
+    Ok(all)
 }
 
 fn own_address(settings: &Settings) -> Result<Url> {
@@ -209,6 +271,58 @@ mod tests {
         let error = own(&format!("{}/v1", server.uri())).unwrap().models().await.unwrap_err();
         assert_eq!(error.code(), "invalid");
         assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+    }
+
+    fn with_headers(url: &str, more: &str, key: &str) -> Result<Box<dyn AiProvider>> {
+        let mut values = vec![("url", url), ("headers", more)];
+        if !key.is_empty() {
+            values.push(("api_key", key));
+        }
+        open("compatible", settings(&values))
+    }
+
+    #[tokio::test]
+    async fn own_headers_are_sent_and_never_shown() {
+        let server = answering(400, json!({ "error": { "message": "not xyz-4711" } })).await;
+        let url = format!("{}/v1", server.uri());
+        let typed = " X-Gate-Id: abc ;x-gate-secret:xyz-4711; x-time: 10:30\n";
+        let ai = with_headers(&url, typed, "hunter2").unwrap();
+        let error = ai.models().await.unwrap_err();
+        assert!(!format!("{error:?}").contains("xyz-4711"), "{error:?}");
+        assert!(!format!("{:?}", ai.chat()).contains("xyz-4711"));
+        let sent = &server.received_requests().await.unwrap()[0].headers;
+        for (name, value) in [
+            ("x-gate-id", "abc"),
+            ("x-gate-secret", "xyz-4711"),
+            ("x-time", "10:30"),
+            ("authorization", "Bearer hunter2"),
+        ] {
+            assert_eq!(sent[name], value);
+        }
+    }
+
+    #[test]
+    fn a_wrong_header_is_explained_without_showing_it() {
+        let url = "https://ai.example.com/v1";
+        for (typed, key) in [
+            ("hunter2", ""),
+            ("x-a: 1; hunter2", ""),
+            ("x a: hunter2", ""),
+            ("x-a:", ""),
+            ("x-a: hunt\u{e4}r2", ""),
+            ("Host: hunter2", ""),
+            ("x-a: 1; X-A: hunter2", ""),
+            ("Authorization: Basic hunter2", "key"),
+        ] {
+            let error = with_headers(url, typed, key).err().unwrap();
+            assert!(
+                matches!(&error, Error::Invalid { field, .. } if field == "headers"),
+                "{typed}"
+            );
+            assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+        }
+        let ai = with_headers(url, "Authorization: Basic hunter2", "").unwrap();
+        assert_eq!(ai.chat().headers[0].1.expose(), "Basic hunter2");
     }
 
     #[test]

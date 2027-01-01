@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T00:00:48.408Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T06:52:29.627Z",
+  "seconds": 54,
+  "memory_mb": {
+    "kavita": 388
+  }
 }

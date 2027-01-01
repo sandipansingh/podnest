@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "10.6.1",
-  "checked_at": "2027-01-01T06:12:44.527Z",
-  "seconds": 62
+  "checked_at": "2027-01-01T08:02:05.324Z",
+  "seconds": 68,
+  "memory_mb": {
+    "mattermost": 453,
+    "postgres": 70
+  }
 }

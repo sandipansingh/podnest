@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.2.2",
-  "checked_at": "2026-12-30T23:01:34.398Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T07:18:03.353Z",
+  "seconds": 28,
+  "memory_mb": {
+    "blackcandy": 254,
+    "proxy": 12
+  }
 }

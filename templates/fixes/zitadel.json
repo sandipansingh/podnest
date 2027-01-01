@@ -1,0 +1,11 @@
+{
+  "compose": {
+    "services": {
+      "zitadel": {
+        "environment": {
+          "ZITADEL_DEFAULTINSTANCE_PASSWORDCOMPLEXITYPOLICY_HASSYMBOL": "false"
+        }
+      }
+    }
+  }
+}

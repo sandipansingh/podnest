@@ -31,6 +31,16 @@ pub fn router<F: RustEmbed + 'static>() -> Router {
     Router::new().fallback(get(answer::<F>))
 }
 
+/// In API-only mode. Somebody who expects the dashboard here learns why there is none.
+pub fn left_out() -> Router {
+    let text = "This Podnest runs without the dashboard. Its API is at /api/v1, and the podnest \
+        program works with it.\n\
+        To switch the dashboard on, set PODNEST_DASHBOARD=on in /opt/podnest/.env on the server, \
+        then run: podnest-admin start\n";
+    let nosniff = [(header::X_CONTENT_TYPE_OPTIONS, "nosniff")];
+    Router::new().fallback(move || async move { (StatusCode::NOT_FOUND, nosniff, text) })
+}
+
 async fn answer<F: RustEmbed>(uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     let mut answer = match F::get(path) {
@@ -89,6 +99,8 @@ fn kind(path: &str) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "txt" => "text/plain; charset=utf-8",
         "json" => "application/json",
+        // Says how a phone shows the dashboard as an app of its own.
+        "webmanifest" => "application/manifest+json",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "webp" => "image/webp",
@@ -118,6 +130,7 @@ mod tests {
                 "index.html" => b"<title>Podnest</title>",
                 "assets/app-1a2b.js" => b"start()",
                 "favicon.svg" => b"<svg/>",
+                "manifest.webmanifest" => b"{}",
                 _ => return None,
             };
             Some(EmbeddedFile {
@@ -176,6 +189,8 @@ mod tests {
         let (answer, _) = ask::<Built>(get("/favicon.svg")).await;
         assert_eq!(answer.headers()[header::CONTENT_TYPE], "image/svg+xml");
         assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-cache");
+        let (answer, _) = ask::<Built>(get("/manifest.webmanifest")).await;
+        assert_eq!(answer.headers()[header::CONTENT_TYPE], "application/manifest+json");
     }
 
     #[tokio::test]
@@ -208,6 +223,18 @@ mod tests {
         assert_eq!(answer.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         // The setup link holds a token, which no other site may see.
         assert_eq!(answer.headers()[header::REFERRER_POLICY], "same-origin");
+    }
+
+    #[tokio::test]
+    async fn without_a_dashboard_every_page_says_where_the_api_is() {
+        for path in ["/", "/projects", "/index.html", "/assets/app-1a2b.js"] {
+            let answer = left_out().oneshot(get(path)).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(answer.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+            let body = answer.into_body().collect().await.unwrap().to_bytes();
+            let body = String::from_utf8(body.to_vec()).unwrap();
+            assert!(body.contains("without the dashboard") && body.contains("/api/v1"), "{body}");
+        }
     }
 
     #[tokio::test]

@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "2.3.3",
-  "checked_at": "2026-12-31T07:30:47.322Z",
-  "seconds": 61
+  "checked_at": "2027-01-01T07:50:43.790Z",
+  "seconds": 65,
+  "memory_mb": {
+    "lobe-chat": 604,
+    "postgresql": 111,
+    "redis": 6,
+    "rustfs": 28,
+    "rustfs-init": 0
+  }
 }

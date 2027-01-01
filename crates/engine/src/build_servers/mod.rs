@@ -51,7 +51,8 @@ use crate::{
 
 /// In the payload of a deploy's job: the build server that has a place for it.
 pub(crate) const ON: &str = "build_on";
-/// A server that never ends a build must not keep its place.
+/// A build that never ends must not keep its place, because all others on that server wait for it. A
+/// server can have another limit in its settings.
 const LONGEST_BUILD: Duration = Duration::from_secs(60 * 60);
 /// A server that needs longer than this to say something counts as lost.
 const ANSWER: Duration = Duration::from_secs(45);
@@ -173,8 +174,26 @@ impl Place {
         log: &log::Writer,
         stop: &CancellationToken,
     ) -> Result<Built> {
+        let here;
+        let row = match self {
+            Self::There(row, _) => Some(&**row),
+            Self::Here => {
+                let db = engine.cx.db.read();
+                here = servers::Entity::find_by_id(LOCAL_SERVER).one(db).await?;
+                here.as_ref()
+            }
+        };
+        let own = |limit: Option<i64>| limit.and_then(|limit| u64::try_from(limit).ok());
+        let longest = own(row.and_then(|row| row.build_minutes));
+        let longest = longest.map_or(LONGEST_BUILD, |minutes| Duration::from_secs(minutes * 60));
+        let own_memory = own(row.and_then(|row| row.build_memory_mb));
         let Self::There(server, ssh) = self else {
-            return engine.builder.build(host, &request, log.sender(), stop.clone()).await;
+            request.memory_mb = own_memory.unwrap_or(request.memory_mb);
+            // Dropping the build ends it, also inside BuildKit.
+            let work = engine.builder.build(host, &request, log.sender(), stop.clone());
+            return timeout(longest, work).await.unwrap_or_else(|_| {
+                Err(Error::conflict(format!("The build was {}", too_long(longest))))
+            });
         };
         let name = &server.name;
         log.say(&format!("{name} builds this version")).await;
@@ -182,17 +201,17 @@ impl Place {
             let ready = async {
                 let disk = ssh.disk().await?;
                 disk.check_room_for_build().map_err(|error| on(name, error))?;
-                let memory = ssh.server_usage().await?.memory_total_bytes;
-                request.memory_mb = half_of_memory(memory >> 20);
+                request.memory_mb = match own_memory {
+                    Some(memory) => memory,
+                    None => half_of_memory(ssh.server_usage().await?.memory_total_bytes >> 20),
+                };
                 builder(engine, &server.id, ssh).await
             };
             let builder = until(stop, ready).await?;
             builder.build(host, &request, log.sender(), stop.clone()).await
         };
-        let result = timeout(LONGEST_BUILD, work).await.unwrap_or_else(|_| {
-            Err(Error::conflict(format!(
-                "The build server {name} was not done after an hour, so the build was stopped."
-            )))
+        let result = timeout(longest, work).await.unwrap_or_else(|_| {
+            Err(Error::conflict(format!("The build on {name} was {}", too_long(longest))))
         });
         match result {
             // A lost connection has many faces, such as "BuildKit stopped". This one says what it is.
@@ -207,6 +226,15 @@ impl Place {
             result => result,
         }
     }
+}
+
+fn too_long(longest: Duration) -> String {
+    let minutes = longest.as_secs() / 60;
+    format!(
+        "not done after {minutes} minute{}, so it was stopped. Look in the log for the step that hangs. If it \
+         only needs more time, set a longer time for a build in the settings of the server.",
+        if minutes == 1 { "" } else { "s" }
+    )
 }
 
 async fn builds_here(engine: &Engine) -> Result<bool> {
@@ -397,6 +425,8 @@ mod tests {
             key_sealed: None,
             roles: Json(json!(roles)),
             builds_at_once: 1,
+            build_memory_mb: None,
+            build_minutes: None,
             status: status.into(),
             last_seen_at: None,
         }

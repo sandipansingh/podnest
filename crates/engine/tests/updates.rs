@@ -17,8 +17,13 @@ use podnest_engine::{
     routes::Caddy,
     work::{Every, Handler},
 };
+use podnest_integrations::network::allow_this_machine;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{header, method, path},
+};
 
 const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
@@ -33,6 +38,13 @@ impl Updates {
         let caddy = Caddy::new(config.caddy_socket.clone());
         let builder = Arc::new(Builder::new("not-used", IDLE).unwrap());
         Self(Arc::new(Engine::new(cx, config, host, caddy, builder)))
+    }
+
+    /// Asks the stand-in for the registry, if a day is over.
+    async fn ask_for_newest(&self) {
+        let mut checks = inventory::iter::<Every>.into_iter();
+        let check = checks.find(|check| check.name == "updates.look").unwrap();
+        (check.run)(self.0.clone()).await.unwrap();
     }
 
     async fn look(&self) {
@@ -68,10 +80,14 @@ fn answer(folder: &Path, state: &str, tried: &str, at_ms: i64) {
 }
 
 async fn switch_on_automatic(cx: &Cx) {
+    switch_on(cx, "updates.automatic").await;
+}
+
+async fn switch_on(cx: &Cx, key: &str) {
     let tx = cx.db.begin_write().await.unwrap();
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
-        key: Set("updates.automatic".to_owned()),
+        key: Set(key.to_owned()),
         value: Set(Some(Json(json!(true)))),
         ..Default::default()
     })
@@ -179,25 +195,29 @@ async fn told(cx: &Cx) -> Vec<Value> {
     jobs.map(|job| job["notice"].clone()).collect()
 }
 
+async fn wants_messages(cx: &Cx, team: &str) {
+    let tx = cx.db.begin_write().await.unwrap();
+    notification_targets::Entity::insert(notification_targets::ActiveModel {
+        id: Set(new_id("ntt")),
+        team_id: Set(team.to_owned()),
+        provider: Set("webhook".into()),
+        name: Set("Hook".into()),
+        settings_sealed: Set(String::new().into()),
+        events: Set(Json(json!(["server.*"]))),
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn the_first_team_hears_once_about_each_version_that_failed() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;
         let other = Team::add(&cx, "other").await;
         for team in [&team.id, &other.id] {
-            let tx = cx.db.begin_write().await.unwrap();
-            notification_targets::Entity::insert(notification_targets::ActiveModel {
-                id: Set(new_id("ntt")),
-                team_id: Set(team.clone()),
-                provider: Set("webhook".into()),
-                name: Set("Hook".into()),
-                settings_sealed: Set(String::new().into()),
-                events: Set(Json(json!(["server.*"]))),
-            })
-            .exec_without_returning(&*tx)
-            .await
-            .unwrap();
-            tx.commit().await.unwrap();
+            wants_messages(&cx, team).await;
         }
         let folder = tempfile::tempdir().unwrap();
         let updates = Updates::new(cx.clone(), folder.path());
@@ -213,6 +233,9 @@ async fn the_first_team_hears_once_about_each_version_that_failed() {
         updates.look().await;
         // From long ago, and somebody updated on the server since.
         says("failed", "0.2.0", cx.clock.now_ms() - 2 * DAY.as_millis() as i64);
+        updates.look().await;
+        // Somebody went back from this version, and then forward again on the server.
+        says("failed", env!("CARGO_PKG_VERSION"), cx.clock.now_ms());
         updates.look().await;
         assert_eq!(told(&cx).await, Vec::<Value>::new());
 
@@ -231,6 +254,98 @@ async fn the_first_team_hears_once_about_each_version_that_failed() {
         says("failed", "0.4.0", cx.clock.now_ms());
         updates.look().await;
         assert_eq!(told(&cx).await.len(), 2);
+    })
+    .await;
+}
+
+/// A registry that has one image for two kinds of computers, as Podnest's own is.
+async fn registry(version: &str) -> MockServer {
+    let server = MockServer::start().await;
+    let digest = |letter: &str| format!("sha256:{}", letter.repeat(64));
+    let realm = format!("Bearer realm=\"{}/token\",service=\"here\"", server.uri());
+    let token = json!({ "token": "t0ken" });
+    let mount = async |at: String, body: Value| {
+        let known = Mock::given(method("GET")).and(path(at));
+        let known = known.and(header("authorization", "Bearer t0ken"));
+        known.respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(&server).await;
+    };
+    let list = json!({ "manifests": [{ "digest": digest("a") }, { "digest": digest("b") }] });
+    mount("/v2/team/podnest/manifests/latest".into(), list).await;
+    let image = json!({ "config": { "digest": digest("c") } });
+    mount(format!("/v2/team/podnest/manifests/{}", digest("a")), image).await;
+    let about = json!({ "config": { "Labels": { "org.opencontainers.image.version": version } } });
+    mount(format!("/v2/team/podnest/blobs/{}", digest("c")), about).await;
+    let answer = ResponseTemplate::new(200).set_body_json(token);
+    Mock::given(path("/token")).respond_with(answer).mount(&server).await;
+    let ask = ResponseTemplate::new(401).insert_header("WWW-Authenticate", &*realm);
+    Mock::given(method("GET")).respond_with(ask).mount(&server).await;
+    server
+}
+
+#[tokio::test]
+async fn the_first_team_hears_once_about_a_new_version() {
+    allow_this_machine();
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        wants_messages(&cx, &team.id).await;
+        let folder = tempfile::tempdir().unwrap();
+        let updates = Updates::new(cx.clone(), folder.path());
+        let server = registry("99.0.0").await;
+        updates.0.own_image.set(format!("{}/team/podnest", server.address())).unwrap();
+        updates.ask_for_newest().await;
+        assert!(server.received_requests().await.unwrap().is_empty(), "off at first");
+
+        switch_on(&cx, "updates.look").await;
+        updates.ask_for_newest().await;
+        let asked = server.received_requests().await.unwrap();
+        assert!(!asked.is_empty());
+        for request in &asked {
+            let text = format!("{} {:?}", request.url, request.headers);
+            assert!(!text.contains(env!("CARGO_PKG_VERSION")), "it says what runs here: {text}");
+        }
+        for _ in 0..3 {
+            updates.ask_for_newest().await;
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), asked.len(), "once a day");
+        team.clock.advance(DAY);
+        updates.ask_for_newest().await;
+        assert!(server.received_requests().await.unwrap().len() > asked.len());
+
+        let messages = told(&cx).await;
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert_eq!(messages[0]["event"], "server.update_ready");
+        assert_eq!(messages[0]["title"], "Podnest 99.0.0 is out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nobody_hears_about_a_version_that_is_not_newer_or_comes_by_itself() {
+    allow_this_machine();
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        wants_messages(&cx, &team.id).await;
+        switch_on(&cx, "updates.look").await;
+        let folder = tempfile::tempdir().unwrap();
+        for version in [env!("CARGO_PKG_VERSION"), "0.0.1", "<b>99.0.0</b>", "latest"] {
+            let updates = Updates::new(cx.clone(), folder.path());
+            let server = registry(version).await;
+            updates.0.own_image.set(format!("{}/team/podnest", server.address())).unwrap();
+            updates.ask_for_newest().await;
+            team.clock.advance(DAY);
+        }
+        // Nothing answers there.
+        let updates = Updates::new(cx.clone(), folder.path());
+        updates.0.own_image.set("127.0.0.1:9/team/podnest".into()).unwrap();
+        updates.ask_for_newest().await;
+        team.clock.advance(DAY);
+
+        switch_on_automatic(&cx).await;
+        let updates = Updates::new(cx.clone(), folder.path());
+        let server = registry("99.0.0").await;
+        updates.0.own_image.set(format!("{}/team/podnest", server.address())).unwrap();
+        updates.ask_for_newest().await;
+        assert_eq!(told(&cx).await, Vec::<Value>::new());
     })
     .await;
 }

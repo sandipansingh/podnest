@@ -287,6 +287,31 @@ async fn a_team_with_company_login_takes_no_new_passwords() {
 }
 
 #[tokio::test]
+async fn an_invite_that_is_too_old_can_still_be_seen() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let new = json!({
+            "team_id": team.id, "email": "late@example.com", "role_id": ROLE_MEMBER,
+        });
+        let admin = web.session(&team.admin).await;
+        let token = invite(&web, &admin, new.clone()).await;
+        team.clock.advance(std::time::Duration::from_secs(8 * 24 * 60 * 60));
+        let admin = web.session(&team.admin).await;
+        let list = web.call(&admin, "GET /invites", Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]));
+        let list = web.call(&admin, "GET /invites?expired=true", Value::Null).await.is(200);
+        assert_eq!(names(&list, "email"), ["late@example.com"]);
+        let look = json!({ "token": token });
+        web.call("", "POST /sign-in/invite/check", look).await.fails(404, "not_found");
+        // A new link takes its place.
+        invite(&web, &admin, new).await;
+        let list = web.call(&admin, "GET /invites?expired=true", Value::Null).await.is(200);
+        assert_eq!(names(&list, "email"), ["late@example.com"]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_invite_that_was_taken_back_stops_working() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;

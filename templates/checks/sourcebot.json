@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "4.0.1",
-  "checked_at": "2026-12-31T09:45:37.492Z",
-  "seconds": 49
+  "checked_at": "2027-01-01T08:38:46.248Z",
+  "seconds": 55,
+  "memory_mb": {
+    "sourcebot": 134,
+    "sourcebot-init": 0,
+    "sourcebot-postgres": 30,
+    "sourcebot-redis": 7
+  }
 }

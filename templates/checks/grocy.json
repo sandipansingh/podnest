@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4.7.1",
-  "checked_at": "2026-12-31T07:19:37.541Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T06:53:17.282Z",
+  "seconds": 33,
+  "memory_mb": {
+    "grocy": 37
+  }
 }

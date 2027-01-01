@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.9.6",
-  "checked_at": "2026-12-31T07:27:34.224Z",
-  "seconds": 63
+  "checked_at": "2027-01-01T08:14:56.715Z",
+  "seconds": 63,
+  "memory_mb": {
+    "libretranslate": 255
+  }
 }

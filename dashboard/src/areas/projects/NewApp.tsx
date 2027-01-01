@@ -30,6 +30,7 @@ export default function NewApp() {
   const { projectId = '' } = useParams({ strict: false })
   const project = api.useQuery('get', '/projects/{id}', { params: { path: { id: projectId } } })
   const environments = useEnvironments(projectId)
+  const { environment } = useSearch({ strict: false }) as { environment?: string }
   const can = useCan()
   return (
     <Load query={project}>
@@ -38,7 +39,11 @@ export default function NewApp() {
           <Trail
             steps={[
               { to: '/projects', title: 'Projects' },
-              { to: `/projects/${inside.id}`, title: inside.name },
+              {
+                to: `/projects/${inside.id}`,
+                title: inside.name,
+                ...(environment && { search: { environment } }),
+              },
             ]}
           />
           <Screen
@@ -46,7 +51,11 @@ export default function NewApp() {
             about={
               <>
                 From your code or a finished image to a live address. Several services in one file?{' '}
-                <Link to={`/compose/new/${inside.id}`} className="underline">
+                <Link
+                  to={`/compose/new/${inside.id}`}
+                  search={environment ? { environment } : {}}
+                  className="underline"
+                >
                   Make a Compose project
                 </Link>
               </>
@@ -61,7 +70,7 @@ export default function NewApp() {
                 return allowed.length === 0 ? (
                   <Empty>Your role does not allow new apps in this project.</Empty>
                 ) : (
-                  <NewAppForm project={inside} environments={allowed} />
+                  <NewAppForm project={inside} environments={allowed} chosen={environment} />
                 )
               }}
             </Load>
@@ -89,8 +98,14 @@ const steps = (files: Picked[] | undefined, onPart: (part: number) => void): Ste
       : client.POST('/services/{id}/deploys', { params: { path: { id } }, body: {} }),
 })
 
-function NewAppForm(props: { project: Project; environments: Environment[] }) {
-  const { project, environments } = props
+type FormProps = {
+  project: Project
+  environments: Environment[]
+  /** The ID of the environment that the person came from. */
+  chosen: string | undefined
+}
+
+function NewAppForm({ project, environments, chosen }: FormProps) {
   const [kind, setKind] = useState<'git' | 'image' | 'inline' | 'upload'>('git')
   const [ready, setReady] = useState<Ready>()
   const [part, setPart] = useState<number>()
@@ -297,7 +312,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
               <div className="flex flex-col gap-5">
                 <Account
                   project={project}
-                  here={`/projects/${project.id}/new-app`}
+                  here={`/projects/${project.id}/new-app${chosen ? `?environment=${chosen}` : ''}`}
                   connections={usable ?? []}
                   chosen={connection?.id ?? ''}
                   choose={setConnectionId}
@@ -389,7 +404,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
               error={create.error}
             />
             {environments.length > 1 && (
-              <Select label="Environment" name="environment_id">
+              <Select label="Environment" name="environment_id" defaultValue={chosen}>
                 {environments.map((environment) => (
                   <option key={environment.id} value={environment.id}>
                     {environment.name}
@@ -517,7 +532,9 @@ export function Account({ project, here, connections, chosen, choose }: AccountP
             <p className="text-muted">
               {mayConnect
                 ? 'Connect GitHub, and choose what Podnest may read.'
-                : 'An Owner of the team can connect its Git host.'}
+                : can('connections.read', { team_id: project.team_id })
+                  ? 'An Owner of the team can connect its Git host.'
+                  : 'Your role cannot use the connections of this team. An Owner can choose the repository for you.'}
             </p>
           </div>
           {mayConnect && (

@@ -13,7 +13,7 @@ import { Trail } from '../../ui/Trail'
 import { useRefresh } from '../projects/data'
 import { Apps } from './Apps'
 import { Notes } from './Notes'
-import { addressOf, EDIT, OnOff } from './parts'
+import { addressOf, badgeOf, EDIT, OnOff } from './parts'
 
 export default function StatusPage() {
   const { pageId = '' } = useParams({ strict: false })
@@ -72,11 +72,30 @@ function Opened({ page }: { page: Page }) {
           </div>
         </Panel>
       </Section>
+      {page.on && <Badge page={page} />}
       <Apps page={page} mayChange={mayChange} />
       <Notes page={page} mayChange={mayChange} />
       {mayChange && <Texts page={page} />}
       {mayChange && <Remove page={page} />}
     </Screen>
+  )
+}
+
+/** A picture for a README or a website. It exists only while the page is public. */
+function Badge({ page }: { page: Page }) {
+  const picture = badgeOf(page)
+  return (
+    <Section title="Badge">
+      <Panel>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <img src={picture} alt="The badge of this page" height={20} className="h-5" />
+            <p className="text-muted">Shows in a README or on a website whether your apps work.</p>
+          </div>
+          <Copy label="the Markdown" text={`[![Status](${picture})](${addressOf(page)})`} />
+        </div>
+      </Panel>
+    </Section>
   )
 }
 

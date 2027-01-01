@@ -22,18 +22,19 @@ use podnest_actions::{
         databases::{CreateDatabase, NewDatabase},
         deploy_times::{DeployTimes, QuietTime, SetDeployTimes, StartNow},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
+        domains::{ChangeDomain, DeleteDomain},
         gate::SetLoginGate,
         moves::{MoveService, is_moving, left},
         ports::{SetPorts, WantedPort},
         servers::{AddServer, CheckServer, OFFLINE, ONLINE, UpdateServer},
-        services::{DeleteService, RestoreService},
+        services::{BuildPlace, DeleteService, RestoreService},
         templates::{Definition, InstallTemplate, template_id},
         volumes::CreateVolume,
     },
 };
 use podnest_core::{Result as Answer, Secret};
 use podnest_db::{
-    entities::{jobs, servers, service_servers, services, templates},
+    entities::{domains, jobs, servers, service_servers, services, templates},
     kinds::{DeployState, JobKind, JobState},
     queue::{NewJob, enqueue},
     sea_orm::{
@@ -190,6 +191,39 @@ impl Drop for Second {
         there(&["network", "rm", &format!("podnest-{}", self.environment)]).ok();
         there(&["network", "rm", &self.places.network]).ok();
     }
+}
+
+/// No visitor finds `shop.apps.test` there, so the app is not told that this is its address.
+#[test]
+fn an_app_on_a_second_server_knows_only_a_domain_of_its_own() {
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app_on(&second.id, "shop").await;
+        app.push_text("version one");
+        let url_of = |deploy: &podnest_db::entities::deploys::Model| {
+            assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+            let format = "{{range .Config.Env}}{{println .}}{{end}}";
+            let env = there(&["inspect", "-f", format, &deploy.id]).unwrap();
+            env.lines().find(|line| line.starts_with("PODNEST_URL=")).map(str::to_owned)
+        };
+        assert_eq!(url_of(&app.deploy().await), None);
+        // Somebody led the name there by hand, and gave the domain settings.
+        assert_eq!(second.visit("shop.apps.test"), "version one");
+        app.domain("shop.apps.test").await;
+        let id = domains::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap().id;
+        let mut change = ChangeDomain::new(&id);
+        change.port = Some(Some(1));
+        world.act(change).await;
+        world.finish().await;
+        assert!(second.try_visit("shop.apps.test", "").is_err());
+        world.act(DeleteDomain { id }).await;
+        world.finish().await;
+        app.domain("shop.example.com").await;
+        app.push_text("version two");
+        let url = url_of(&app.deploy().await);
+        assert_eq!(url.as_deref(), Some("PODNEST_URL=https://shop.example.com"));
+    });
 }
 
 #[test]
@@ -375,6 +409,21 @@ chmod +x /usr/bin/buildctl"#;
         let log = world.log(&deploy).await;
         assert!(log.iter().any(|line| line.contains("Second builds this version")), "{log:?}");
         assert_eq!(runs(&format!("{id}-web")), Some(true));
+
+        // A project can also ask for it, although Podnest's own server builds again.
+        may(&world, LOCAL_SERVER, &["run", "build"]).await;
+        for (place, there) in [(BuildPlace::Server, false), (BuildPlace::BuildServer, true)] {
+            let mut change = ChangeCompose::new(&id);
+            change.build_on = Some(place);
+            world.act(change).await;
+            let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+            world.finish().await;
+            let row = world.deploy(&deploy).await;
+            assert_eq!(row.state, DeployState::Ready, "{:?}", row.reason);
+            let log = world.log(&deploy).await;
+            let built_there = log.iter().any(|line| line.contains("Second builds this version"));
+            assert_eq!(built_there, there, "{log:?}");
+        }
     }));
 }
 
@@ -985,6 +1034,45 @@ fn a_database_moves_with_its_data_and_back() {
         assert!(left(world.cx.db.read(), &id).await.unwrap().is_empty());
         assert_eq!(add(docker, &name, 4), "1,2,3,4");
         docker(&["rm", "-f", &name]);
+    });
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn several_that_are_asked_for_at_once_all_move() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let over = |args: &[&str]| there(args).unwrap();
+        let (database, name) = postgres(&world).await;
+        assert_eq!(add(docker, &name, 1), "1");
+        let mut apps = Vec::new();
+        for app in ["shop", "blog"] {
+            let app = world.app(app).await;
+            app.push_text("hello");
+            assert_eq!(app.deploy().await.state, DeployState::Ready);
+            apps.push(app);
+        }
+
+        // As the page of a server does it: all are asked for before the first one begins.
+        world.act(MoveService::new(&database, &second.id)).await;
+        for app in &apps {
+            world.act(MoveService::new(&app.id, &second.id)).await;
+        }
+        // One that waited too long for its turn comes back a minute later.
+        for _ in 0..5 {
+            world.finish().await;
+            world.team.clock.advance(Duration::from_secs(61));
+        }
+        end_of_move(&world, &database).await.unwrap();
+        for app in &apps {
+            end_of_move(&world, &app.id).await.unwrap();
+            assert_eq!(server_of(&world, app).await, second.id);
+        }
+        assert_eq!(add(over, &name, 2), "1,2");
+        assert_eq!(runs(&name), None);
+        there(&["rm", "-f", &name]).unwrap();
     });
 }
 

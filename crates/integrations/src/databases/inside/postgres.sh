@@ -14,6 +14,9 @@ main=$(setting POSTGRES_DB)
 main=${main:-$PGUSER}
 export PGUSER PGPASSWORD
 unset PGHOST PGHOSTADDR PGDATABASE PGSERVICE
+# A project can choose another port. The running server writes it in this line of its file.
+port=$(sed -n 4p "${PGDATA:-/var/lib/postgresql/data}/postmaster.pid" 2> /dev/null || true)
+if [ -n "$port" ]; then export PGPORT="$port"; fi
 # Only what PostgreSQL itself brings is found by a short name. In old versions, every account can put
 # functions where the administrator would find them.
 export PGOPTIONS='-c search_path='

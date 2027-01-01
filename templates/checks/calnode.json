@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v0.12.0",
-  "checked_at": "2026-12-30T23:11:34.745Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T07:38:38.066Z",
+  "seconds": 22,
+  "memory_mb": {
+    "calnode": 75
+  }
 }

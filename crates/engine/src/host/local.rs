@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -39,7 +39,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
-    Files, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
+    Files, Folders, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
     check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
@@ -62,8 +62,6 @@ pub(crate) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
-/// A registry that sends very slowly must not block a server's deploys.
-const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 /// Docker answers only after it has read a whole image.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Stops an app that starts processes without end. Real apps stay far below.
@@ -168,6 +166,7 @@ impl LocalHost {
             attach_stdout: Some(true),
             attach_stderr: Some(true),
             cmd: Some(command.args.clone()),
+            user: command.user.clone(),
             env: Some(command.env.iter().map(|(k, v)| format!("{k}={}", v.expose())).collect()),
             ..Default::default()
         };
@@ -398,6 +397,27 @@ impl Host for LocalHost {
 
     async fn state(&self, id: &str) -> Result<Option<ContainerState>> {
         Ok(self.find(id).await?.map(to_state))
+    }
+
+    async fn folders(&self, id: &str, env: &[&str]) -> Result<Option<Folders>> {
+        let Some(found) = self.find(id).await? else { return Ok(None) };
+        let volumes = found.mounts.unwrap_or_default().into_iter().filter_map(|mount| {
+            // Docker names a volume without a name with 64 random digits.
+            let name = mount.name.filter(|name| !is_random(name));
+            Some((mount.destination?, name))
+        });
+        let config = found.config.unwrap_or_default();
+        Ok(Some(Folders {
+            env: pick(config.env.unwrap_or_default(), env),
+            volumes: volumes.collect(),
+        }))
+    }
+
+    async fn image_folders(&self, image: &str, env: &[&str]) -> Result<Folders> {
+        let found = self.docker().await?.inspect_image(image, None::<InspectImageOptions>).await;
+        let config = found.map_err(|error| explain(error, "image"))?.config.unwrap_or_default();
+        let volumes = config.volumes.unwrap_or_default().into_iter().map(|place| (place, None));
+        Ok(Folders { env: pick(config.env.unwrap_or_default(), env), volumes: volumes.collect() })
     }
 
     async fn list(&self) -> Result<Vec<ContainerState>> {
@@ -695,9 +715,7 @@ impl Host for LocalHost {
     }
 
     async fn platform(&self) -> Result<Option<String>> {
-        let docker = self.docker().await?.version().await;
-        let docker = docker.map_err(|error| explain(error, "server"))?;
-        Ok(docker.os.zip(docker.arch).map(|(os, arch)| format!("{os}/{arch}")))
+        platform_of(self.docker().await?).await
     }
 
     async fn gpus(&self) -> Result<ServerGpus> {
@@ -706,19 +724,17 @@ impl Host for LocalHost {
     }
 
     async fn disk(&self) -> Result<DiskSpace> {
+        let images = self.image_disk().await?;
+        let Some(data_dir) = self.data_dir.ancestors().find(|dir| dir.exists()) else {
+            return Ok(images);
+        };
+        let data = space_of(data_dir)?;
+        Ok(if data.free_bytes < images.free_bytes { data } else { images })
+    }
+
+    async fn image_disk(&self) -> Result<DiskSpace> {
         let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
-        // Inside a container, only the data folder is a folder of the server itself.
-        let docker_dir = info.docker_root_dir.map(PathBuf::from).filter(|dir| dir.exists());
-        let data_dir = self.data_dir.ancestors().find(|dir| dir.exists()).map(PathBuf::from);
-        let disks = docker_dir.into_iter().chain(data_dir).map(|dir| {
-            let disk = rustix::fs::statvfs(&dir).internal()?;
-            Ok(DiskSpace {
-                total_bytes: disk.f_blocks * disk.f_frsize,
-                free_bytes: disk.f_bavail * disk.f_frsize,
-            })
-        });
-        let disks = disks.collect::<Result<Vec<_>>>()?;
-        Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
+        space_of(seen(info.docker_root_dir.as_deref().map(Path::new)))
     }
 
     async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
@@ -808,12 +824,14 @@ fn body(
         .iter()
         .filter(|(name, _)| others(name))
         .map(|(name, value)| format!("{name}={}", value.expose()));
-    let ports = spec.ports.iter().map(|port| {
+    let mut ports: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
+    for port in &spec.ports {
         let host_ip = port.local_only.then(|| "127.0.0.1".to_owned());
         let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip };
         let protocol = if port.udp { "udp" } else { "tcp" };
-        (format!("{}/{protocol}", port.container), Some(vec![binding]))
-    });
+        let of_container = ports.entry(format!("{}/{protocol}", port.container)).or_default();
+        of_container.get_or_insert_default().push(binding);
+    }
     let extras = &spec.extras;
     let links = extras.links.iter().map(|(container, name)| format!("{container}:{name}"));
     let endpoint = EndpointSettings {
@@ -843,14 +861,14 @@ fn body(
         open_stdin: Some(extras.stdin),
         stop_signal: extras.stop_signal.clone(),
         stop_timeout: extras.stop_seconds.map(Into::into),
-        exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
+        exposed_ports: Some(ports.keys().cloned().collect()),
         host_config: Some(HostConfig {
             network_mode: Some(if spec.offline { "none".to_owned() } else { network.clone() }),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
             mounts: Some(mounts.collect()),
-            port_bindings: Some(ports.clone().collect()),
+            port_bindings: Some(ports.clone()),
             privileged: Some(false),
             security_opt: Some(vec!["no-new-privileges".into()]),
             cap_drop: Some(drop_rights),
@@ -930,13 +948,26 @@ pub(crate) fn to_health(health: &HealthTest) -> HealthConfig {
     }
 }
 
+fn is_random(volume: &str) -> bool {
+    volume.len() == 64 && volume.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Some of the env vars, without the others, which can be secret.
+fn pick(all: Vec<String>, names: &[&str]) -> BTreeMap<String, String> {
+    let all = all.iter().filter_map(|line| line.split_once('='));
+    all.filter(|(name, _)| names.contains(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
 fn to_state(found: ContainerInspectResponse) -> ContainerState {
     let state = found.state.unwrap_or_default();
     // Between two tries it is not running, but it is not over either.
     let running = state.running == Some(true) && state.restarting != Some(true);
     // Docker writes the year 1 for "never".
     let started = state.started_at.as_ref().is_some_and(|time| !time.starts_with("0001-"));
-    let labels = found.config.and_then(|config| config.labels).unwrap_or_default();
+    let config = found.config.unwrap_or_default();
+    let labels = config.labels.unwrap_or_default();
     ContainerState {
         id: found.id.unwrap_or_default(),
         name: found.name.unwrap_or_default().trim_start_matches('/').to_owned(),
@@ -954,6 +985,7 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
             },
         ),
         labels: labels.into_iter().collect::<BTreeMap<_, _>>(),
+        stop_seconds: config.stop_timeout.and_then(|seconds| seconds.try_into().ok()),
     }
 }
 
@@ -1001,6 +1033,20 @@ fn explain(error: DockerError, what: &str) -> Error {
     }
 }
 
+/// Docker's folder if it can be seen. It is hidden inside a container, but what the container itself
+/// writes lies there, so its own root tells how full that disk is.
+fn seen(docker_dir: Option<&Path>) -> &Path {
+    docker_dir.filter(|dir| dir.exists()).unwrap_or(Path::new("/"))
+}
+
+fn space_of(dir: &Path) -> Result<DiskSpace> {
+    let disk = rustix::fs::statvfs(dir).internal()?;
+    Ok(DiskSpace {
+        total_bytes: disk.f_blocks * disk.f_frsize,
+        free_bytes: disk.f_bavail * disk.f_frsize,
+    })
+}
+
 /// The images of apps have names that only Podnest may use. Otherwise a team could start the app of
 /// another one, or a download could replace it.
 fn not_ours(image: &str) -> Result<()> {
@@ -1031,6 +1077,11 @@ async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
     }
 }
 
+async fn platform_of(docker: &Docker) -> Result<Option<String>> {
+    let version = docker.version().await.map_err(|error| explain(error, "server"))?;
+    Ok(version.os.zip(version.arch).map(|(os, arch)| format!("{os}/{arch}")))
+}
+
 /// Downloads an image, even if there is one with this name already.
 async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
     let has_login = login.is_some();
@@ -1059,7 +1110,7 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
             }
         }
     };
-    let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
+    let Ok(result) = tokio::time::timeout(registry::LONGEST_DOWNLOAD, progress).await else {
         return Err(refused(image, "could not be downloaded within 30 minutes."));
     };
     let Err(error) = result else { return Ok(()) };
@@ -1070,6 +1121,10 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
     if registry::is_limit(&reason) {
         tracing::warn!("{image} could not be downloaded: {reason}");
         return Err(registry::limited(image, has_login));
+    }
+    if registry::is_for_others(&reason) {
+        let platform = platform_of(docker).await.unwrap_or_default();
+        return Err(registry::for_others(image, platform.as_deref()));
     }
     // Docker 28 says the last one when a private registry of one's own gets no login.
     let unknown = ["not found", "pull access denied", "no basic auth credentials"]
@@ -1089,6 +1144,14 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_folder_of_docker_is_measured_from_inside() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(seen(Some(folder.path())), folder.path());
+        assert_eq!(seen(Some(&folder.path().join("hidden"))), Path::new("/"));
+        assert_eq!(seen(None), Path::new("/"));
+    }
 
     #[test]
     fn a_taken_port_is_found_in_what_docker_says() {

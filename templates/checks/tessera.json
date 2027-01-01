@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.0.1",
-  "checked_at": "2026-12-31T08:45:53.550Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T08:39:15.706Z",
+  "seconds": 28,
+  "memory_mb": {
+    "tessera": 19
+  }
 }

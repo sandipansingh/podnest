@@ -1411,6 +1411,15 @@ impl Host for FullDisk {
     }
 }
 
+/// Podnest's own container cannot see Docker's folder. It asks for the disk of its own root instead.
+#[tokio::test]
+async fn a_container_sees_how_full_the_disk_of_docker_is() {
+    let outside = local().image_disk().await.unwrap();
+    let inside = docker(&["run", "--rm", "--read-only", "busybox:1.37", "df", "-Pk", "/"]);
+    let words: Vec<&str> = inside.lines().last().unwrap().split_whitespace().collect();
+    assert_eq!(words[1].parse::<u64>().unwrap() * 1024, outside.total_bytes, "{inside}");
+}
+
 #[tokio::test]
 async fn engine_survives_a_full_disk() {
     let folder = tempfile::tempdir().unwrap();

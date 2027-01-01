@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "2.2.1",
-  "checked_at": "2026-12-31T07:59:03.051Z",
-  "seconds": 113
+  "checked_at": "2027-01-01T08:29:47.182Z",
+  "seconds": 116,
+  "memory_mb": {
+    "op-api": 272,
+    "op-ch": 198,
+    "op-dashboard": 101,
+    "op-db": 31,
+    "op-kv": 5,
+    "op-worker": 168
+  }
 }

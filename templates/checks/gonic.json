@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.23.0",
-  "checked_at": "2026-12-31T09:33:59.723Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:56:19.965Z",
+  "seconds": 30,
+  "memory_mb": {
+    "gonic": 32,
+    "gonic-init": 0
+  }
 }

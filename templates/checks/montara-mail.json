@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v1.8.0",
-  "checked_at": "2026-12-31T07:39:30.651Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T08:22:37.491Z",
+  "seconds": 44,
+  "memory_mb": {
+    "montara-mail": 75,
+    "postgres": 46
+  }
 }

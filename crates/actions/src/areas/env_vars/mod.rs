@@ -583,14 +583,16 @@ async fn can_use_stores(tx: &WriteTx, scope_type: ScopeType, scope_id: &str) -> 
     Ok(())
 }
 
+/// Dots and dashes are allowed, because images such as Elasticsearch ask for `discovery.type`.
 fn check_name(name: &str) -> Result<()> {
-    let fine = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let fine = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
     if name.is_empty()
         || name.len() > 200
-        || name.starts_with(|c: char| c.is_ascii_digit())
+        || name.starts_with(|c: char| !c.is_ascii_alphabetic() && c != '_')
         || !name.chars().all(fine)
     {
-        let message = "Use only the letters A to Z, digits and _, and do not start with a digit.";
+        let message =
+            "Use only the letters A to Z, digits, _, . and -, and start with a letter or _.";
         return Err(Error::invalid("name", message));
     }
     Ok(())

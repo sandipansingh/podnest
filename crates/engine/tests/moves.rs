@@ -5,14 +5,17 @@ mod world;
 use std::{process::Command, time::Duration};
 
 use podnest_actions::areas::{
-    commands::RunCommand, copies::ChangeEnvironment, deploys::Rollback,
+    commands::RunCommand,
+    copies::ChangeEnvironment,
+    deploys::Rollback,
     environments::CreateEnvironment,
+    moves::{Left, left, save_left},
 };
 use podnest_db::{
     entities::{command_runs, environments},
     sea_orm::EntityTrait,
 };
-use podnest_engine::moves::moved;
+use podnest_engine::{moves::moved, server_moves::end_old};
 use tokio::time::sleep;
 use world::{World, docker, run, runs};
 
@@ -93,5 +96,30 @@ fn a_moved_app_answers_from_its_new_network() {
         world.finish().await;
         assert_eq!(app.visit("/").await, (200, "one".into()));
         assert_eq!(networks(&one), format!("podnest-{}", world.environment));
+    });
+}
+
+/// A person removed the server while it did not answer.
+#[test]
+fn what_an_app_left_on_a_removed_server_is_forgotten() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("one");
+        let live = app.deploy().await.id;
+        let gone = |id: &str, data| Left {
+            server_id: id.into(),
+            deploy_id: live.clone(),
+            data,
+            ..Left::default()
+        };
+        let all = [gone("srv_gone", false), gone("srv_gone_too", true)];
+        let tx = world.cx.db.begin_write().await.unwrap();
+        save_left(&tx, &app.id, &all).await.unwrap();
+        tx.commit().await.unwrap();
+        end_old(&world.engine).await.unwrap();
+        assert_eq!(left(world.cx.db.read(), &app.id).await.unwrap(), []);
+        assert_eq!(runs(&live), Some(true));
+        assert_eq!(app.visit("/").await, (200, "one".into()));
     });
 }

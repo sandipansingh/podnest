@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.3.0",
-  "checked_at": "2026-12-30T23:41:31.940Z",
-  "seconds": 56
+  "checked_at": "2027-01-01T08:10:49.147Z",
+  "seconds": 58,
+  "memory_mb": {
+    "inkvoice": 38
+  }
 }

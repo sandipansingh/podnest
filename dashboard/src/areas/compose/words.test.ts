@@ -31,6 +31,11 @@ test('the state of the whole project in words', () => {
   // The version before still runs.
   expect(word(service(true), deploy('failed'), [part({})])).toBe('Live')
   expect(word(service(true, true), deploy('ready'), [part({ state: 'stopped' })])).toBe('Stopped')
+  const lost = { ...service(true), server_lost: true }
+  expect(stateOf(lost, deploy('building'), [part({ state: 'unknown' })])).toEqual({
+    word: 'Server does not answer',
+    look: 'failed',
+  })
   const some = [part({}), part({ state: 'failed' }), part({ state: 'starting' })]
   expect(word(service(true), deploy('ready'), some)).toBe('1 of 3 failed')
   expect(word(service(true), deploy('ready'), [part({ state: 'starting' })])).toBe('Starting')

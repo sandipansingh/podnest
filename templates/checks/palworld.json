@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.8.1",
-  "checked_at": "2026-12-31T09:43:41.405Z",
-  "seconds": 97
+  "checked_at": "2027-01-01T11:48:44.000Z",
+  "seconds": 91,
+  "memory_mb": {
+    "palworld": 981
+  }
 }

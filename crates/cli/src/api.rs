@@ -127,6 +127,15 @@ pub struct EnvVar {
     pub value: Option<String>,
     pub secret: bool,
     pub scope_type: String,
+    /// It comes from a database that a person connected.
+    pub database: Option<FromDatabase>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct FromDatabase {
+    pub database_id: String,
+    /// Such as `url`, `host` or `password`.
+    pub part: String,
 }
 
 #[derive(Deserialize)]
@@ -143,6 +152,11 @@ pub struct Deploy {
 pub struct Connection {
     pub host: String,
     pub port: u16,
+    pub username: Option<String>,
+    pub database_name: Option<String>,
+    /// With the word PASSWORD in place of the password. Some kinds leave that out.
+    #[serde(default)]
+    pub url_without_password: String,
     /// Such as SQLite. `host` is empty then.
     #[serde(default)]
     pub is_file: bool,

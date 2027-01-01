@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:56:42.940Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T08:04:06.546Z",
+  "seconds": 29,
+  "memory_mb": {
+    "openhabittracker": 86
+  }
 }

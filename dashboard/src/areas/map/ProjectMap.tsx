@@ -35,7 +35,15 @@ export default function ProjectMap({ project, place }: { project: Project; place
           <div
             className={`relative -mx-6 max-md:hidden ${place.items.length >= MANY ? 'border-t border-line' : '-mt-6'}`}
           >
-            <Drawing name={place.name} items={shown} more={of} {...(open && { open })} />
+            {/* What a search finds stands close together, so nobody moves it there. */}
+            <Drawing
+              key={text.trim() ? 'found' : 'all'}
+              name={place.name}
+              items={shown}
+              more={of}
+              {...(!text.trim() && { environment: place.id })}
+              {...(open && { open })}
+            />
             <div className="absolute inset-y-4 right-4 w-60 max-[90rem]:hidden">
               <Activity deploys={deploys} items={place.items} />
             </div>

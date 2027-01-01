@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:35:29.920Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T06:43:46.352Z",
+  "seconds": 49,
+  "memory_mb": {
+    "anse-demo": 19
+  }
 }

@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:37:43.862Z",
-  "seconds": 61
+  "checked_at": "2027-01-01T11:38:14.387Z",
+  "seconds": 66,
+  "memory_mb": {
+    "celery_beat": 148,
+    "celery_worker": 2026,
+    "db": 37,
+    "migrations": 68,
+    "redis": 8,
+    "web": 265
+  }
 }
