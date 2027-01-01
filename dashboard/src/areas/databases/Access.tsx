@@ -179,6 +179,9 @@ function Certificate(props: {
     },
   })
   const names = found.certificate_names.filter((one) => one !== found.host)
+  // What somebody typed last time comes after the server's own address. Without it in the field, the
+  // next certificate would not name it any more.
+  const extra = names.filter((one) => one !== found.public_host).at(-1)
   return (
     <>
       <Line
@@ -234,7 +237,8 @@ function Certificate(props: {
           <Field
             label="Another address"
             name="address"
-            hint={`A domain or IP address that programs use${found.public_host ? `, if it is not ${found.public_host}` : ''}.`}
+            defaultValue={extra}
+            hint={`A domain or IP address that programs use${found.public_host ? `, if it is not ${found.public_host}` : ''}. The new one is good for no other.`}
             error={renew.error}
           />
         </Ask>
