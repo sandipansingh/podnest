@@ -495,7 +495,8 @@ test('a star gets its certificate only after a click, and can stop using the acc
 
   // A single name only needs this if nobody from outside reaches the server.
   Object.assign(star, { expires_at: null })
-  Object.assign(one, { host: 'home.shop.example', status: 'waiting_for_dns' })
+  const home = { ...one, host: 'home.shop.example', status: 'waiting_for_dns' }
+  await standIn(page, app.id, [{ path: '/', headers: {}, access_rules: {}, ...home }])
   await page.reload()
   await page.getByRole('button', { name: /What to do for home\.shop\.example/ }).click()
   await expect(part.getByText('You only need this if the internet cannot reach')).toBeVisible()
