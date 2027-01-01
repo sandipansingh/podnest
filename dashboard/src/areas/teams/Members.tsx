@@ -1,17 +1,18 @@
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Link2, Mail, Pencil, Trash2, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
-import { api } from '../../api/client'
+import { api, client } from '../../api/client'
 import type { Invite, Member, Role, Team } from '../../api/schema'
-import { Button, Field, Load } from '../../ui'
+import { Button, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, focus } from '../../ui/fields'
 import { useNow } from '../../ui/now'
 import { Table, Tools } from '../../ui/Table'
 import { BarActions } from '../../ui/Trail'
 import { closeUndo } from '../../ui/undo'
-import { useProjects, useRefresh } from '../projects/data'
+import { readAll, useProjects, useRefresh } from '../projects/data'
 import { useAllEnvironments, useInvites, useMembers, useRoles } from './data'
 import { GrantFields, readGrant } from './Grant'
 import { Help } from './Help'
@@ -264,6 +265,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
           <p className="wrap-anywhere">
             {member.email}: {text}.
           </p>
+          {last && <KeysThatStop person={person} team_id={team_id} />}
           {last && (
             <p>
               {myself ? 'You lose' : 'They lose'} all access to this team, and{' '}
@@ -281,6 +283,29 @@ type Made = { email: string; url: string; sent: boolean }
 
 /** Makes the link of an invite. */
 function useCreateInvite(done: (made?: Made) => void) {
+/** Whatever uses these keys stops, such as a script that somebody forgot. */
+function KeysThatStop({ person, team_id }: { person: Person; team_id: string }) {
+  const keys = useQuery({
+    queryKey: ['get', '/api-keys', 'all'],
+    queryFn: () =>
+      readAll(async (after) => {
+        const { data } = await client.GET('/api-keys', { params: { query: { limit: 100, after } } })
+        return data!
+      }),
+  })
+  const names = keys.data
+    ?.filter((key) => key.user_id === person.user_id && key.team_id === team_id)
+    .map((key) => key.name)
+  if (!names?.length) return <Problem error={keys.error} />
+  return (
+    <p className="wrap-anywhere">
+      These API keys stop working: <strong>{names.join(', ')}</strong>. If a program uses one, first
+      give it a key that belongs to the team.
+    </p>
+  )
+}
+
+function NewInvite({ team }: { team: Team }) {
   const refresh = useRefresh()
   const create = api.useMutation('post', '/invites', {
     onSuccess: async (answer, { body }) => {

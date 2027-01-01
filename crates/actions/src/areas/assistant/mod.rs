@@ -338,7 +338,7 @@ impl Action for AskAssistant {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(format!("key_assistant_{}_{}", self.team_id, self.user_id)),
             team_id: Set(self.team_id.clone()),
-            user_id: Set(self.user_id.clone()),
+            user_id: Set(Some(self.user_id.clone())),
             name: Set("Assistant".to_owned()),
             token_hash: Set(self.token_hash.clone()),
             // Never more than the person may do, see `Access`.

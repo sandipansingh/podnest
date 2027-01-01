@@ -188,7 +188,7 @@ async fn a_removed_person_loses_access_at_once() {
         let key = api_keys::ActiveModel {
             id: Set("key_bob".to_owned()),
             team_id: Set(team.id.clone()),
-            user_id: Set(bob.clone()),
+            user_id: Set(Some(bob.clone())),
             name: Set("laptop".to_owned()),
             token_hash: Set(podnest_api::guard::hash_token("pod_bob")),
             permissions: Set(Json(json!(["*"]))),

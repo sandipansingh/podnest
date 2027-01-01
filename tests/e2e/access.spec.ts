@@ -34,6 +34,29 @@ async function call(podnest: Podnest, token: string, method: string, path: strin
   return { status: answer.status, json: await answer.json() }
 }
 
+test('a key belongs to the team', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await openSettings(page, 'API keys')
+  await page.getByRole('button', { name: 'New key' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Terraform')
+  await page.getByLabel('The key belongs to the team').check()
+  await page.getByLabel('Everything', { exact: true }).check()
+  await page.getByRole('button', { name: 'Create key' }).click()
+  const token = await page.getByLabel('API key', { exact: true }).inputValue()
+  await page.getByRole('button', { name: 'I saved it' }).click()
+  const key = (await call(podnest, token, 'GET', '/api-keys/current')).json
+  expect([key.name, key.user_id]).toEqual(['Terraform', null])
+
+  const row = page.getByRole('row').filter({ hasText: 'Terraform' })
+  await expect(row).toContainText('The team')
+  await expect(row.getByRole('button', { name: 'Change Terraform' })).toHaveCount(0)
+  await row.getByRole('button', { name: 'Delete Terraform' }).click()
+  await expect(page.getByRole('dialog')).toContainText('It belongs to the team.')
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete key' }).click()
+  await expect(row).toHaveCount(0)
+  expect((await call(podnest, token, 'GET', '/projects')).status).toBe(401)
+})
+
 test('a key is made, changed and deleted for good', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await newProject(page)

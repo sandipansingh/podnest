@@ -106,7 +106,7 @@ impl Install {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(new_id("key")),
             team_id: Set(team.id.clone()),
-            user_id: Set(team.owner.id.clone()),
+            user_id: Set(Some(team.owner.id.clone())),
             name: Set("prometheus".into()),
             token_hash: Set(guard::hash_token(&token)),
             permissions: Set(Json(permissions)),

@@ -82,7 +82,7 @@ impl Shop {
         let key = api_keys::ActiveModel {
             id: Set(new_id("key")),
             team_id: Set(self.team.id.clone()),
-            user_id: Set(self.team.owner.id.clone()),
+            user_id: Set(Some(self.team.owner.id.clone())),
             name: Set("ai".to_owned()),
             token_hash: Set(guard::hash_token(&token)),
             permissions: Set(Json(json!(["*"]))),
