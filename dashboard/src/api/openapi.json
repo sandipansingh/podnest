@@ -3345,7 +3345,7 @@
             ]
           },
           "output": {
-            "description": "The end of what the command wrote. The values of env vars are replaced by `***`.",
+            "description": "The end of what the command wrote. The values of env vars are replaced by `***`. It grows\nwhile the command runs.",
             "type": [
               "string",
               "null"
