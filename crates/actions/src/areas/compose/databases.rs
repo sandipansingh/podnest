@@ -54,7 +54,9 @@ pub async fn databases_in(
         _ => BTreeMap::new(),
     };
     env.extend(own);
-    let get = |name: &str| env.get(name).map(|value| value.expose().to_owned());
+    let get = |name: &str| {
+        env.get(name).filter(|_| settings.reads(name)).map(|value| value.expose().to_owned())
+    };
     // A file that cannot be read did not become live.
     let project = Project::read(content.compose.expose(), &get);
     Ok(project.map(|project| project.databases()).unwrap_or_default())

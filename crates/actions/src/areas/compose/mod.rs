@@ -792,6 +792,7 @@ pub async fn save_version(
             (name.clone(), value)
         })
         .collect();
+    let settings = StackSettings { reads_profiles: true, ..stack.seal(cx, service_id)? };
     let id = new_id("dep");
     deploys::Entity::insert(deploys::ActiveModel {
         id: Set(id.clone()),
@@ -802,7 +803,7 @@ pub async fn save_version(
         reason: Set(Some("It has not been started.".to_owned())),
         url_id: Set(new_url_id()),
         env_sealed: Set(Some(seal_env(cx, &id, &env)?)),
-        settings: Set(Json(stack.seal(cx, service_id)?.to_json())),
+        settings: Set(Json(settings.to_json())),
         trigger: Set(DeployTrigger::Manual),
         ..Default::default()
     })
