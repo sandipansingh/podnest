@@ -13,7 +13,7 @@ use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{alerts, deploys, servers, services, usage_samples},
     kinds::ServiceKind,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
 use podnest_integrations::notifications::Level;
 
@@ -34,6 +34,8 @@ const QUIET_MS: i64 = 60 * MINUTE_MS;
 /// The longest time that a rule looks back.
 pub(super) const LONGEST_MS: i64 = What::Cpu.minutes() * MINUTE_MS;
 const MB: i64 = 1024 * 1024;
+/// Their settings can be large, so not all of them are in memory together.
+const SERVICES_AT_ONCE: u64 = 50;
 
 #[derive(Clone, Copy)]
 enum What {
@@ -299,39 +301,61 @@ async fn check_servers(
     Ok(())
 }
 
+/// Whether it has limits that are watched.
+async fn check_service(
+    watch: &Watch<'_>,
+    meter: &Meter,
+    [memory, cpu]: [&Rule; 2],
+    service: &services::Model,
+) -> Result<bool> {
+    let limits = match Limits::of(watch, service).await {
+        Ok(Some(limits)) => limits,
+        Ok(None) => return Ok(false),
+        // One with settings that cannot be read must not hide the others.
+        Err(error) => {
+            tracing::warn!("the limits of {} are not known: {error}", service.id);
+            return Ok(false);
+        }
+    };
+    let one = One::Service(service);
+    // Old versions that somebody opened and one-off commands have limits of their own.
+    let live = service.live_deploy_id.as_deref();
+    let samples = meter.used(&service.id, live, limits.since);
+    memory.look(watch, one, samples, limits.memory_bytes).await?;
+    if let Some(most) = limits.cpu_milli {
+        cpu.look(watch, one, samples, most).await?;
+    } else if cpu.known.has(&one.subject()) && active(watch, &service.id).await?.is_some() {
+        let title = format!("{} may use more processor time", service.name);
+        let text = "It has no limit of its own any more.".to_owned();
+        let notice = notice(watch, cpu.fine, Level::Success, title, text);
+        cpu.known.close(watch, &one.subject(), notice).await?;
+    }
+    Ok(true)
+}
+
 async fn check_services(watch: &Watch<'_>, meter: &Meter, [memory, cpu]: &[Rule; 2]) -> Result<()> {
     let db = watch.db.read();
     let mut quiet = stopped_apps(db).await?;
     quiet.extend(asleep_apps(db).await?);
-    let services = services::Entity::find().filter(services::Column::DeletedAt.is_null());
     let mut watched = HashSet::new();
-    for service in services.all(db).await? {
-        if quiet.contains(&service.id) {
-            continue;
-        }
-        let limits = match Limits::of(watch, &service).await {
-            Ok(Some(limits)) => limits,
-            Ok(None) => continue,
-            // One with settings that cannot be read must not hide the others.
-            Err(error) => {
-                tracing::warn!("the limits of {} are not known: {error}", service.id);
-                continue;
+    let mut last = String::new();
+    loop {
+        // The parts of a Compose project are measured together, so they have no limit to compare.
+        let some = services::Entity::find()
+            .filter(services::Column::DeletedAt.is_null())
+            .filter(services::Column::Kind.is_in([ServiceKind::App, ServiceKind::Database]))
+            .filter(services::Column::Id.gt(&*last))
+            .order_by_asc(services::Column::Id)
+            .limit(SERVICES_AT_ONCE)
+            .all(db)
+            .await?;
+        let Some(end) = some.last() else { break };
+        last.clone_from(&end.id);
+        for service in some.iter().filter(|service| !quiet.contains(&service.id)) {
+            if check_service(watch, meter, [memory, cpu], service).await? {
+                watched.insert(service.id.clone());
             }
-        };
-        let one = One::Service(&service);
-        // Old versions that somebody opened and one-off commands have limits of their own.
-        let live = service.live_deploy_id.as_deref();
-        let samples = meter.used(&service.id, live, limits.since);
-        memory.look(watch, one, samples, limits.memory_bytes).await?;
-        if let Some(most) = limits.cpu_milli {
-            cpu.look(watch, one, samples, most).await?;
-        } else if cpu.known.has(&one.subject()) && active(watch, &service.id).await?.is_some() {
-            let title = format!("{} may use more processor time", service.name);
-            let text = "It has no limit of its own any more.".to_owned();
-            let notice = notice(watch, cpu.fine, Level::Success, title, text);
-            cpu.known.close(watch, &one.subject(), notice).await?;
         }
-        watched.insert(service.id.clone());
     }
     for rule in [memory, cpu] {
         for id in rule.known.services() {

@@ -89,6 +89,15 @@ pub trait Host: Send + Sync {
     async fn remove(&self, id: &str) -> Result<()>;
     /// `None` when there is no such container.
     async fn state(&self, id: &str) -> Result<Option<ContainerState>>;
+    /// Where a container has volumes, and these of its env vars. `None` when there is no such
+    /// container.
+    async fn folders(&self, _id: &str, _env: &[&str]) -> Result<Option<Folders>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// The same for an image that is on the server: the volumes that Docker makes for it by itself.
+    async fn image_folders(&self, _image: &str, _env: &[&str]) -> Result<Folders> {
+        Err(Error::NotBuiltYet)
+    }
     /// Only the containers Podnest made, stopped ones included.
     async fn list(&self) -> Result<Vec<ContainerState>>;
     /// The lines since a time, oldest first. With `follow`, it goes on until the container stops.
@@ -281,6 +290,16 @@ pub struct ContainerState {
     pub labels: BTreeMap<String, String>,
     /// How long it may take to stop, if it was made with a time of its own.
     pub stop_seconds: Option<u32>,
+}
+
+/// Where a container or an image keeps files that do not go with its own disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Folders {
+    /// Only those that were asked for.
+    pub env: BTreeMap<String, String>,
+    /// The name of the volume at each place. `None` is one without a name, which is deleted
+    /// together with its container, or a folder of the server.
+    pub volumes: BTreeMap<String, Option<String>>,
 }
 
 impl ContainerState {

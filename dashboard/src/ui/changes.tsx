@@ -72,7 +72,7 @@ function Offer({ text, eventId }: Undoable) {
   }, [stays])
   return (
     <div
-      className="flex flex-col gap-3 rounded-md border border-line-strong bg-panel p-3"
+      className="flex flex-col gap-3 rounded-md border border-line-strong bg-panel p-3 motion-safe:animate-rise"
       onPointerEnter={() => setHeld(true)}
       onPointerLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)}

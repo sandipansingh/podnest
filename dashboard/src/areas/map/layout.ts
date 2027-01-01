@@ -19,6 +19,7 @@ const gap = { x: 104, y: 32 }
 const PER_ROW = 4
 const ROW_GAP = 28
 const NAME_HEIGHT = 26
+const NAME_WIDTH = 176
 /** Between two lines at one side of a box. */
 const MOST_APART = 28
 
@@ -151,14 +152,15 @@ function doorsOf(routes: { key: string; stops: string[] }[], at: Map<string, Slo
 const center = (slot: Slot) => (isBox(slot) ? slot.y + size.height / 2 : slot.y)
 
 /** Moves names down that would cover each other. Only the names at one box show together. */
-function spread(lines: Line[]) {
+export function spread(lines: Line[]) {
   const done: Line[] = []
   for (const line of lines.toSorted((a, b) => a.middle[1] - b.middle[1])) {
     const [x, y] = line.middle
     const taken = done
       .filter(
         ({ from, to, middle }) =>
-          middle[0] === x && [from, to].some((id) => id === line.from || id === line.to),
+          Math.abs(middle[0] - x) < NAME_WIDTH &&
+          [from, to].some((id) => id === line.from || id === line.to),
       )
       .map(({ middle }) => middle[1] + NAME_HEIGHT)
     line.middle = [x, Math.max(y, ...taken)]

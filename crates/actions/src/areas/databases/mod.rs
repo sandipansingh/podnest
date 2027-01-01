@@ -45,6 +45,7 @@ pub(in crate::areas) use apps::{check_connection, find_name, needs_to_connect};
 pub(in crate::areas) use folder::needs_for;
 pub use folder::{ConnectApp, Folder, folders, is_file, volume_of};
 pub(crate) use input::engine;
+pub use input::version_of;
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::{SetPassword, in_logs};
@@ -200,7 +201,10 @@ impl CreateDatabase {
         let engine = input::engine(&self.engine)?;
         let version = match &self.version {
             Some(version) => input::version(version)?,
-            None => engine.versions().first().copied().unwrap_or("latest").to_owned(),
+            None => match input::version_of(&self.engine, self.limits.image.as_deref(), None) {
+                Some(version) => version,
+                None => engine.versions().first().copied().unwrap_or("latest").to_owned(),
+            },
         };
         password::check(&self.password)?;
         input::limits(&self.limits)?;
@@ -220,6 +224,7 @@ impl CreateDatabase {
         input::options(&*engine, &spec.options)?;
         // Some kinds need more memory than others.
         engine.container(&spec)?;
+        input::image_fits(&*engine, &spec, self.limits.image.as_deref())?;
         Ok((engine, spec))
     }
 }
@@ -364,8 +369,12 @@ impl Action for ChangeDatabase {
         let Limits { image: _, memory_mb, cpu_milli, options } = self.limits.clone();
         let engine = input::engine(&database.engine)?;
         input::options(&*engine, &options)?;
-        engine.container(&DbSpec { memory_mb, cpu_milli, options, ..now })?;
+        let next = DbSpec { memory_mb, cpu_milli, options, ..now };
+        engine.container(&next)?;
         let settings = Settings::read(&service)?;
+        if settings.limits.image != self.limits.image {
+            input::image_fits(&*engine, &next, self.limits.image.as_deref())?;
+        }
         let restarts = !settings.stopped && settings.limits != self.limits;
         let mut warnings = Vec::new();
         if restarts {

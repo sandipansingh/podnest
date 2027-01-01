@@ -154,6 +154,7 @@ impl Backups<'_> {
         let new = Source { host: host.clone(), database: OpenDatabase { engine, spec } };
         // Nobody can stop it from here on.
         new.start_empty(id, &trial, next.image.clone(), &CancellationToken::new()).await?;
+        databases.check_place(&new.database).await?;
 
         let old = Source { host: host.clone(), database: databases.start_alone(id).await? };
         // Hours may have passed since the first look.
