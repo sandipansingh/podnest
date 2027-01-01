@@ -140,6 +140,15 @@ fn start_config() -> serde_json::Value {
 mod tests {
     use super::*;
 
+    /// A cloud must not rent out a server that one of these scripts then refuses.
+    #[test]
+    fn the_scripts_and_the_clouds_know_the_same_systems() {
+        let known = podnest_integrations::clouds::SYSTEMS.map(|s| format!("\"{s}\"")).join(" | ");
+        for script in [SCRIPT, include_str!("../../../../install/install.sh")] {
+            assert!(script.contains(&format!("    {known}) ;;\n")), "{known}");
+        }
+    }
+
     #[test]
     fn web_has_the_name_that_the_installer_gives_it() {
         let file = include_str!("../../../../install/server/compose.yml");

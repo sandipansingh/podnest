@@ -9,6 +9,7 @@ use url::Url;
 
 use super::{
     Choice, CloudOptions, CloudProvider, CloudServer, CloudSize, CloudState, NewServer, Offer,
+    can_set_up,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -84,7 +85,6 @@ fn yes() -> bool {
 struct Image {
     name: Option<String>,
     description: String,
-    os_flavor: String,
 }
 
 #[derive(Deserialize)]
@@ -251,7 +251,7 @@ impl CloudProvider for Hetzner {
             let Some(id) = image.name else { continue };
             // Each image is there twice, for x86 and ARM. Hetzner picks the one that fits.
             let new = choices.iter().all(|choice| choice.id != id);
-            if new && matches!(image.os_flavor.as_str(), "ubuntu" | "debian") {
+            if new && can_set_up(&image.description) {
                 choices.push(Choice { id, name: image.description });
             }
         }
@@ -411,6 +411,11 @@ mod tests {
         let images = json!({ "images": [
             { "name": "ubuntu-24.04", "description": "Ubuntu 24.04", "os_flavor": "ubuntu" },
             { "name": "ubuntu-24.04", "description": "Ubuntu 24.04", "os_flavor": "ubuntu" },
+            { "name": "ubuntu-26.04", "description": "Ubuntu 26.04", "os_flavor": "ubuntu" },
+            { "name": "ubuntu-20.04", "description": "Ubuntu 20.04", "os_flavor": "ubuntu" },
+            { "name": "ubuntu-25.10", "description": "Ubuntu 25.10", "os_flavor": "ubuntu" },
+            { "name": "debian-13", "description": "Debian 13", "os_flavor": "debian" },
+            { "name": "debian-11", "description": "Debian 11", "os_flavor": "debian" },
             { "name": "fedora-43", "description": "Fedora 43", "os_flavor": "fedora" },
         ]});
         on(&server, "GET", "/images", 200, images).await;
@@ -419,7 +424,14 @@ mod tests {
         let options = hetzner(&server).options().await.unwrap();
         let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into() };
         assert_eq!(options.locations, [choice("fsn1", "Falkenstein, DE")]);
-        assert_eq!(options.images, [choice("ubuntu-24.04", "Ubuntu 24.04")]);
+        assert_eq!(
+            options.images,
+            [
+                choice("ubuntu-24.04", "Ubuntu 24.04"),
+                choice("ubuntu-26.04", "Ubuntu 26.04"),
+                choice("debian-13", "Debian 13"),
+            ]
+        );
         assert_eq!(
             options.sizes,
             [CloudSize {
