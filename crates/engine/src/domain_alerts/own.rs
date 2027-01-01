@@ -210,7 +210,9 @@ fn of_apps(count: usize, server: &str, why: &str) -> (String, String) {
     let apps = if count == 1 { "1 address".to_owned() } else { format!("{count} addresses") };
     (
         format!("Apps on {server} get no new certificate"),
-        format!("It is about {apps} below the apps domain. Browsers do not open them. {why}"),
+        format!(
+            "It is about {apps} below the apps domain. Without one, browsers do not open them. {why}"
+        ),
     )
 }
 
