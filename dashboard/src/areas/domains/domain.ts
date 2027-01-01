@@ -54,7 +54,8 @@ export const addressOf = ({ host, path }: Domain): string | undefined =>
 export function certificateOf(domain: Domain, tunnel: boolean): string {
   if (tunnel) return 'From Cloudflare'
   if (domain.certificate_id) return 'Your own'
-  if (['no_account', 'possible'].includes(domain.star_certificate?.state ?? '')) {
+  const needsAccount = ['no_account', 'possible'].includes(domain.star_certificate?.state ?? '')
+  if (isStar(domain.host) && needsAccount) {
     return 'Needs a DNS account'
   }
   const { step } = stateOf(domain.status)

@@ -69,12 +69,14 @@ pub struct Domain {
     /// What a DNS account that the team connected can do for this domain. Empty if there is nothing
     /// to do
     pub dns_account: Option<DomainDns>,
-    /// Only for a star such as `*.shop.com` that uses no certificate of your own
+    /// For a star such as `*.shop.com`, and for a single name while it has no certificate or if
+    /// somebody chose this way for it. Empty if it uses a certificate of your own
     pub star_certificate: Option<StarCertificate>,
 }
 
-/// The certificate for all names of a star. Podnest gets it through a DNS account of the team, but
-/// only after somebody chose that
+/// A certificate that Podnest gets through a DNS account of the team, but only after somebody chose
+/// that. It is the only way for all names of a star. For a single name, it also works if the ports 80
+/// and 443 are closed
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct StarCertificate {
     /// The name of the connection that it comes through, or could. Empty if no DNS account of the
@@ -246,18 +248,19 @@ async fn domains_of(
     let found = page.read(db, rows, domains::Column::Id, Order::OldestFirst, id_of, Some).await?;
     let mut checks = checks(db, found.items.iter().map(|row| &*row.id)).await?;
     let mut records = records(db, found.items.iter().map(|row| &*row.id)).await?;
-    let is_star = |row: &domains::Model| star_of(&row.host).is_some();
-    let (mut chosen, mut stars) = Default::default();
-    if found.items.iter().any(is_star) {
-        chosen = star_accounts(db).await?;
-        stars = star_states(db, found.items.iter().map(|row| &*row.id)).await?;
-    }
+    let mut chosen = star_accounts(db).await?;
+    let mut stars = star_states(db, found.items.iter().map(|row| &*row.id)).await?;
     let through_tunnel = tunnel::describe(db).await?["on"] == true;
     let now = state.cx.clock.now_ms();
     let show = |row: domains::Model| {
         let check = checks.remove(&row.id);
         let records = records.remove(&row.id).unwrap_or_default();
-        let star = (is_star(&row) && row.certificate_id.is_none() && !through_tunnel).then(|| {
+        let has_one = check.as_ref().is_some_and(|check| check.ready);
+        let is_offered = star_of(&row.host).is_some()
+            || chosen.contains_key(&row.id)
+            || (records.account.is_some() && !has_one);
+        let star = is_offered && row.certificate_id.is_none() && !through_tunnel;
+        let star = star.then(|| {
             let state = stars.remove(&row.id).unwrap_or_default();
             StarCertificate::new(&records, chosen.remove(&row.id), state)
         });
@@ -384,7 +387,7 @@ pub async fn remove_records(
     caller.change(&state, plan, RemoveRecords { id: item }).await
 }
 
-/// Let Podnest get and renew the certificate of a star such as `*.shop.com`
+/// Let Podnest get and renew the certificate of a domain through a DNS account
 ///
 /// Only possible if `star_certificate` of the domain says so. For each new certificate, Podnest adds
 /// a TXT record at the DNS account that holds the domain, and removes it after some minutes.
@@ -401,7 +404,7 @@ pub async fn get_certificate(
     caller.change(&state, plan, GetCertificate { id: item }).await
 }
 
-/// Throw away the certificate that Podnest got for a star, and get no new one
+/// Throw away the certificate that Podnest got through a DNS account, and get no new one there
 #[utoipa::path(delete, path = "/services/{id}/domains/{item}/certificate",
     operation_id = "stop_domain_certificate",
     params(("id" = String, Path), ("item" = String, Path)),
