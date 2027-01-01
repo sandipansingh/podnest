@@ -39,8 +39,12 @@ use sha2::{Digest, Sha256};
 use tokio::time::{Instant, sleep};
 use x509_parser::pem::parse_x509_pem;
 
-use super::{Dns, HOUR, MINUTE, records::closest};
-use crate::{Engine, routes::Certificate, work::Every};
+use super::{Dns, HOUR, MINUTE, is_late, records::closest};
+use crate::{
+    Engine,
+    routes::{Certificate, Life},
+    work::Every,
+};
 
 /// For each answer of Let's Encrypt that takes time.
 const PATIENCE: RetryPolicy = RetryPolicy::new().timeout(Duration::from_secs(120));
@@ -265,6 +269,33 @@ pub(crate) async fn certificate(engine: &Engine, server_id: &str) -> Result<Opti
             Ok(None)
         }
     }
+}
+
+/// A certificate for `*.<apps domain>` that should have been replaced for long.
+pub(crate) struct NotRenewed {
+    pub host: String,
+    pub ends_at: i64,
+    pub problem: Option<String>,
+}
+
+/// `None` also once it ended and nobody wants a new one. Then each address has its own.
+pub(crate) async fn not_renewed(engine: &Engine) -> Result<Option<NotRenewed>> {
+    let (cx, now) = (&engine.cx, engine.cx.clock.now_ms());
+    let Some(domain) = needs_one(engine) else { return Ok(None) };
+    let Some(state) = wildcard(cx.db.read()).await? else { return Ok(None) };
+    let made = load(cx, WILDCARD).await?.certificate;
+    let Some(made) = made.filter(|made| made.apps_domain == *domain) else { return Ok(None) };
+    // It is renewed when a third of its time is left.
+    let starts_at = made.expires_at - (made.expires_at - made.renew_at) * 3;
+    let life = Life { starts_at, ends_at: made.expires_at };
+    if !is_late(life, now) || (!made.is_good(domain, now) && accounts(cx).await?.is_empty()) {
+        return Ok(None);
+    }
+    Ok(Some(NotRenewed {
+        host: format!("*.{domain}"),
+        ends_at: made.expires_at,
+        problem: state.problem,
+    }))
 }
 
 /// 15 minutes, then twice as long each time, up to a day.

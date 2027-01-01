@@ -13,7 +13,7 @@ export const GROUPS = [
   {
     event: 'server.*',
     label:
-      'A server does not answer, or runs out of memory or processor time, or is fine again, or was restarted',
+      'A server does not answer, runs out of memory or processor time, or gets no certificates for Podnest itself, or is fine again, or was restarted',
   },
   { event: 'disk.*', label: 'A disk is almost full, or has space again' },
   { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },
@@ -102,6 +102,15 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   }
   if (alert.rule === 'server.lost') {
     return `${name ?? 'A server'} ${closed ? 'did' : 'does'} not answer`
+  }
+  if (alert.rule === 'server.dashboard_certificate') {
+    return `The dashboard ${closed ? 'got' : 'gets'} no new certificate`
+  }
+  if (alert.rule === 'server.star_certificate') {
+    return `The certificate of the apps domain ${closed ? 'was' : 'is'} not renewed`
+  }
+  if (alert.rule === 'server.apps_certificate') {
+    return `Apps on ${name ?? 'a server'} ${closed ? 'got' : 'get'} no new certificate`
   }
   if (alert.rule === 'server.front_down') {
     return `Nobody ${closed ? 'could' : 'can'} open the sites on ${name ?? 'a server'}`

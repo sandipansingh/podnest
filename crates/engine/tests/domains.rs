@@ -155,20 +155,19 @@ fn a_certificate_that_caddy_cannot_renew_is_noticed_before_it_ends() {
         seen(&world, "shop.test").await;
         look(&world.engine, Some(&app.id)).await.unwrap();
         let check = row(&world, &id).await.1;
-        assert_eq!((check.ready, check.not_renewed_ends_at), (true, None));
+        assert_eq!((check.ready, check.not_renewed_since), (true, None));
 
         // Caddy's own ones are good for 12 hours. Its clock stands still, so it renews nothing.
         world.team.clock.advance(Duration::from_secs(10 * 60 * 60));
         look(&world.engine, Some(&app.id)).await.unwrap();
         let check = row(&world, &id).await.1;
-        let left = check.not_renewed_ends_at.unwrap() - check.checked_at;
-        assert!((1..=5 * 30 * 60 * 1000).contains(&left), "{left}");
+        assert_eq!(check.not_renewed_since, Some(check.checked_at));
         assert!(check.ready && check.problem.unwrap().contains("there is no new one yet"));
 
         world.team.clock.advance(Duration::from_secs(3 * 60 * 60));
         look(&world.engine, Some(&app.id)).await.unwrap();
         let check = row(&world, &id).await.1;
-        assert_eq!((check.ready, check.not_renewed_ends_at), (false, None));
+        assert_eq!((check.ready, check.not_renewed_since), (false, None));
         assert_eq!(check.no_certificate_since, Some(check.checked_at));
     });
 }
