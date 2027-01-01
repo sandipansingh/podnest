@@ -12,7 +12,7 @@ anything important yet.
 
 ## What you need
 
-- A fresh server with **Ubuntu 22.04, Ubuntu 24.04 or Debian 12**, on x86-64 or ARM64. So far this
+- A fresh server with **Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13**, on x86-64 or ARM64. So far this
   line was tried on Ubuntu 22.04 and 24.04.
 - At least 1 GB of memory and 5 GB of free disk. Podnest's own parts needed about 125 MB of memory
   together after some use, measured on an Intel server and not counting Docker.
