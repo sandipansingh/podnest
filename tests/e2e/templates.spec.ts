@@ -306,6 +306,7 @@ test('a service has the same tabs as an app', async ({ page, podnest }) => {
     redirects: [],
     headers: {},
     pages: {},
+    searchable: false,
   }
   await page.route(/\/services\/svc_1\/site-rules$/, (route) => route.fulfill({ json: rules }))
   const asked: string[] = []

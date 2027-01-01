@@ -429,10 +429,10 @@ fn hash<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// An error that the person who started the build should read.
 /// The field of the error when a registry allows no more downloads.
 pub(crate) const LIMIT: &str = "registry_limit";
 
+/// An error that the person who started the build should read.
 pub(crate) fn failed(message: impl Into<String>) -> Error {
     Error::invalid("build", message)
 }
