@@ -112,11 +112,13 @@ function Page({ project, data }: { project: Project; data: Data }) {
               title: name,
               icon: i === 0 ? Globe : GitBranch,
             })),
-            ...projectTabs.map((one) => ({
-              to: `${base}/${one.path}`,
-              title: one.title,
-              ...(one.path === 'settings' && { icon: Settings }),
-            })),
+            ...projectTabs
+              .filter((one) => one.fits?.(data.environments) ?? true)
+              .map((one) => ({
+                to: `${base}/${one.path}`,
+                title: one.title,
+                ...(one.path === 'settings' && { icon: Settings }),
+              })),
           ]}
         >
           {mayAddEnvironment && (

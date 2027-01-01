@@ -1,5 +1,5 @@
 import { type ComponentType, lazy } from 'react'
-import type { Project, Service } from '../../api/schema'
+import type { Environment, Project, Service } from '../../api/schema'
 import { Tabs } from '../../ui/Tabs'
 
 export { Trail } from '../../ui/Trail'
@@ -18,7 +18,10 @@ export type AppTab = Tab<{ app: Service; project: Project }> & {
   /** Leaves it out for some apps. */
   fits?: (app: Service) => boolean
 }
-export type ProjectTab = Tab<{ project: Project }>
+export type ProjectTab = Tab<{ project: Project }> & {
+  /** Leaves it out for some projects, by their environments. */
+  fits?: (environments: Environment[]) => boolean
+}
 
 const sorted = <T extends { order: number }>(tabs: T[]) =>
   tabs.toSorted((a, b) => a.order - b.order)

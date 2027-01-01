@@ -2892,6 +2892,89 @@
         ],
         "type": "string"
       },
+      "Compared": {
+        "properties": {
+          "differences": {
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            },
+            "type": "array"
+          },
+          "not_compared": {
+            "description": "What is in both, but can hold a secret or is in a secret store. This does not say whether it\nis the same",
+            "items": {
+              "$ref": "#/components/schemas/NotCompared"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "differences",
+          "not_compared"
+        ],
+        "type": "object"
+      },
+      "ComparedService": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Compared"
+          },
+          {
+            "properties": {
+              "here_id": {
+                "description": "Its ID in the first environment. Empty if it is not there",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ServiceKind"
+              },
+              "name": {
+                "type": "string"
+              },
+              "there_id": {
+                "description": "Its ID in the other environment. Empty if it is not there",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Comparison": {
+        "properties": {
+          "env_vars": {
+            "description": "Whether env vars were compared. Not if you may not read those of both environments",
+            "type": "boolean"
+          },
+          "services": {
+            "description": "By name. Those that are the same in both have no `differences`",
+            "items": {
+              "$ref": "#/components/schemas/ComparedService"
+            },
+            "type": "array"
+          },
+          "shared": {
+            "$ref": "#/components/schemas/Compared",
+            "description": "Env vars that belong to one of the two environments as a whole"
+          }
+        },
+        "required": [
+          "services",
+          "shared",
+          "env_vars"
+        ],
+        "type": "object"
+      },
       "ComposeDatabase": {
         "description": "A database that a project brings itself.",
         "properties": {
@@ -3987,6 +4070,48 @@
           "without_tests"
         ],
         "type": "object"
+      },
+      "Difference": {
+        "properties": {
+          "here": {
+            "description": "The value in the first environment. Never that of an env var"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DifferenceKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DifferenceState"
+          },
+          "there": {
+            "description": "The value in the other environment. Never that of an env var"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "state"
+        ],
+        "type": "object"
+      },
+      "DifferenceKind": {
+        "enum": [
+          "setting",
+          "source",
+          "env_var",
+          "file"
+        ],
+        "type": "string"
+      },
+      "DifferenceState": {
+        "enum": [
+          "only_here",
+          "only_there",
+          "different"
+        ],
+        "type": "string"
       },
       "DiskSpace": {
         "properties": {
@@ -9347,6 +9472,21 @@
         "required": [
           "chain",
           "key"
+        ],
+        "type": "object"
+      },
+      "NotCompared": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DifferenceKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
         ],
         "type": "object"
       },
@@ -24131,6 +24271,42 @@
         "summary": "Rename an environment",
         "x-podnest-action": "environments.rename",
         "x-podnest-permission": "environments.update"
+      }
+    },
+    "/environments/{id}/compare/{other}": {
+      "get": {
+        "description": "What is only in one of them, and what differs: services by their name, their settings, sources and\nenv vars. Addresses, servers, volumes and scheduled jobs are left out.",
+        "operationId": "compare_environments",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "other",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comparison"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Compare two environments of a project"
       }
     },
     "/environments/{id}/deploys": {

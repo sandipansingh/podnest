@@ -10,6 +10,18 @@ sidebar:
 Each project has environments, such as production and staging. Each has its own apps, databases and
 env vars. Add one with **New environment** in the project. Roles can differ for each project.
 
+### Compare two environments
+
+Once a project has two environments, it has the tab **Compare**. It shows which apps and databases are only in
+one of them, and which settings, sources and env vars differ. Use it before you bring something from
+staging to production.
+
+- Apps and databases belong together if they have the same name.
+- An env var is only called different or missing. Its value is not shown.
+- A secret that is in both is named, but not compared. Podnest does not say whether it is the same.
+- Domains, servers, volumes and scheduled jobs are not compared, and previews cannot be chosen.
+- You need to be allowed to see both environments.
+
 ## Tags
 
 A tag has a name and a color. Make them under **Settings**, then **Tags**, and add them to apps to find them.
