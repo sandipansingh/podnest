@@ -38,6 +38,7 @@ pub struct Caddy {
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
     cloudflare: Option<Cloudflare>,
+    proxies: Vec<String>,
     /// The apps that run on several servers.
     shares: Shares,
     http3: bool,
@@ -72,6 +73,7 @@ impl Caddy {
             here: String::new(),
             web: None,
             cloudflare: None,
+            proxies: Vec::new(),
             shares: Shares::default(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
@@ -110,6 +112,13 @@ impl Caddy {
     pub fn with_cloudflare(self, from: Vec<String>, hosts: Vec<String>) -> Self {
         let cloudflare = (!hosts.is_empty()).then_some(Cloudflare { from, hosts });
         Self { cloudflare, ..self }
+    }
+
+    /// Believes these addresses and ranges about every visitor, and that one came with HTTPS. They
+    /// are the owner's own web server or CDN in front of this server.
+    #[must_use]
+    pub fn with_proxies(self, proxies: Vec<String>) -> Self {
+        Self { proxies, ..self }
     }
 
     /// For a server with apps that run on several servers.
@@ -153,6 +162,7 @@ impl Caddy {
                 here: &self.here,
                 unknown: &unknown,
                 cloudflare: self.cloudflare.as_ref(),
+                proxies: &self.proxies,
                 certificates,
                 shares: &self.shares,
                 http3: self.http3,

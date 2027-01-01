@@ -895,6 +895,63 @@ async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_a_listed_proxy_is_believed_about_its_visitors() {
+    let world = world_with("one").await;
+    world.add_environment("front");
+    let network = format!("podnest-{}", world.environment("front"));
+    let subnet =
+        docker(&["network", "inspect", &network, "-f", "{{(index .IPAM.Config 0).Subnet}}"]);
+    let (start, last) = subnet.split_once('/').unwrap().0.rsplit_once('.').unwrap();
+    let address = format!("{start}.{}", last.parse::<u8>().unwrap() + 9);
+    world.start_app("front", "proxy", &["--ip", &address]).await;
+    world.start_app("front", "neighbour", &[]).await;
+    world.caddy.join(&world.environment("front")).await.unwrap();
+    let sites = [world.app("site.test", "prod", "one")];
+    let caddy = world.caddy.clone().with_proxies(vec![address]);
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+
+    // A visitor wrote the first address, and the proxy added the second.
+    let visitor = ("X-Forwarded-For", "6.6.6.6, 203.0.113.7");
+    let https = [visitor, ("X-Forwarded-Proto", "https")];
+    let seen = ask_from(&world, "proxy", "site.test", "/headers", &https).to_lowercase();
+    assert!(seen.starts_with("200 none "), "{seen}");
+    for line in ["x-forwarded-for: 203.0.113.7", "x-forwarded-proto: https"] {
+        assert!(seen.lines().any(|seen| seen.ends_with(line)), "{line} is missing in {seen}");
+    }
+    assert!(!seen.contains("6.6.6.6"), "{seen}");
+    let http = [visitor, ("X-Forwarded-Proto", "http")];
+    let seen = ask_from(&world, "proxy", "site.test", "/a?b=c", &http);
+    assert!(seen.starts_with("308 https://site.test/a?b=c"), "{seen}");
+
+    // The same words from others.
+    let seen = ask_from(&world, "neighbour", "site.test", "/headers", &https);
+    assert!(seen.starts_with("308 https://site.test/headers"), "{seen}");
+    told_with_https(&world, "site.test", &[]).await;
+
+    // The check of a domain: this proxy makes no circle, and one that is not listed does.
+    let here = "/.well-known/podnest";
+    assert_eq!(ask_from(&world, "proxy", "site.test", here, &https), "200 None");
+    let seen = ask_from(&world, "neighbour", "site.test", here, &https);
+    assert_eq!(seen, "200 None  without https");
+
+    // A proxy that asks with HTTPS. These are all networks of this world.
+    let caddy = world.caddy.clone().with_proxies(vec!["10.212.0.0/16".into()]);
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    let port = world.port(443);
+    let client = Client::builder()
+        .no_proxy()
+        .danger_accept_invalid_certs(true)
+        .resolve("site.test", ([127, 0, 0, 1], port).into())
+        .build()
+        .unwrap();
+    let request = client.get(format!("https://site.test:{port}/headers"));
+    let answer = request.header(visitor.0, visitor.1).send().await.unwrap();
+    assert!(answer.headers().get("alt-svc").is_none(), "the proxy may offer HTTP/3 itself");
+    let told = answer.text().await.unwrap().to_lowercase();
+    assert!(told.contains("x-forwarded-for: 203.0.113.7") && !told.contains("6.6.6.6"), "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_caddy_that_is_down_is_named() {
     let caddy = Caddy::new("/nowhere/admin.sock".into());
     let error = caddy.apply(&[], &Tls::Off).await.unwrap_err();

@@ -78,6 +78,7 @@ pub fn config(folder: &Path) -> Config {
         apps_domain: Some("apps.example.com".to_owned()),
         tls_internal: true,
         certificate_email: None,
+        proxies: Vec::new(),
         ..Config::default()
     }
 }

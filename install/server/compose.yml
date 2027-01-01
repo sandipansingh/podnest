@@ -20,6 +20,8 @@ x-settings: &settings
   PODNEST_TLS: ${PODNEST_TLS:-public}
   # Empty means only Let's Encrypt. With an address, ZeroSSL is asked when that fails.
   PODNEST_CERTIFICATE_EMAIL: ${PODNEST_CERTIFICATE_EMAIL:-}
+  # The web servers or the CDN in front of this server, as addresses or ranges. Empty means none.
+  PODNEST_PROXIES: ${PODNEST_PROXIES:-}
   # Otherwise freed memory is kept: by each thread, and after the first sign-in also in large blocks, because
   # checking a password needs one. Together that was up to 40 MB.
   MALLOC_ARENA_MAX: "2"

@@ -56,6 +56,10 @@ name, because browsers and programs may still send their sign-ins there.
 `PODNEST_CERTIFICATE_EMAIL=you@example.com` in `/opt/podnest/.env`, and then `podnest-admin start`, lets Caddy ask
 ZeroSSL when Let's Encrypt fails. It is off by default because both companies then get that address.
 
+`PODNEST_PROXIES=203.0.113.7,198.51.100.0/24` in `/opt/podnest/.env`, and then `podnest-admin start`, names the web
+servers or the CDN in front of this server. Only they are believed about who a visitor is and whether that one
+came with HTTPS.
+
 `PODNEST_HTTP3=on` in `/opt/podnest/.env`, and then `podnest-admin start`, offers HTTP/3 to visitors. It is off
 because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
 

@@ -40,3 +40,4 @@ old ones do. Leave compression off if secrets still worry you. Images, videos, a
 
 **IPv6:** Podnest cannot tell IPv6 visitors apart yet, so an app with IP rules refuses all of them.
 If a service such as Cloudflare passes visitors on, Podnest may see its address instead.
+For your own web server or another CDN, see [Behind another web server or CDN](/docs/domains/behind-a-proxy/).

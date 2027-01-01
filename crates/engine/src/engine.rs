@@ -128,6 +128,9 @@ impl Engine {
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
         let caddy = self.caddy(server_id).await?.with_cloudflare(domains::cloudflare(), behind);
+        // They stand in front of this server. Others have their own ways to the internet.
+        let proxies = if server_id == LOCAL_SERVER { self.config.proxies.clone() } else { vec![] };
+        let caddy = caddy.with_proxies(proxies);
         let caddy = caddy.with_shares(spread::of(self, server_id).await?);
         // Trying again what Caddy refused would end busy connections each time, for nothing.
         let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
