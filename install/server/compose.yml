@@ -34,6 +34,7 @@ services:
     environment:
       <<: *settings
       PODNEST_WEB_ADDR: 0.0.0.0:3000
+      PODNEST_DASHBOARD: ${PODNEST_DASHBOARD:-on}
     volumes:
       - /var/lib/podnest/data:/var/lib/podnest/data
       - /var/lib/podnest/run/engine:/var/lib/podnest/run/engine:ro

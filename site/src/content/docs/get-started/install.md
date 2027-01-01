@@ -85,6 +85,9 @@ This account owns the install.
 
 ![The first screen asks for your name, email and password](../../../assets/docs/setup.png)
 
+From version 0.1.5-preview.8, `--no-dashboard` installs only the API and the command line. See
+[Without the dashboard](/docs/operate/without-dashboard/).
+
 ## Keep the key safe
 
 Copy the file `/var/lib/podnest/data/secret.key` to a safe place outside the server. Without it,
