@@ -4,7 +4,7 @@
 //! repeats what it said.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -105,7 +105,8 @@ fn count(value: &Value) -> usize {
 }
 
 /// What was read. Apps, databases and services also have their `envs`, `storages` and `tasks`, or
-/// null where this version of Coolify does not tell.
+/// null where this version of Coolify does not tell. What has tasks also has the `server_timezone`
+/// of its server, if that is known.
 #[derive(Default)]
 pub struct Install {
     /// With their `environments`.
@@ -227,6 +228,8 @@ impl Coolify {
         if vars.sum::<usize>() > 2 * MOST_VARS {
             return Err(too_much());
         }
+        let servers = self.maybe("servers").await?.as_ref().and_then(rows).unwrap_or_default();
+        self.add_time_zones(&servers, &mut full).await?;
         let [applications, databases, services] =
             <[Vec<Row>; 3]>::try_from(full).unwrap_or_default();
 
@@ -239,8 +242,40 @@ impl Coolify {
                 git.push(row);
             }
         }
-        let servers = self.maybe("servers").await?.as_ref().and_then(rows).unwrap_or_default();
         Ok(Install { projects, applications, databases, services, git, servers: servers.len() })
+    }
+
+    /// Coolify reads the times of tasks in the time zone of the server they run on.
+    async fn add_time_zones(&self, servers: &[Row], full: &mut [Vec<Row>]) -> Result<()> {
+        let has_tasks = |row: &&mut Row| row.get("tasks").is_some_and(|tasks| count(tasks) > 0);
+        let mut with_tasks: Vec<_> = full.iter_mut().flatten().filter(has_tasks).collect();
+        let zone = |server: &Row| server.row("settings").owned("server_timezone");
+        let zones: BTreeSet<_> = servers.iter().map(zone).collect();
+        if with_tasks.is_empty() || zones.iter().all(Option::is_none) {
+            return Ok(());
+        }
+        let mut by_id = HashMap::new();
+        // Which server it is only matters if they differ.
+        if zones.len() > 1 {
+            if servers.len() > MOST_PLACES {
+                return Err(too_much());
+            }
+            for server in servers {
+                let (Some(id), Some(zone)) = (id(server), zone(server)) else { continue };
+                let there = self.maybe(&format!("servers/{id}/resources")).await?;
+                for one in there.as_ref().and_then(rows).unwrap_or_default() {
+                    by_id.extend(one.owned("uuid").map(|id| (id, zone.clone())));
+                }
+            }
+        }
+        for row in &mut with_tasks {
+            let own = row.text("uuid").and_then(|id| by_id.get(id));
+            let only = zones.first().filter(|_| zones.len() == 1).and_then(Option::as_ref);
+            if let Some(zone) = own.or(only) {
+                row.0.insert("server_timezone".into(), zone.as_str().into());
+            }
+        }
+        Ok(())
     }
 
     /// Adds what the list leaves out.
