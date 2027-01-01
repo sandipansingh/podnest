@@ -39,7 +39,7 @@ use crate::{
         environments::Place,
         git_polls,
         servers::check_place,
-        services::{BaseImage, Found, SourceSpec, free_slug, move_to},
+        services::{BaseImage, BuildPlace, Found, SourceSpec, free_slug, move_to},
         teams::limits,
         volumes,
     },
@@ -345,6 +345,8 @@ pub struct ChangeCompose {
     /// Replaces all of them.
     #[serde(default)]
     pub base_images: Option<Vec<BaseImage>>,
+    #[serde(default)]
+    pub build_on: Option<BuildPlace>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
     /// Only for undo: all settings as they were.
@@ -369,6 +371,7 @@ impl ChangeCompose {
             server_folders: None,
             registries: None,
             base_images: None,
+            build_on: None,
             memory_mb: None,
             timeout_seconds: None,
             back_to: None,
@@ -386,6 +389,7 @@ impl ChangeCompose {
             && self.server_folders.is_none()
             && self.registries.is_none()
             && self.base_images.is_none()
+            && self.build_on.is_none()
             && self.memory_mb.is_none()
             && self.timeout_seconds.is_none()
             && self.back_to.is_none()
@@ -422,6 +426,7 @@ impl ChangeCompose {
         if let Some(images) = &self.base_images {
             settings.base_images.clone_from(images);
         }
+        settings.build_on = self.build_on.unwrap_or(settings.build_on);
         settings.memory_mb = self.memory_mb.unwrap_or(settings.memory_mb);
         settings.timeout_seconds = self.timeout_seconds.unwrap_or(settings.timeout_seconds);
         Ok(settings)

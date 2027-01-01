@@ -4683,6 +4683,17 @@
               "null"
             ]
           },
+          "build_on": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BuildPlace",
+                "description": "Where its services with a `build` are built: `server` or `build_server`"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "compose": {
             "type": [
               "string",

@@ -64,7 +64,7 @@ choose another place:
 
 1. Add the server, open it, choose **Settings**, and tick **Builds apps**. For a server that only
    builds, take away the tick on **Runs apps, databases and other services**.
-2. In the app's settings, choose **On a build server**, and deploy.
+2. In the settings of the app or the Compose project, choose **On a build server**, and deploy.
 
 - It needs the same kind of processor as the server of the app, or the deploy fails and says so.
 - **Use only a server that you trust.** Its administrators can read the code, the env vars of the

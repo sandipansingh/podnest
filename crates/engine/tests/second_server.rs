@@ -27,7 +27,7 @@ use podnest_actions::{
         moves::{MoveService, is_moving, left},
         ports::{SetPorts, WantedPort},
         servers::{AddServer, CheckServer, OFFLINE, ONLINE, UpdateServer},
-        services::{DeleteService, RestoreService},
+        services::{BuildPlace, DeleteService, RestoreService},
         templates::{Definition, InstallTemplate, template_id},
         volumes::CreateVolume,
     },
@@ -409,6 +409,21 @@ chmod +x /usr/bin/buildctl"#;
         let log = world.log(&deploy).await;
         assert!(log.iter().any(|line| line.contains("Second builds this version")), "{log:?}");
         assert_eq!(runs(&format!("{id}-web")), Some(true));
+
+        // A project can also ask for it, although Podnest's own server builds again.
+        may(&world, LOCAL_SERVER, &["run", "build"]).await;
+        for (place, there) in [(BuildPlace::Server, false), (BuildPlace::BuildServer, true)] {
+            let mut change = ChangeCompose::new(&id);
+            change.build_on = Some(place);
+            world.act(change).await;
+            let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+            world.finish().await;
+            let row = world.deploy(&deploy).await;
+            assert_eq!(row.state, DeployState::Ready, "{:?}", row.reason);
+            let log = world.log(&deploy).await;
+            let built_there = log.iter().any(|line| line.contains("Second builds this version"));
+            assert_eq!(built_there, there, "{log:?}");
+        }
     }));
 }
 
