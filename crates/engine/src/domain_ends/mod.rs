@@ -52,7 +52,9 @@ inventory::submit! {
         seconds: 60 * 60,
         run: |engine| Box::pin(async move {
             let cx = &engine.cx;
-            if !due(cx).await?.is_empty() && let Some(real) = Rdap::open().await? {
+            let ours = ours(cx).await?;
+            let found = area::found(cx.db.read()).await?;
+            if !due(&ours, &found, cx.clock.now_ms()).is_empty() && let Some(real) = Rdap::open().await? {
                 ask(cx, &real, PAUSE).await?;
             }
             tell(cx, engine.config.dashboard_domain.as_deref()).await
@@ -94,40 +96,48 @@ async fn ours(cx: &Cx) -> Result<Vec<Ours>> {
     Ok(ours.collect())
 }
 
-/// The names to ask for now, those that waited longest first.
-async fn due(cx: &Cx) -> Result<Vec<String>> {
-    let ours = ours(cx).await?;
-    let found = area::found(cx.db.read()).await?;
-    let now = cx.clock.now_ms();
-    let wait = |end: &End| match (end.state, end.ends_at) {
-        (EndState::Failed, _) => 6 * HOUR,
-        (EndState::Known, Some(at)) if at - now < 2 * SOON => DAY,
+/// The names to ask for now. Teams take turns, so that one with many domains never holds up the
+/// others, and each begins with those that end soon.
+fn due(ours: &[Ours], found: &BTreeMap<String, End>, now: i64) -> Vec<String> {
+    let soon = |end: &End| end.ends_at.is_some_and(|at| at - now < 2 * SOON);
+    let wait = |end: &End| match end.state {
+        EndState::Failed => 6 * HOUR,
+        EndState::Known if soon(end) => DAY,
         // Nobody can take a year away, so once a week is enough.
         _ => 7 * DAY,
     };
-    let names = ours.iter().filter_map(|one| look_up(&one.host, &found));
-    let mut due: Vec<_> = names
-        .filter(|(_, end)| end.is_none_or(|end| now - end.asked_at >= wait(end)))
-        .map(|(name, end)| (end.map(|end| end.asked_at), name.to_owned()))
-        .collect();
-    due.sort_unstable();
-    due.dedup();
-    Ok(due.into_iter().map(|(_, name)| name).collect())
+    let mut teams: BTreeMap<&str, BTreeSet<_>> = BTreeMap::new();
+    for one in ours {
+        let Some((name, end)) = look_up(&one.host, found) else { continue };
+        if end.is_none_or(|end| now - end.asked_at >= wait(end)) {
+            let order = (!end.is_some_and(soon), end.map(|end| end.asked_at), name);
+            teams.entry(&one.team_id).or_default().insert(order);
+        }
+    }
+    let turns = teams.into_values().flat_map(|names| names.into_iter().enumerate());
+    let mut turns: Vec<_> = turns.collect();
+    turns.sort_unstable();
+    let mut seen = BTreeSet::new();
+    let names = turns.into_iter().map(|(_, (.., name))| name);
+    names.filter(|name| seen.insert(*name)).map(str::to_owned).collect()
 }
 
 /// Asks for the names that are due, a few at a time.
 pub async fn ask(cx: &Cx, registries: &dyn Registries, pause: Duration) -> Result<()> {
+    let ours = ours(cx).await?;
+    let mut found = area::found(cx.db.read()).await?;
     let mut asked = BTreeSet::new();
     while asked.len() < AT_ONCE {
         // Again each time: an answer can show that a longer name is the right one.
-        let Some(name) = due(cx).await?.into_iter().find(|name| !asked.contains(name)) else {
+        let names = due(&ours, &found, cx.clock.now_ms());
+        let Some(name) = names.into_iter().find(|name| !asked.contains(name)) else {
             return Ok(());
         };
         if !asked.is_empty() {
             sleep(pause).await;
         }
         let said = registries.ask(&name).await;
-        let before = area::found(cx.db.read()).await?.remove(&name).and_then(|end| end.ends_at);
+        let before = found.get(&name).and_then(|end| end.ends_at);
         let (state, ends_at) = match (said, before) {
             (Said::Ends(at), _) => (EndState::Known, Some(at)),
             (Said::NoAnswer, _) => (EndState::Failed, before),
@@ -141,6 +151,7 @@ pub async fn ask(cx: &Cx, registries: &dyn Registries, pause: Duration) -> Resul
         let tx = cx.db.begin_write().await?;
         area::save(&tx, &name, Some(&end)).await?;
         tx.commit().await?;
+        found.insert(name.clone(), end);
         asked.insert(name);
     }
     Ok(())
@@ -205,7 +216,7 @@ pub async fn tell(cx: &Cx, dashboard: Option<&str>) -> Result<()> {
                     "domain.registration_renewed",
                     Level::Success,
                     title,
-                    format!("It is yours for {days} more days."),
+                    format!("It is registered for {days} more days."),
                 )
             });
             close(&cx.db, &*cx.clock, dashboard, alert, notice.as_ref()).await?;
@@ -261,5 +272,37 @@ fn notice(cx: &Cx, event: &str, level: Level, title: String, text: String) -> No
         facts: Vec::new(),
         url: None,
         at_ms: cx.clock.now_ms(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn teams_take_turns_and_what_ends_soon_goes_first() {
+        let now = 1000 * DAY;
+        let one = |team: &str, host: &str| Ours {
+            team_id: team.into(),
+            service_id: "svc".into(),
+            host: host.into(),
+        };
+        let mut ours: Vec<_> = (0..50).map(|at| one("big", &format!("new{at:02}.test"))).collect();
+        ours.extend([one("small", "later.test"), one("small", "soon.test")]);
+        // Both teams use this one, and it is asked for once.
+        ours.push(one("small", "new00.test"));
+        let known = |asked_ago: i64, left: i64| End {
+            state: EndState::Known,
+            asked_at: now - asked_ago * DAY,
+            ends_at: Some(now + left * DAY),
+        };
+        let found = BTreeMap::from([
+            ("later.test".to_owned(), known(8, 300)),
+            ("soon.test".to_owned(), known(1, 20)),
+        ]);
+        let names = due(&ours, &found, now);
+        assert_eq!(names.len(), 52);
+        assert_eq!(names[0], "soon.test");
+        assert!(names[..5].contains(&"later.test".to_owned()), "{names:?}");
     }
 }

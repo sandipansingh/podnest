@@ -109,7 +109,8 @@ async fn list(State(state): State<AppState>, caller: Caller) -> Answer<DomainReg
                 ends_at: end.and_then(|end| end.ends_at),
                 asked_at: end.map(|end| end.asked_at),
             });
-        if !one.hosts.contains(&row.host) {
+        // They come in order, and a host can have several paths.
+        if one.hosts.last() != Some(&row.host) {
             one.hosts.push(row.host);
         }
     }
