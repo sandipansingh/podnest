@@ -31,13 +31,7 @@ export default function Importance({ app, project }: Props) {
           {(state) => (
             <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
               {/* A new value from the server, for example after an undo, starts the form again. */}
-              <Choice
-                key={place}
-                app={app}
-                project={project}
-                saved={place ?? null}
-                sleep={state}
-              />
+              <Choice key={place} app={app} project={project} saved={place ?? null} sleep={state} />
               <Facts />
             </div>
           )}
