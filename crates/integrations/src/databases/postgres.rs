@@ -35,7 +35,7 @@ user=$1 database=$2 new=podnest_restore
 export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s -c lc_messages=C -c search_path="
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-start=$folder/start all=$folder/all main=$folder/main late=$folder/late log=$folder/log
+start=$folder/start all=$folder/all main=$folder/main late=$folder/late own=$folder/own log=$folder/log
 drop() { dropdb -U "$user" --maintenance-db=template1 --if-exists --force "$1"; }
 sql() { psql -XqU "$user" -d template1 -v ON_ERROR_STOP=1 -v user="$user" "$@"; }
 fail() { drop "$new"; exit 1; }
@@ -84,8 +84,46 @@ SQL
     done
 fi
 
-# What belongs to the database itself is not in a copy: who may connect, how often, and its settings.
-# Without an old one, everybody may, as in every new database.
+# The settings of the database and how many may connect are in the copy too, under its old name, but
+# pg_restore leaves them out. They count if the database has none yet, as on a new server.
+if [ -n "$listed" ] && pg_restore --create --list "$start" |
+    grep -E '^[0-9]+; [0-9]+ [0-9]+ DATABASE PROPERTIES ' > "$own" &&
+    [ "$(sql -At -v database="$database" <<'SQL'
+SELECT count(*) FROM pg_database d WHERE datname = :'database' AND (datconnlimit <> -1
+    OR EXISTS (SELECT FROM pg_db_role_setting WHERE setdatabase = d.oid));
+SQL
+    )" = 0 ]; then
+    pg_restore --create --use-list="$own" -f "$folder/all.sql" "$start" || fail
+    awk -v new="$new" '
+        /^CREATE DATABASE / && name == "" {
+            name = substr($0, 17)
+            match(name, /^("([^"]|"")*"|[^ ]+)/)
+            name = substr(name, 1, RLENGTH)
+        }
+        /^-- Name: .*; Type: DATABASE PROPERTIES; / { inside = 1; next }
+        /^\\(connect|unrestrict)/ { inside = 0 }
+        !inside { next }
+        index($0, "ALTER DATABASE " name " ") == 1 {
+            $0 = "ALTER DATABASE " new substr($0, 16 + length(name))
+        }
+        /^ALTER ROLE / && (at = index($0, " IN DATABASE " name " SET ")) {
+            $0 = substr($0, 1, at + 12) new substr($0, at + 13 + length(name))
+        }
+        { print }' "$folder/all.sql" > "$folder/sql"
+    last=
+    # A setting that this version does not know any more is left out. The data matters more.
+    while psql -XqU "$user" -d template1 -f "$folder/sql" > /dev/null 2> "$log" || fail; do
+        role=$(sed -n 's/^.*ERROR:  role "\(.*\)" does not exist$/\1/p' "$log" | head -n 1)
+        if [ -z "$role" ] || [ "$role" = "$last" ]; then cat "$log" >&2; break; fi
+        last=$role
+        sql -v role="$role" <<'SQL' || fail
+CREATE ROLE :"role" NOLOGIN;
+SQL
+    done
+fi
+
+# Who may connect is only known from the old database, and its settings count more than those of the
+# copy. Without an old one, everybody may, as in every new database.
 sql -v new="$new" -v database="$database" > /dev/null <<'SQL' || fail
 SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO PUBLIC', :'new')
     WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'database' AND datacl IS NOT NULL) \gexec
@@ -94,7 +132,7 @@ SELECT format('GRANT %s ON DATABASE %I TO %s', a.privilege_type, :'new',
         || CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
     FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = :'database' \gexec
 SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', :'new', datconnlimit)
-    FROM pg_database WHERE datname = :'database' \gexec
+    FROM pg_database WHERE datname = :'database' AND datconnlimit <> -1 \gexec
 -- In some settings, each word of a list is quoted by itself.
 SELECT CASE s.setrole WHEN 0 THEN format('ALTER DATABASE %I', :'new')
         ELSE format('ALTER ROLE %I IN DATABASE %I', pg_get_userbyid(s.setrole), :'new') END
@@ -724,6 +762,12 @@ mod tests {
             let stranger = DbSpec { username: "stranger".into(), ..db.clone() };
             assert!(container.query(&stranger, "s", "SELECT 1").is_err());
 
+            // What was set since then counts more than what the copy holds.
+            query(r#"ALTER DATABASE "my-shop" SET timezone = 'Asia/Tokyo'"#);
+            let newer = query(all);
+            container.ok(&Postgres.restore(&db), &copy);
+            assert_eq!(query(all), newer, "{version}");
+
             // As long as nobody took it away, everybody may connect.
             query(r#"GRANT CONNECT ON DATABASE "my-shop" TO PUBLIC"#);
             container.ok(&Postgres.restore(&db), &copy);
@@ -733,6 +777,44 @@ mod tests {
             container.ok(&Postgres.restore(&usual), &copy);
             let usual = DbSpec { username: "stranger".into(), ..usual };
             assert_eq!(container.query(&usual, "s", "SELECT 1").unwrap(), "1");
+        }
+    }
+
+    /// They are in every copy, but `pg_restore` leaves them out.
+    #[test]
+    fn a_new_database_gets_the_settings_of_the_old_one() {
+        for version in ["15-alpine", "18"] {
+            let old = DbSpec { database: "old \"shop".into(), ..sample(version) };
+            let password = old.password.expose();
+            let one = Container::start(&old);
+            one.query(
+                &old,
+                password,
+                r#"CREATE ROLE "the reader"; CREATE SCHEMA "my app";
+                CREATE TABLE "my app".orders (id int);
+                ALTER DATABASE "old ""shop" SET search_path = "my app", "$user", public;
+                ALTER DATABASE "old ""shop" SET "app.Key" = 'it''s, "this"
+ALTER DATABASE is a word here';
+                ALTER ROLE "the reader" IN DATABASE "old ""shop" SET work_mem = '7MB';
+                ALTER DATABASE "old ""shop" CONNECTION LIMIT 33"#,
+            )
+            .unwrap();
+            let all = r#"SELECT (SELECT json_agg(json_build_array(pg_get_userbyid(setrole), setconfig)
+                    ORDER BY setrole) FROM pg_db_role_setting s WHERE s.setdatabase = d.oid),
+                datconnlimit FROM pg_database d WHERE datname = current_database()"#;
+            let before = one.query(&old, password, all).unwrap();
+            assert!(before.contains("the reader") && before.ends_with("|33"), "{before}");
+            let copy = one.ok(&Postgres.dump(&old), b"");
+
+            let new = DbSpec { database: "new-shop".into(), ..old.clone() };
+            let two = Container::start(&new);
+            let query = |sql: &str| two.query(&new, password, sql).unwrap();
+            two.ok(&Postgres.restore(&new), &copy);
+            assert_eq!(query(all), before, "{version}");
+            assert_eq!(query("SELECT count(*) FROM orders"), "0");
+            let others = "SELECT count(*) FROM pg_database WHERE datname ~ 'old|restore'";
+            assert_eq!(query(others), "0");
+            assert_eq!(query("SELECT rolcanlogin FROM pg_roles WHERE rolname = 'the reader'"), "f");
         }
     }
 
