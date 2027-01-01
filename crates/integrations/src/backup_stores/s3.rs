@@ -11,9 +11,11 @@ use std::{
 };
 
 use async_trait::async_trait;
+use base64::{Engine, prelude::BASE64_STANDARD};
 use bytes::{Bytes, BytesMut};
 use chrono::{DateTime, Utc};
 use futures_util::stream;
+use md5::{Digest, Md5};
 use podnest_core::{Error, Result};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -237,7 +239,11 @@ impl Bucket {
         let parts = key.split('/').filter(|part| !part.is_empty());
         let mut url = join(&self.url, [self.name.as_str()].into_iter().chain(parts))?;
         set_query(&mut url, query);
-        let headers = self.signer.sign(&method, &url, &[], &body, SystemTime::now());
+        // A bucket that locks its files for a while takes none without this. All servers know it,
+        // unlike the newer checksums.
+        let md5 = (method == Method::PUT).then(|| BASE64_STANDARD.encode(Md5::digest(&body)));
+        let extra = md5.as_deref().map(|md5| ("content-md5", md5));
+        let headers = self.signer.sign(&method, &url, extra.as_slice(), &body, SystemTime::now());
         // A slow line still gets 50 KB a second through.
         let patience = Duration::from_secs(60 + body.len() as u64 / 50_000);
         let request = self.http.request(method, url).timeout(patience).body(body);
@@ -811,6 +817,29 @@ mod tests {
             assert!(error.public_message().contains("S3 storage"), "{error}");
             assert_eq!(asked(&server, "DELETE").await.len(), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn a_bucket_that_locks_its_files_takes_small_and_large_ones() {
+        let server = taking_parts(FINISHED).await;
+        Mock::given(method("PUT"))
+            .and(|request: &Asked| {
+                let sum = BASE64_STANDARD.encode(Md5::digest(&request.body));
+                let signed = request.headers["authorization"].to_str().unwrap();
+                request.headers.get("content-md5").is_none_or(|given| given != sum.as_str())
+                    || !signed.contains("SignedHeaders=content-md5;host;")
+            })
+            .respond_with(problem(400, "InvalidRequest", "Missing required header: Content-MD5"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/backups/podnest/main/small"))
+            .respond_with(ResponseTemplate::new(200))
+            .with_priority(9)
+            .mount(&server)
+            .await;
+        let store = store(&server.uri(), 4);
+        assert_eq!(store.put("small", data("abc")).await.unwrap(), 3);
+        assert_eq!(store.put("1.dump", data("abcdefghij")).await.unwrap(), 10);
     }
 
     /// Like `store`, and waits while the server puts a file together.
