@@ -3,7 +3,7 @@
 //! The limit of a whole team is set by the owner of the install, so a team cannot raise its own.
 //! The limits inside a team are set by that team's Owner.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
@@ -27,7 +27,7 @@ use crate::{
     areas::{
         backups::ways_back,
         commands,
-        deploys::{RUNNING, switch_group},
+        deploys::{ENDING, RUNNING, switch_group},
         env_vars::scope_target,
         environments::Place,
         services::{self as area, AppSettings},
@@ -324,7 +324,7 @@ pub fn grows(old: &Value, new: &Value) -> bool {
 /// memory or processor. When it fails, the whole change is taken back. Do not call it when a
 /// service gets smaller, so that people can always go below a limit that was lowered.
 pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) -> Result<()> {
-    hold_all(tx, environment_id, service_id, None).await
+    hold_all(tx, environment_id, service_id, None, None).await
 }
 
 /// The same before an earlier version of a service runs again, which may be larger than the one
@@ -342,7 +342,22 @@ pub async fn hold_version(
     if !grows(&now, &version.settings.0) {
         return Ok(());
     }
-    hold_all(tx, &service.environment_id, Some(&service.id), Some(version)).await
+    hold_all(tx, &service.environment_id, Some(&service.id), Some(version), None).await
+}
+
+/// Whether an old version of a service still fits in the limits while it finishes its work beside
+/// the new one. All others that finish theirs now count too. The limit of one service is for the
+/// app, so it does not.
+pub async fn fits_beside(
+    tx: &WriteTx,
+    service: &services::Model,
+    old: &deploys::Model,
+) -> Result<bool> {
+    match hold_all(tx, &service.environment_id, None, None, Some(old)).await {
+        Ok(()) => Ok(true),
+        Err(Error::Conflict { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// What each service was deployed with, for every version that runs or is about to: the live one,
@@ -409,6 +424,33 @@ async fn open_commands(tx: &WriteTx, services: &[services::Model]) -> Result<Has
     Ok(found)
 }
 
+/// What the old versions were deployed with that finish their work now, and `old`. By the ID of the
+/// service.
+async fn ending(
+    tx: &WriteTx,
+    services: &[services::Model],
+    old: &deploys::Model,
+) -> Result<HashMap<String, Vec<Value>>> {
+    let open = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.starts_with(ENDING))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+    let mut ids: HashSet<String> = HashSet::from([old.id.clone()]);
+    for job in open.all(&**tx).await? {
+        ids.extend(job.payload.0["deploy_id"].as_str().map(str::to_owned));
+    }
+    let here: HashSet<&str> = services.iter().map(|service| &*service.id).collect();
+    let mut found: HashMap<String, Vec<Value>> = HashMap::new();
+    for some in ids.into_iter().collect::<Vec<_>>().chunks(500) {
+        let rows = deploys::Entity::find().filter(deploys::Column::Id.is_in(some));
+        for row in rows.all(&**tx).await? {
+            if here.contains(&*row.service_id) {
+                found.entry(row.service_id).or_default().push(row.settings.0);
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Without a processor limit, there is nothing larger.
 fn larger(one: (i64, Option<i64>), other: (i64, Option<i64>)) -> (i64, Option<i64>) {
     (one.0.max(other.0), one.1.zip(other.1).map(|(one, other)| one.max(other)))
@@ -419,6 +461,7 @@ async fn hold_all(
     environment_id: &str,
     service_id: Option<&str>,
     version: Option<&deploys::Model>,
+    old: Option<&deploys::Model>,
 ) -> Result<()> {
     let place = Place::find(&**tx, environment_id).await?;
     let mut scopes = vec![
@@ -447,6 +490,10 @@ async fn hold_all(
             ScopeType::Service => HashMap::new(),
             _ => open_commands(tx, &services).await?,
         };
+        let ending = match old {
+            Some(old) => ending(tx, &services, old).await?,
+            None => HashMap::new(),
+        };
         let amounts = services.iter().map(|service| {
             let version = version.filter(|version| version.service_id == service.id);
             let runs = versions.get(&service.id).into_iter().flatten();
@@ -457,6 +504,12 @@ async fn hold_all(
             // Each server may use as much as the first one.
             let servers = copies.get(&service.id).map_or(1, |copies| copies.saturating_add(1));
             let (memory, cpu) = times(most(amounts), servers);
+            let old = ending.get(&service.id).into_iter().flatten();
+            let (memory, cpu) = old.fold((memory, cpu), |sum, old| {
+                let (memory, cpu) = times(amounts(old), servers);
+                let cpu = sum.1.zip(cpu).map(|(sum, cpu)| sum.saturating_add(cpu));
+                (sum.0.saturating_add(memory), cpu)
+            });
             // A command gets as much as one container of the app.
             let Some(commands) = commands.get(&service.id) else { return (memory, cpu) };
             let (more_memory, more_cpu) = times(most(amounts_of_one), *commands);

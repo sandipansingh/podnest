@@ -589,6 +589,10 @@ pub fn switch_group(service_id: &str) -> String {
     format!("switch:{service_id}")
 }
 
+/// The handler and the start of the group of the job that looks whether an old version has finished
+/// its work. The payload holds the `deploy_id`.
+pub const ENDING: &str = "ending";
+
 /// In the job of a deploy.
 const NO_CACHE: &str = "no_cache";
 

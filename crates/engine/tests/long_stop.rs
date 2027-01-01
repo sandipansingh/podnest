@@ -4,8 +4,11 @@ mod world;
 
 use std::time::{Duration, Instant};
 
-use podnest_actions::areas::deploys::{Rollback, StopApp};
-use podnest_db::testing::both;
+use podnest_actions::areas::{
+    deploys::{Rollback, StopApp},
+    teams::limits::{Amounts, CreateLimit},
+};
+use podnest_db::{kinds::ScopeType, testing::both};
 use serde_json::json;
 use world::{App, World, docker, run, runs};
 
@@ -67,4 +70,22 @@ fn an_old_version_finishes_its_work_while_the_app_goes_on() {
         after(&world, 61).await;
         assert_eq!(runs(&three), Some(false));
     }));
+}
+
+#[test]
+fn an_old_version_that_does_not_fit_in_the_limit_of_the_team_gets_a_minute() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("worker").await;
+        app.set("docker", json!({ "stop_seconds": 1800 })).await;
+        app.set("memory_mb", json!(64)).await;
+        // Enough for one version, but not for two.
+        let limit = CreateLimit::new(ScopeType::Team, &world.team.id, Amounts::memory(100));
+        world.act(limit).await;
+        let one = version(&app, "one", 1000).await;
+        version(&app, "two", 1).await;
+        after(&world, 31).await;
+        assert_eq!(runs(&one), Some(false));
+        assert_eq!(app.visit("/").await, (200, "two\n".into()));
+    });
 }
