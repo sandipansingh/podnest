@@ -55,6 +55,7 @@ services:
     expose:
       - 80
     restart: unless-stopped
+    mem_limit: 3g
 volumes:
   discourse-postgresql-data: null
   discourse-redis-data: null

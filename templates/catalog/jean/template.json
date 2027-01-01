@@ -13,7 +13,7 @@
     "worktrees"
   ],
   "docs": "https://github.com/coollabsio/jean/blob/main/docs/headless-server.md",
-  "version": "-v1.0.16}",
+  "version": "v1.0.16",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/jean.yaml",

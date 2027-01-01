@@ -1,0 +1,25 @@
+{
+  "uptime-kuma": { "louislam/uptime-kuma:2": "louislam/uptime-kuma:2.5.7" },
+  "n8n": { "n8nio/n8n:2.47.7": "n8nio/n8n:2.47.6", "n8nio/runners:2.47.7": "n8nio/runners:2.47.6" },
+  "wordpress-with-mariadb": { "wordpress:7.1.4": "wordpress:7.1.3" },
+  "nextcloud": { "lscr.io/linuxserver/nextcloud:35.0.3": "lscr.io/linuxserver/nextcloud:35.0.2" },
+  "ghost": { "ghost:6": "ghost:6.84.0" },
+  "gitea": { "gitea/gitea:28.4.0": "gitea/gitea:28.3.0" },
+  "vaultwarden": { "vaultwarden/server:1.37.5": "vaultwarden/server:1.37.4" },
+  "grafana": { "grafana/grafana:13.3.1": "grafana/grafana:13.3.0" },
+  "umami": { "ghcr.io/umami-software/umami:3.5.0": "ghcr.io/umami-software/umami:3.4.0" },
+  "plausible": { "ghcr.io/plausible/community-edition:v3.2.1": "ghcr.io/plausible/community-edition:v3.1.0" },
+  "minio": { "pgsty/minio:RELEASE.2026-06-18T00-00-00Z": "pgsty/minio:RELEASE.2026-04-17T00-00-00Z" },
+  "nocodb": { "nocodb/nocodb:2026.10.1": "nocodb/nocodb:2026.10.0" },
+  "immich": {
+    "ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-v3.4.1}": "ghcr.io/immich-app/immich-server:v3.4.0",
+    "ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-v3.4.1}": "ghcr.io/immich-app/immich-machine-learning:v3.4.0"
+  },
+  "jellyfin": { "lscr.io/linuxserver/jellyfin:10.11.8": "lscr.io/linuxserver/jellyfin:10.11.7" },
+  "paperless-ngx": { "ghcr.io/paperless-ngx/paperless-ngx:2.20.15": "ghcr.io/paperless-ngx/paperless-ngx:2.20.14" },
+  "open-webui": { "ghcr.io/open-webui/open-webui:v0.13.3": "ghcr.io/open-webui/open-webui:v0.13.2" },
+  "stirling-pdf": { "stirlingtools/stirling-pdf:3.3.0": "stirlingtools/stirling-pdf:3.2.2" },
+  "directus": { "directus/directus:12": "directus/directus:12.5.1" },
+  "freshrss": { "freshrss/freshrss:1.30.4": "freshrss/freshrss:1.30.3" },
+  "metabase": { "metabase/metabase:v0.65.4.4": "metabase/metabase:v0.65.4.3" }
+}

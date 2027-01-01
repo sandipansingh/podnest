@@ -8,7 +8,7 @@ use podnest_db::{
 };
 
 use super::{Definition, Fill, Make, Values, Variable, own};
-use crate::areas::compose::{Stack, Web, address};
+use crate::areas::compose::{Checked, Stack, Web, address};
 
 /// The newest version in the list. The list has only what was started and tested.
 ///
@@ -114,6 +114,15 @@ pub(super) fn is_for_sign_in(variable: &Variable) -> bool {
 
 /// Whether Podnest can run it, whatever people fill in. Some ask for a power that no service gets.
 pub fn check(template: &Definition) -> Result<()> {
+    sample(template).map(drop)
+}
+
+/// Whether it has volumes or folders, so that there is something to back up.
+pub fn keeps_data(template: &Definition) -> bool {
+    sample(template).is_ok_and(|checked| !checked.data.is_empty())
+}
+
+fn sample(template: &Definition) -> Result<Checked> {
     let asked = template.variables.iter().filter(|v| v.is_input() && v.required);
     let given = asked.map(|variable| (variable.name.clone(), Secret::from("x"))).collect();
     let own = Own {
@@ -124,5 +133,5 @@ pub fn check(template: &Definition) -> Result<()> {
         given: &given,
         kept: &Values::new(),
     };
-    fill(template, &own)?.stack.check().map(drop)
+    fill(template, &own)?.stack.check()
 }

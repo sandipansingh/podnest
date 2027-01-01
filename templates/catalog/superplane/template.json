@@ -10,7 +10,7 @@
     "workflows"
   ],
   "docs": "https://docs.superplane.com/",
-  "version": "-v1.0.0}",
+  "version": "v1.0.0",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/superplane.yaml",

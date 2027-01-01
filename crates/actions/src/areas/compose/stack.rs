@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::file::{Project, project_path, read_env_file, server_folder};
+use super::file::{From as Source, Project, project_path, read_env_file, server_folder};
 use crate::{Cx, areas::services::BaseImage};
 
 const MOST_FILES: usize = 200;
@@ -117,6 +117,11 @@ impl Stack {
             self.open_ports,
             &env,
         )?;
+        // A file that comes with it is no data, also where nobody wrote `:ro`.
+        let comes_with = |path: &String| {
+            path.strip_prefix("./").is_some_and(|path| self.files.contains_key(path))
+        };
+        checked.data.retain(|path| !comes_with(path));
         // Like in Docker Compose, the file .env next to it has values too.
         let beside = self.files.get(".env").map(|text| read_env_file(text.expose()));
         for name in beside.unwrap_or_default().keys() {
@@ -155,9 +160,12 @@ impl Stack {
 }
 
 /// What a check found, for the person who decides.
+#[derive(Default)]
 pub struct Checked {
     /// The image or the build folder of each service.
     pub images: BTreeMap<String, String>,
+    /// What holds its data: its volumes, and the folders of the project that it can write.
+    pub data: BTreeSet<String>,
     pub warnings: Vec<String>,
     /// The variables without a value.
     pub missing: BTreeSet<String>,
@@ -225,7 +233,13 @@ pub fn check_file(
             (name.clone(), build.or_else(|| service.image.clone()).unwrap_or_default())
         })
         .collect();
-    Ok(Checked { images, warnings, missing: project.missing })
+    let mounts = project.services.values().flat_map(|service| &service.mounts);
+    let data = mounts.filter(|mount| !mount.read_only).filter_map(|mount| match &mount.from {
+        Source::Volume(name) => Some(name.clone()),
+        Source::Project(path) => Some(format!("./{path}")),
+        Source::Server(_) => None,
+    });
+    Ok(Checked { images, data: data.collect(), warnings, missing: project.missing })
 }
 
 /// Fails if a folder has a wrong path, or lies in another one that the app can write.

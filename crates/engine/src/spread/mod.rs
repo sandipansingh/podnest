@@ -41,6 +41,7 @@ use crate::{
     Engine, deploy,
     host::{ContainerState, ENVIRONMENT, Host},
     network::network_name,
+    servers::processor::check_same,
     sites,
     work::{Every, Handler},
 };
@@ -260,8 +261,9 @@ async fn copy(
                 || Error::conflict("This version has no image any more. Deploy it again first.");
             let image = row.image.as_deref().ok_or_else(gone)?;
             if host.image_id(image).await?.is_none() {
-                host.disk().await?.check_room_for_build()?;
                 let here = engine.host(&found.service.server_id).await?;
+                check_same(&*here, &*host, "So this app cannot run on both.").await?;
+                host.disk().await?.check_room_for_build()?;
                 let copy = async { host.load_image(here.save_image(image).await?).await };
                 let slow = |_| Error::conflict("Copying the image took more than an hour.");
                 let copy = engine.checking.besides(&row.id, timeout(COPY_TIMEOUT, copy));

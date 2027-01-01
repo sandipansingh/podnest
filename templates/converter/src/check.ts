@@ -15,6 +15,9 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 // These would hand a third-party image the machine that runs the test.
 const POWERFUL = ["docker_socket", "privileged", "host_network", "host_pid", "host_path", "devices", "gpu"];
 
+// What Podnest gives each container without a limit of its own.
+const MEMORY = "1024m";
+
 export interface Result { ok: boolean; version: string; checked_at: string; seconds: number; reason?: string; log?: string }
 
 function get(port: number, host: string, path: string): Promise<number> {
@@ -73,8 +76,11 @@ export async function check(template: Template, options: { timeoutSeconds?: numb
     chmodSync(path, file.content.startsWith("#!") ? 0o755 : 0o644);
   }
   writeFileSync(join(dir, "compose.yaml"), stringify(template.compose, { lineWidth: 0, aliasDuplicateObjects: false }));
-  const publish: Record<string, { ports: string[] }> = {};
-  for (const r of template.web) (publish[r.service] ??= { ports: [] }).ports.push(`127.0.0.1::${r.port}`);
+  const publish: Record<string, { ports?: string[]; mem_limit?: string }> = {};
+  for (const [name, service] of Object.entries<any>(template.compose.services)) {
+    if (!service.mem_limit && !service.deploy?.resources?.limits?.memory) publish[name] = { mem_limit: MEMORY };
+  }
+  for (const r of template.web) ((publish[r.service] ??= {}).ports ??= []).push(`127.0.0.1::${r.port}`);
   writeFileSync(join(dir, "check.yaml"), stringify({ services: publish }));
   writeFileSync(join(dir, ".env"), envFile(env), { mode: 0o600 });
 

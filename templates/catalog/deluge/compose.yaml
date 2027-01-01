@@ -11,6 +11,7 @@ services:
       - TZ=UTC
     volumes:
       - config:/config
-      - ${DOWNLOADS_PATH}:/downloads
+      - downloads:/downloads
 volumes:
   config: {}
+  downloads: {}

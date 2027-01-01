@@ -28,6 +28,7 @@ services:
       - gitlab-data:/var/opt/gitlab
     shm_size: 256m
     restart: unless-stopped
+    mem_limit: 6g
 volumes:
   gitlab-config: null
   gitlab-logs: null

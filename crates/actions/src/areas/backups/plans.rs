@@ -15,7 +15,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ByTime, DAY_MS, Kept, PODNEST, Schedule, Thing, store_of_team};
+use super::{ByTime, DAY_MS, Kept, PODNEST, Schedule, Thing, store_of_team, warnings_of};
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
 const MOST_KEPT: i64 = 10_000;
@@ -60,9 +60,9 @@ async fn check(
     tx: &WriteTx,
     plan: &mut backup_plans::Model,
     by_time: ByTime,
-    thing: &Thing,
+    team_id: &str,
 ) -> Result<backup_stores::Model> {
-    let store = store_of_team(&**tx, &plan.store_id, thing.team_id()).await?;
+    let store = store_of_team(&**tx, &plan.store_id, team_id).await?;
     plan.schedule = plan.schedule.trim().to_owned();
     Schedule::parse(&plan.schedule, &plan.time_zone)?;
     plan.keep_count = limit("keep_count", plan.keep_count)?;
@@ -202,8 +202,20 @@ impl CreatePlan {
         let thing = self.thing(tx).await?;
         thing.check_told(self.offline)?;
         let mut row = self.row.clone().into();
-        let store = check(tx, &mut row, self.row.by_time, &thing).await?;
+        let store = check(tx, &mut row, self.row.by_time, thing.team_id()).await?;
         Ok((row, thing.warnings(&store)))
+    }
+
+    /// For a service with files that is made together with this plan, so that it is not there yet.
+    /// What the plan will be, and what to know about it.
+    pub(in crate::areas) async fn check_for_new(
+        &self,
+        tx: &WriteTx,
+        team_id: &str,
+    ) -> Result<(Value, Vec<String>)> {
+        let mut row = self.row.clone().into();
+        let store = check(tx, &mut row, self.row.by_time, team_id).await?;
+        Ok((describe(&row, self.row.by_time.any()), warnings_of(&store, false, true)))
     }
 }
 
@@ -326,7 +338,7 @@ impl ChangePlan {
             weekly: edit.keep_weekly.unwrap_or(before.weekly),
             monthly: edit.keep_monthly.unwrap_or(before.monthly),
         };
-        let store = check(tx, &mut new, keeps, &thing).await?;
+        let store = check(tx, &mut new, keeps, thing.team_id()).await?;
         let moved = old.store_id != new.store_id;
         let warnings = if moved { thing.warnings(&store) } else { Vec::new() };
         Ok(((old, had), (new, keeps.any()), warnings))
