@@ -17,7 +17,7 @@ it. This does not work for databases and one-click services.
 Choose **Settings**, then **Connections**, then **New connection**. Pick the provider under
 **Secret stores**: Vault or OpenBao, Infisical, Doppler, Phase, AWS Secrets Manager or Parameter
 Store, Azure Key Vault or Scaleway. From version 0.1.5-preview.6 there is also
-[1Password](#1password). Fill in the fields and save.
+[1Password](#1password), and from the version after 0.1.5-preview.7 [Oracle Cloud](#oracle-cloud). Fill in the fields and save.
 
 **Give Podnest a token that reads only what your apps need.** Whoever may change env vars and use the
 connection can read everything the token can read, by deploying an app that shows it.
@@ -32,6 +32,19 @@ The address cannot be `127.0.0.1`, and only the first team can use one in a priv
 
 A path is `vault/item/field` or `vault/item/section/field`. You can also paste the **secret
 reference** that 1Password copies, which starts with `op://`. If a name has a `/` in it, use its id.
+
+## Oracle Cloud
+
+**Experimental:** never tried with a real account at Oracle.
+
+Make a user in Oracle Cloud that only Podnest uses, and add an **API key** to it. Oracle then shows the
+text of a configuration file with the user, the fingerprint, the tenancy and the region, and gives you
+the private key as a `.pem` file. Copy them into the fields. The key must not have a password.
+
+Allow the user's group to read the secrets of one compartment:
+`Allow group podnest to read secret-bundles in compartment shop`.
+
+A path is the name of a secret, such as `database-url`. Podnest reads its current version.
 
 ## Use it in an env var
 
