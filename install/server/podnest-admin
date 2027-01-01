@@ -12,6 +12,7 @@ units=/etc/systemd/system
 request=$data/run/engine/update-request # written by engine, when someone presses "Update"
 answer=$data/run/engine/update-status.json # our answer to it
 domains_request=$data/run/engine/domains-request # the same two files, for other domains
+trusted=$data/certificates # own.pem from "trust", and all.pem, which web and engine use
 saved=$app/domains-before # the domains that "change-domain --back" uses again
 domains_answer=$data/run/engine/domains-status.json
 version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
@@ -47,6 +48,9 @@ Usage: podnest-admin <command>
   stop-sites                   Stop Caddy, so that nobody can open a site or the dashboard. It stays
                                stopped until "start-sites", also after a restart or an update
   start-sites                  Let visitors in again
+  trust FILE                   Also trust the certificate authorities in FILE, such as your company's own.
+                               FILE holds all of them, and replaces those from before
+  trust --remove               Trust only the public ones again
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
@@ -136,6 +140,7 @@ start() {
   chown "$user:$user" "$data/data" "$data/backups" "$data/run/engine" "$data/run/caddy"
   find "$data/data" -maxdepth 1 -type f -exec chown -h "$user:$user" {} +
   chown -R "$user:$user" "$data/caddy"
+  join_certificates
   save_setting PODNEST_DOCKER_GROUP "$(stat -c %g /var/run/docker.sock)"
 
   sed -e "s|@DASHBOARD_DOMAIN@|$(setting PODNEST_DASHBOARD_DOMAIN)|" -e "s|@ISSUERS@|$issuer|" \
@@ -168,6 +173,59 @@ start() {
     pass_on remember-address "$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved")" </dev/null >/dev/null ||
       say "Warning: Podnest could not note the dashboard's old domain. Do not give it to an app."
   fi
+}
+
+# The list of the image changes with updates, so it is joined with the own ones at each start.
+join_certificates() {
+  mkdir -p "$trusted"
+  chmod 755 "$trusted"
+  if [ ! -s "$trusted/own.pem" ]; then
+    rm -f "$trusted/all.pem" "$app/certificates.env"
+    return
+  fi
+  { docker run --rm --network none --entrypoint cat "$(setting PODNEST_IMAGE):$(setting PODNEST_VERSION)" /etc/ssl/certs/ca-certificates.crt &&
+    echo && cat "$trusted/own.pem"; } >"$trusted/all.new" || fail "The list of certificate authorities could not be read from Podnest's image."
+  chmod 644 "$trusted/all.new"
+  mv "$trusted/all.new" "$trusted/all.pem"
+  # Git does not look at the first one.
+  printf '%s\n' "SSL_CERT_FILE=$trusted/all.pem" "GIT_SSL_CAINFO=$trusted/all.pem" >"$app/certificates.env"
+}
+
+trust() { # file, or --remove
+  local part rest count=0 new=$trusted/own.new before=$trusted/own.before
+  [ $# = 1 ] || fail "Use: podnest-admin trust /path/to/authority.pem"
+  mkdir -p "$trusted"
+  rm -f "$new" "$before"
+  if [ "$1" = --remove ]; then
+    [ -s "$trusted/own.pem" ] || { say "Podnest trusts only the public authorities already."; return; }
+  else
+    [ -f "$1" ] && [ -r "$1" ] || fail "The file $1 is missing."
+    # Only the certificates are taken, so a private key in the same file never gets to Podnest.
+    rest=$(tr -d '\r' <"$1" | sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p')
+    while [[ $rest == *"-----END CERTIFICATE-----"* ]]; do
+      part=${rest%%-----END CERTIFICATE-----*} rest=${rest#*-----END CERTIFICATE-----}
+      # Each is base64, and what is inside begins with the byte 30.
+      [[ $(sed '/^-----/d' <<<"$part" | base64 -d 2>/dev/null | od -An -v -tx1 && echo whole) == " 30 "*whole ]] ||
+        fail "The certificate number $((count + 1)) in $1 is damaged. Nothing was changed."
+      printf '%s\n' "${part#$'\n'}-----END CERTIFICATE-----" >>"$new"
+      count=$((count + 1))
+    done
+    [ $count -gt 0 ] || fail "$1 holds no certificate in the PEM format, which begins with -----BEGIN CERTIFICATE-----. Nothing was changed."
+  fi
+  trap '' HUP INT TERM
+  [ ! -e "$trusted/own.pem" ] || mv "$trusted/own.pem" "$before"
+  [ $count = 0 ] || mv "$new" "$trusted/own.pem"
+  # Both read the list only when they start.
+  compose stop -t 30 web engine >/dev/null 2>&1 || true
+  if ! "$app/podnest-admin" start; then
+    rm -f "$trusted/own.pem"
+    [ ! -e "$before" ] || mv "$before" "$trusted/own.pem"
+    "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-web"
+    fail "Podnest did not start with them. It trusts the same authorities as before."
+  fi
+  rm -f "$before"
+  if [ $count = 0 ]; then say "Podnest trusts only the public authorities again."
+  else say "Podnest now trusts $count more certificate authorities. This stays through updates."; fi
 }
 
 answers() { curl -fsS -m 3 -o /dev/null "$@" 2>/dev/null; }
@@ -1085,7 +1143,7 @@ main() {
     reset-password | reset-two-factor | change-email | tunnel-off) pass_on "$command" "${everything[@]}" ;;
     requested-update) requested_update ;;
     requested-domains) requested_domains ;;
-    start | update | back | recover | uninstall)
+    start | update | back | recover | uninstall | trust)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "$command" "$@"

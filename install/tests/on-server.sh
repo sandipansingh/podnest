@@ -12,6 +12,7 @@
 #   install/tests/on-server.sh broken-updates      # breaks a step in the middle of updates. "sqlite" or "postgres" after it: only there
 #   install/tests/on-server.sh automatic-updates   # updates that nobody asked for
 #   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
+#   install/tests/on-server.sh own-authority       # trusts a company's own certificate authority
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -808,6 +809,77 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   remove_all
 }
 
+own_authority() {
+  local list
+  echo "== a company's own certificate authority"
+  newest 0.1.0
+  check "installs" install_podnest
+  site $domain "/test/add?note=first" >/dev/null
+  # Both are made here, and only the authority's certificate is given to Podnest.
+  (cd "$work" && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Company" -addext keyUsage=critical,keyCertSign -keyout ca.key -out ca.pem &&
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=company.test" -keyout site.key -out site.csr &&
+    openssl x509 -req -in site.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile <(echo subjectAltName=DNS:company.test) -out site.pem &&
+    cat site.pem site.key >both.pem && chmod 644 both.pem) >/dev/null 2>&1
+  company() { # a server of theirs, in Podnest's network
+    docker rm -f podnest-test-port >/dev/null 2>&1
+    docker run -d --name podnest-test-port --network podnest -v "$work/both.pem:/both.pem:ro" --entrypoint python "$image:0.1.0" -c '
+import http.server, ssl
+server = http.server.HTTPServer(("", 8444), http.server.SimpleHTTPRequestHandler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain("/both.pem")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()' >/dev/null
+    sleep 1
+  }
+  check "nothing is set without it" no docker exec podnest-web printenv SSL_CERT_FILE
+  list=$(docker exec podnest-web cat /etc/ssl/certs/ca-certificates.crt | grep -c BEGIN)
+  check "needs a file" no admin trust
+  check "refuses one that is missing" no admin trust "$work/nothing.pem"
+  check "refuses one without a certificate" no admin trust "$work/ca.key"
+  check "and says why" said "holds no certificate"
+  sed '3s/.*/!!!!/' "$work/ca.pem" >"$work/bad.pem"
+  check "refuses a damaged one" no admin trust "$work/bad.pem"
+  check "and says so" said "number 1 in .* is damaged"
+  check "nothing was changed by all that" no docker exec podnest-web printenv SSL_CERT_FILE
+  cat "$work/ca.key" "$work/ca.pem" >"$work/mixed.pem"
+  check "trusts it" admin trust "$work/mixed.pem"
+  check "without taking the private key" no grep -rl "PRIVATE KEY" /var/lib/podnest/certificates
+  both_trust() {
+    local one file
+    for one in podnest-web podnest-engine; do
+      file=$(docker exec $one printenv SSL_CERT_FILE) || return 1
+      is "$(docker exec $one printenv GIT_SSL_CAINFO)" "$file" || return 1
+      docker exec $one cat "$file" >"$work/list" || return 1
+      is "$(grep -c BEGIN "$work/list")" "$1" || return 1
+      no docker exec $one sh -c "echo x >>$file" || return 1
+    done
+    [ "$1" = "$list" ] || openssl verify -CAfile "$work/list" "$work/site.pem"
+  }
+  check "web and engine have it next to the public ones, and cannot change it" both_trust $((list + 1))
+  company
+  answers_company() { docker exec podnest-web python -c '
+import socket, ssl, sys
+raw = socket.create_connection(("podnest-test-port", 8444), 5)
+ssl.create_default_context().wrap_socket(raw, server_hostname="company.test")'; }
+  check "a program in there reaches the company's server" answers_company
+  check "the data is still there" is "$(notes)" '["first"]'
+  newest 0.2.0
+  check "updates" admin update
+  check "it stays through an update" both_trust $((list + 1))
+  check "goes back" admin back --yes
+  check "and through going back" both_trust $((list + 1))
+  cat "$work/ca.pem" "$work/site.pem" >"$work/two.pem"
+  check "takes two at once" admin trust "$work/two.pem"
+  check "instead of the one before" both_trust $((list + 2))
+  check "uninstalls, and keeps the data" admin uninstall --yes
+  check "installs again" install_podnest
+  check "and still trusts them" both_trust $((list + 2))
+  check "forgets them" admin trust --remove
+  check "as it was at first" no docker exec podnest-web printenv SSL_CERT_FILE
+  check "and no longer reaches the company's server" no answers_company
+  remove_all
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -896,12 +968,17 @@ case ${1:-all} in
     prepare
     stopped_sites
     ;;
+  own-authority)
+    trap cleanup EXIT
+    prepare
+    own_authority
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; own_authority; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac
