@@ -752,7 +752,7 @@ broken_updates() {
 }
 
 automatic_updates() { # what the server does when engine asks by itself, once a day
-  local before copies
+  local before copies undone
   echo; echo "== automatic updates"
   newest 0.1.0; forget
   check "installs" install_podnest
@@ -761,7 +761,7 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   newest 0.3.0; mkdir -p "$work/full"
   printf '#!/bin/bash\n[ -e /var/lib/podnest/updates/in-progress ] || exec %q "$@"\nprintf "disk\\nx 9 9 50 99%%%% /\\n"\n' "$(command -v df)" >"$work/full/df"; chmod +x "$work/full/df"
   check "a version that does not start on a full disk" no env PATH="$work/full:$PATH" podnest-admin update
-  check "is not left out later" test ! -e /var/lib/podnest/updates/did-not-start
+  check "is not left out later" test ! -e /var/lib/podnest/updates/left-out
   ask_for_update latest 120 automatic
   check "say when it does not start" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*update to 0\.3\.0 failed'
   before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine) copies=$(ls /var/lib/podnest/updates)
@@ -780,7 +780,31 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   check "a person may try that version again" said '"state":"failed","version":"0\.2\.0".*update to 0\.3\.0 failed'
   newest 0.5.0; ask_for_update latest 120 automatic
   check "go on with the version after it" said '"state":"done","version":"0\.5\.0","tried":"0\.5\.0"'
-  check "and forget the one before" test ! -e /var/lib/podnest/updates/did-not-start
+  check "and forget the one before" test ! -e /var/lib/podnest/updates/left-out
+
+  check "going back from it" admin back --yes
+  undone=$(basename /var/lib/podnest/updates/*_undone)
+  before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine)
+  ask_for_update latest 120 automatic
+  check "automatic updates do not install it again" said '"state":"done","version":"0\.2\.0".*went back from 0\.5\.0'
+  check "without stopping anything" is "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine)" "$before"
+  check "going back once more" admin back --yes
+  ask_for_update latest 120 automatic
+  check "does not bring it back either" said '"state":"done","version":"0\.1\.0".*went back from 0\.5\.0'
+  newest 0.2.0; ask_for_update latest 120 automatic
+  check "another version is installed" said '"state":"done","version":"0\.2\.0","tried":"0\.2\.0"'
+  newest 0.5.0
+  check "a person may install it again" admin update
+  check "really" is "$(version)" 0.5.0
+  check "then it is not left out any more" test ! -e /var/lib/podnest/updates/left-out
+  admin back --yes; undone=$(basename /var/lib/podnest/updates/*_undone)
+  check "nor after going back was undone" admin back --yes --to "$undone"
+  check "really" is "$(version) $(ls /var/lib/podnest/updates/left-out 2>/dev/null)" "0.5.0 "
+
+  # Going back to a version that does not know all this. Its engine stops at a failed update.
+  sed -i 's/left-out/left-0ut/g' /var/lib/podnest/updates/*_update/files/podnest-admin
+  check "going back to a version from before this" admin back --yes
+  check "keeps its engine from updating again too" grep '"state":"failed","version":"0.1.0","tried":"0.5.0","message":"Somebody went back' $run_dir/update-status.json
   remove_all
 }
 

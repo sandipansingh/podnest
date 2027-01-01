@@ -32,7 +32,7 @@
 A note in `updates/in-progress` says how far it got. If a step fails, such as the copy of the database, the
 script reads the note and goes back at once. If the server loses power, the service `podnest-recover` does so
 after the restart. If the script was killed, or going back failed, `podnest-room` does it within a minute, or as
-soon as the disk has space. Once the copy is back, the note only asks for a start, so that nothing puts the copy
+soon as the disk has space. If the new version already ran by then, what people did in between is undone. Once the copy is back, the note only asks for a start, so that nothing puts the copy
 over newer work.
 
 `back` also returns Podnest's database, so deploys and settings made since the update are undone. It
@@ -64,8 +64,10 @@ and the API and the `podnest` program work as before. `install.sh --no-dashboard
 dashboard back. Updates keep the choice.
 
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
-its socket. A second line, `automatic`, means that nobody asked. The server then leaves out the last version that
-did not start, whose name is in `updates/did-not-start`, and waits for the next one. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
+its socket. A second line, `automatic`, means that nobody asked. The server then leaves out a version that did
+not start, or that somebody went back from, and waits for the next one. Its name is in `updates/left-out`.
+A version from before this file is told that the update failed, which ends its automatic updates until the next
+update by hand. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
 `update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
 `message` and `at`. `version` is the installed one. `tried` is the one to install, and empty until it is
 known. `web` sees that folder read-only, but it shares the database with
