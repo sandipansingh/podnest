@@ -28,7 +28,7 @@ use tokio::time::{Instant, timeout_at};
 
 use crate::{
     Engine,
-    app_sleep::{Why, ages, is_free, sleep_soon},
+    app_sleep::{Why, ages, is_free, sleep_soon, visitors},
     host::ServerUsage,
     monitoring::trouble,
     repair::tell::notice,
@@ -180,6 +180,10 @@ async fn let_one_sleep(
         (choices.get(&app.id).map(|choice| choice.place), std::cmp::Reverse(age))
     });
     for app in awake {
+        // With an open request it would stay on, and the next app would have to wait for its turn.
+        if ask(until, visitors(engine, &app)).await? != Some(0) {
+            continue;
+        }
         if sleep_soon(engine, server_id, &app.id, Why::LowMemory).await? {
             return Ok(true);
         }

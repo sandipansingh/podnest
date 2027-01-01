@@ -187,7 +187,7 @@ async fn is_quiet(engine: &Engine, service: &services::Model) -> Result<bool> {
 }
 
 /// How many requests are open now. `None` if it has no address, so that nobody could wake it.
-async fn visitors(engine: &Engine, service: &services::Model) -> Result<Option<u64>> {
+pub(crate) async fn visitors(engine: &Engine, service: &services::Model) -> Result<Option<u64>> {
     // A visit is written down when it ends, and a WebSocket can stay open for hours.
     let sites = sites::of(engine, &service.server_id).await?;
     let ours = |site: &&crate::routes::Site| {

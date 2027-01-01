@@ -241,3 +241,34 @@ fn a_server_that_does_not_answer_holds_up_no_other() {
         assert_eq!(left, [&*test.id]);
     });
 }
+
+#[test]
+fn while_somebody_uses_the_first_app_the_next_one_sleeps_at_once() {
+    const DOCKERFILE: &str = "FROM busybox:1.37\nCOPY www /www\nRUN chmod +x /www/cgi-bin/long\n\
+                              EXPOSE 8080\nCMD [\"httpd\", \"-f\", \"-p\", \"8080\", \"-h\", \"/www\"]\n";
+    const LONG: &str = "#!/bin/sh\nprintf 'Content-Type: text/plain\\n\\nhere\\n'\nsleep 60\n";
+    run(async {
+        let world = World::new().await;
+        let _web = Web::start(&world).await;
+        let (blog, blog_runs) = ready(&world, "blog").await;
+        let used = world.app("used").await;
+        used.push(&[
+            ("Dockerfile", DOCKERFILE),
+            ("www/index.html", "used"),
+            ("www/cgi-bin/long", LONG),
+        ]);
+        let used_runs = used.deploy().await.id;
+        world.team.clock.advance(Duration::from_secs(11 * 60));
+        world.finish().await;
+        choose(&world, &used, Some(Place::First)).await;
+        choose(&world, &blog, Some(Place::Last)).await;
+
+        let (browser, site) = world.browser("used.apps.test").unwrap();
+        let open = browser.get(format!("{site}/cgi-bin/long")).timeout(Duration::from_secs(90));
+        let open = open.send().await.unwrap();
+        assert_eq!(open.status(), 200);
+        low_for(&world, 4).await;
+        assert_eq!([runs(&used_runs), runs(&blog_runs)], [Some(true), Some(false)]);
+        drop(open);
+    });
+}
