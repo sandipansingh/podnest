@@ -2,7 +2,10 @@
 //! file of the database's own programs. Several come as a zip file, because that is the one kind of
 //! archive that can begin before anybody knows how large a file in it will be.
 
-use std::io;
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+};
 
 use bytes::{BufMut, Bytes, BytesMut};
 use flate2::Crc;
@@ -21,10 +24,18 @@ use super::{
     inside::{Pieces, opened},
 };
 
+/// More files than this help nobody.
+const MOST: usize = 10_000;
+
 /// What the name of the file of such a backup ends with, and its data. **Read it to the end:** only
 /// the last read tells whether it was whole.
 pub(super) async fn plain(data: BoxRead) -> Result<(&'static str, BoxRead)> {
     let (kind, names, pieces) = opened(data).await?;
+    if names.len() > MOST {
+        return Err(Error::conflict(format!(
+            "This backup holds more than {MOST} databases, so it cannot be one download."
+        )));
+    }
     let several = names.len() > 1;
     let ending = if several { "zip" } else { ending_of(kind)? };
     let (to, from) = mpsc::channel(2);
@@ -93,12 +104,9 @@ const LATER: u32 = u32::MAX;
 
 async fn zip(kind: Inside, parts: &[String], mut pieces: Pieces, to: &To) -> Result<()> {
     let ending = ending_of(kind)?;
-    let (mut entries, mut at) = (Vec::<Entry>::new(), 0);
-    for (number, part) in parts.iter().enumerate() {
-        let mut name = format!("{}.{ending}", file_name(part));
-        if entries.iter().any(|other| other.name.to_lowercase() == name.to_lowercase()) {
-            name = format!("{}-{}.{ending}", file_name(part), number + 1);
-        }
+    let (mut entries, mut at) = (Vec::new(), 0);
+    for name in file_names(parts) {
+        let name = format!("{name}.{ending}");
         let mut head = BytesMut::new();
         head.put_u32_le(FILE);
         put_about(&mut head, 0);
@@ -190,6 +198,27 @@ fn length(name: &str) -> Result<u16> {
     name.len().try_into().map_err(|_| Error::conflict("The name of a database is too long."))
 }
 
+/// Each has a name of its own, also where capital and small letters are the same.
+fn file_names(parts: &[String]) -> Vec<String> {
+    let mut used = HashSet::new();
+    let mut next = HashMap::<String, usize>::new();
+    let free = |part: &String| {
+        let start = file_name(part);
+        let small = start.to_lowercase();
+        if used.insert(small.clone()) {
+            return start;
+        }
+        let number = next.entry(small.clone()).or_insert(1);
+        loop {
+            *number += 1;
+            if used.insert(format!("{small}-{number}")) {
+                return format!("{start}-{number}");
+            }
+        }
+    };
+    parts.iter().map(free).collect()
+}
+
 /// Anybody can name a database, so the name must not lead out of the folder on somebody's computer.
 fn file_name(part: &str) -> String {
     let safe = |c: char| c.is_alphanumeric() || "-_".contains(c);
@@ -229,6 +258,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn each_file_has_a_name_of_its_own() {
+        let names = ["shop-2", "shop", "Shop", "SHOP", "a/b", "a b", "Shop-2"].map(String::from);
+        let wanted = ["shop-2", "shop", "Shop-3", "SHOP-4", "a-b", "a-b-2", "Shop-2-2"];
+        assert_eq!(file_names(&names), wanted);
+        // Many that are the same take no long search.
+        let many = vec!["shop".to_owned(); MOST];
+        assert_eq!(file_names(&many).last().unwrap(), &format!("shop-{MOST}"));
+    }
+
+    #[tokio::test]
+    async fn too_many_are_refused() {
+        let about = "a\n".repeat(MOST + 1);
+        let error = plain(backup("mongodb", &about, b"")).await.err().unwrap().public_message();
+        assert!(error.contains("more than 10000"), "{error}");
+        let error = plain(backup("mongodb", "", b"")).await.err().unwrap().public_message();
+        assert!(error.contains("no data"), "{error}");
+    }
+
     #[tokio::test]
     async fn several_become_a_zip_file_that_other_programs_open() {
         let whole = b"\0\0\0\x02ab\0\0\0\x01c\0\0\0\0\0\0\0\0\0\0\0\x01d\0\0\0\0\0\0\0\x01e\0\0\0\0podnest-end";
@@ -245,7 +293,7 @@ mod tests {
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let wanted = "------Shop.archive.gz abc\nempty.archive.gz \n\
-            ------shop-3.archive.gz d\ngr\u{fc}n.archive.gz e\n";
+            ------shop-2.archive.gz d\ngr\u{fc}n.archive.gz e\n";
         assert_eq!(text, wanted);
 
         // Half a backup never becomes an archive that opens.
