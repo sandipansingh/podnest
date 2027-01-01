@@ -67,6 +67,7 @@ pub(super) async fn prepare(
     let code = tempfile::tempdir_in(&builds)?;
     let mut settings = StackSettings::read(&row.settings.0)?;
     settings.fills_env_files = true;
+    settings.opens_all_ports = true;
     settings.reads_profiles = true;
     let from = SourceSpec::find(engine.cx.db.read(), service_id).await?;
     let from = from.filter(|from| from.kind != SourceKind::Inline);
@@ -417,8 +418,9 @@ fn write_files(base: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
 }
 
 /// Otherwise nobody hears why a port from the file does not answer.
-fn closed_ports(ports: &BTreeSet<u16>) -> Option<String> {
-    let all: Vec<_> = ports.iter().map(u16::to_string).collect();
+fn closed_ports(ports: &BTreeSet<(u16, bool)>) -> Option<String> {
+    let shown = |(port, udp): &(u16, bool)| format!("{port}{}", if *udp { "/udp" } else { "" });
+    let all: Vec<_> = ports.iter().map(shown).collect();
     let (all, stay, them) = match all.len() {
         0 => return None,
         1 => (format!("Port {}", all[0]), "stays", "it"),

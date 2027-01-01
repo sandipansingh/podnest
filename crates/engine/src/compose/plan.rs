@@ -106,8 +106,13 @@ fn planned(
             // Refused before a deploy. A version from before stays closed there, not wider open.
             OpenTo::Other => continue,
         };
-        if !ports.iter().any(|other| other.container == port.container) {
-            ports.push(Port { container: port.container, server, local_only, udp: false });
+        let all = settings.opens_all_ports;
+        let twice = |other: &Port| match all {
+            true => (other.server, other.udp) == (server, port.udp),
+            false => other.container == port.container,
+        };
+        if (all || !port.udp) && !ports.iter().any(twice) {
+            ports.push(Port { container: port.container, server, local_only, udp: port.udp });
         }
     }
     let mut spec = ContainerSpec {
@@ -265,6 +270,9 @@ fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &V
         // Only then, so that an update of Podnest does not restart all other projects.
         if port.local_only {
             hash.add(&"local_only");
+        }
+        if port.udp {
+            hash.add(&"udp");
         }
     }
     add_files(&mut hash, service, version);

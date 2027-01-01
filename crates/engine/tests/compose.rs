@@ -5,7 +5,7 @@ mod world;
 
 use std::{
     cell::Cell,
-    net::TcpListener,
+    net::{TcpListener, UdpSocket},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -698,6 +698,41 @@ fn ports_that_the_file_keeps_on_the_server_stay_there() {
         assert!(refused.reason.unwrap().contains("127.0.0.1"));
         assert_eq!(other.live().await, Some(first.id));
     }));
+}
+
+/// A server that answers each packet, as games and DNS do.
+#[test]
+fn udp_ports_open_like_all_others() {
+    run(async {
+        let world = World::new().await;
+        let udp = UdpSocket::bind("0.0.0.0:0").unwrap();
+        let tcp = [(); 2].map(|()| TcpListener::bind("0.0.0.0:0").unwrap());
+        let [one, two] = tcp.each_ref().map(|one| one.local_addr().unwrap().port());
+        let port = udp.local_addr().unwrap().port();
+        drop((udp, tcp));
+        let file = format!(
+            "services:\n  web:\n    image: busybox:1.37\n    init: true\n    \
+             ports: ['{one}:53', '{two}:53', '{port}:53/udp']\n    \
+             command: ['sh', '-c', 'mkdir /www; echo page > /www/index.html; \
+             httpd -p 53 -h /www; \
+             while :; do nc -u -l -s 0.0.0.0 -p 53 -e echo packet; done']\n"
+        );
+        let shop = Shop::new(&world, "shop", Stack::new(file)).await;
+        let closed = shop.works().await;
+        let log = world.log(&closed.id).await.join("\n");
+        assert!(log.contains(&format!("{port}/udp")) && log.contains(&two.to_string()), "{log}");
+        shop.change(|change| change.open_ports = Some(true)).await;
+        shop.works().await;
+        for port in [one, two] {
+            assert_eq!(from_outside(port), "page");
+        }
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        socket.send_to(b"hello", ("127.0.0.1", port)).unwrap();
+        let mut answer = [0; 100];
+        let length = socket.recv(&mut answer).unwrap();
+        assert_eq!(answer[..length].trim_ascii(), b"packet");
+    });
 }
 
 #[test]

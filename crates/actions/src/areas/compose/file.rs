@@ -217,9 +217,10 @@ pub struct PublishedPort {
 }
 
 impl PublishedPort {
-    /// The port of the server that it opens if the project may open ports. UDP is not supported.
+    /// The port of the server that it opens if the project may open ports. Websites have the UDP
+    /// ports of theirs already.
     pub fn opens(&self) -> Option<u16> {
-        self.server.filter(|_| !self.udp)
+        self.server.filter(|port| !(self.udp && [80, 443].contains(port)))
     }
 }
 
@@ -468,10 +469,10 @@ impl Project {
         missing
     }
 
-    /// The ports of the server that it asks for.
-    pub fn server_ports(&self) -> BTreeSet<u16> {
+    /// The ports of the server that it asks for, and whether each is UDP.
+    pub fn server_ports(&self) -> BTreeSet<(u16, bool)> {
         let ports = self.services.values().flat_map(|service| &service.ports);
-        ports.filter_map(PublishedPort::opens).collect()
+        ports.filter_map(|port| Some((port.opens()?, port.udp))).collect()
     }
 
     /// Fails if a path leads further up than `levels` folders above the Compose file.
