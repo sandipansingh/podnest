@@ -121,6 +121,16 @@ pub(super) fn done<T>(outcome: Result<Outcome<T>>) -> (T, String) {
     }
 }
 
+#[test]
+fn a_name_may_have_dots_and_dashes_but_not_at_the_start() {
+    for name in ["A", "_a", "discovery.type", "my-app.Some_2"] {
+        assert!(check_name(name).is_ok(), "{name}");
+    }
+    for name in ["", "2a", ".a", "-a", "a b", "a=b", "a$b", "a\nb", "ä", &"a".repeat(201)] {
+        assert!(check_name(name).is_err(), "{name}");
+    }
+}
+
 #[tokio::test]
 async fn a_deploy_knows_where_the_value_is() {
     both(|db| async move {

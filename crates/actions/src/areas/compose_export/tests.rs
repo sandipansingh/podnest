@@ -354,6 +354,7 @@ async fn names_in_env_never_mix_two_values() {
         // Both would be APP_WEB_DB_PASSWORD.
         let web = shop.app("Web", Some("nginx:1"), json!({})).await;
         shop.var(ScopeType::Service, &web, "DB_PASSWORD", "one", true).await;
+        shop.var(ScopeType::Service, &web, "discovery.type", "single-node", true).await;
         shop.database("Web DB", "postgres").await;
         let files = shop.export().await;
         let env = &files["production/.env.example"];
@@ -364,6 +365,8 @@ async fn names_in_env_never_mix_two_values() {
         assert!(compose.contains("DB_PASSWORD: \"${APP_WEB_DB_PASSWORD?"), "{compose}");
         assert!(compose.contains("POSTGRES_PASSWORD: \"${APP_WEB_DB_PASSWORD_2:?"), "{compose}");
         assert_eq!(prefix("3d-shop"), "APP_3D_SHOP");
+        // Docker Compose does not know a dot or a dash in a name of its own.
+        assert!(compose.contains("\"discovery.type\": \"${APP_WEB_discovery_type?"), "{compose}");
     })
     .await;
 }

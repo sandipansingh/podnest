@@ -413,7 +413,9 @@ impl<'a> Writer<'a> {
         };
         let why = if var.secret { "" } else { ". It has a secret in it" };
         let about = format!("{name} of {}{why}", service.slug);
-        self.asked(&var.id, &format!("{start}_{name}"), &about, &var.value)
+        // Compose reads `-` in `${...}` as the start of a default value.
+        let key = name.replace(['.', '-'], "_");
+        self.asked(&var.id, &format!("{start}_{key}"), &about, &var.value)
     }
 
     /// Asks for a value in `.env`, once for each ID, and returns what stands for it.
