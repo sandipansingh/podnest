@@ -204,6 +204,11 @@ async fn new_password(
         user.disabled_at.is_none() && user.email == link.email && mark_of(user) == link.of_password
     };
     let Some(user) = user.filter(fits) else { return Ok(old()) };
+    // Also for the account, because an address can stand for many visitors, and then none counts. Under
+    // a name of its own, so that it never keeps the person from signing in.
+    let account = format!("new password of {}", user.id);
+    state.tries.check(&[&account], now)?;
+    state.tries.wrong(&[&account], now);
     let hash = user.password_hash.as_ref().map(|hash| hash.as_str().to_owned()).unwrap_or_default();
     let new = hash_password(given.password).await?;
     let (actor, email) = (Actor::person(&user.id, known(&visitor)), user.email.clone());
@@ -216,6 +221,7 @@ async fn new_password(
     .await?;
     // Wrong tries before this were probably the person's own.
     state.tries.clear(&email);
+    state.tries.clear(&account);
     names.iter().for_each(|name| state.tries.right(name));
     mail::tell(&state, email, mail::password_changed()).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
