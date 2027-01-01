@@ -9571,6 +9571,25 @@
         ],
         "type": "object"
       },
+      "OtherKey": {
+        "properties": {
+          "private_key": {
+            "description": "In OpenSSH's format, without a password. Empty makes a new key pair.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remove_old": {
+            "description": "Takes the old key off the server once the new one works. Leave it there if other programs\nsign in with it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "remove_old"
+        ],
+        "type": "object"
+      },
       "OwnName": {
         "description": "A name for Podnest itself, and whether it leads to this server.",
         "properties": {
@@ -15687,6 +15706,13 @@
               },
               "fingerprint": {
                 "description": "Of the server's own key, to compare with `ssh-keygen -l` there. Empty until the first\nconnection.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next_public_key": {
+                "description": "The key that takes its place once it has signed in. Empty if none waits.",
                 "type": [
                   "string",
                   "null"
@@ -31261,6 +31287,99 @@
         },
         "summary": "Change a server. After a new address, port or user it must be checked again",
         "x-podnest-action": "servers.update",
+        "x-podnest-permission": "servers.update"
+      }
+    },
+    "/servers/{id}/change-key": {
+      "post": {
+        "description": "Podnest puts the new key on the server, and uses it only after it has signed in with it. If that\nfails, the old key stays. Read the server to see how it went.",
+        "operationId": "change_server_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtherKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Sign in to a server with another key",
+        "x-podnest-action": "servers.change_key",
         "x-podnest-permission": "servers.update"
       }
     },

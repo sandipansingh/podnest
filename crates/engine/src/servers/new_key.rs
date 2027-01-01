@@ -65,17 +65,10 @@ impl Servers {
         login: Login,
         key: &str,
     ) -> Result<()> {
-        let new = Link::new(login)?;
-        // It may be there already, such as after a check that was cut off.
-        if !new.signs_in().await? {
-            let link = Link::new(before.clone())?;
-            let Login { host, user, .. } = before;
-            if !link.signs_in().await? {
-                return Err(Error::conflict(format!(
-                    "Neither the old nor the new key opens {host}. Add this line to the file \
-                     .ssh/authorized_keys of {user} there, and check the server again: {key}"
-                )));
-            }
+        let (link, new) = (Link::new(before.clone())?, Link::new(login)?);
+        let Login { host, user, .. } = before;
+        // The old one first: SSH servers soon lock out an address whose keys they do not know.
+        if link.signs_in().await? {
             let added = change(&link, "add", key, old).await?;
             if added.is_err() || !new.signs_in().await? {
                 let removed = change(&link, "remove", key, "").await;
@@ -90,6 +83,11 @@ impl Servers {
                     "The key was not changed, and the old one still works. {why}"
                 )));
             }
+        } else if !new.signs_in().await? {
+            return Err(Error::conflict(format!(
+                "Neither the old nor the new key opens {host}. Add this line to the file \
+                 .ssh/authorized_keys of {user} there, and check the server again: {key}"
+            )));
         }
         self.save_step(id, KeyStep::Use, key).await
     }

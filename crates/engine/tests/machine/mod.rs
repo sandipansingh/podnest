@@ -152,6 +152,8 @@ impl Machine {
         args.extend(options.iter().flat_map(|option| ["-o", option]));
         // The first one counts.
         args.extend(["-o", "PermitRootLogin=prohibit-password"]);
+        // Tests show it wrong keys on purpose, and it would soon refuse every connection.
+        args.extend(["-o", "PerSourcePenalties=no"]);
         docker(&args);
         machine.wait().await;
         machine
