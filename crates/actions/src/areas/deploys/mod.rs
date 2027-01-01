@@ -38,7 +38,7 @@ use crate::{
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
         deploy_times,
-        env_vars::{FromDatabase, FromStore, open},
+        env_vars::{FromDatabase, FromStore, maybe_sealed, open, uses_others},
         pending_changes, previews,
         services::{Found, Reach, SourceSpec},
         teams::limits,
@@ -78,6 +78,17 @@ pub struct EnvValue {
     /// which it does again whenever it starts this version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database: Option<FromDatabase>,
+    /// What was typed, if it uses other env vars with `${{NAME}}`. `engine` puts their values into
+    /// `value`, and does it again when one of them is new.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "maybe_sealed")]
+    pub template: Option<Secret>,
+}
+
+impl EnvValue {
+    /// As a person wrote it.
+    pub(crate) fn typed(&self) -> &Secret {
+        self.template.as_ref().unwrap_or(&self.value)
+    }
 }
 
 fn yes() -> bool {
@@ -711,8 +722,14 @@ pub(crate) async fn current_env(
     // First, so that what a person sets wins.
     if let Some(number) = previews::number_of(db, &found.service.environment_id).await? {
         let value = number.to_string().into();
-        let value =
-            EnvValue { value, build_time: true, secret: false, store: None, database: None };
+        let value = EnvValue {
+            value,
+            build_time: true,
+            secret: false,
+            store: None,
+            database: None,
+            template: None,
+        };
         env.insert(previews::NUMBER.to_owned(), value);
     }
     let fork = previews::is_fork(db, &found.service.id).await?;
@@ -741,12 +758,17 @@ pub(crate) async fn current_env(
             {
                 from.database_id = own;
             }
+            let store = FromStore::of(&var);
+            // What another system gives is not ours to read.
+            let is_typed = store.is_none() && database.is_none();
+            let template = (is_typed && uses_others(value.expose())).then(|| value.clone());
             let value = EnvValue {
                 value,
                 build_time: var.build_time,
                 secret: var.secret,
-                store: FromStore::of(&var),
+                store,
                 database,
+                template,
             };
             env.insert(var.name, value);
         }

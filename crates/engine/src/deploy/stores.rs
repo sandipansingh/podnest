@@ -1,5 +1,5 @@
 //! Reads the env vars that a deploy takes from secret stores, such as Vault, and from databases that
-//! its app is connected to.
+//! its app is connected to. Then it fills those that use others.
 //!
 //! What was read is saved with the deploy, sealed like all its env vars. So going back to it, a
 //! restart and a repair work without the store. The address of a database is read again then,
@@ -15,7 +15,7 @@ use podnest_actions::areas::{
     connections::{self, find_in_team},
     databases::read_part,
     deploys::{DeployEnv, RUNNING, open_env, scopes, seal_env},
-    env_vars::{FromDatabase, FromStore, check_value},
+    env_vars::{FromDatabase, FromStore, check_value, fill_others},
     services::Found,
 };
 use podnest_core::{Error, Result, Secret};
@@ -52,7 +52,8 @@ pub(super) async fn fill(
         }
     }
     let connected = env.values().any(|value| value.database.is_some());
-    if wanted.is_empty() && !connected {
+    let uses_others = env.values().any(|value| value.template.is_some());
+    if wanted.is_empty() && !connected && !uses_others {
         return Ok(row.clone());
     }
     let team_id = &found.place.project.team_id;
@@ -72,6 +73,7 @@ pub(super) async fn fill(
             value.value = read.map_err(|error| no_database(name, error))?;
         }
     }
+    fill_others(&mut env)?;
     save(engine, row, &env, &RUNNING).await
 }
 
@@ -171,6 +173,9 @@ pub(crate) async fn newer_env(
                 tracing::warn!("{} keeps the old value: {}", row.id, no_database(name, error));
             }
         }
+    }
+    if is_new && let Err(error) = fill_others(&mut env) {
+        tracing::warn!("{} keeps what uses the old values: {}", row.id, error.public_message());
     }
     Ok(is_new.then_some(env))
 }

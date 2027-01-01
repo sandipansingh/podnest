@@ -842,6 +842,7 @@ pub async fn save_version(
                 secret: true,
                 store: None,
                 database: None,
+                template: None,
             };
             (name.clone(), value)
         })

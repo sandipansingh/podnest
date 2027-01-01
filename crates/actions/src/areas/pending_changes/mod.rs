@@ -197,7 +197,7 @@ fn compare_env(had: &DeployEnv, asked: Option<&Asked>, now: &Now) -> Vec<Pending
                     }
                     // Nobody kept where that version had it from.
                     (None, Some(_)) => true,
-                    _ => old.value == new.value,
+                    _ => old.typed() == new.typed(),
                 };
                 if same && old.build_time == new.build_time {
                     continue;
@@ -211,7 +211,7 @@ fn compare_env(had: &DeployEnv, asked: Option<&Asked>, now: &Now) -> Vec<Pending
         let from_elsewhere = now.asked.place(name).is_some()
             || asked.is_some_and(|asked| asked.place(name).is_some());
         let shown = |value: Option<&EnvValue>| {
-            value.filter(|_| !secret && !from_elsewhere).map(|value| json!(value.value.expose()))
+            value.filter(|_| !secret && !from_elsewhere).map(|value| json!(value.typed().expose()))
         };
         let (before, after) = (shown(old), shown(new));
         changes.push(Pending {

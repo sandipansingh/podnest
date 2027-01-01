@@ -42,6 +42,27 @@ RUN npm run build
 For a database that Podnest runs, you do not have to copy anything:
 [connect it](/docs/databases/connect/#connect-a-database-to-an-app) with **Connect a database**.
 
+## Use one value in another
+
+Write `${{NAME}}` in a value to put in the value of another env var of the same app. It can also be
+one that the app gets from its environment, project or team, from a connected database or from a
+secret store:
+
+```
+DB_HOST=db.shop.com
+DATABASE_URL=postgres://shop:${{DB_PASSWORD}}@${{DB_HOST}}:5432/shop
+```
+
+- The values are put in at each deploy. So after you change `DB_HOST`, deploy again.
+- If one of them is a secret, live logs hide the whole value.
+- A value that the build sees takes the others along, also those that only the running app should
+  get.
+- If a name has no env var, or some use each other in a circle, the deploy stops and says which. The
+  version before goes on.
+- `${NAME}` and `$NAME` are not touched. To keep `${{NAME}}` as text, write `$${{NAME}}`.
+- A preview of a pull request from a fork can only use what you set for it. What it does not get
+  counts as missing.
+
 ## What Podnest gives by itself
 
 The app gets these when it runs, and so does its build:
