@@ -13,6 +13,8 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 use url::Url;
 
+use super::hooks;
+use super::no_hook_secret;
 use super::{
     Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
     PullState, Push, PushTarget, Repo, Written, is_number, moment,
@@ -281,9 +283,7 @@ impl GitHost for GitLab {
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {
-        let secret = self.hook_secret.as_ref().ok_or_else(|| {
-            Error::invalid("hook_secret", "Set a hook secret first. Messages without are refused.")
-        })?;
+        let secret = self.hook_secret.as_ref().ok_or_else(no_hook_secret)?;
         let token = headers.get("x-gitlab-token").map(|value| value.as_bytes());
         // Comparing the signatures of both takes the same time for every wrong token.
         let expected = signature::sign(secret, secret.expose().as_bytes());
@@ -295,6 +295,28 @@ impl GitHost for GitLab {
             "merge_request" => read_merge_request(read(body)?),
             _ => Ok(None),
         }
+    }
+
+    async fn make_hook(&self, repo: &str, address: &str) -> Result<()> {
+        let secret = self.hook_secret.as_ref().ok_or_else(no_hook_secret)?;
+        let ask = |page: u32| {
+            let request = self.api(Method::GET, repo, &["hooks"])?;
+            Ok(request.query(&[("per_page", 100), ("page", page)]))
+        };
+        let hooks = hooks(&self.http, ask).await?;
+        let body = json!({
+            "url": address,
+            "token": secret.expose(),
+            "push_events": true,
+            "tag_push_events": true,
+            "merge_requests_events": true,
+            "enable_ssl_verification": true,
+        });
+        let request = match hooks.into_iter().find(|hook| hook.goes_to(address)) {
+            Some(hook) => self.api(Method::PUT, repo, &["hooks", &hook.id.to_string()])?,
+            None => self.api(Method::POST, repo, &["hooks"])?,
+        };
+        self.http.send(request.json(&body)).await.map(drop)
     }
 
     async fn report(&self, status: &CommitStatus) -> Result<()> {
@@ -469,6 +491,47 @@ mod tests {
             .set_body_json(json!({"message": "Cannot transition status via :run from :running"}));
         Mock::given(any()).respond_with(answer).mount(&server).await;
         gitlab(&server.uri()).report(&status(CommitState::Pending)).await.unwrap();
+    }
+
+    fn hook_body(address: &str) -> serde_json::Value {
+        json!({
+            "url": address, "token": "s3cret", "push_events": true, "tag_push_events": true,
+            "merge_requests_events": true, "enable_ssl_verification": true,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_webhook_is_made_once_and_then_brought_in_order() {
+        const ADDRESS: &str = "https://podnest.test/api/v1/hooks/git/con_1";
+        const HOOKS: &str = "/api/v4/projects/acme%2Fweb%2Fshop/hooks";
+        let other = json!({ "id": 3, "url": "https://chat.test/" });
+        for (hooks, verb, at) in [
+            (json!([other]), "POST", HOOKS.to_owned()),
+            (json!([other, { "id": 4, "url": ADDRESS }]), "PUT", format!("{HOOKS}/4")),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path(HOOKS))
+                .and(query_param("page", "1"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(hooks))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(HOOKS))
+                .and(query_param("page", "2"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+                .mount(&server)
+                .await;
+            Mock::given(method(verb))
+                .and(path(at))
+                .and(header("private-token", "hunter2"))
+                .and(body_json(hook_body(ADDRESS)))
+                .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": 4 })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            gitlab(&server.uri()).make_hook("acme/web/shop", ADDRESS).await.unwrap();
+        }
     }
 
     #[tokio::test]

@@ -5,6 +5,7 @@ pub mod health;
 pub mod renames;
 #[cfg(test)]
 mod tests;
+pub mod webhooks;
 
 use podnest_core::{OrInternal, Result};
 use podnest_db::{

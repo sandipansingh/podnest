@@ -7,6 +7,7 @@
 mod report;
 mod shown;
 mod waits;
+mod webhooks;
 
 use podnest_actions::{
     Actor,
