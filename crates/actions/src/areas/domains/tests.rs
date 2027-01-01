@@ -14,6 +14,7 @@ use crate::{
         connections::{CreateConnection, DeleteConnection},
         projects::CreateProject,
         services::{CreateService, DeleteService},
+        site_rules::{ChangeSiteRules, Redirect},
         teams::{members::ChangeMember, roles::CreateRole},
     },
     preview, run,
@@ -417,6 +418,62 @@ async fn a_star_needs_a_name_that_no_other_team_uses_below_it() {
         }
         // The same team may have both, also for two apps.
         act(&cx, &team.owner, CreateDomain::new(&blog, "*.shop.com")).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn two_domains_never_lead_to_each_other_also_while_they_wait() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let shop = app(&cx, &team, "shop").await;
+        let blog = app(&cx, &team, "blog").await;
+        let to = |app: &str, host: &str, to: &str| CreateDomain {
+            redirect_to: Some(to.to_owned()),
+            ..CreateDomain::new(app, host)
+        };
+        let bare = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        // Another app of the team counts too. Nobody looked at the DNS yet.
+        act(&cx, &team.owner, to(&blog, "www.shop.com", "shop.com")).await;
+        let mut back = ChangeDomain::new(&bare);
+        back.redirect_to = Some(Some("www.shop.com".into()));
+        let said = run(&cx, &team.owner, back).await.unwrap_err().public_message();
+        assert!(said.contains("www.shop.com leads to another domain itself"), "{said}");
+
+        // What another team only typed says nothing about the name.
+        let other = Team::add(&cx, "other").await;
+        let theirs = app(&cx, &other, "theirs").await;
+        act(&cx, &other.owner, to(&theirs, "www.cafe.com", "cafe.com")).await;
+        act(&cx, &team.owner, to(&shop, "cafe.com", "www.cafe.com")).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_domain_does_not_close_a_circle_with_the_redirects_of_its_app() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let shop = app(&cx, &team, "shop").await;
+        let blog = app(&cx, &team, "blog").await;
+        let mut rules = ChangeSiteRules::new(&shop);
+        rules.redirects = Some(vec![Redirect {
+            from: "/*".into(),
+            to: "https://www.shop.com/*".into(),
+            permanent: false,
+        }]);
+        act(&cx, &team.owner, rules).await;
+        act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await;
+        let add = |app: &str, host: &str| run(&cx, &team.owner, CreateDomain::new(app, host));
+        for host in ["www.shop.com", "*.shop.com"] {
+            let error = add(&shop, host).await.unwrap_err();
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "host"), "{error:?}");
+            let said = error.public_message();
+            assert!(said.contains("www.shop.com") && said.contains("circle"), "{said}");
+        }
+        // Visitors of this name end up at the other app, whatever the star covers.
+        let www = act(&cx, &team.owner, CreateDomain::new(&blog, "www.shop.com")).await.0.id;
+        activate(&db, &www).await;
+        add(&shop, "*.shop.com").await.unwrap();
     })
     .await;
 }

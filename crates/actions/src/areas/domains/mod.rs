@@ -32,7 +32,7 @@ use crate::{
     areas::{
         gate::APPLY,
         services::{Found, Reach},
-        site_rules::certificates,
+        site_rules::{self, certificates},
         system::dashboard_names,
     },
     register_action,
@@ -107,7 +107,9 @@ impl CreateDomain {
         {
             wanted.certificate_id = None;
         }
-        wanted.checked(tx, found).await
+        let wanted = wanted.checked(tx, found).await?;
+        site_rules::check_domain(tx, &self.service_id, &wanted.host).await?;
+        Ok(wanted)
     }
 }
 
@@ -388,12 +390,18 @@ impl Wanted {
             }
             let there = domains::Entity::find()
                 .filter(domains::Column::Host.eq(&*to))
-                // One that only waits says nothing about the name.
-                .filter(domains::Column::Status.eq(ACTIVE))
                 .filter(domains::Column::RedirectTo.is_not_null());
-            if there.one(&**tx).await?.is_some() {
-                let message = format!("{to} leads to another domain itself. Enter the last one.");
-                return Err(Error::invalid("redirect_to", message));
+            for there in there.all(&**tx).await? {
+                // One of another team that only waits says nothing about the name.
+                let counts = there.status == ACTIVE || {
+                    let owner = Found::find(&**tx, &there.service_id).await?;
+                    owner.place.project.team_id == found.place.project.team_id
+                };
+                if counts {
+                    let message =
+                        format!("{to} leads to another domain itself. Enter the last one.");
+                    return Err(Error::invalid("redirect_to", message));
+                }
             }
             self.redirect_to = Some(to);
         }
