@@ -14,11 +14,11 @@ use axum::{body::Body, http::Request};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use common::{Reply, Web};
 use hmac::{Hmac, KeyInit, Mac};
-use podnest_actions::testing::Team;
+use podnest_actions::{areas::connections::read_settings, testing::Team};
 use podnest_core::new_id;
 use podnest_db::{
     entities::{audit_events, connections, environments, jobs, sources},
-    kinds::ConnectionKind,
+    kinds::{ConnectionKind, JobState},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -640,4 +640,67 @@ async fn deploy_hooks_belong_to_the_people_who_may_change_the_service() {
         web.call(&owner, &line(&service), json!({ "name": " " })).await.fails(400, "invalid");
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_webhook_is_created_at_the_host_and_gets_a_secret() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let settings = json!({ "url": "https://git.example.com", "token": "hunter2" });
+        let connection = connect(&web, &team, "gitea", settings).await;
+        let owner = web.session(&team.owner).await;
+        let route = format!("POST /connections/{connection}/webhooks");
+        let new = json!({ "repo": "acme/shop" });
+
+        // Others may not, and a plan changes nothing.
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        assert_ne!(web.call(&stranger, &route, new.clone()).await.status, 200);
+        let reader = web.session(&team.member).await;
+        assert_eq!(web.call(&reader, &route, new.clone()).await.status, 403);
+        web.call(&owner, &format!("{route}?plan=true"), new.clone()).await.is(200);
+        assert_eq!(web.call(&owner, &route, json!({ "repo": " " })).await.status, 400);
+        assert!(webhook_jobs(&web).await.is_empty());
+
+        // The place of `engine`, which the host refuses.
+        let engine = async {
+            loop {
+                if let Some(job) = webhook_jobs(&web).await.pop() {
+                    let mut job = job.into_active_model();
+                    job.state = Set(JobState::Failed);
+                    job.error = Set(Some("Gitea answered: no".into()));
+                    let tx = web.cx.db.begin_write().await.unwrap();
+                    job.update(&*tx).await.unwrap();
+                    tx.commit().await.unwrap();
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let (answer, ()) = tokio::join!(web.call(&owner, &route, new), engine);
+        assert!(answer.text.contains("Gitea answered: no"), "{}", answer.text);
+
+        let saved = web.call(&owner, &format!("GET /connections/{connection}"), Value::Null).await;
+        let saved = saved.is(200).to_string();
+        assert!(saved.contains("hook_secret"), "{saved}");
+        let row = connections::Entity::find_by_id(&connection).one(web.cx.db.read()).await;
+        let settings = read_settings(&web.cx.secrets, &row.unwrap().unwrap()).unwrap();
+        let secret = settings["hook_secret"].expose();
+        assert_eq!(secret.len(), 48);
+        // It is nowhere to be seen.
+        let events = audit_events::Entity::find().all(web.cx.db.read()).await.unwrap();
+        let jobs = webhook_jobs(&web).await;
+        assert!(!format!("{events:?}{jobs:?}{saved}{}", answer.text).contains(secret));
+
+        let github = github(&web, &team, "4711", "s3cret").await;
+        let route = format!("POST /connections/{github}/webhooks");
+        let answer = web.call(&owner, &route, json!({ "repo": "acme/shop" })).await;
+        assert!(answer.text.contains("GitLab, Gitea and Forgejo"), "{}", answer.text);
+    })
+    .await;
+}
+
+async fn webhook_jobs(web: &Web) -> Vec<jobs::Model> {
+    let all = jobs::Entity::find().all(web.cx.db.read()).await.unwrap();
+    all.into_iter().filter(|job| job.payload.0["handler"] == "git.webhook").collect()
 }

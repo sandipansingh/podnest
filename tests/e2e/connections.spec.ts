@@ -18,6 +18,20 @@ test('an account is saved, changed, deleted and brought back, and its token stay
   await expect(webhook).toContainText(podnest.url)
   const shown = await webhook.textContent()
   await expect(page.getByText('To deploy on a push, save a secret here first.')).toBeVisible()
+  // Podnest can add it there by itself. The Git host is played here.
+  await page.route(/\/connections\/[^/]+\/repos/, (route) =>
+    route.fulfill({ json: { items: [{ name: 'acme/shop', default_branch: 'main' }], next: null } }),
+  )
+  let asked: unknown
+  await page.route(/\/connections\/[^/]+\/webhooks/, (route) => {
+    asked = route.request().postDataJSON()
+    return route.fulfill({ json: { id: 'con_1', created: true, audit_event_id: 'aud_1' } })
+  })
+  await page.getByRole('button', { name: 'Create the webhook for me' }).click()
+  await page.getByLabel('Repository').selectOption('acme/shop')
+  await page.getByRole('button', { name: 'Create webhook' }).click()
+  await expect(page.getByText('The webhook of acme/shop is ready.')).toBeVisible()
+  expect(asked).toEqual({ repo: 'acme/shop' })
   await page.getByRole('button', { name: 'Done' }).click()
   await expect(page.getByText('Our Gitea', { exact: true })).toBeVisible()
   await expect(page.getByText('Not used yet')).toBeVisible()

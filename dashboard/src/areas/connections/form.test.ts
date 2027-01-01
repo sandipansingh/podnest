@@ -3,6 +3,7 @@ import type { Connection, Provider, ProviderField } from '../../api/schema'
 import {
   changedSettings,
   groupsOf,
+  makesWebhooks,
   messagesOf,
   needsSecrets,
   newSettings,
@@ -104,4 +105,11 @@ test('a person adds the webhook address at every Git host but GitHub', () => {
   expect(of('git', 'git')).toBe(address)
   expect(of('git', 'github')).toBeUndefined()
   expect(of('registry', 'gitlab')).toBeUndefined()
+})
+
+test('Podnest adds the webhook itself where it can', () => {
+  const at = (kind: string, host: string) => makesWebhooks({ kind, provider: host } as Connection)
+  expect(['gitlab', 'gitea', 'forgejo'].every((host) => at('git', host))).toBe(true)
+  expect(at('git', 'bitbucket')).toBe(false)
+  expect(at('registry', 'gitlab')).toBe(false)
 })

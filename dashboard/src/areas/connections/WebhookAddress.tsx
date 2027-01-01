@@ -1,6 +1,7 @@
 import type { Connection } from '../../api/schema'
 import { Copy } from '../../ui/Copy'
-import { webhookOf } from './form'
+import { CreateWebhook } from './CreateWebhook'
+import { makesWebhooks, webhookOf } from './form'
 
 type Props = { connection: Pick<Connection, 'id' | 'kind' | 'provider'>; hasSecret: boolean }
 
@@ -17,6 +18,7 @@ export function WebhookAddress({ connection, hasSecret }: Props) {
           ? 'Add it to the webhooks of the repository at your Git host, with the same secret as here. Then a push can deploy.'
           : 'To deploy on a push, save a secret here first. Then add this address and the same secret to the webhooks of the repository at your Git host.'}
       </p>
+      {makesWebhooks(connection) && <CreateWebhook connection={connection} />}
     </div>
   )
 }

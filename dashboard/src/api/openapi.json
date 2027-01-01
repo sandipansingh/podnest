@@ -2053,6 +2053,40 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_MadeWebhook": {
+        "allOf": [
+          {
+            "properties": {
+              "created": {
+                "description": "`false` if the Git host did not answer within 15 seconds. It may still be created after that.",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "The connection",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "created"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_NewDeployKey": {
         "allOf": [
           {
@@ -7477,6 +7511,23 @@
         ],
         "type": "object"
       },
+      "MadeWebhook": {
+        "properties": {
+          "created": {
+            "description": "`false` if the Git host did not answer within 15 seconds. It may still be created after that.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The connection",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created"
+        ],
+        "type": "object"
+      },
       "MakingRoom": {
         "properties": {
           "rules": {
@@ -9330,6 +9381,18 @@
         "required": [
           "name",
           "mount_path"
+        ],
+        "type": "object"
+      },
+      "NewWebhook": {
+        "properties": {
+          "repo": {
+            "description": "The name that `GET /connections/{id}/repos` gives, such as `acme/shop`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
         ],
         "type": "object"
       },
@@ -22659,6 +22722,99 @@
           }
         },
         "summary": "What a cloud rents out, and the prices"
+      }
+    },
+    "/connections/{id}/webhooks": {
+      "post": {
+        "description": "Only at GitLab, Gitea and Forgejo. One that already goes to this Podnest is replaced. If the\nconnection has no hook secret yet, it gets one. If the host refuses it, the error says why.",
+        "operationId": "create_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_MadeWebhook"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Create the webhook of a repository at its Git host",
+        "x-podnest-action": "git.create_webhook",
+        "x-podnest-permission": "connections.update"
       }
     },
     "/databases/engines": {

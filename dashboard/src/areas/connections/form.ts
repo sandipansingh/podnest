@@ -113,3 +113,7 @@ export function webhookOf(
   if (kind !== 'git' || provider === 'github') return undefined
   return `${dashboard}/api/v1/hooks/git/${id}`
 }
+
+/** Whether Podnest can add the webhook there by itself. */
+export const makesWebhooks = ({ kind, provider }: Pick<Connection, 'kind' | 'provider'>) =>
+  kind === 'git' && ['gitlab', 'gitea', 'forgejo'].includes(provider)

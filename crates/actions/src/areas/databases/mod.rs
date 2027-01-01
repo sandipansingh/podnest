@@ -7,7 +7,7 @@ mod apps;
 mod folder;
 mod input;
 mod overview;
-mod password;
+pub(crate) mod password;
 mod public;
 mod state;
 #[cfg(test)]

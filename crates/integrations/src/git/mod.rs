@@ -46,6 +46,13 @@ pub trait GitHost: Send + Sync {
         Ok(None)
     }
 
+    /// Makes the host send its messages about a repository to `address`, signed with the connection's
+    /// hook secret. One that already goes there is brought in order, so a second call does no harm.
+    /// Only the hosts in `MAKES_HOOKS` can.
+    async fn make_hook(&self, _repo: &str, _address: &str) -> Result<()> {
+        Err(Error::conflict("Podnest can only create webhooks at GitLab, Gitea and Forgejo."))
+    }
+
     /// The tests of a commit, without what Podnest itself told the host about it. Only GitHub can say
     /// it so far.
     async fn tests(&self, _repo: &str, _commit: &str) -> Result<Vec<CommitTest>> {
@@ -74,6 +81,30 @@ pub trait GitHost: Send + Sync {
     fn jobs(&self) -> Option<&dyn JobHost> {
         None
     }
+}
+
+/// The providers whose `make_hook` works.
+pub const MAKES_HOOKS: [&str; 3] = ["gitlab", "gitea", "forgejo"];
+
+/// A webhook as GitLab and Gitea list it.
+#[derive(serde::Deserialize)]
+struct Hook {
+    id: u64,
+    #[serde(default)]
+    url: String,
+    /// Where Gitea has the address.
+    #[serde(default)]
+    config: BTreeMap<String, String>,
+}
+
+impl Hook {
+    fn goes_to(&self, address: &str) -> bool {
+        self.url == address || self.config.get("url").is_some_and(|url| url == address)
+    }
+}
+
+fn no_hook_secret() -> Error {
+    Error::invalid("hook_secret", "Set a hook secret first. Messages without are refused.")
 }
 
 fn only_github() -> Error {
