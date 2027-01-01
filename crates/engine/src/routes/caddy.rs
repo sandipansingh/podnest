@@ -1,9 +1,4 @@
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -45,7 +40,7 @@ pub struct Caddy {
     cloudflare: Option<Cloudflare>,
     /// The apps that run on several servers.
     shares: Shares,
-    grpc: HashSet<String>,
+    grpc: HashMap<String, u16>,
     http3: bool,
 }
 
@@ -79,7 +74,7 @@ impl Caddy {
             web: None,
             cloudflare: None,
             shares: Shares::default(),
-            grpc: HashSet::new(),
+            grpc: HashMap::new(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
@@ -125,8 +120,8 @@ impl Caddy {
         Self { shares, ..self }
     }
 
-    /// The containers of apps that speak HTTP/2 without TLS, as gRPC servers do.
-    pub fn with_grpc(self, grpc: HashSet<String>) -> Self {
+    /// The containers of apps that speak HTTP/2 without TLS, as gRPC servers do, and at which port.
+    pub fn with_grpc(self, grpc: HashMap<String, u16>) -> Self {
         Self { grpc, ..self }
     }
 

@@ -226,11 +226,11 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         };
         let url = format!("{scheme}://{host}{path}");
         let deploy = service.live_deploy_id.as_ref().and_then(|id| deploys.remove(id));
-        let behind_guard = deploy.filter(|_| is_app).map(|deploy| Inside {
-            port: port.and_then(|port| port.try_into().ok()).unwrap_or(deploy::port(&deploy)),
-            grpc: deploy.settings.0["grpc"] == true,
-            container: deploy.id,
-            path,
+        let behind_guard = deploy.filter(|_| is_app).map(|deploy| {
+            let own = deploy::port(&deploy);
+            let port = port.and_then(|port| port.try_into().ok()).unwrap_or(own);
+            let grpc = port == own && deploy.settings.0["grpc"] == true;
+            Inside { container: deploy.id, port, path, grpc }
         });
         Some(Site { team_id: team_id.clone(), url, first_team, behind_guard, service })
     };

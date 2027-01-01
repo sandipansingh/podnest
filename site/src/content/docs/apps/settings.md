@@ -28,7 +28,8 @@ in the app's settings and deploy it. Then:
 - The app listens on its port without TLS. Podnest brings the certificate.
 - A new version goes live when it speaks HTTP/2. The health check path is not used.
 
-A normal website does not work with this. An app that has both needs two apps, one for each.
+A normal website does not work on the same port. If your server also has a web page or metrics on a second port, give that
+port a domain of its own. It is asked in HTTP/1.1, as before.
 
 These do not work together with gRPC: several copies, several servers, the addresses of single deploys, and a Cloudflare
 Tunnel. With the login gate, gRPC clients do not get in, because they cannot sign in like a browser.

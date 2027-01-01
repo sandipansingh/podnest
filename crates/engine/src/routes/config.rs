@@ -1,7 +1,7 @@
 //! Turns sites into Caddy's own config, described at <https://caddyserver.com/docs/json/>.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap},
     net::Ipv4Addr,
 };
 
@@ -41,8 +41,8 @@ pub(super) struct Places<'a> {
     pub cloudflare: Option<&'a Cloudflare>,
     /// The apps that run on several servers.
     pub shares: &'a Shares,
-    /// The containers that speak HTTP/2 without TLS.
-    pub grpc: &'a HashSet<String>,
+    /// The containers that speak HTTP/2 without TLS, and at which port.
+    pub grpc: &'a HashMap<String, u16>,
     /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
     /// Offers HTTP/3 next to the others.
@@ -324,7 +324,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
             let mut app = proxy(&placeholder(&site.host), tls);
-            if places.grpc.contains(container) {
+            if places.grpc.get(container) == Some(port) {
                 app["transport"] = json!({ "protocol": "http", "versions": ["h2c"] });
             }
             let share = |app| places.shares.share(container, app);
