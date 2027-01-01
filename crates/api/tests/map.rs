@@ -397,6 +397,36 @@ async fn a_live_version_that_does_not_answer_is_named() {
         tx.commit().await.unwrap();
         says([false, true, false]).await;
 
+        // A version that went live after the alert may be the cure, until it had time to crash too.
+        let now = shop.web.cx.clock.now_ms();
+        for (number, live_at, opened_at, crashing) in
+            [(1, now, 1, false), (2, now - 7 * 60_000, 1, true), (3, now - 60_000, now, true)]
+        {
+            let tx = shop.web.cx.db.begin_write().await.unwrap();
+            let id = new_id("dep");
+            let row = deploys::ActiveModel {
+                id: Set(id.clone()),
+                service_id: Set(app.clone()),
+                number: Set(number),
+                state: Set(DeployState::Ready),
+                url_id: Set(format!("url{number}")),
+                trigger: Set(DeployTrigger::Manual),
+                tries: Set(0),
+                live_at: Set(Some(live_at)),
+                ..Default::default()
+            };
+            deploys::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            let alert = alerts::ActiveModel {
+                id: Set("alr_1".to_owned()),
+                opened_at: Set(opened_at),
+                ..Default::default()
+            };
+            alert.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            shop.edit(&app, |row| row.live_deploy_id = Set(Some(id))).await;
+            says([false, crashing, false]).await;
+        }
+
         let tx = shop.web.cx.db.begin_write().await.unwrap();
         alerts::Entity::delete_by_id("alr_1").exec(&*tx).await.unwrap();
         set_stopped(&tx, &app, true).await.unwrap();

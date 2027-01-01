@@ -151,7 +151,8 @@ async fn read(
     let mut engines = engines(db, &rows, &with("databases.read")).await?;
 
     let stopped = stopped_apps(db).await?;
-    let trouble = Trouble::load(db, &rows.iter().collect::<Vec<_>>()).await?;
+    let trouble =
+        Trouble::load(db, &rows.iter().collect::<Vec<_>>(), state.cx.clock.now_ms()).await?;
     let mut copies = copies(db, &rows).await?;
     let on: BTreeSet<&str> = rows
         .iter()

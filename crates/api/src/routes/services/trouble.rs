@@ -1,17 +1,20 @@
 //! What keeps a live version from answering. The deploys do not say it, because they went well.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use podnest_actions::areas::servers::OFFLINE;
 use podnest_core::Result;
 use podnest_db::{
-    entities::{alerts, servers, service_servers, services},
+    entities::{alerts, deploys, servers, service_servers, services},
     kinds::AlertState,
     sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect},
 };
 
 /// `engine` opens this alert, and closes it when the app runs well again.
 const CRASHING: &str = "app.crashing";
+/// `engine` closes it only after 5 quiet minutes, and looks once a minute. So for that long an alert
+/// from before a new version says nothing about that version.
+const NEW_VERSION_MS: i64 = 6 * 60_000;
 
 /// The IDs of services with a problem.
 #[derive(Debug, Default)]
@@ -21,18 +24,45 @@ pub struct Trouble {
 }
 
 impl Trouble {
-    pub async fn load(db: &impl ConnectionTrait, all: &[&services::Model]) -> Result<Self> {
+    pub async fn load(
+        db: &impl ConnectionTrait,
+        all: &[&services::Model],
+        now_ms: i64,
+    ) -> Result<Self> {
         let ids = || all.iter().map(|service| &*service.id);
         let crashing = alerts::Entity::find()
             .select_only()
             .column(alerts::Column::ServiceId)
+            .column(alerts::Column::OpenedAt)
             .filter(alerts::Column::Rule.eq(CRASHING))
             .filter(alerts::Column::State.eq(AlertState::Open))
             .filter(alerts::Column::ServiceId.is_in(ids()))
-            .into_tuple::<Option<String>>()
+            .into_tuple::<(Option<String>, i64)>()
             .all(db)
             .await?;
-        let crashing = crashing.into_iter().flatten().collect();
+        let mut crashing: HashMap<String, i64> =
+            crashing.into_iter().filter_map(|(id, opened_at)| Some((id?, opened_at))).collect();
+        if !crashing.is_empty() {
+            let live = all.iter().filter(|service| crashing.contains_key(&service.id));
+            let new = deploys::Entity::find()
+                .select_only()
+                .column(deploys::Column::ServiceId)
+                .column(deploys::Column::LiveAt)
+                .filter(
+                    deploys::Column::Id
+                        .is_in(live.filter_map(|service| service.live_deploy_id.as_deref())),
+                )
+                .filter(deploys::Column::LiveAt.gt(now_ms - NEW_VERSION_MS))
+                .into_tuple::<(String, i64)>()
+                .all(db)
+                .await?;
+            for (id, live_at) in new {
+                if crashing.get(&id).is_some_and(|opened_at| *opened_at < live_at) {
+                    crashing.remove(&id);
+                }
+            }
+        }
+        let crashing = crashing.into_keys().collect();
 
         let offline: HashSet<String> = servers::Entity::find()
             .select_only()

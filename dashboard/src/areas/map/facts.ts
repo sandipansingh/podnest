@@ -53,12 +53,14 @@ function whatOf({ kind, engine }: MapService) {
   return engine ? `${ENGINES[engine] ?? engine} database` : 'Database'
 }
 
-/** Only what has deploys has a state. About the others, the map knows nothing. */
+/** Only what has deploys has a state. About a database, the map only knows when it is in trouble. */
 export function statusOf(service: MapService): Status | undefined {
   const { kind, stopped, last_deploy: last } = service
   const live = service.live && !stopped
   if (!last && !service.live) {
-    return kind === 'database' ? undefined : { word: 'Not deployed', look: 'asleep' }
+    // A database has no deploys, but it can be gone with its server.
+    if (kind === 'database') return troubleOf(!stopped, service)
+    return { word: 'Not deployed', look: 'asleep' }
   }
   const trouble = troubleOf(live, service)
   if (service.server_lost && trouble) return trouble

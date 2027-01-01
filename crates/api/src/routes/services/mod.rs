@@ -325,7 +325,7 @@ async fn list(
     let stopped = stopped_apps(db).await?;
     let all: Vec<_> = page.items.iter().map(|found| &found.service).collect();
     let mut databases = overviews(db, &all).await?;
-    let trouble = Trouble::load(db, &all).await?;
+    let trouble = Trouble::load(db, &all, state.cx.clock.now_ms()).await?;
     let back = went_back(db, all).await?;
     let mut items = Vec::new();
     for found in page.items {
@@ -350,7 +350,7 @@ async fn read(
     let source = SourceSpec::find(db, &id).await?;
     let stopped = stopped_apps(db).await?;
     let database = overviews(db, &[&found.service]).await?.remove(&id);
-    let trouble = Trouble::load(db, &[&found.service]).await?;
+    let trouble = Trouble::load(db, &[&found.service], state.cx.clock.now_ms()).await?;
     let back = went_back(db, [&found.service]).await?;
     Ok(Json(Service::new(&state, found, source, database, &stopped, &trouble, &back)))
 }

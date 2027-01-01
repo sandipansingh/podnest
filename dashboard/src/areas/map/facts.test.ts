@@ -98,6 +98,10 @@ test('a live version that is stopped or does not answer is not "Live"', () => {
 
 test('nothing is said about the state of what has no deploys', () => {
   expect(statusOf(service('db', { kind: 'database' }))).toBeUndefined()
+  // It is gone with its server, unless a person stopped it.
+  const lost = { kind: 'database', server_lost: true } as const
+  expect(statusOf(service('db', lost))?.word).toBe('Server does not answer')
+  expect(statusOf(service('db', { ...lost, stopped: true }))).toBeUndefined()
 })
 
 test('a Compose project says that it was never deployed, as an app does', () => {
