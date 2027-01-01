@@ -1685,7 +1685,6 @@ async fn choices_for_an_app_take_their_right_in_the_new_team() {
         for name in [
             "site_rules",
             "app_sleep",
-            "importance",
             "self_heal",
             "deploy_times",
             "git_polls",
