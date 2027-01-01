@@ -126,6 +126,8 @@ fn backup_id(job: &Job) -> Result<&str> {
 const PATIENCE: Duration = Duration::from_secs(180);
 /// Then a backup of files fails, because an app that is offline for longer is worse.
 const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
+/// A network disk can hang, and without the size a backup only takes more room.
+const LONGEST_COUNT: Duration = Duration::from_secs(5 * 60);
 
 /// For making, checking or loading a backup.
 const LIMITS: Limits =
@@ -138,6 +140,7 @@ pub struct Backups<'a> {
     limits: Limits,
     /// Whether a copy may wait on the disk of this server for its way to a place elsewhere.
     aside: bool,
+    longest_count: Duration,
     /// How long a database may take until it answers.
     patience: Duration,
 }
@@ -150,7 +153,14 @@ pub struct Source {
 
 impl<'a> Backups<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine, longest_rest: LONGEST_REST, limits: LIMITS, aside: true, patience: PATIENCE }
+        Self {
+            engine,
+            longest_rest: LONGEST_REST,
+            limits: LIMITS,
+            aside: true,
+            longest_count: LONGEST_COUNT,
+            patience: PATIENCE,
+        }
     }
 
     /// An app or project may be offline for this long while its files are copied.
@@ -161,6 +171,11 @@ impl<'a> Backups<'a> {
     /// As if the disk of this server had no room for a copy that waits.
     pub fn nothing_aside(self) -> Self {
         Self { aside: false, ..self }
+    }
+
+    /// For a place elsewhere, nobody waits longer than this to learn how large the files are.
+    pub fn counting_at_most(self, longest_count: Duration) -> Self {
+        Self { longest_count, ..self }
     }
 
     /// Work on a backup ends after nothing moved for this long.

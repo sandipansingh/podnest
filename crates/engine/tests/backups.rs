@@ -13,6 +13,8 @@ mod verify;
 mod files;
 #[path = "backups/storage.rs"]
 mod storage;
+#[path = "backups/versity.rs"]
+mod versity;
 
 use std::{
     fs,
