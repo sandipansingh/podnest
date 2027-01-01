@@ -68,7 +68,9 @@ impl Action for CreateWebhook {
                 "Podnest can only create webhooks at GitLab, Gitea and Forgejo.",
             ));
         }
-        let after = json!({ "webhook_at": row.name, "repo": self.repo()? });
+        // The settings are sealed, so here nobody knows whether it has one.
+        let secret = "a new one, if there is none yet";
+        let after = json!({ "webhook_at": row.name, "repo": self.repo()?, "hook_secret": secret });
         Ok(Change { after, ..Default::default() })
     }
 
@@ -79,7 +81,7 @@ impl Action for CreateWebhook {
         if settings.get("hook_secret").is_none_or(|secret| secret.expose().is_empty()) {
             settings.insert("hook_secret".to_owned(), password::random()?);
             let sealed = seal(&cx.secrets, &row.id, &settings)?;
-            let mut row = row.into_active_model();
+            let mut row = row.clone().into_active_model();
             row.settings_sealed = Set(sealed.into());
             row.update(&**tx).await?;
         }
@@ -92,8 +94,9 @@ impl Action for CreateWebhook {
             kind: JobKind::Check,
             payload: serde_json::to_value(payload).internal()?,
             server_id: LOCAL_SERVER.to_owned(),
-            // Two at once could both find no webhook, and make two.
-            group_key: Some(format!("{HANDLER}:{}", self.connection_id)),
+            // A team has one at a time, because all teams share the few places for such jobs. And two
+            // at once could both find no webhook, and make two.
+            group_key: Some(format!("{HANDLER}:{}", row.team_id)),
             run_at_ms: cx.clock.now_ms(),
         };
         let job_id = queue::enqueue(tx, job).await?;

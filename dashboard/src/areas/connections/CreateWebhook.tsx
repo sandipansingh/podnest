@@ -70,6 +70,12 @@ export function CreateWebhook({ connection }: { connection: Pick<Connection, 'id
             : 'The Git host has not answered yet. Look at the webhooks of the repository there in a minute.')}
       </output>
       <Problem error={create.error} />
+      {create.error && (
+        <p className="text-muted">
+          To add it by hand, first save a secret of your own here. Podnest may have made one that
+          nobody can read.
+        </p>
+      )}
     </div>
   )
 }

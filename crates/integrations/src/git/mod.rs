@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use http::HeaderMap;
 use podnest_core::{Error, Result, Secret};
+use reqwest::RequestBuilder;
 use serde::Deserialize;
+
+use crate::http::Http;
 
 automod::dir!("src/git");
 
@@ -101,6 +104,27 @@ impl Hook {
     fn goes_to(&self, address: &str) -> bool {
         self.url == address || self.config.get("url").is_some_and(|url| url == address)
     }
+}
+
+/// A host can answer without end, and its answers are held in memory.
+const MOST_HOOK_PAGES: u32 = 10;
+/// For all pages together.
+const MOST_HOOK_BYTES: usize = 2 * 1024 * 1024;
+
+/// The webhooks of a repository. `ask` makes the request for a page. Only an empty one ends the list.
+async fn hooks(http: &Http, ask: impl Fn(u32) -> Result<RequestBuilder>) -> Result<Vec<Hook>> {
+    let (mut all, mut left) = (Vec::new(), MOST_HOOK_BYTES);
+    for page in 1..=MOST_HOOK_PAGES {
+        let body = http.up_to(http.send(ask(page)?).await?, left).await?;
+        left -= body.len();
+        let page: Vec<Hook> = serde_json::from_slice(&body)
+            .map_err(|_| http.error("gave an answer that Podnest does not understand."))?;
+        if page.is_empty() {
+            return Ok(all);
+        }
+        all.extend(page);
+    }
+    Err(http.error("has too many webhooks for this repository. Delete some there first."))
 }
 
 fn no_hook_secret() -> Error {

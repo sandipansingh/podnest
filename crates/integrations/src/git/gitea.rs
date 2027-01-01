@@ -12,8 +12,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, Hook, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment, no_hook_secret,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
+    PullState, Push, PushTarget, Repo, Written, hooks, moment, no_hook_secret,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -302,7 +302,11 @@ impl GitHost for Gitea {
     async fn make_hook(&self, repo: &str, address: &str) -> Result<()> {
         let secret = self.hook_secret.as_ref().ok_or_else(no_hook_secret)?;
         let (owner, name) = split(repo)?;
-        let hooks: Vec<Hook> = self.all(&["repos", owner, name, "hooks"]).await?;
+        let ask = |page: u32| {
+            let request = self.request(Method::GET, &["repos", owner, name, "hooks"])?;
+            Ok(request.query(&[("page", page.to_string()), ("limit", PAGE.into())]))
+        };
+        let hooks = hooks(&self.http, ask).await?;
         let body = json!({
             // Forgejo takes this too, and sends the headers of both.
             "type": "gitea",
@@ -464,6 +468,27 @@ mod tests {
             .mount(&server)
             .await;
         gitea(&server.uri()).make_hook("acme/shop", ADDRESS).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_list_of_webhooks_without_end_is_given_up() {
+        // Many small pages, and a few large ones.
+        for (filler, asked) in [(0, 10), (900 * 1024, 3)] {
+            let server = MockServer::start().await;
+            let hook = json!([{ "id": 3, "config": { "x": "x".repeat(filler) } }]);
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(hook))
+                .expect(asked)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(201))
+                .expect(0)
+                .mount(&server)
+                .await;
+            let made = gitea(&server.uri()).make_hook("acme/shop", "https://podnest.test/").await;
+            assert!(made.is_err());
+        }
     }
 
     #[tokio::test]

@@ -14,8 +14,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, Hook, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment, no_hook_secret,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
+    PullState, Push, PushTarget, Repo, Written, hooks, moment, no_hook_secret,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -297,7 +297,11 @@ impl GitHost for GitLab {
 
     async fn make_hook(&self, repo: &str, address: &str) -> Result<()> {
         let secret = self.hook_secret.as_ref().ok_or_else(no_hook_secret)?;
-        let hooks: Vec<Hook> = self.list(repo, &["hooks"], &[]).await?;
+        let ask = |page: u32| {
+            let request = self.api(Method::GET, repo, &["hooks"])?;
+            Ok(request.query(&[("per_page", 100), ("page", page)]))
+        };
+        let hooks = hooks(&self.http, ask).await?;
         let body = json!({
             "url": address,
             "token": secret.expose(),
@@ -486,7 +490,14 @@ mod tests {
             let server = MockServer::start().await;
             Mock::given(method("GET"))
                 .and(path(HOOKS))
+                .and(query_param("page", "1"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(hooks))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(HOOKS))
+                .and(query_param("page", "2"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
                 .mount(&server)
                 .await;
             Mock::given(method(verb))
