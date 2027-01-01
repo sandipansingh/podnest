@@ -264,7 +264,7 @@ pub enum After {
     Done,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Health {
     /// Empty keeps the test of the image. `["NONE"]` switches it off.
     pub test: Vec<String>,
