@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, client } from '../../api/client'
-import { Load } from '../../ui'
+import { createPortal } from 'react-dom'
+import { api, client, codeOf } from '../../api/client'
+import { Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { warningsOf } from '../copies/plan'
 import type { Place } from '../map/facts'
@@ -21,7 +22,12 @@ export function PowerAll({ place }: Props) {
       <button type="button" className={`${moreLook} text-left`} onClick={() => setAsking('start')}>
         Start all
       </button>
-      {asking && <Ask way={asking} place={place} close={() => setAsking(undefined)} />}
+      {/* Not inside the menu, which closes now. */}
+      {asking &&
+        createPortal(
+          <Ask way={asking} place={place} close={() => setAsking(undefined)} />,
+          document.body,
+        )}
     </>
   )
 }
@@ -64,6 +70,8 @@ function Ask({ way, place, close }: Props & { way: 'stop' | 'start'; close: () =
       await refresh()
     },
   })
+  // Nothing runs, or nothing was stopped: to ask again cannot help.
+  const none = codeOf(look.error) === 'conflict'
   return (
     <Confirm
       look={way === 'stop' ? 'warn' : 'go'}
@@ -74,25 +82,29 @@ function Ask({ way, place, close }: Props & { way: 'stop' | 'start'; close: () =
       onConfirm={() => change.mutate({ params })}
       close={close}
     >
-      <Load query={look}>
-        {(answer) => (
-          <>
-            <p>{about}</p>
-            <ul className="max-h-60 list-disc overflow-y-auto pl-5">
-              {namesOf(answer).map((name, i) => (
-                <li key={i} className="wrap-anywhere">
-                  {name}
-                </li>
+      {none ? (
+        <Problem error={look.error} />
+      ) : (
+        <Load query={look}>
+          {(answer) => (
+            <>
+              <p>{about}</p>
+              <ul className="max-h-60 list-disc overflow-y-auto pl-5">
+                {namesOf(answer).map((name, i) => (
+                  <li key={i} className="wrap-anywhere">
+                    {name}
+                  </li>
+                ))}
+              </ul>
+              {warningsOf(answer).map((text, i) => (
+                <p key={i} className="text-muted wrap-anywhere">
+                  {text}
+                </p>
               ))}
-            </ul>
-            {warningsOf(answer).map((text, i) => (
-              <p key={i} className="text-muted wrap-anywhere">
-                {text}
-              </p>
-            ))}
-          </>
-        )}
-      </Load>
+            </>
+          )}
+        </Load>
+      )}
     </Confirm>
   )
 }
