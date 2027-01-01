@@ -9,21 +9,22 @@ use std::{
     time::Duration,
 };
 
-use futures_util::future::BoxFuture;
+use futures_util::{StreamExt, future::BoxFuture, stream};
 use podnest_actions::areas::{
     app_sleep::{asleep_apps, blocker},
     deploy_times::is_deploying,
     deploys::switch_group,
-    importance::{self as area, Choice, Low, all, all_low, set_low, tell_again},
+    importance::{self as area, Choice, Low, all, all_low, forget, set_low, tell_again},
     services::Found,
 };
-use podnest_core::Result;
+use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, jobs, servers, services},
     kinds::JobState,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use podnest_integrations::notifications::Level;
+use tokio::time::{Instant, timeout_at};
 
 use crate::{
     Engine,
@@ -45,8 +46,10 @@ const BREAK_MS: i64 = 150_000;
 const STAYS_MS: i64 = 10 * 60_000;
 /// A team hears once in this time that an app fell asleep.
 const TELL_AGAIN_MS: i64 = 24 * 60 * 60_000;
-/// A server that does not answer must not hold up the others for long.
+/// A server has so long to answer everything that one look asks it. If one does not answer, the
+/// others must not wait so long that `BREAK_MS` passes for them.
 const ASK_LIMIT: Duration = Duration::from_secs(20);
+const SERVERS_AT_ONCE: usize = 8;
 
 inventory::submit! {
     Every {
@@ -79,11 +82,16 @@ pub async fn look(engine: &Engine, read: &Read<'_>) -> Result<()> {
     if choices.is_empty() {
         return Ok(());
     }
+    let rows = services::Entity::find().filter(services::Column::Id.is_in(choices.keys()));
+    let rows = rows.all(db).await?;
+    // They were deleted for good.
+    for id in choices.keys().filter(|id| !rows.iter().any(|row| row.id == **id)) {
+        let tx = engine.cx.db.begin_write().await?;
+        forget(&tx, id).await?;
+        tx.commit().await?;
+    }
     let mut by_server: BTreeMap<String, Vec<services::Model>> = BTreeMap::new();
-    let rows = services::Entity::find()
-        .filter(services::Column::Id.is_in(choices.keys()))
-        .filter(services::Column::DeletedAt.is_null());
-    for service in rows.all(db).await? {
+    for service in rows.into_iter().filter(|row| row.deleted_at.is_none()) {
         by_server.entry(service.server_id.clone()).or_default().push(service);
     }
     let low = all_low(db).await?;
@@ -91,17 +99,22 @@ pub async fn look(engine: &Engine, read: &Read<'_>) -> Result<()> {
     for server_id in low.keys().filter(|id| !by_server.contains_key(*id)) {
         save(engine, server_id, None).await?;
     }
-    for (server_id, apps) in by_server {
-        let server = servers::Entity::find_by_id(&server_id).one(db).await?;
-        if server.is_none_or(|server| ["waiting", "offline"].contains(&&*server.status)) {
-            continue;
-        }
-        let looked = look_at(engine, &server_id, low.get(&server_id), read, &choices, apps).await;
-        if let Err(error) = looked {
-            tracing::warn!("the memory of {server_id} could not be looked after: {error}");
-        }
-    }
+    let (low, choices) = (&low, &choices);
+    stream::iter(by_server)
+        .for_each_concurrent(SERVERS_AT_ONCE, |(server_id, apps)| async move {
+            let low = low.get(&server_id);
+            if let Err(error) = look_at(engine, &server_id, low, read, choices, apps).await {
+                tracing::warn!("the memory of {server_id} could not be looked after: {error}");
+            }
+        })
+        .await;
     Ok(())
+}
+
+/// Only for questions to a server. What is written down must never stop in the middle.
+async fn ask<T>(until: Instant, answer: impl Future<Output = Result<T>>) -> Result<T> {
+    let late = |_| Error::conflict("The server did not answer in time.");
+    timeout_at(until, answer).await.map_err(late)?
 }
 
 async fn look_at(
@@ -112,17 +125,21 @@ async fn look_at(
     choices: &HashMap<String, Choice>,
     apps: Vec<services::Model>,
 ) -> Result<()> {
-    let Ok(usage) = tokio::time::timeout(ASK_LIMIT, read(engine, server_id)).await else {
-        tracing::warn!("{server_id} did not say how much memory it uses");
+    let server = servers::Entity::find_by_id(server_id).one(engine.cx.db.read()).await?;
+    if server.is_none_or(|server| ["waiting", "offline"].contains(&&*server.status)) {
         return Ok(());
-    };
+    }
+    let until = Instant::now() + ASK_LIMIT;
+    let usage = ask(until, read(engine, server_id)).await?;
     let now = engine.cx.clock.now_ms();
-    if !is_low(usage?) {
+    if !is_low(usage) {
         return if low.is_some() { save(engine, server_id, None).await } else { Ok(()) };
     }
     let before = low.filter(|low| now - low.seen_ms <= BREAK_MS);
     let mut since_ms = before.map_or(now, |low| low.since_ms);
-    if now - since_ms >= LOW_FOR_MS && let_one_sleep(engine, server_id, choices, apps).await? {
+    if now - since_ms >= LOW_FOR_MS
+        && let_one_sleep(engine, server_id, choices, apps, until).await?
+    {
         since_ms = now;
     }
     save(engine, server_id, Some(Low { since_ms, seen_ms: now })).await
@@ -141,6 +158,7 @@ async fn let_one_sleep(
     server_id: &str,
     choices: &HashMap<String, Choice>,
     apps: Vec<services::Model>,
+    until: Instant,
 ) -> Result<bool> {
     let asleep = asleep_apps(engine.cx.db.read()).await?;
     let mut awake = Vec::new();
@@ -155,7 +173,7 @@ async fn let_one_sleep(
     if awake.is_empty() {
         return Ok(false);
     }
-    let ages = ages(engine, server_id).await?;
+    let ages = ask(until, ages(engine, server_id)).await?;
     awake.sort_by_key(|app| {
         // Without a file, nobody came since Caddy notes it.
         let age = ages.get(&app.id).copied().unwrap_or(i64::MAX);

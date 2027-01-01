@@ -79,6 +79,11 @@ pub async fn set_low(tx: &WriteTx, server_id: &str, low: Option<Low>) -> Result<
     put(tx, LOW, server_id, low.map(|low| json!(low))).await
 }
 
+/// Only for `engine`, when a service was deleted for good.
+pub async fn forget(tx: &WriteTx, service_id: &str) -> Result<()> {
+    put(tx, KEY, service_id, None).await
+}
+
 /// Only for `engine`. Returns whether the team should hear about it: not if it just did.
 pub async fn tell_again(
     tx: &WriteTx,
