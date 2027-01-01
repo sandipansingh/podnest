@@ -48,6 +48,38 @@ impl Definition {
     pub fn is_own(&self) -> bool {
         self.source.collection == TEAM
     }
+
+    /// Whether this variable reaches a container, by itself or inside another one.
+    pub fn uses(&self, name: &str) -> bool {
+        let has = |text: &str, name: &str| {
+            text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|word| word == name)
+        };
+        let mut names = vec![name];
+        let mut at = 0;
+        while let Some(name) = names.get(at).copied() {
+            if has(&self.compose, name) || self.files.iter().any(|file| has(&file.content, name)) {
+                return true;
+            }
+            for variable in &self.variables {
+                let holds = variable.value.as_ref().is_some_and(|value| has(value, name));
+                if holds && !names.contains(&&*variable.name) {
+                    names.push(&variable.name);
+                }
+            }
+            at += 1;
+        }
+        false
+    }
+
+    /// Whether it puts its address in links, sign-ins or the like.
+    pub fn uses_address(&self) -> bool {
+        self.web.iter().any(|web| self.keeps_address(web))
+    }
+
+    pub(super) fn keeps_address(&self, web: &WebPort) -> bool {
+        let is_made = |v: &Variable| v.name == web.domain && v.make == Some(Make::Domain);
+        self.variables.iter().any(is_made) && self.uses(&web.domain)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

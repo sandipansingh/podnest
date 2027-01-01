@@ -21,6 +21,7 @@ use crate::{
         connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
+        domains::CreateDomain,
         projects::CreateProject,
         teams::limits::{Amounts, ChangeLimit, CreateLimit, NewAmounts},
     },
@@ -285,6 +286,84 @@ async fn parts_of_a_service_share_one_address() {
         tx.commit().await.unwrap();
         done(install.update(&made.id).await);
         assert_eq!(pages().await, web);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_own_domain_becomes_the_main_address() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (made, _) = install.installed().await;
+        install.goes_live().await;
+        let (cx, admin) = (&install.cx, &install.team.admin);
+        let action = |host: &str| {
+            let mut action = ChangeTemplateAddress::new(&made.id, host);
+            action.apps_domain = Some("apps.test".into());
+            action
+        };
+        let now = async || {
+            let env = install.env().await;
+            (env["HOST"].expose().to_owned(), env["URL"].expose().to_owned())
+        };
+        let refused = async |host: &str| {
+            error(run(cx, admin, action(host)).await).public_message().to_owned()
+        };
+        assert!(refused("shop.com").await.contains("Add this domain"));
+        let added = CreateDomain::new(made.id.clone(), "shop.com".into());
+        let domain = done(run(cx, admin, added).await).0.id;
+        assert!(refused("shop.com").await.contains("does not lead here yet"));
+        let change_domain = async |new: domains::ActiveModel| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let row = domains::ActiveModel { id: Set(domain.clone()), ..new };
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        change_domain(domains::ActiveModel { status: Set("active".into()), ..Default::default() })
+            .await;
+        change_domain(domains::ActiveModel { path: Set("/blog".into()), ..Default::default() })
+            .await;
+        assert!(refused("shop.com").await.contains("whole service"));
+        change_domain(domains::ActiveModel { path: Set("/".into()), ..Default::default() }).await;
+        assert!(refused("my-blog.apps.test").await.contains("already"));
+
+        let change = preview(cx, admin, action("Shop.com ")).await.unwrap();
+        assert_eq!(change.before["main_address"], Value::Null);
+        assert_eq!(change.after["main_address"], "shop.com");
+        let (_, event) = done(run(cx, admin, action("shop.com")).await);
+        let wanted = ("shop.com".to_owned(), "https://shop.com/1".to_owned());
+        assert_eq!(now().await, wanted);
+        let job = install.jobs().await.pop().unwrap();
+        assert_eq!((&job["service_id"], install.jobs().await.len()), (&json!(made.id), 2));
+        let settings = TemplateSettings::of(&install.service().await).unwrap();
+        assert_eq!(settings.main_addresses["HOST"], "shop.com");
+        assert!(settings.own.is_empty());
+
+        // Later versions keep it.
+        install.goes_live().await;
+        install.list(&blog("2", json!([]))).await;
+        done(install.update(&made.id).await);
+        assert_eq!(now().await, ("shop.com".to_owned(), "https://shop.com/2".to_owned()));
+        install.goes_live().await;
+
+        done(undo(cx, admin, &event).await);
+        let first = ("my-blog.apps.test".to_owned(), "https://my-blog.apps.test/2".to_owned());
+        assert_eq!(now().await, first);
+        let settings = TemplateSettings::of(&install.service().await).unwrap();
+        assert!(settings.main_addresses.is_empty() && settings.own.is_empty());
+        install.goes_live().await;
+
+        // What a person typed under Env vars comes back too.
+        install.set("HOST", "typed.example").await;
+        done(install.update(&made.id).await);
+        install.goes_live().await;
+        let (_, event) = done(run(cx, admin, action("shop.com")).await);
+        install.goes_live().await;
+        done(undo(cx, admin, &event).await);
+        assert_eq!(now().await.0, "typed.example");
+        install.goes_live().await;
+        done(run(cx, admin, action("my-blog.apps.test")).await);
+        assert_eq!(now().await, first);
     })
     .await;
 }

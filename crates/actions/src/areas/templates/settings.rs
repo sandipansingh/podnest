@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use podnest_core::{OrInternal, Result};
 use podnest_db::entities::services;
@@ -20,6 +20,10 @@ pub struct TemplateSettings {
     /// How much memory each container without a limit of its own gets, if a person chose it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
+    /// The domains that it uses in its links and sign-ins in place of an address from Podnest, by the
+    /// env var that holds them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub main_addresses: BTreeMap<String, String>,
     /// There from right before the data is copied until the update has ended, so a crash in between
     /// is noticed. While it is there and not `over`, only the update may start the service.
     #[serde(skip_serializing_if = "Option::is_none")]
