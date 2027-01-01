@@ -392,6 +392,20 @@ function Change({ app, project, item, close }: OneProps & Props) {
       close()
     },
   })
+  const can = useCan()
+  const place = (scope: ScopeType) => placeOf(scope, { app, project })
+  const mayShare =
+    item.scope_type === 'service' &&
+    !item.database &&
+    can('env_vars.delete', place('service')) &&
+    can('env_vars.create', place('project'))
+  const share = api.useMutation('post', '/services/{id}/env-vars/{item}/share', {
+    onSuccess: async (answer) => {
+      offerUndo(`${item.name} is for all apps in this project now.`, answer)
+      await refresh()
+      close()
+    },
+  })
   return (
     <Window title={`Change ${item.name}`} wide close={close}>
       <form
@@ -450,6 +464,24 @@ function Change({ app, project, item, close }: OneProps & Props) {
             }
             error={save.error}
           />
+        )}
+        {mayShare && (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-muted">{whoGets(app).service} gets it.</p>
+              <Button
+                look="plain"
+                disabled={share.isPending}
+                onClick={() => {
+                  const params = { path: { id: app.id, item: item.id } }
+                  share.mutate({ params, body: { scope_type: 'project' } })
+                }}
+              >
+                Share with the project
+              </Button>
+            </div>
+            <Problem error={share.error} />
+          </div>
         )}
         <BuildTime on={item.build_time} />
         <Problem error={save.error} fields={fromStore ? ['connection_id', 'path'] : ['value']} />

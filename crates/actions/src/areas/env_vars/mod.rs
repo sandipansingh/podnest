@@ -29,6 +29,7 @@ use crate::{
 mod connect;
 mod paste;
 mod refs;
+mod share;
 #[cfg(test)]
 mod tests;
 
@@ -37,6 +38,7 @@ pub use connect::{ConnectDatabase, DatabasePart, DisconnectDatabase, FromDatabas
 pub use paste::{PasteEnvVars, PutBackEnvVars};
 pub use refs::fill as fill_others;
 pub(crate) use refs::uses_others;
+pub use share::ShareEnvVar;
 
 /// Linux takes at most 128 KB in one variable, name included.
 const LONGEST_VALUE: usize = 100 * 1024;

@@ -287,6 +287,12 @@ test('env vars are added, replaced and deleted, and secrets are never shown', as
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('row', { name: /PLAIN.*bye.*Build and app/ })).toBeVisible()
 
+  await page.getByRole('button', { name: 'Change KEY' }).click()
+  await page.getByRole('button', { name: 'Share with the project' }).click()
+  await expect(page.getByRole('row', { name: /KEY.*All apps in this project/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('row', { name: /KEY.*Only this app/ })).toBeVisible()
+
   await page.getByRole('button', { name: 'Delete KEY' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete env var' }).click()
   await expect(page.getByRole('row', { name: /KEY/ })).toHaveCount(0)
