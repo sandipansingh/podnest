@@ -696,7 +696,6 @@ async fn ask_with_https(address: SocketAddr, host: &str) -> reqwest::Result<Stri
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// Whether a certificate for these names is good for the host.
 /// The names that a person also opened without HTTPS.
 pub(crate) async fn plain(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
     let active = domains::Entity::find().filter(domains::Column::Status.eq(ACTIVE));
@@ -704,6 +703,7 @@ pub(crate) async fn plain(db: &impl ConnectionTrait) -> Result<HashSet<String>> 
     Ok(active.into_iter().filter(plain_http).map(|row| row.host).collect())
 }
 
+/// Whether a certificate for these names is good for the host.
 pub(crate) fn covers(names: &HashSet<String>, host: &str) -> bool {
     names.contains(host) || above(host).is_some_and(|name| names.contains(&name))
 }
