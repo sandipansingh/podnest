@@ -451,8 +451,15 @@ async fn the_certificate_of_a_star_waits_for_a_person() {
         let refused =
             async |id: &str| run(&cx, &team.owner, get(id)).await.unwrap_err().public_message();
         assert!(refused(&id).await.contains("No DNS account of this team holds shop.com"));
+        assert!(refused(&single).await.contains("No DNS account of this team holds shop.com"));
         offer(&db, &single).await;
-        assert!(refused(&single).await.contains("by itself"));
+        let plan = preview(&cx, &team.owner, get(&single)).await.unwrap();
+        assert!(plan.warnings[0].contains("_acme-challenge.shop.com "), "{:?}", plan.warnings);
+        act(&cx, &team.owner, get(&single)).await;
+        let stop = || StopCertificate { id: single.clone() };
+        let said = preview(&cx, &team.owner, stop()).await.unwrap().warnings;
+        assert!(said[0].contains("ports 80 and 443"), "{said:?}");
+        act(&cx, &team.owner, stop()).await;
         offer(&db, &id).await;
         assert!(star_accounts(db.read()).await.unwrap().is_empty());
 

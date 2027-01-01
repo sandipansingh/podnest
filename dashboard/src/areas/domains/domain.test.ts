@@ -84,6 +84,12 @@ test('says who looks after the certificate', () => {
   expect(at('failed')).toBe('Not yet')
   expect(certificateOf({ ...domain, certificate_id: 'crt_1' }, false)).toBe('Your own')
   expect(certificateOf(domain, true)).toBe('From Cloudflare')
+  // A single name can use a DNS account, but only a star needs one.
+  const star_certificate = { account: 'Our DNS', state: 'possible' }
+  const status = 'waiting_for_dns'
+  expect(certificateOf({ ...domain, status, star_certificate }, false)).toBe('Not yet')
+  const star = { ...domain, host: '*.shop.com', star_certificate }
+  expect(certificateOf(star, false)).toBe('Needs a DNS account')
 })
 
 test('does not say the name of a domain twice', () => {

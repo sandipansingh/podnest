@@ -4264,7 +4264,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/StarCertificate",
-                "description": "Only for a star such as `*.shop.com` that uses no certificate of your own"
+                "description": "For a star such as `*.shop.com`, and for a single name while it has no certificate or if\nsomebody chose this way for it. Empty if it uses a certificate of your own"
               },
               {
                 "type": "null"
@@ -11060,7 +11060,7 @@
                   "oneOf": [
                     {
                       "$ref": "#/components/schemas/StarCertificate",
-                      "description": "Only for a star such as `*.shop.com` that uses no certificate of your own"
+                      "description": "For a star such as `*.shop.com`, and for a single name while it has no certificate or if\nsomebody chose this way for it. Empty if it uses a certificate of your own"
                     },
                     {
                       "type": "null"
@@ -16764,7 +16764,7 @@
         "type": "string"
       },
       "StarCertificate": {
-        "description": "The certificate for all names of a star. Podnest gets it through a DNS account of the team, but\nonly after somebody chose that",
+        "description": "A certificate that Podnest gets through a DNS account of the team, but only after somebody chose\nthat. It is the only way for all names of a star. For a single name, it also works if the ports 80\nand 443 are closed",
         "properties": {
           "account": {
             "description": "The name of the connection that it comes through, or could. Empty if no DNS account of the\nteam holds the domain",
@@ -36423,7 +36423,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Throw away the certificate that Podnest got for a star, and get no new one",
+        "summary": "Throw away the certificate that Podnest got through a DNS account, and get no new one there",
         "x-podnest-action": "domains.stop_certificate",
         "x-podnest-permission": "domains.update"
       },
@@ -36512,7 +36512,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Let Podnest get and renew the certificate of a star such as `*.shop.com`",
+        "summary": "Let Podnest get and renew the certificate of a domain through a DNS account",
         "x-podnest-action": "domains.get_certificate",
         "x-podnest-permission": "domains.update"
       }

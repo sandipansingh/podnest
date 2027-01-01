@@ -7,12 +7,13 @@ import { Button, buttonLook, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { DOMAINS } from './data'
 import type { Domain } from './domain'
+import { isStar } from './host'
 
 const ROUTE = '/services/{id}/domains/{item}/certificate'
 
 type Props = { app: Service; domain: Domain; mayChange: boolean }
 
-/** The certificate of `*.shop.com`. Podnest uses a DNS account for it only after a click. */
+/** A certificate through a DNS account. Podnest uses the account for it only after a click. */
 export function StarCertificate({ app, domain, mayChange }: Props) {
   const queries = useQueryClient()
   const [stopping, setStopping] = useState(false)
@@ -35,13 +36,19 @@ export function StarCertificate({ app, domain, mayChange }: Props) {
   if (!star) return null
   const { account, state } = star
   const base = domain.host.replace(/^\*\./, '')
+  const all = isStar(domain.host)
   return (
     <section
       aria-label="Certificate"
       className="flex flex-col items-start gap-3 rounded-md border border-line-strong bg-raised p-4"
     >
-      <h3 className="font-medium">Certificate for all names</h3>
+      <h3 className="font-medium">
+        {all ? 'Certificate for all names' : 'Certificate through your DNS account'}
+      </h3>
       <p className="text-muted">
+        {state === 'possible' &&
+          !all &&
+          'You only need this if the internet cannot reach ports 80 and 443 of your server, such as at home or in a VPN. '}
         {state === 'no_account' &&
           `It needs the DNS account that holds ${base}. Connect it, or add a certificate of your own under Site rules.`}
         {state === 'possible' &&
@@ -77,7 +84,11 @@ export function StarCertificate({ app, domain, mayChange }: Props) {
           onConfirm={() => stop.mutate({ params })}
           close={() => setStopping(false)}
         >
-          <p>Browsers no longer open these names until there is another certificate.</p>
+          <p>
+            {all
+              ? 'Browsers no longer open these names until there is another certificate.'
+              : 'Podnest then gets one another way. For that, the internet must reach ports 80 and 443 of your server.'}
+          </p>
         </Confirm>
       )}
     </section>

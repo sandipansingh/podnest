@@ -323,6 +323,11 @@ async fn the_certificate_of_a_star_is_offered_followed_and_stopped() {
             save_records(&tx, id, &records).await.unwrap();
         }
         tx.commit().await.unwrap();
+        // A single name gets one by itself too, so this is only another way.
+        assert_eq!(shown(&plain).await["state"], "possible");
+        let choose_plain = format!("POST {path}/{plain}/certificate");
+        web.call(&owner, &choose_plain, Value::Null).await.is(200);
+        assert_eq!(shown(&plain).await["state"], "working");
         let offer = shown(&id).await;
         assert_eq!((&offer["state"], &offer["account"]), (&json!("possible"), &json!("Our DNS")));
 

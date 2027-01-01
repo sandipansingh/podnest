@@ -1,8 +1,10 @@
-//! All names below a domain for one app, such as `*.shop.com`.
+//! Certificates through the DNS account of a team.
 //!
-//! Its certificate exists only for somebody who can change the DNS of the domain. So a person
-//! chooses that Podnest may use the team's DNS account for it, or brings a certificate. The changes
-//! here only save the choice, and `engine` gets the certificate.
+//! One for all names below a domain, such as `*.shop.com`, exists only for somebody who can change
+//! the DNS of the domain. A single name gets its own another way, but that needs the ports 80 and
+//! 443 open to the internet, which a server at home or in a VPN does not have. So a person chooses
+//! that Podnest may use the team's DNS account for it, or brings a certificate. The changes here
+//! only save the choice, and `engine` gets the certificate.
 
 use std::collections::HashMap;
 
@@ -91,8 +93,8 @@ pub(super) fn in_the_way(star: &str) -> Error {
     Error::invalid("host", message)
 }
 
-/// Lets Podnest get the certificate of `*.shop.com` through the DNS account that holds `shop.com`,
-/// and renew it.
+/// Lets Podnest get the certificate of `*.shop.com` or `shop.com` through the DNS account that holds
+/// `shop.com`, and renew it.
 #[derive(Serialize, Deserialize)]
 pub struct GetCertificate {
     /// The ID of the domain.
@@ -103,12 +105,7 @@ register_action!(GetCertificate);
 
 impl GetCertificate {
     async fn account(&self, tx: &WriteTx, row: &domains::Model) -> Result<StarAccount> {
-        let Some(base) = star_of(&row.host) else {
-            return Err(Error::conflict(format!(
-                "Podnest gets the certificate of {} by itself.",
-                row.host
-            )));
-        };
+        let base = star_of(&row.host).unwrap_or(&row.host);
         if row.certificate_id.is_some() {
             return Err(Error::conflict(format!("{} uses a certificate of your own.", row.host)));
         }
@@ -182,7 +179,7 @@ impl Action for GetCertificate {
     }
 }
 
-/// Throws the certificate away that Podnest got for `*.shop.com`, and gets no new one.
+/// Throws the certificate away that Podnest got through a DNS account, and gets no new one there.
 #[derive(Serialize, Deserialize)]
 pub struct StopCertificate {
     /// The ID of the domain.
@@ -211,6 +208,11 @@ impl Action for StopCertificate {
             )));
         };
         let warnings = match &row.certificate_id {
+            None if star_of(&row.host).is_none() => vec![format!(
+                "Podnest then gets one for {} another way. For that, the internet must reach this \
+                 server on the ports 80 and 443.",
+                row.host
+            )],
             None => vec![format!("Browsers no longer open {} without another one.", row.host)],
             Some(_) => Vec::new(),
         };

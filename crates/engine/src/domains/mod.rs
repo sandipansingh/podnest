@@ -279,6 +279,8 @@ struct Server<'a> {
     certificates: Option<HashMap<String, Option<Life>>>,
     /// The ones that people brought and that Caddy gets.
     own: Vec<Certificate>,
+    /// The domains whose certificate comes through a DNS account, by ID.
+    through_dns: HashSet<String>,
     /// Visitors come through Cloudflare's tunnel.
     tunnel: bool,
     /// Then a team has to show that a name is its own.
@@ -331,8 +333,13 @@ impl<'a> Server<'a> {
             }
             Tls::Tunnel { .. } | Tls::Off => (None, Vec::new()),
         };
+        let through_dns = match tls {
+            Tls::Public { .. } => star_accounts(engine.cx.db.read()).await?.into_keys().collect(),
+            _ => HashSet::new(),
+        };
         Ok(Self {
             engine,
+            through_dns,
             here: caddy.here().to_owned(),
             // Behind Cloudflare's proxy, the DNS does not say where the server is.
             addresses: addresses.into_iter().filter(|ip| !place::is_cloudflare(*ip)).collect(),
@@ -354,8 +361,10 @@ impl<'a> Server<'a> {
             None
         };
         let brought = self.own.iter().any(|own| own.facts.covers(host));
-        let addresses =
-            self.addresses_for(host, brought || certificates::is_brought(self.engine, &row).await?);
+        let through_dns = row.certificate_id.is_none() && self.through_dns.contains(&row.id);
+        let needs_nobody =
+            brought || through_dns || certificates::is_brought(self.engine, &row).await?;
+        let addresses = self.addresses_for(host, needs_nobody);
         let late = Seen { silent: true, leads: Vec::new() };
         let (seen, proven) = tokio::join!(
             async { timeout(LOOK_TIMEOUT, self.see(host, &addresses)).await.unwrap_or(late) },
@@ -381,9 +390,9 @@ impl<'a> Server<'a> {
         // Caddy only asks for certificates of names that lead somewhere.
         let live = !matches!(shown, Shown::NotYet | Shown::Nothing(_));
         let since = if live { before.active_since.unwrap_or(now) } else { now };
-        let is_star = star_of(host).is_some();
+        let needs_dns = through_dns || star_of(host).is_some();
         if active && !ready && problem.is_none() {
-            problem = if is_star && live {
+            problem = if needs_dns && live {
                 Some(self.why_no_certificate(&row).await?)
             } else if let Shown::Nothing(why) = &shown {
                 Some(why.clone())
@@ -493,7 +502,7 @@ impl<'a> Server<'a> {
             1 => "in 1 day".to_owned(),
             days => format!("in {days} days"),
         };
-        let why = if star_of(host).is_some() {
+        let why = if star_of(host).is_some() || self.through_dns.contains(&row.id) {
             let states = star_states(self.engine.cx.db.read(), [&*row.id]).await?;
             let problem = states.into_values().next().and_then(|state| state.problem);
             problem.unwrap_or_else(|| "Check the DNS account that it uses.".to_owned())
@@ -507,7 +516,8 @@ impl<'a> Server<'a> {
         Ok(format!("The certificate of {host} ends {ends}, and there is no new one yet. {why}"))
     }
 
-    /// Podnest gets no certificate for a star by itself, so it says what the person can do.
+    /// For one that comes through a DNS account. Podnest gets none for a star by itself, so it says
+    /// what the person can do.
     async fn why_no_certificate(&self, row: &domains::Model) -> Result<String> {
         let (host, db) = (&row.host, self.engine.cx.db.read());
         let base = star_of(host).unwrap_or(host);

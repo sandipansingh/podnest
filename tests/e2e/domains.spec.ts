@@ -492,4 +492,12 @@ test('a star gets its certificate only after a click, and can stop using the acc
   await page.getByRole('button', { name: 'Throw away' }).click()
   await expect(part.getByRole('button', { name: 'Get the certificate' })).toBeVisible()
   expect(sent).toEqual(['POST', 'DELETE'])
+
+  // A single name only needs this if nobody from outside reaches the server.
+  Object.assign(star, { expires_at: null })
+  Object.assign(one, { host: 'home.shop.example', status: 'waiting_for_dns' })
+  await page.reload()
+  await page.getByRole('button', { name: /What to do for home\.shop\.example/ }).click()
+  await expect(part.getByText('You only need this if the internet cannot reach')).toBeVisible()
+  await expect(part.getByText('TXT record at _acme-challenge.home.shop.example')).toBeVisible()
 })
