@@ -45,6 +45,9 @@ use HTTPS and port 443 of Podnest.
 
 - **List only addresses that are yours alone, or your CDN's.** Whoever sends from a listed address can
   say that they are somebody else. Podnest refuses ranges wider than `/8`, or `/16` for IPv6.
+- Docker's own networks on the server never count, also if a range on your list holds them.
+- **Do not list a load balancer that only passes TCP on.** It does not change `X-Forwarded-For`, so
+  visitors could write any address there.
 - Everybody else is treated as before: what they write into these headers does not count.
 - If there are two of them in a row, list both. The last address that is not on the list is the visitor.
 - It is for Podnest's own server only, and does nothing while a

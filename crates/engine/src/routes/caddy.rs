@@ -20,7 +20,7 @@ use tokio::{
 use super::{
     Certificate, Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
-    targets,
+    proxies, targets,
 };
 use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
 
@@ -115,7 +115,8 @@ impl Caddy {
     }
 
     /// Believes these addresses and ranges about every visitor, and that one came with HTTPS. They
-    /// are the owner's own web server or CDN in front of this server.
+    /// are the owner's own web server or CDN in front of this server. Docker's networks that Caddy is
+    /// in do not count, also if a range holds them.
     #[must_use]
     pub fn with_proxies(self, proxies: Vec<String>) -> Self {
         Self { proxies, ..self }
@@ -156,13 +157,18 @@ impl Caddy {
         let docker = self.docker()?;
         let ask = sites.iter().any(|site| asks_for_address(&site.rules));
         let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let proxies = if self.proxies.is_empty() {
+            Vec::new()
+        } else {
+            proxies::outside(&self.proxies, &self.networks(&docker).await?)
+        };
         let new = |certificates: &[Certificate]| {
             let places = Places {
                 web: self.web.as_deref().unwrap_or(WEB),
                 here: &self.here,
                 unknown: &unknown,
                 cloudflare: self.cloudflare.as_ref(),
-                proxies: &self.proxies,
+                proxies: &proxies,
                 certificates,
                 shares: &self.shares,
                 http3: self.http3,
