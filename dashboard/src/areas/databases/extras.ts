@@ -32,3 +32,22 @@ export function imageFor(image: string, from: string, to: string) {
   const extra = extraIn(image, from)
   return extra && imageWith(extra, to)
 }
+
+/** Without CASCADE, PostgreSQL refuses while a table still uses the extra, so no data is lost. */
+const removes: [string, string][] = [
+  ['pgvector/pgvector:', 'vector'],
+  // The image puts all three into every new database, also if nobody uses them.
+  ['postgis/postgis:', 'postgis_tiger_geocoder, postgis_topology, postgis'],
+]
+
+/** What to run before another image takes an extra away. Else no backup works any more. */
+export function removeFirst(before: string | undefined, after: string | undefined) {
+  const found = removes.find(([start]) => before?.startsWith(start) && !after?.startsWith(start))
+  return found && `DROP EXTENSION IF EXISTS ${found[1]}`
+}
+
+/** What to run before an update. PostGIS for version 19 comes without its address search. */
+export const removeBefore = (image: string | undefined, from: string, to: string) =>
+  image?.startsWith('postgis/postgis:') && Number(from) < 19 && Number(to) >= 19
+    ? 'DROP EXTENSION IF EXISTS postgis_tiger_geocoder'
+    : undefined

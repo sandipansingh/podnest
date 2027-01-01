@@ -122,6 +122,7 @@ test('vector search is chosen by name, and fits the version', async ({ page, pod
   await own.fill('someone/postgres:17')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   const question = page.getByRole('dialog')
+  await expect(question).toContainText('First run DROP EXTENSION IF EXISTS vector in the database')
   await question.getByRole('button', { name: 'Save and restart' }).click()
   await expect(question).toHaveCount(0)
   await page.reload()

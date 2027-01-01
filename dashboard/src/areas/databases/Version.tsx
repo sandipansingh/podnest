@@ -8,7 +8,7 @@ import { Select } from '../../ui/fields'
 import { useStores } from '../backups/data'
 import { StoreSelect } from '../backups/parts'
 import { type Database, type Place, useChanged, useVersions } from './data'
-import { imageFor } from './extras'
+import { imageFor, removeBefore } from './extras'
 import { limitsOf, versionFrom } from './form'
 import { Ask, Line, Waits } from './parts'
 
@@ -113,6 +113,7 @@ function Update(props: {
     },
   })
   const own = limitsOf(settings).image
+  const remove = removeBefore(own, from, to)
   const ofTeam = stores.data?.filter((store) => store.team_id === place.project.team_id) ?? []
   const store = ofTeam.find((one) => one.id === chosen) ?? ofTeam[0]
   return (
@@ -158,6 +159,12 @@ function Update(props: {
           hint={`Now ${own}. Fill in the one for the new version, or leave it empty for the official one.`}
           error={update.error}
         />
+      )}
+      {remove && (
+        <p>
+          PostGIS for version {to} comes without its address search. First run <code>{remove}</code>{' '}
+          in the database, or the update fails.
+        </p>
       )}
       {stores.data && (
         <>

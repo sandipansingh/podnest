@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Engine } from './data'
-import { extraIn, extrasOf, imageFor, imageWith } from './extras'
+import { extraIn, extrasOf, imageFor, imageWith, removeBefore, removeFirst } from './extras'
 
 test('an extra brings the image that fits the version', () => {
   expect(imageWith('pgvector', '17')).toBe('pgvector/pgvector:pg17')
@@ -29,4 +29,24 @@ test('an update keeps the extra', () => {
   expect(imageFor('pgvector/pgvector:pg17', '17', '18')).toBe('pgvector/pgvector:pg18')
   expect(imageFor('postgis/postgis:18-3.6', '18', '19')).toBe('postgis/postgis:19-3.7')
   expect(imageFor('someone/postgres:17', '17', '18')).toBeUndefined()
+})
+
+test('an extra that goes away must leave the database first', () => {
+  const [vector, maps] = ['pgvector/pgvector:pg17', 'postgis/postgis:17-3.6']
+  expect(removeFirst(vector, undefined)).toBe('DROP EXTENSION IF EXISTS vector')
+  expect(removeFirst(vector, maps)).toBe('DROP EXTENSION IF EXISTS vector')
+  expect(removeFirst(maps, undefined)).toContain(
+    'postgis_tiger_geocoder, postgis_topology, postgis',
+  )
+  expect(removeFirst('postgis/postgis:17-3.5', maps)).toBeUndefined()
+  expect(removeFirst(undefined, maps)).toBeUndefined()
+  expect(removeFirst('someone/postgres:17', undefined)).toBeUndefined()
+})
+
+test('PostGIS has one part less from version 19 on', () => {
+  const maps = 'postgis/postgis:18-3.6'
+  expect(removeBefore(maps, '18', '19')).toBe('DROP EXTENSION IF EXISTS postgis_tiger_geocoder')
+  expect(removeBefore(maps, '17', '18')).toBeUndefined()
+  expect(removeBefore('pgvector/pgvector:pg18', '18', '19')).toBeUndefined()
+  expect(removeBefore(undefined, '18', '19')).toBeUndefined()
 })
