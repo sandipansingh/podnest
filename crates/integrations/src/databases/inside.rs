@@ -524,6 +524,34 @@ mod tests {
         postgres("postgres:17-alpine");
     }
 
+    /// Its image makes extensions in the database that only come back with the usual search_path.
+    #[test]
+    fn postgis_works() {
+        let kind = Inside::Postgres;
+        let image = "postgis/postgis:17-3.5";
+        let env = [("POSTGRES_PASSWORD", "p"), ("POSTGRES_DB", "shop")];
+        let real = Container::start(kind, image, &env);
+        let sql = |on: &Container, text: &str| {
+            on.sh(&format!("psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d shop -c \"{text}\""))
+        };
+        sql(
+            &real,
+            "CREATE TABLE t (id int, v geometry(Point));
+            INSERT INTO t VALUES (1, 'POINT(1 1)'), (2, 'POINT(9 9)')",
+        );
+        let all = "SELECT string_agg(extname, ', ' ORDER BY extname) FROM pg_extension";
+        let before = sql(&real, all);
+        assert!(before.contains("postgis_tiger_geocoder"), "{before}");
+        let copy = real.copy();
+        sql(&real, "DELETE FROM t WHERE id = 2");
+        for on in [&real, &Container::empty(kind, image)] {
+            on.load(&copy);
+            assert_eq!(sql(on, all), before);
+            let nearest = "SELECT id FROM t ORDER BY v <-> 'POINT(8 8)'::geometry LIMIT 1";
+            assert_eq!(sql(on, nearest), "2");
+        }
+    }
+
     /// The oldest without `DROP DATABASE … WITH (FORCE)`, and the newest.
     #[test]
     fn postgres_other_versions_work() {
