@@ -42,7 +42,10 @@ use crate::{
     build::{BuildRequest, Builder, Built, CONTAINER},
     deploy::{half_of_memory, log, until},
     host::Host,
-    servers::SshHost,
+    servers::{
+        SshHost,
+        processor::{chip, differ},
+    },
     work::Every,
 };
 
@@ -82,7 +85,8 @@ pub(crate) enum Place {
 }
 
 /// Finds the place to build a version for `host`, the server of the app. `elsewhere` means that the
-/// app asks for a build server. Without it, Podnest's own server builds, unless its role says no.
+/// app asks for a build server. Without it, Podnest's own server builds, unless its role says no or
+/// it has another kind of processor than the app's server.
 ///
 /// `None` means that another job goes on with the deploy. It waits in the queue of the build server,
 /// so that one that is busy or lost holds up nobody else.
@@ -95,10 +99,27 @@ pub(crate) async fn place(
     turn: Turn<'_>,
     log: &log::Writer,
 ) -> Result<Option<Place>> {
+    let mut other_chip = None;
     if !elsewhere && builds_here(engine).await? {
-        return Ok(Some(Place::Here));
+        if found.service.server_id != LOCAL_SERVER {
+            other_chip = differ(&*engine.host(LOCAL_SERVER).await?, host).await?;
+        }
+        if other_chip.is_none() {
+            return Ok(Some(Place::Here));
+        }
     }
-    let mut fitting = find(engine, found, elsewhere, host).await?;
+    let fitting = find(engine, found, elsewhere, host).await;
+    let mut fitting = fitting.map_err(|error| match (&other_chip, error) {
+        (Some((here, there)), Error::Conflict { .. }) => Error::conflict(format!(
+            "Podnest's own server has {}, and the app's server has {}, so what is built here would \
+             not start there. Let a server with {} build apps in its settings, or let GitHub build \
+             this app.",
+            chip(here),
+            chip(there),
+            chip(there)
+        )),
+        (_, error) => error,
+    })?;
     let has_turn = |id: &str| match turn {
         // The job of the app's own server has its place already.
         Turn::Job(on) => id == on.unwrap_or(&found.service.server_id),
@@ -330,15 +351,6 @@ fn none_fits(wanted: &str, others: &[(String, String)], silent: &[String]) -> Er
         chip(wanted),
         others.join(", ")
     ))
-}
-
-fn chip(platform: &str) -> &str {
-    match platform {
-        "linux/amd64" => "Intel or AMD (amd64)",
-        "linux/arm64" => "ARM (arm64)",
-        "" => "an unknown one",
-        other => other,
-    }
 }
 
 fn names<'a>(names: impl Iterator<Item = &'a str>) -> String {

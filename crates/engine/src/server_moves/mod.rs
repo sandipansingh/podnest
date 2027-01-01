@@ -40,6 +40,7 @@ use crate::{
     host::{BoxRead, ContainerState, HELPER_IMAGE, Host},
     network,
     repair::repair_server,
+    servers::processor::check_same,
     work::{Every, Handler},
 };
 
@@ -78,6 +79,7 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     if from == to {
         return apply_routes(engine, &[&to]).await;
     }
+    check_processor(engine, &found, &to).await?;
     check_two_machines(engine, &found, &to).await?;
     // Also those in the bin, because someone may want them back.
     let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service_id));
@@ -132,6 +134,21 @@ async fn put_back(engine: &Engine, job: &Job) -> Result<()> {
     };
     queue::enqueue(&tx, again).await?;
     tx.commit().await
+}
+
+/// Before anything stops or is copied. The files of a database are not made for another kind of
+/// processor either: the order of its indexes can differ.
+async fn check_processor(engine: &Engine, found: &Found, to: &str) -> Result<()> {
+    let what = match found.service.kind {
+        ServiceKind::Database => {
+            "Make a new database there instead, and restore a backup of this one into it."
+        }
+        // Nothing that is made for a processor comes along.
+        _ if found.service.live_deploy_id.is_none() => return Ok(()),
+        _ => "What runs here would not start there.",
+    };
+    let (here, there) = (engine.host(&found.service.server_id).await?, engine.host(to).await?);
+    check_same(&*here, &*there, what).await
 }
 
 /// One machine can be added twice, under two addresses. Then both have the same containers and

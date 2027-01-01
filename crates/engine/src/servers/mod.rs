@@ -8,6 +8,7 @@ mod door;
 mod gate;
 mod host;
 mod link;
+pub(crate) mod processor;
 mod rent;
 mod set_up;
 mod work;
