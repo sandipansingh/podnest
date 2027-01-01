@@ -104,12 +104,3 @@ function closing(text: string, quote: string): number {
   }
   return -1
 }
-
-/** Writes one line that `readEnvFile` reads as the same. */
-export const envLine = ({ name, value }: Var) =>
-  `${name}="${value
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('${', '\\${')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')}"`

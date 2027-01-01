@@ -13458,6 +13458,64 @@
         ],
         "type": "object"
       },
+      "PastedEnvVar": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
+      "PastedEnvVars": {
+        "properties": {
+          "build_time": {
+            "description": "Whether the build sees the new ones too. True by default. Those that are there keep theirs",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "replace": {
+            "description": "Whether those that are already there get the new value. Otherwise one of them stops all",
+            "type": "boolean"
+          },
+          "scope_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScopeType",
+                "description": "The service by default. Its project or team shares them with all services in it"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "description": "Nobody can read a secret value again. True by default. One that is there and secret stays so",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "vars": {
+            "items": {
+              "$ref": "#/components/schemas/PastedEnvVar"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "vars"
+        ],
+        "type": "object"
+      },
       "PausedWhy": {
         "enum": [
           "went_back",
@@ -36903,6 +36961,99 @@
         },
         "summary": "Set a new env var. The next deploy uses it",
         "x-podnest-action": "env_vars.create",
+        "x-podnest-permission": "env_vars.create"
+      }
+    },
+    "/services/{id}/env-vars/paste": {
+      "post": {
+        "description": "All of them are saved or none, and one undo takes all back. Values that come from a database or a\nsecret store stay as they are, and `warnings` of a look first (`?plan=true`) name them.",
+        "operationId": "paste_env_vars",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PastedEnvVars"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Set many env vars at once, such as an updated `.env` file",
+        "x-podnest-action": "env_vars.paste",
         "x-podnest-permission": "env_vars.create"
       }
     },

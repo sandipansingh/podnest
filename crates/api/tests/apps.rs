@@ -84,6 +84,37 @@ async fn secret_values_never_come_back() {
 }
 
 #[tokio::test]
+async fn many_env_vars_are_saved_together_or_not_at_all() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let (_, id) = app(&web, &owner, &team).await;
+        let path = format!("/services/{id}/env-vars");
+        let names = async || {
+            let list = web.call(&owner, &format!("GET {path}"), Value::Null).await.is(200);
+            let items = list["items"].as_array().unwrap().clone();
+            items.iter().map(|one| one["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        web.call(&owner, &format!("POST {path}"), json!({ "name": "B", "value": "1" }))
+            .await
+            .is(200);
+        let line = format!("POST {path}/paste");
+        let vars = json!([{ "name": "A", "value": "hunter2" }, { "name": "B", "value": "2" }]);
+        let answer = web.call(&owner, &line, json!({ "vars": vars })).await;
+        assert!(answer.fails(409, "conflict").contains("B is already set here."));
+        let all = json!({ "vars": vars, "replace": true });
+        let look = web.call(&owner, &format!("{line}?plan=true"), all.clone()).await.is(200);
+        assert_eq!(look["change"]["after"]["replaced"], json!(["B"]));
+        assert_eq!(names().await, ["B"]);
+        web.call(&owner, &line, all).await.is(200);
+        assert_eq!(names().await, ["A", "B"]);
+        let text = web.call(&owner, "GET /audit-events", Value::Null).await.text;
+        assert!(!text.contains("hunter2"), "{text}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_value_can_stay_in_a_secret_store() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;

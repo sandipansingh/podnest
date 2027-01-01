@@ -32,7 +32,7 @@ pub(super) struct Shop {
     pub project: String,
     pub environment: String,
     pub app: String,
-    vault: String,
+    pub vault: String,
 }
 
 impl Shop {

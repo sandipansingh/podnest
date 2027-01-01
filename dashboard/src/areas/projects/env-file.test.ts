@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { envLine, readEnvFile } from './env-file'
+import { readEnvFile } from './env-file'
 
 const vars = (text: string) => readEnvFile(text).vars.map(({ name, value }) => [name, value])
 
@@ -86,12 +86,6 @@ test('says which line it cannot read, and never repeats a value', () => {
   expect(readEnvFile('A=1').problem).toBeUndefined()
 })
 
-test('writes a line that reads the same again', () => {
-  for (const value of ['1', '', ' a b ', 'a#b #c', '"', `it's`, 'a\\nb', 'x\ny', '$HOME', '\t\r']) {
-    expect(vars(envLine({ name: 'A', value }))).toEqual([['A', value]])
-  }
-})
-
 test('fills in ${NAME} from the same text', () => {
   const read = readEnvFile(
     'URL=postgres://${DB_USER}:${DB_PASSWORD}@db/shop\nDB_USER=app\nDB_PASSWORD=s3cret\n' +
@@ -114,9 +108,4 @@ test('a circle stays as it is written', () => {
   expect(read.problem).toBeUndefined()
   expect(read.missing.sort()).toEqual(['A', 'B', 'PATH'])
   expect(read.vars.map(({ value }) => value)).toEqual(['${B}', '${A}', '${PATH}:/bin'])
-})
-
-test('a written line is never filled in', () => {
-  const text = [envLine({ name: 'A', value: '1' }), envLine({ name: 'B', value: 'x${A}' })]
-  expect(vars(text.join('\n'))[1]).toEqual(['B', 'x${A}'])
 })
