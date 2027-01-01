@@ -21,7 +21,7 @@ export const things: Thing[] = [
   { name: 'databases', title: 'Databases', verbs: all },
   { name: 'backups', title: 'Backups', verbs: [...all, 'restore', 'verify'] },
   { name: 'servers', title: 'Servers', verbs: [...all, 'protect', 'mount', 'run'] },
-  { name: 'ci_runners', title: 'GitHub Actions', verbs: ['update'] },
+  { name: 'ci_runners', title: 'GitHub runners', verbs: ['update'] },
   { name: 'sandboxes', title: 'Sandboxes', verbs: ['read', 'create', 'run', 'stop'] },
   { name: 'connections', title: 'Connections', verbs: all },
   { name: 'notifications', title: 'Notifications', verbs: all },
