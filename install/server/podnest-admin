@@ -17,6 +17,7 @@ domains_answer=$data/run/engine/domains-status.json
 version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
 swapfile=/swapfile.podnest
 firewall=/usr/local/lib/podnest/podnest-firewall # not in $app, because it stays as long as hosted apps do
+routes_file=/etc/sysctl.d/90-podnest-ipv6.conf
 user=10001 # web, engine and Caddy run as this user, see compose.yml
 
 usage() {
@@ -47,6 +48,8 @@ Usage: podnest-admin <command>
   stop-sites                   Stop Caddy, so that nobody can open a site or the dashboard. It stays
                                stopped until "start-sites", also after a restart or an update
   start-sites                  Let visitors in again
+  ipv6 on | off                Let Podnest reach other servers that have only an IPv6 address, or stop that.
+                               Only Podnest itself restarts. Hosted sites are not touched
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
@@ -85,7 +88,7 @@ check_settings() { # command
   done
   case $(setting PODNEST_DATABASE) in sqlite | postgres) ;; *) damaged PODNEST_DATABASE ;; esac
   case $1 in
-    update | back | uninstall | use-postgres | restore-database | restore-server | change-domain)
+    update | back | uninstall | ipv6 | use-postgres | restore-database | restore-server | change-domain)
       compose --profile postgres config -q 2>/dev/null || fail "Docker cannot read $app/compose.yml with $app/.env. Nothing was changed."
       ;;
   esac
@@ -98,7 +101,14 @@ remove_images() { # image without a version
   docker images --format '{{.Repository}}:{{.Tag}}' "$1" | grep -v ':<none>$' | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
 }
 
-compose() { docker compose --project-directory "$app" -f "$app/compose.yml" "$@"; }
+compose() {
+  local files=(-f "$app/compose.yml")
+  ! uses_ipv6 || files+=(-f "$app/files/ipv6.yml")
+  docker compose --project-directory "$app" "${files[@]}" "$@"
+}
+# Without IPv6 in Linux, Docker could not make the network, and Podnest would not start.
+uses_ipv6() { [ "$(setting PODNEST_IPV6)" = on ] && has_ipv6; }
+has_ipv6() { awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; } # an address that is not only for the local cable
 uses_postgres() { [ "$(setting PODNEST_DATABASE)" = postgres ]; }
 use_database() { # sqlite or postgres
   local url=sqlite://$data/data/podnest.db
@@ -157,6 +167,7 @@ start() {
     systemctl -q enable --now podnest-update.path podnest-domains.path
   fi
 
+  ! uses_ipv6 || keep_ipv6_routes
   if uses_postgres; then
     compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
   fi
@@ -192,6 +203,27 @@ start_sites() {
   local said
   said=$({ docker update --restart unless-stopped podnest-caddy && docker start podnest-caddy; } 2>&1 >/dev/null) || fail "Caddy could not start: $said"
   say "Visitors can open the sites again."
+}
+
+# For such a network, Docker makes the server pass on IPv6 packets. Linux then no longer listens to the
+# router that told it the way to the internet, and the server would lose IPv6 after some minutes or hours.
+# The value 2 keeps it listening. Ways that were set in another manner do not need this.
+keep_ipv6_routes() {
+  local name
+  : >"$routes_file.new"
+  # The default routes that Linux learned from a router: the flag 0x40000.
+  while read -r name; do
+    [ "$(cat "/proc/sys/net/ipv6/conf/$name/accept_ra" 2>/dev/null)" != 0 ] || continue
+    echo "net/ipv6/conf/$name/accept_ra = 2" >>"$routes_file.new"
+    echo 2 >"/proc/sys/net/ipv6/conf/$name/accept_ra"
+  done < <(awk '$1 ~ /^0+$/ && $2 == "00" && substr($9, 4, 1) ~ /[4-7c-f]/ { print $10 }' /proc/net/ipv6_route | sort -u)
+  # Without such a route now, one from before may only be away for a moment.
+  if [ -s "$routes_file.new" ]; then
+    chmod 644 "$routes_file.new"
+    mv "$routes_file.new" "$routes_file"
+  else
+    rm -f "$routes_file.new"
+  fi
 }
 
 wait_until_healthy() {
@@ -933,6 +965,37 @@ status() {
   [ ! -e "$marker" ] || say "  An update was cut off. Run: podnest-admin recover"
 }
 
+ipv6() { # on or off
+  local before
+  case "$#${1:-}" in 1on | 1off) ;; *) fail "Use: podnest-admin ipv6 on, or: podnest-admin ipv6 off" ;; esac
+  before=$(setting PODNEST_IPV6)
+  if [ "${before:-off}" = "$1" ]; then
+    say "Nothing to do: it is already $1."
+    return 0
+  fi
+  [ "$1" = off ] || has_ipv6 || fail "This server has no IPv6 address itself, so it cannot reach others over IPv6. Nothing was changed."
+  confirm "Restart Podnest now? Hosted sites keep running, but a running deploy is cut off."
+  trap '' HUP INT TERM
+  if ! switch_ipv6 "$1"; then
+    show_why
+    switch_ipv6 "${before:-off}" || fail "Podnest did not start again. See: docker logs podnest-engine"
+    fail "Podnest did not start with that. It runs as before."
+  fi
+  if [ "$1" = on ]; then
+    say "Podnest can now reach servers that have only an IPv6 address. Check the server again in the dashboard."
+  else
+    rm -f "$routes_file"
+    say "Podnest reaches other servers only over IPv4 again."
+  fi
+}
+switch_ipv6() { # on or off
+  # Docker cannot change a network, only make it again. engine alone is in this one.
+  compose --progress quiet rm -sf engine >/dev/null 2>&1 || true
+  docker network rm podnest-system_engine >/dev/null 2>&1 || true
+  save_setting PODNEST_IPV6 "$1"
+  "$app/podnest-admin" start
+}
+
 uninstall() {
   local apps=0 app_data=0 own_data=0 backups=0 image images caddy postgres name kept=""
   while [ $# -gt 0 ]; do
@@ -1025,7 +1088,7 @@ uninstall() {
     install -m 600 "$app/.env" "$data/settings.env" # so that installing again finds everything
   fi
   [ $backups = 0 ] || rm -rf /var/lib/podnest/backups
-  rm -f /var/lib/podnest/spare-room
+  rm -f /var/lib/podnest/spare-room "$routes_file"
   # These two go only when they are empty.
   rmdir "$data/backups" "$data" 2>/dev/null || true
   # Written out, so that no empty variable can ever turn this into another folder.
@@ -1064,7 +1127,7 @@ main() {
     reset-password | reset-two-factor | change-email | tunnel-off) pass_on "$command" "${everything[@]}" ;;
     requested-update) requested_update ;;
     requested-domains) requested_domains ;;
-    start | update | back | recover | uninstall)
+    start | update | back | recover | ipv6 | uninstall)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "$command" "$@"
