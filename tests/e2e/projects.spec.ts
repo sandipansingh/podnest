@@ -330,6 +330,29 @@ test('the bin lists what was deleted and brings it back', async ({ page, podnest
   await expect(page.getByRole('link', { name: 'My Shop' })).toBeVisible()
 })
 
+test('the bin says what comes back first for an app deleted before its project', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  const first = { id: 'prj_1', kind: 'project', name: 'Old Shop' }
+  const item = { deleted_at: Date.now(), purged_at: Date.now() + 1e8, kind: 'service' }
+  const items = [
+    { ...item, id: 'svc_1', name: 'orders', first },
+    { ...item, id: 'svc_2', name: 'hidden', first: { ...first, name: null } },
+  ]
+  await page.route('**/bin?*', (route) => route.fulfill({ json: { items, next: null } }))
+  await page.goto(`${podnest.url}/projects/bin`)
+  const row = page.getByRole('row', { name: /orders/ })
+  await expect(row).toContainText('after its project Old Shop, which is in the bin too')
+  await expect(page.getByRole('row', { name: /hidden/ })).toContainText('after its project, which')
+  await expect(page.getByRole('button', { name: /hidden/ })).toHaveCount(0)
+  const asked = page.waitForRequest('**/bin/prj_1/restore')
+  await row.getByRole('button', { name: 'Restore Old Shop first, for orders' }).click()
+  await asked
+})
+
 test('the first steps lead to a first app, and stay away once closed', async ({
   page,
   podnest,

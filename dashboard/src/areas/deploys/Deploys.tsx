@@ -3,7 +3,7 @@ import type { Deploy } from '../../api/schema'
 import { Load, Screen } from '../../ui'
 import { Status } from '../../ui/Status'
 import { type Column, Table } from '../../ui/Table'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { useDeploys, useService } from './data'
 import { Commit, Older, Took, When } from './parts'
 import { statusOf, summaryOf, troubleOf } from './words'
@@ -68,7 +68,11 @@ function App({ deploy }: { deploy: Deploy }) {
   return (
     <span className="flex items-center gap-3">
       <span className="max-md:hidden">
-        <Tile size="small" of={[app?.database?.engine, app?.source?.kind, app?.kind]} />
+        <AppTile
+          id={deploy.service_id}
+          size="small"
+          of={[app?.database?.engine, app?.source?.kind, app?.kind]}
+        />
       </span>
       <Link
         to="/deploys/$deployId"

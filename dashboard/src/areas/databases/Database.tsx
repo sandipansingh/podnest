@@ -8,7 +8,8 @@ import { Facts } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
 import { useNow } from '../../ui/now'
 import { Tabs } from '../../ui/Tabs'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
+import { Note } from '../notes/Note'
 import { Trail } from '../../ui/Trail'
 import { ago } from '../deploys/words'
 import {
@@ -78,7 +79,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
       <Trail steps={[{ to: '/databases', title: 'Databases' }]} />
       <Screen
         title={database.name}
-        icon={<Tile size="large" of={[engine, 'database']} />}
+        icon={<AppTile id={database.id} size="large" of={[engine, 'database']} />}
         status={<StateLabel state={state} />}
         about={
           <>
@@ -110,6 +111,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
           </p>
         )}
         {waits && <Waits />}
+        <Note app={database} team_id={place?.project.team_id} />
         <DatabaseFacts database={database} />
         <Tabs
           label="Parts"

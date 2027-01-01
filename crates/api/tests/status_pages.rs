@@ -154,8 +154,9 @@ async fn gaps_are_gaps_and_failures_are_counted() {
         shop.checked(&shop.app, start - DAY - 1, false).await;
         shop.checked(&shop.app, start - 29 * DAY, true).await;
         shop.checked(&shop.app, start - 29 * DAY - 1, false).await; // Too old.
-        shop.team.clock.advance(Duration::from_secs(24 * 60 * 60));
-        shop.team.clock.advance(Duration::from_secs(60));
+        // To noon of the next day, so that it never matters at what time this test runs.
+        let noon = start + DAY + DAY / 2;
+        shop.team.clock.advance(Duration::from_millis((noon - shop.now()) as u64));
         let page = shop.visit().await.is(200);
         let days = page["apps"][0]["days"].as_array().unwrap();
         let day = |day: &Value| (day["checks"].as_i64().unwrap(), day["failed"].as_i64().unwrap());
