@@ -240,6 +240,28 @@ impl Link {
 
     /// `visitors` is explained at `CheckKey`.
     async fn connect(&self, visitors: Option<mpsc::Sender<Channel<Msg>>>) -> Result<Connection> {
+        let Login { host, user, .. } = &self.login;
+        self.try_connect(visitors).await?.ok_or_else(|| {
+            Error::conflict(format!(
+                "The server {host} does not let {user} sign in with Podnest's key. Add the key to \
+                 the file .ssh/authorized_keys of {user}, and check that SSH allows this user."
+            ))
+        })
+    }
+
+    /// Whether the server takes this key. An error says that it could not be found out.
+    pub async fn signs_in(&self) -> Result<bool> {
+        let Some(connection) = self.try_connect(None).await? else { return Ok(false) };
+        let goodbye = connection.disconnect(Disconnect::ByApplication, "", "");
+        timeout(ANSWER_TIMEOUT, goodbye).await.ok();
+        Ok(true)
+    }
+
+    /// `None` if the server does not take the key.
+    async fn try_connect(
+        &self,
+        visitors: Option<mpsc::Sender<Channel<Msg>>>,
+    ) -> Result<Option<Connection>> {
         let _turn = self.sign_ins.acquire().await.internal()?;
         let Login { host, port, user, .. } = &self.login;
         let seen = Arc::new(SyncMutex::new(None));
@@ -266,11 +288,8 @@ impl Link {
             connection.authenticate_publickey(user, key).await
         };
         match timeout(CONNECT_TIMEOUT, sign_in).await {
-            Ok(Ok(result)) if result.success() => Ok(connection),
-            Ok(Ok(_)) => Err(Error::conflict(format!(
-                "The server {host} does not let {user} sign in with Podnest's key. Add the key to \
-                 the file .ssh/authorized_keys of {user}, and check that SSH allows this user."
-            ))),
+            Ok(Ok(result)) if result.success() => Ok(Some(connection)),
+            Ok(Ok(_)) => Ok(None),
             Ok(Err(error)) => Err(silent(host, *port, &error.into())),
             Err(error) => Err(silent(host, *port, &error.into())),
         }

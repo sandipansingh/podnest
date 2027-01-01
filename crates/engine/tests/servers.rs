@@ -15,8 +15,8 @@ use podnest_actions::{
     areas::{
         connections::CreateConnection,
         servers::{
-            AddServer, CheckServer, Credentials, OFFLINE, ONLINE, TrustNewKey, UpdateServer,
-            WAITING,
+            AddServer, ChangeServerKey, CheckServer, Credentials, OFFLINE, ONLINE, TrustNewKey,
+            UpdateServer, WAITING,
             cloud::{RentServer, SaveOrder, Step, Wanted},
             fingerprint,
         },
@@ -663,6 +663,111 @@ async fn a_server_installed_again_needs_a_persons_yes() {
         assert_eq!(install.row().await.status, WAITING);
         install.servers.check(&install.id).await.unwrap();
         assert_eq!(install.row().await.status, ONLINE);
+    })
+    .await;
+}
+
+impl Install {
+    async fn credentials(&self) -> Credentials {
+        Credentials::open(&self.cx.secrets, &self.row().await).unwrap()
+    }
+
+    /// Orders another key, and returns the error of the check that follows.
+    async fn change_key(&self, remove_old: bool) -> Option<String> {
+        let change = ChangeServerKey::new(&self.id, None, remove_old).unwrap();
+        done(run(&self.cx, &self.team.owner, change).await);
+        self.servers.check(&self.id).await.err().map(|error| error.public_message())
+    }
+
+    async fn lets_in(&self, user: &str, key: &Credentials) -> bool {
+        let login = self.machine.login(user).await;
+        let login = Login { private_key: key.private_key.clone(), ..login };
+        SshHost::new(login, &config()).unwrap().list().await.is_ok()
+    }
+
+    fn shell(&self, script: &str) -> String {
+        docker(&["exec", &self.machine.name, "sh", "-c", script])
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_key_takes_the_place_of_the_old_one() {
+    for (user, home) in [("root", "/root"), ("deploy", "/home/deploy")] {
+        both(|db| async move {
+            let install = Install::new(db, user).await;
+            install.servers.check(&install.id).await.unwrap();
+            let first = install.credentials().await;
+            let file = format!("{home}/.ssh/authorized_keys");
+            let middle = first.public_key.split(' ').nth(1).unwrap();
+            // Others sign in here too, and Podnest may do so only from some addresses.
+            let others = "# Keys of the team\nssh-ed25519 AAAAother it\\s me";
+            install.shell(&format!(
+                "printf '%s\\n' '{others}' >{file}; printf 'from=\"*.*.*.*\" ssh-ed25519 {middle} old' >>{file}"
+            ));
+            let rights = install.shell(&format!("ls -ln {file} | cut -d' ' -f1-4"));
+
+            assert_eq!(install.change_key(false).await, None);
+            let second = install.credentials().await;
+            assert_ne!(first.public_key, second.public_key);
+            assert!(second.next.is_none() && install.row().await.status == ONLINE);
+            assert!(install.lets_in(user, &first).await && install.lets_in(user, &second).await);
+
+            assert_eq!(install.change_key(true).await, None);
+            let third = install.credentials().await;
+            assert!(third.next.is_none() && third.retired.is_empty());
+            assert!(!install.lets_in(user, &second).await, "the old key still opens it");
+            assert!(install.lets_in(user, &third).await);
+            let now = install.shell(&format!("cat {file}"));
+            let expected = format!(
+                "{others}\nfrom=\"*.*.*.*\" ssh-ed25519 {middle} old\nfrom=\"*.*.*.*\" {}",
+                third.public_key
+            );
+            assert_eq!(now, expected);
+            assert_eq!(install.shell(&format!("ls -ln {file} | cut -d' ' -f1-4")), rights);
+            assert_eq!(install.shell(&format!("ls {home}/.ssh")), "authorized_keys");
+            // Those who ask for it from now on sign in with it.
+            install.servers.host(&install.id).await.unwrap().disk().await.unwrap();
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_does_not_work_changes_nothing() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        let before = install.credentials().await;
+        let keys = install.shell("cat /root/.ssh/authorized_keys");
+        // The SSH server looks for keys in another place than this.
+        install.shell(
+            "printf '#!/bin/sh\\necho root:x:0:0:root:/elsewhere:/bin/sh\\n' >/usr/local/bin/getent; \
+             chmod +x /usr/local/bin/getent",
+        );
+        let error = install.change_key(true).await.expect("it fails");
+        assert!(error.contains("the old one still works"), "{error}");
+        let after = install.credentials().await;
+        assert_eq!(before.public_key, after.public_key);
+        assert!(after.next.is_none() && after.retired.is_empty());
+        assert_eq!(install.shell("cat /root/.ssh/authorized_keys /elsewhere/.ssh/*"), keys);
+        install.servers.check(&install.id).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_key_is_replaced_by_one_that_a_person_adds() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        install.shell("echo >/root/.ssh/authorized_keys");
+        let error = install.change_key(true).await.expect("it fails");
+        let next = install.credentials().await.next.expect("it waits").public_key;
+        assert!(error.contains(&next), "{error}");
+        install.shell(&format!("echo '{next}' >/root/.ssh/authorized_keys"));
+        install.servers.check(&install.id).await.unwrap();
+        let now = install.credentials().await;
+        assert!(now.public_key == next && now.next.is_none() && now.retired.is_empty());
     })
     .await;
 }

@@ -8,6 +8,7 @@ mod door;
 mod gate;
 mod host;
 mod link;
+mod new_key;
 pub(crate) mod processor;
 mod rent;
 mod set_up;
@@ -210,6 +211,7 @@ impl Servers {
             }
             row = now;
         }
+        row = self.change_key(row).await?;
         let host = self.remote(&row)?.context("an SSH server")?;
         host.set_up().await?;
         lock(&self.next_check)?.insert(row.id.clone(), NEVER);
