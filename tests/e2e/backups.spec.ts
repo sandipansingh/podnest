@@ -487,7 +487,8 @@ test('the real server saves, changes, deletes and brings back a place', async ({
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(row).toContainText('/mnt/other')
 
-  await row.getByRole('button', { name: 'Delete Second disk' }).click()
+  await row.getByRole('button', { name: 'Remove Second disk' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove place' }).click()
   await expect(row).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(row).toContainText('/mnt/other')
@@ -753,4 +754,38 @@ test('a file becomes a backup of a database', async ({ page, podnest }) => {
   await expect(page.getByRole('list', { name: 'Backups' })).toContainText('From a file')
   await expect(page.getByText('Waiting')).toBeVisible()
   expect(sent).toEqual(['sto_1: SELECT 1;', 'sto_1: SELECT 1;'])
+})
+
+test('a place that does not work is marked, not chosen first, and removed only after a question', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const broken = { ...store, id: 'sto_0', name: 'Wrong', problem: 'There is no such folder.' }
+  const changes = await standIn(page, { stores: [broken, { ...store, problem: null }], plans: [] })
+  await page.goto(`${podnest.url}/backups`)
+  await page.getByRole('button', { name: 'Back up now' }).click()
+  const place = page.getByLabel('Where to keep it')
+  await expect(place).toHaveValue('sto_1')
+  await expect(place.getByRole('option')).toHaveText(['Wrong (does not work)', 'Box'])
+  await place.selectOption('sto_0')
+  await expect(page.getByRole('dialog')).toContainText('There is no such folder.')
+  await page.goto(`${podnest.url}/backups/plans`)
+  await page.getByRole('button', { name: 'New plan' }).first().click()
+  await expect(place).toHaveValue('sto_1')
+
+  await page.goto(`${podnest.url}/backups/stores`)
+  const row = page.getByRole('row').filter({ hasText: 'Wrong' })
+  await expect(row).toContainText('This place does not work. There is no such folder.')
+  await expect(page.getByText('This place does not work.')).toHaveCount(1)
+  const remove = row.getByRole('button', { name: 'Remove Wrong' })
+  const question = page.getByRole('dialog')
+  await remove.click()
+  await expect(question).toContainText('Remove Wrong?')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  expect(changes).toEqual([])
+  await remove.click()
+  await question.getByRole('button', { name: 'Remove place' }).click()
+  await expect(row).toHaveCount(0)
+  expect(changes).toEqual([{ request: 'DELETE /backup-stores/sto_0', body: null }])
 })

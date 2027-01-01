@@ -9,6 +9,7 @@ import {
   podnestOf,
   type Source,
   sourceName,
+  storeFor,
   targetsOf,
 } from './data'
 
@@ -19,6 +20,18 @@ test('a backup still says what it was made from after that is gone', () => {
   expect(backupName({ service_id: null, made_from: 'old-db' }, sources)).toBe('old-db (deleted)')
   expect(backupName({ service_id: null, of_podnest: true }, sources)).toBe('Podnest itself')
   expect(backupName({ service_id: null }, sources)).toBe('Something that was deleted')
+})
+
+test('the first place that works is chosen, unless a person chose another', () => {
+  const [broken, works, second] = [
+    { id: 'sto_1', problem: 'No such folder.' },
+    { id: 'sto_2', problem: null },
+    { id: 'sto_3' },
+  ]
+  expect(storeFor([broken, works, second], undefined)).toBe(works)
+  expect(storeFor([broken, works, second], 'sto_1')).toBe(broken)
+  expect(storeFor([broken], 'sto_9')).toBe(broken)
+  expect(storeFor([], undefined)).toBeUndefined()
 })
 
 test('a deleted app is not shown as Podnest itself', () => {

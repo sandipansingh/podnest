@@ -12,6 +12,7 @@ import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
 import SwarmSetting from '../swarm/SwarmSetting'
+import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
 import {
   editOf,
@@ -57,6 +58,7 @@ export default function Settings({ service, project }: Props) {
         mayEdit={can('services.update', place)}
       />
       <SwarmSetting service={service} mayEdit={can('services.update', place)} />
+      <NoteAndIcon app={service} team_id={project.team_id} tile={{ of: ['compose'] }} />
       <MoveServer service={service} team_id={project.team_id} />
       {can('services.delete', place) && <Delete service={service} />}
     </>

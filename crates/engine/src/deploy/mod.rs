@@ -6,6 +6,7 @@
 pub(crate) mod alert;
 mod before;
 pub mod check;
+pub(crate) mod checking;
 pub(crate) mod copies;
 pub(crate) mod facts;
 pub(crate) mod files;
@@ -242,13 +243,15 @@ async fn steps(
         false => "Waiting for its first answer",
     })
     .await;
-    let checked = until(stop, check::check(&*host, &row)).await;
+    let checked = until(stop, check::check(&*host, &row));
+    let checked = engine.checking.during(id, checked).await;
     with_deploy::after(engine, id).await;
     checked?;
     if !more.is_empty() {
         log.say(&format!("Starting {} copies in total", names.len())).await;
         let started = until(stop, start_these(engine, found, &row, more, &held)).await?;
-        until(stop, check::check_all(&*host, &row, &started)).await?;
+        let checked = until(stop, check::check_all(&*host, &row, &started));
+        engine.checking.during(id, checked).await?;
     }
     spread::start(engine, found, &row, log, stop).await?;
 

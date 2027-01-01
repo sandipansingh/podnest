@@ -1,9 +1,4 @@
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -208,9 +203,12 @@ impl Caddy {
         serde_json::from_slice(&answer).ok()
     }
 
-    /// The names it has a certificate for.
-    pub async fn certificates(&self) -> Result<HashSet<String>> {
-        targets::certificates(&self.docker()?, &self.container).await
+    /// The names it has a certificate for, and for how long if it is one of `wanted`.
+    pub async fn certificates(
+        &self,
+        wanted: impl IntoIterator<Item = String>,
+    ) -> Result<HashMap<String, Option<targets::Life>>> {
+        targets::certificates(&self.docker()?, &self.container, wanted).await
     }
 
     /// Replaces Caddy's whole config, unless it is the same. Use `apply`; this is public for its

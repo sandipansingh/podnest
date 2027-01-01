@@ -11,6 +11,7 @@ pub(crate) use config::{HERE, literal, not_in_a_cdn, static_page};
 use podnest_actions::areas::site_rules::{Rules, certificates::Facts};
 use podnest_core::Secret;
 pub(crate) use targets::ASLEEP;
+pub use targets::Life;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]

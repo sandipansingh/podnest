@@ -1,4 +1,5 @@
 import { Box, Database, Layers } from 'lucide-react'
+import { useState } from 'react'
 import {
   siBitbucket,
   siClickhouse,
@@ -39,6 +40,8 @@ const sizes = {
 }
 
 type TileProps = {
+  /** The address of an own picture, which goes before all others. */
+  picture?: string
   /** The first that has a mark is drawn, such as the engine or the kind of the source. */
   of?: (string | null | undefined)[]
   /** A mark that only one area knows, such as the one of a one-click service. */
@@ -49,15 +52,24 @@ type TileProps = {
 }
 
 /** The small square in front of a name. Its picture is only for the eye, the words say the same. */
-export function Tile({ of = [], mark: own, name, size = 'middle' }: TileProps) {
+export function Tile({ picture, of = [], mark: own, name, size = 'middle' }: TileProps) {
+  // One that cannot be shown leaves its place to the mark.
+  const [broken, setBroken] = useState<string>()
   const known = of.filter((one) => typeof one === 'string')
   const mark = own ?? known.map((one) => MARKS[one]).find(Boolean)
   return (
     <span
       aria-hidden="true"
-      className={`grid shrink-0 place-items-center border border-line-strong/60 bg-selected bg-linear-to-b from-text/5 to-transparent font-semibold ${sizes[size]}`}
+      className={`grid shrink-0 place-items-center overflow-hidden border border-line-strong/60 bg-selected bg-linear-to-b from-text/5 to-transparent font-semibold ${sizes[size]}`}
     >
-      {mark ? (
+      {picture && picture !== broken ? (
+        <img
+          src={picture}
+          alt=""
+          onError={() => setBroken(picture)}
+          className="size-full object-contain"
+        />
+      ) : mark ? (
         <svg
           viewBox={mark.part ?? '0 0 24 24'}
           className="size-[55%] fill-text"

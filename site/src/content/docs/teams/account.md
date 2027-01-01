@@ -20,7 +20,7 @@ Keep them somewhere safe.
 ### For a whole team
 
 An owner who has codes can require them from everyone: in the team's **Settings**, under **Two-factor
-codes for everyone**, choose **Require codes**. This comes after version 0.1.5-preview.4, and is
+codes for everyone**, choose **Require codes**. This works from version 0.1.5-preview.5, and is
 experimental.
 
 - People without codes can still sign in, but reach nothing of the team until they set codes up.

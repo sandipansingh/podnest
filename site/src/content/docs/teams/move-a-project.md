@@ -6,7 +6,7 @@ sidebar:
 ---
 
 :::caution
-This is **experimental** and comes after version 0.1.5-preview.4.
+This is **experimental**, from version 0.1.5-preview.5.
 :::
 
 Apps and databases go on running when their project moves to another team.

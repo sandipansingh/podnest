@@ -202,6 +202,48 @@
         ],
         "type": "object"
       },
+      "AppIcon": {
+        "properties": {
+          "address": {
+            "description": "Where the picture is. It changes with the picture",
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "address"
+        ],
+        "type": "object"
+      },
+      "AppIcons": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppIcon"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AppNote": {
+        "properties": {
+          "text": {
+            "description": "Plain text with at most 2,000 characters, never HTML. Everybody who may see the app can read\nit. Empty means that there is none",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "AppNow": {
         "enum": [
           "up",
@@ -857,6 +899,13 @@
           "name": {
             "type": "string"
           },
+          "problem": {
+            "description": "What went wrong when Podnest last tried this place. Empty if it works, or was never tried",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "settings": {
             "description": "The fields that are filled in",
             "items": {
@@ -977,6 +1026,17 @@
             "format": "int64",
             "type": "integer"
           },
+          "first": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BinParent",
+                "description": "It is inside something that was deleted after it, and that has to come back first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -999,6 +1059,30 @@
           "name",
           "deleted_at",
           "purged_at"
+        ],
+        "type": "object"
+      },
+      "BinParent": {
+        "description": "What something in the bin is inside of.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "`project`, `environment` or `service`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Empty if the caller may not see it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind"
         ],
         "type": "object"
       },
@@ -3625,6 +3709,13 @@
               "string",
               "null"
             ]
+          },
+          "waits_for": {
+            "description": "What it waits for while it is `queued`, such as `Waits for My Blog, deploy 2`",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4109,6 +4200,18 @@
             },
             "type": [
               "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "EditAppIcon": {
+        "properties": {
+          "picture": {
+            "description": "A PNG or WebP up to 100 KB and 512 pixels, as `data:image/png;base64,…`. Empty takes the icon\naway",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -4896,6 +4999,12 @@
               "array",
               "null"
             ]
+          },
+          "searchable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -5545,6 +5654,9 @@
               "$ref": "#/components/schemas/SiteRedirect"
             },
             "type": "array"
+          },
+          "searchable": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -6520,6 +6632,9 @@
               "$ref": "#/components/schemas/SiteRedirect"
             },
             "type": "array"
+          },
+          "searchable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -9532,6 +9647,13 @@
                 "name": {
                   "type": "string"
                 },
+                "problem": {
+                  "description": "What went wrong when Podnest last tried this place. Empty if it works, or was never tried",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "settings": {
                   "description": "The fields that are filled in",
                   "items": {
@@ -9575,6 +9697,17 @@
                 "deleted_at": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "first": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BinParent",
+                      "description": "It is inside something that was deleted after it, and that has to come back first."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "id": {
                   "type": "string"
@@ -10287,6 +10420,13 @@
                 },
                 "url": {
                   "description": "Its own address, such as `https://shop-k3x9q2mf7a.apps.example.com`. Empty without a\ncertificate for all addresses of the apps domain, and once its image is removed",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "waits_for": {
+                  "description": "What it waits for while it is `queued`, such as `Waits for My Blog, deploy 2`",
                   "type": [
                     "string",
                     "null"
@@ -15834,6 +15974,10 @@
               "$ref": "#/components/schemas/SiteRedirect"
             },
             "type": "array"
+          },
+          "searchable": {
+            "description": "Search engines may list the free address of the service. A domain of your own is never kept out",
+            "type": "boolean"
           }
         },
         "required": [
@@ -15844,7 +15988,8 @@
           "headers",
           "redirects",
           "compress",
-          "bots"
+          "bots",
+          "searchable"
         ],
         "type": "object"
       },
@@ -20274,7 +20419,7 @@
     },
     "/bin": {
       "get": {
-        "description": "What went into the bin together with a project, an environment or a service is not listed by\nitself, because it comes back together with it.",
+        "description": "What went into the bin together with a project, an environment or a service is not listed by\nitself, because it comes back together with it. What was deleted before that is listed, and\n`first` says what has to come back before it.",
         "operationId": "list_bin",
         "parameters": [
           {
@@ -23817,6 +23962,23 @@
           }
         },
         "summary": "A message from GitHub, sent by the app that was made for this install"
+      }
+    },
+    "/icons": {
+      "get": {
+        "operationId": "list_app_icons",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppIcons"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The apps you can see that have an icon of their own"
       }
     },
     "/imports/coolify": {
@@ -36182,6 +36344,129 @@
         "summary": "Known holes in one app or database"
       }
     },
+    "/services/{id}/icon": {
+      "get": {
+        "operationId": "read_app_icon",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "A PNG or WebP picture"
+          }
+        },
+        "summary": "The icon of an app"
+      },
+      "put": {
+        "operationId": "set_app_icon",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditAppIcon"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Give an app an icon of its own, or take it away",
+        "x-podnest-action": "icons.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
     "/services/{id}/image-updates": {
       "get": {
         "operationId": "read_image_updates",
@@ -36695,6 +36980,124 @@
         },
         "summary": "Move an app, a database or a Compose project to another server, with its data",
         "x-podnest-action": "services.move",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/note": {
+      "get": {
+        "operationId": "read_app_note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppNote"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The note on an app"
+      },
+      "put": {
+        "description": "Do not write a password into it: everybody who may see the app can read it.",
+        "operationId": "set_app_note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Write the note on an app, or take it away",
+        "x-podnest-action": "notes.set",
         "x-podnest-permission": "services.update"
       }
     },

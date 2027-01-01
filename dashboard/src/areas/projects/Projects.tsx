@@ -8,6 +8,7 @@ import { Card, Cards } from '../../ui/Card'
 import { focus, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { Window } from '../../ui/Window'
 import { marksOf } from '../map/more'
 import { FirstSteps } from './FirstSteps'
@@ -82,7 +83,7 @@ function ProjectCard(props: { project: Project; services: Service[] | undefined 
       {services && services.length > 0 && (
         <span className="flex w-full items-center gap-2 pb-2">
           {services.slice(0, SHOWN).map((one) => (
-            <Tile key={one.id} size="small" of={marksOf(one)} />
+            <AppTile key={one.id} id={one.id} size="small" of={marksOf(one)} />
           ))}
           {services.length > SHOWN && `+${services.length - SHOWN}`}
         </span>

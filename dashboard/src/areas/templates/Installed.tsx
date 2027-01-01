@@ -9,9 +9,11 @@ import { Facts, Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
+import { Note } from '../notes/Note'
+import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { Registries } from '../compose/StackFields'
-import { ago } from '../deploys/words'
+import { ago, waitOf } from '../deploys/words'
 import { PartLogs } from '../logs/PartLogs'
 import { PanelDeploys } from '../map/PanelDeploys'
 import EnvVars from '../projects/EnvVars'
@@ -93,7 +95,14 @@ function Page(props: Props) {
       />
       <Screen
         title={service.name}
-        icon={<Tile size="large" mark={markFor(templateOf(service))} name={service.name} />}
+        icon={
+          <AppTile
+            id={service.id}
+            size="large"
+            mark={markFor(templateOf(service))}
+            name={service.name}
+          />
+        }
         status={
           <Status look={look} announce="State of the service">
             {word}
@@ -105,6 +114,7 @@ function Page(props: Props) {
         <div className="flex flex-wrap gap-2 empty:hidden md:hidden">
           <Extras {...props} />
         </div>
+        <Note app={service} team_id={project.team_id} />
         <TabLinks base={`/templates/installed/${service.id}`} first="Overview" tabs={TABS} />
         {tab === undefined || tab === 'deploys' ? (
           <Overview {...props} />
@@ -222,6 +232,11 @@ function Overview(props: Props) {
   const parts = next === service.version ? template?.compose : undefined
   return (
     <>
+      {newest && waitOf(newest) && (
+        <p className="rounded-lg border border-building/35 bg-building/6 px-5 py-4 wrap-anywhere">
+          {waitOf(newest)}.
+        </p>
+      )}
       {failed && (
         <div className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-failed/35 bg-failed/6 px-5 py-4">
           <div className="min-w-0">
@@ -434,6 +449,11 @@ function Settings(props: Props) {
   return (
     <>
       <Rename key={service.name} service={service} may={may} />
+      <NoteAndIcon
+        app={service}
+        team_id={project.team_id}
+        tile={{ mark: markFor(templateOf(service)), name: service.name }}
+      />
       <PrivateImages
         // New values from the server, for example after an undo, start the form again.
         key={registriesOf(service).join()}

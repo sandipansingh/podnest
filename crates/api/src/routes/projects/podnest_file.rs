@@ -151,6 +151,8 @@ pub struct FileRules {
     pub compress: bool,
     #[serde(default)]
     pub bots: SiteBots,
+    #[serde(default)]
+    pub searchable: bool,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -251,7 +253,15 @@ async fn write_service(
     };
     let rules = site_rules::read(db, id).await?;
     let site_rules::Shown {
-        pages, allow_ips, block_ips, headers, redirects, compress, bots, ..
+        pages,
+        allow_ips,
+        block_ips,
+        headers,
+        redirects,
+        compress,
+        bots,
+        searchable,
+        ..
     } = rules.clone();
     let redirects = redirects.into_iter().map(Into::into).collect();
     let without = site_rules::Shown { maintenance: false, login: None, ..rules.clone() };
@@ -266,6 +276,7 @@ async fn write_service(
             redirects,
             compress,
             bots: bots.into(),
+            searchable,
         }),
         what: write_kind(db, &service).await?,
         login_gate: gate::is_on(db, id).await?,
@@ -447,8 +458,16 @@ fn read_service(service: FileService) -> Result<FoundService> {
         crons: service.cron_jobs.into_iter().map(cron).collect(),
         protected: service.login_gate || service.password,
         rules: service.site_rules.map_or_else(FoundRules::default, |rules| {
-            let FileRules { pages, allow_ips, block_ips, headers, redirects, compress, bots } =
-                rules;
+            let FileRules {
+                pages,
+                allow_ips,
+                block_ips,
+                headers,
+                redirects,
+                compress,
+                bots,
+                searchable,
+            } = rules;
             let redirects = redirects.into_iter().map(Into::into).collect();
             FoundRules {
                 pages,
@@ -458,6 +477,7 @@ fn read_service(service: FileService) -> Result<FoundService> {
                 redirects,
                 compress,
                 bots: bots.into(),
+                searchable,
             }
         }),
         notes,

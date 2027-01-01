@@ -14,6 +14,7 @@ pub mod databases;
 pub mod deploy;
 mod deploy_times;
 pub mod doctor;
+pub mod domain_alerts;
 pub mod domains;
 mod engine;
 pub mod front_watch;

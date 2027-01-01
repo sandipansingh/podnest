@@ -10,7 +10,7 @@ sidebar:
 In an app's settings you can **Copy this app** or **Move this app**. In a project's settings you can
 **Copy this project**.
 
-A copy gets the settings, env vars, tags, login gate, site rules, limits, source and empty volumes.
+A copy gets the settings, env vars, tags, note, icon, login gate, site rules, limits, source and empty volumes.
 Scheduled jobs come switched off. It does not get domains, deploys, data or backup plans.
 
 A move to another environment takes domains, env vars and deploys along. Nothing moves between teams.

@@ -16,7 +16,7 @@ import type { Deploy, Project, Service } from '../../api/schema'
 import { Button, buttonLook, Load, Problem, Screen } from '../../ui'
 import { Facts } from '../../ui/Card'
 import { StateIcon, StateLine } from '../../ui/State'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { BarActions, Trail } from '../../ui/Trail'
 import { clean } from '../logs/clean'
 import { LiveLog } from '../logs/LiveLog'
@@ -26,7 +26,16 @@ import { useMembers } from '../teams/data'
 import { useDeploy, useService } from './data'
 import { GoBack } from './GoBack'
 import { Answer, Commit, grounds, Took, useStartDeploy, When } from './parts'
-import { isRunning, reasonOf, startedBy, statusOf, stepsOf, summaryOf, troubleOf } from './words'
+import {
+  isRunning,
+  reasonOf,
+  startedBy,
+  statusOf,
+  stepsOf,
+  summaryOf,
+  troubleOf,
+  waitOf,
+} from './words'
 
 export default function OneDeploy() {
   const { deployId = '' } = useParams({ strict: false }) as { deployId?: string }
@@ -71,7 +80,7 @@ function Page({ id }: { id: string }) {
         icon={
           app && (
             <span className="self-start">
-              <Tile size="large" of={[app.source?.kind, app.kind]} />
+              <AppTile id={app.id} size="large" of={[app.source?.kind, app.kind]} />
             </span>
           )
         }
@@ -343,6 +352,7 @@ const STEP_LOOKS = {
 function Progress({ deploy }: { deploy: Deploy }) {
   const steps = deploy.state === 'ready' ? undefined : stepsOf(deploy)
   if (!steps && !deploy.reason) return null
+  const wait = waitOf(deploy)
   const trouble = troubleOf(deploy)
   const reason = deploy.reason ? reasonOf(deploy.reason) : undefined
   return (
@@ -372,6 +382,7 @@ function Progress({ deploy }: { deploy: Deploy }) {
           ))}
         </ol>
       )}
+      {wait && <p className="px-5 py-4 wrap-anywhere">{wait}.</p>}
       {reason && (
         <div className="px-5 py-4">
           {trouble && <p className="font-medium text-failed">{trouble}</p>}

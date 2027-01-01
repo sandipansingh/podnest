@@ -407,6 +407,36 @@ async fn smaller_answers_are_a_choice_with_a_warning_that_undo_takes_back() {
     .await;
 }
 
+#[tokio::test]
+async fn only_a_person_lets_search_engines_list_a_free_address() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (id, to) = (app(&cx, &team, "shop").await, app(&cx, &team, "copy").await);
+        assert!(!rules(&cx, &id).await.searchable);
+        let list =
+            |id: &str, on| ChangeSiteRules { searchable: Some(on), ..ChangeSiteRules::new(id) };
+        let event = act(&cx, &team.admin, list(&id, true)).await.1;
+        assert!(rules(&cx, &id).await.searchable);
+        let audit = audit_events::Entity::find_by_id(&event).one(cx.db.read()).await;
+        assert!(format!("{audit:?}").contains("searchable"));
+
+        // A copy can be a preview, so it starts without, and keeps what a person set there.
+        let again = async || {
+            let tx = db.begin_write().await.unwrap();
+            copy(&cx, &tx, &id, &to).await.unwrap();
+            tx.commit().await.unwrap();
+            rules(&cx, &to).await.searchable
+        };
+        assert!(!again().await);
+        act(&cx, &team.admin, list(&to, true)).await;
+        assert!(again().await);
+
+        undo(&cx, &team.admin, &event).await.unwrap();
+        assert_eq!(rules(&cx, &id).await, Rules::default());
+    })
+    .await;
+}
+
 fn against(id: &str, bots: Bots) -> ChangeSiteRules {
     ChangeSiteRules { bots: Some(bots), ..ChangeSiteRules::new(id) }
 }
@@ -526,12 +556,12 @@ async fn rules_from_an_older_version_still_count() {
         let row = settings::Entity::find().filter(settings::Column::Key.eq(key(&id)));
         let row = row.one(cx.db.read()).await.unwrap().unwrap();
         let mut value = row.value.unwrap().0;
-        for new in ["redirects", "compress", "bots"] {
+        for new in ["redirects", "compress", "bots", "searchable"] {
             value.as_object_mut().unwrap().remove(new).unwrap();
         }
         assert!(serde_json::from_value::<Shown>(value).unwrap().login.is_some());
         let described = Shown::default().describe();
-        for new in ["redirects", "compress", "bots"] {
+        for new in ["redirects", "compress", "bots", "searchable"] {
             assert!(described.get(new).is_none(), "{new}");
         }
     })

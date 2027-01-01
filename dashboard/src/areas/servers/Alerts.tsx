@@ -72,7 +72,7 @@ function Checks() {
         </Row>
         <Row
           title="Site checks and usage"
-          about="Opens every site, and measures CPU and memory. It is a switch, because it costs a little work."
+          about="Opens every site, and measures processor and memory. You hear when a site is down, or when a server or an app runs out of memory or processor time. It is a switch, because it costs a little work."
         >
           {settings.data && <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>}
           {settings.data && can('settings.update') && (

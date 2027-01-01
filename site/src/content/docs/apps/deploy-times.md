@@ -5,7 +5,7 @@ sidebar:
   order: 6
 ---
 
-These come after version 0.1.5-preview.4. You find both on the app's **Deploys** tab.
+These work from version 0.1.5-preview.5. You find both on the app's **Deploys** tab.
 
 ## Quiet times
 

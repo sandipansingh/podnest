@@ -2,6 +2,7 @@
 
 mod logs;
 pub(super) mod upload;
+mod waits;
 
 use std::collections::HashMap;
 
@@ -46,6 +47,9 @@ pub struct Deploy {
     pub reason: Option<String>,
     /// The state it was in when it failed: `queued`, `building`, `starting` or `checking`
     pub failed_step: Option<DeployState>,
+    /// What it waits for while it is `queued`, such as `Waits for My Blog, deploy 2`
+    #[serde(default)]
+    pub waits_for: Option<String>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,
@@ -97,7 +101,12 @@ pub fn routes() -> Routes {
 }
 
 impl Deploy {
-    fn new(addresses: &Addresses, row: deploys::Model, service: &services::Model) -> Self {
+    fn new(
+        addresses: &Addresses,
+        row: deploys::Model,
+        service: &services::Model,
+        waits_for: Option<String>,
+    ) -> Self {
         Self {
             live: service.live_deploy_id.as_ref() == Some(&row.id),
             url: addresses.of(service, &row).map(|host| format!("https://{host}")),
@@ -110,6 +119,7 @@ impl Deploy {
             state: row.state,
             reason: row.reason,
             failed_step: row.failed_step,
+            waits_for,
             commit_sha: row.commit_sha,
             commit_message: row.commit_message,
             branch: row.branch,
@@ -153,10 +163,12 @@ async fn list(
     let addresses =
         Addresses::load(db, &state.config, state.cx.clock.now_ms(), services.keys().copied())
             .await?;
+    let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &page.items).await?;
     // One that is gone since the first question is left out.
     let items = page.items.into_iter().filter_map(|row| {
         let service = services.get(&*row.service_id)?;
-        Some(Deploy::new(&addresses, row, service))
+        let waits_for = waits.remove(&row.id);
+        Some(Deploy::new(&addresses, row, service, waits_for))
     });
     Ok(Json(Page { items: items.collect(), next: page.next }))
 }
@@ -176,7 +188,11 @@ async fn read(
     caller.require("deploys.read", &found.place.target("deploy", &id))?;
     let addresses =
         Addresses::load(db, &state.config, state.cx.clock.now_ms(), [&*deploy.service_id]).await?;
-    Ok(Json(Deploy::new(&addresses, deploy, &found.service)))
+    let rows = [deploy];
+    let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &rows).await?;
+    let [deploy] = rows;
+    let waits_for = waits.remove(&id);
+    Ok(Json(Deploy::new(&addresses, deploy, &found.service, waits_for)))
 }
 
 /// Deploy a service

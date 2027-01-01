@@ -1,7 +1,5 @@
 //! The addresses of Compose projects.
 
-use std::collections::BTreeMap;
-
 use podnest_actions::areas::compose::{StackSettings, Web, address};
 use podnest_core::Result;
 use podnest_db::{
@@ -126,7 +124,7 @@ pub(crate) async fn addresses(
             let web = Web { host: None, ..web };
             if let Some(host) = address(&service.slug, apps_domain, &web, number) {
                 let to = target(&service, &deploy, &web);
-                sites.push(guards.site(&service.id, host, to, BTreeMap::new()));
+                sites.push(guards.free_site(&service.id, host, to));
             }
         }
     }
