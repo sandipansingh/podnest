@@ -26,8 +26,8 @@ use super::{
 use crate::{
     build_servers::Builds,
     host::{
-        Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, SpaceOf, SpaceUsed, Task, of_server, only,
+        Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Folders, Host,
+        LocalHost, ServerUsage, SpaceOf, SpaceUsed, Task, of_server, only,
     },
     inspect::{Inside, ServerShell},
     routes::Caddy,
@@ -203,6 +203,14 @@ impl Host for SshHost {
 
     async fn state(&self, id: &str) -> Result<Option<ContainerState>> {
         self.there(self.calls.state(id)).await
+    }
+
+    async fn folders(&self, id: &str, env: &[&str]) -> Result<Option<Folders>> {
+        self.there(self.calls.folders(id, env)).await
+    }
+
+    async fn image_folders(&self, image: &str, env: &[&str]) -> Result<Folders> {
+        self.there(self.calls.image_folders(image, env)).await
     }
 
     async fn list(&self) -> Result<Vec<ContainerState>> {
