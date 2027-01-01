@@ -19,7 +19,7 @@ and keep it. So a wrong rule does not lock you out.
 
 ## A message when something waits
 
-From version 0.1.5-preview.8, Podnest can look at a server every day. It sends a message when security
+From version 0.1.5-preview.11, Podnest can look at a server every day. It sends a message when security
 updates have waited for 3 days, or when the server needs a restart to finish an update. A second message
 says when that is over. It installs nothing and restarts nothing.
 
