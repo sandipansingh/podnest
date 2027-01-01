@@ -646,7 +646,8 @@ impl<P: Place> Action for StopAt<P> {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (run, cron, _) = self.find(tx).await?;
-        let show = |state| json!({ "name": cron.name, "command": cron.command, "state": state });
+        // Several runs of one job can go on at once.
+        let show = |state| json!({ "name": cron.name, "command": cron.command, "run": run.id, "state": state });
         match run.state {
             CronState::Waiting | CronState::Running => Ok(Change {
                 before: show(run.state),
