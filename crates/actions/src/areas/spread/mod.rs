@@ -336,7 +336,7 @@ pub(super) async fn refuse_servers(tx: &WriteTx, service_id: &str) -> Result<()>
 pub async fn is_single(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     Ok(has_volumes(db, service_id).await?
         || !ports::of(db, service_id).await?.is_empty()
-        || host_network::is_on(db, service_id).await?)
+        || host_network::may_be_there(db, service_id).await?)
 }
 
 /// Those in the bin do not count. They cannot come back while the app has copies.

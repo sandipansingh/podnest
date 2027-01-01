@@ -11,12 +11,15 @@
 mod tests;
 
 use async_trait::async_trait;
-use podnest_core::{Error, OrInternal, Result, created_at_ms, new_id};
+use podnest_core::{Error, Result, created_at_ms, new_id};
 use podnest_db::{
     WriteTx,
     entities::{servers, settings},
     kinds::{EnvironmentKind, ServiceKind},
-    sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+        sea_query::OnConflict,
+    },
     values::Json,
 };
 use serde::{Deserialize, Serialize};
@@ -28,7 +31,7 @@ use crate::{
         deploys::restart_later,
         moves::is_moving,
         ports,
-        services::{AppSettings, Found, Reach, most_copies},
+        services::{AppSettings, Found, Reach, SourceSpec, most_copies},
         spread::copies_of,
     },
     instance_team, register_action,
@@ -43,16 +46,51 @@ const SINCE: &str = "host_network:";
 
 /// Since when an app has it: an ID that is made when it is switched on.
 pub async fn since(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<String>> {
-    let row = settings::Entity::find()
-        .filter(settings::Column::Key.eq(format!("{SINCE}{service_id}")))
-        .one(db)
-        .await?;
-    let value = row.and_then(|row| row.value);
-    value.map(|value| serde_json::from_value(value.0).internal()).transpose()
+    Ok(saved(db, service_id).await?.and_then(|value| value.as_str().map(str::to_owned)))
 }
 
 pub async fn is_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     Ok(since(db, service_id).await?.is_some())
+}
+
+/// Whether a container of the app can be in the server's network. That is so for a while after it was
+/// switched off, until `engine` has looked and called `left`. Whoever could change or enter the app
+/// without the permission meanwhile would still get there.
+pub async fn may_be_there(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    Ok(saved(db, service_id).await?.is_some())
+}
+
+/// What is saved instead of an ID while the last containers leave.
+fn leaving() -> Value {
+    json!({ "leaving": true })
+}
+
+async fn saved(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<Value>> {
+    let row = settings::Entity::find()
+        .filter(settings::Column::Key.eq(format!("{SINCE}{service_id}")))
+        .one(db)
+        .await?;
+    Ok(row.and_then(|row| row.value).map(|value| value.0))
+}
+
+/// The apps that were switched off, and that `engine` did not look at yet.
+pub async fn all_leaving(db: &impl ConnectionTrait) -> Result<Vec<String>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(SINCE));
+    let rows = rows.all(db).await?.into_iter();
+    let gone = rows.filter(|row| row.value.as_ref().is_some_and(|value| value.0 == leaving()));
+    Ok(gone.filter_map(|row| row.key.strip_prefix(SINCE).map(str::to_owned)).collect())
+}
+
+/// Only for `engine`, once no container of the app is in the server's network any more.
+pub async fn left(tx: &WriteTx, service_id: &str) -> Result<()> {
+    // Somebody may have switched it on again.
+    if saved(&**tx, service_id).await? == Some(leaving()) {
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq(format!("{SINCE}{service_id}")))
+            .exec(&**tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Whether this version runs in the server's network. Nobody with the permission agreed to the code
@@ -71,7 +109,7 @@ pub(in crate::areas) async fn needs_beside(
     db: &impl ConnectionTrait,
     service_id: &str,
 ) -> Result<Vec<(String, Target)>> {
-    if is_on(db, service_id).await? { needs(db).await } else { Ok(Vec::new()) }
+    if may_be_there(db, service_id).await? { needs(db).await } else { Ok(Vec::new()) }
 }
 
 async fn needs(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
@@ -141,7 +179,7 @@ pub(in crate::areas) async fn refuse(
     service_id: &str,
     message: &str,
 ) -> Result<()> {
-    if is_on(db, service_id).await? { Err(Error::conflict(message)) } else { Ok(()) }
+    if may_be_there(db, service_id).await? { Err(Error::conflict(message)) } else { Ok(()) }
 }
 
 /// Lets an app use the server's own network, or takes it away.
@@ -152,6 +190,17 @@ pub struct ChangeHostNetwork {
 }
 
 register_action!(ChangeHostNetwork);
+
+/// So that a person sees what was saved before they say yes.
+fn describe_source(source: &SourceSpec) -> String {
+    let Some(repo) = &source.repo else {
+        return "the files or the Dockerfile that were sent to Podnest".to_owned();
+    };
+    match &source.branch {
+        Some(branch) => format!("{repo}, branch {branch}"),
+        None => repo.clone(),
+    }
+}
 
 fn describe(on: bool) -> Value {
     json!({ "host_network": on })
@@ -198,12 +247,16 @@ impl Action for ChangeHostNetwork {
                     "This app runs on several servers. Take it back to one server first.",
                 ));
             }
-            warnings = [
+            if let Some(source) = SourceSpec::find(&**tx, id).await? {
+                warnings
+                    .push(format!("The next deploy runs this code: {}.", describe_source(&source)));
+            }
+            warnings.extend([
                 "The app can then reach everything that the server itself can reach: the apps and \
                  databases of all teams, and programs that listen only on 127.0.0.1. Podnest's \
                  rules for the network of apps do not hold for it.",
-                "Everyone who can deploy this app, push to its repository or change its env vars \
-                 can use that too.",
+                "Everyone who can deploy this app, push to its repository, change its env vars or \
+                 use its deploy hooks can use that too. Its saved jobs run there as well.",
                 "Every port that the app opens is open on the server, without HTTPS. Only a \
                  firewall of the server or of its provider can close it.",
                 "The app and the other apps of its environment do not find each other by name any \
@@ -212,10 +265,10 @@ impl Action for ChangeHostNetwork {
                  cannot have the same port.",
                 "It counts from the next deploy on. Older versions do not get it.",
             ]
-            .map(str::to_owned)
-            .into();
+            .map(str::to_owned));
         } else if !self.on && before {
             warnings.push("A running app restarts now, in the network of its environment.".into());
+            warnings.push("Commands that run in a copy of the app end.".into());
         }
         Ok(Change { before: describe(before), after: describe(self.on), warnings })
     }
@@ -223,23 +276,24 @@ impl Action for ChangeHostNetwork {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let app = Found::find_active(&**tx, &self.service_id).await?;
         let before = is_on(&**tx, &self.service_id).await?;
-        let key = format!("{SINCE}{}", self.service_id);
-        if self.on && !before {
+        if self.on != before {
             // Made now and not when somebody asked: a version from before the yes never gets it.
+            let value = if self.on { json!(new_id("net")) } else { leaving() };
             settings::Entity::insert(settings::ActiveModel {
                 id: Set(new_id("set")),
-                key: Set(key),
-                value: Set(Some(Json(json!(new_id("net"))))),
+                key: Set(format!("{SINCE}{}", self.service_id)),
+                value: Set(Some(Json(value))),
                 ..Default::default()
             })
+            .on_conflict(
+                OnConflict::column(settings::Column::Key)
+                    .update_column(settings::Column::Value)
+                    .to_owned(),
+            )
             .exec_without_returning(&**tx)
             .await?;
-        } else if !self.on && before {
-            settings::Entity::delete_many()
-                .filter(settings::Column::Key.eq(key))
-                .exec(&**tx)
-                .await?;
-            // Nobody asks for the permission any more, so its container must not have it then.
+        }
+        if !self.on && before {
             restart_later(cx, tx, &app.service).await?;
         }
         let undo = Undo::Run {

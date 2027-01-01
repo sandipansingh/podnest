@@ -33,7 +33,7 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
             "A container without a network cannot have names or ports in it.",
         ));
     }
-    if spec.host_network {
+    if spec.host_network.is_some() {
         check_host_network(spec, known)?;
     }
     if spec.memory_mb > MOST_MEMORY_MB {
@@ -249,7 +249,7 @@ mod tests {
         let spec = || ContainerSpec {
             name: "home".into(),
             memory_mb: 64,
-            host_network: true,
+            host_network: Some("svc_1".into()),
             ..Default::default()
         };
         check(&spec(), &[]).unwrap();

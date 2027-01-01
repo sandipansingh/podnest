@@ -621,7 +621,7 @@ pub(crate) async fn spec(
         entrypoint: command.is_some().then(|| vec!["/bin/sh".into(), "-c".into()]),
         command: command.map(|command| vec![start_line(&command)]).or(arguments),
         environment_id: found.service.environment_id.clone(),
-        host_network,
+        host_network: host_network.then(|| found.service.id.clone()),
         aliases: if host_network { Vec::new() } else { vec![found.service.slug.clone()] },
         mounts,
         server_folders,

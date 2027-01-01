@@ -7,7 +7,7 @@ use podnest_db::{
 use super::*;
 use crate::areas::{
     backups::refuse_while_going_back, deploy_times::refuse_any_deploy, deploys::switch_group,
-    env_vars::refuse_connected,
+    env_vars::refuse_connected, host_network,
 };
 
 /// The name of the job's handler in `engine`, which starts the app again in the network of its new
@@ -51,6 +51,8 @@ impl Action for ChangeEnvironment {
         needs.push(("services.delete".to_owned(), found.target()));
         needs.extend(of_copy(&to.target("environment", &self.environment_id), &services));
         needs.extend(of_stores(tx, &found.target().team_id, [], &services).await?);
+        // Others may deploy there, and it stays in the server's own network.
+        needs.extend(host_network::needs_beside(&**tx, &self.service_id).await?);
         Ok(needs)
     }
 

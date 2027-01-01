@@ -479,7 +479,7 @@ impl Found {
                 all.push(uses_folder(name));
             }
             all.extend(only_there(name, &service.settings.0));
-            if host_network::is_on(db, &service.id).await? {
+            if host_network::may_be_there(db, &service.id).await? {
                 all.push(format!(
                     "\"{name}\" uses the server's own network, which only the first team may do."
                 ));

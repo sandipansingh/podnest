@@ -123,7 +123,7 @@ fn planned(
         command: service.command.clone(),
         environment_id: found.service.environment_id.clone(),
         offline: false,
-        host_network: false,
+        host_network: None,
         // Others in the environment reach it by this name, so two projects can both have a `db`.
         aliases: vec![format!("{}--{name}", found.service.slug)],
         mounts,

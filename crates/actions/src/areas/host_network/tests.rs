@@ -1,7 +1,7 @@
 use podnest_db::{
     Db,
     entities::{deploys, environments, services},
-    kinds::{DeployState, DeployTrigger},
+    kinds::{DeployState, DeployTrigger, SourceKind},
     sea_orm::{ActiveModelTrait, IntoActiveModel, sea_query::Expr},
     testing::both,
 };
@@ -10,7 +10,9 @@ use super::*;
 use crate::{
     Outcome,
     areas::{
+        copies::ChangeEnvironment,
         deploys::UploadDeploy,
+        environments::CreateEnvironment,
         ports::{SetPorts, WantedPort},
         projects::CreateProject,
         services::{ChangeService, CreateService},
@@ -113,10 +115,57 @@ async fn only_somebody_with_the_permission_switches_it_on() {
         // Everybody who may change the app may take it away, but not give it back.
         let off = done(run(&home.cx, &home.team.admin, home.switch(false)).await).1;
         assert!(!is_on(db, &home.app).await.unwrap());
+        // A container can still be there, so nothing gets easier before `engine` has looked.
+        home.needs_more(UploadDeploy::new(&home.app)).await;
+        assert!(!crate::areas::compose::needs_inside(db, &found.service).await.unwrap().is_empty());
+        assert_eq!(all_leaving(db).await.unwrap(), [&*home.app]);
         let back = undo(&home.cx, &home.team.admin, &off).await.map(drop);
         assert!(matches!(back, Err(Error::Forbidden { .. })), "{back:?}");
         undo(&home.cx, &home.team.owner, &off).await.unwrap();
         assert!(is_on(db, &home.app).await.unwrap());
+        let look = async || {
+            let tx = home.cx.db.begin_write().await.unwrap();
+            left(&tx, &home.app).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        look().await;
+        assert!(is_on(db, &home.app).await.unwrap(), "it was on again");
+        home.go(home.switch(false)).await;
+        look().await;
+        assert!(!may_be_there(db, &home.app).await.unwrap());
+        let upload = run(&home.cx, &home.team.admin, UploadDeploy::new(&home.app)).await;
+        assert!(!matches!(upload.map(drop), Err(Error::Forbidden { .. })));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_does_not_move_to_other_people_without_the_permission() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let found = Found::find_active(home.cx.db.read(), &home.app).await.unwrap();
+        let staging = CreateEnvironment::new(&found.place.project.id, "Staging");
+        let staging = home.go(staging).await.0;
+        home.go(home.switch(true)).await;
+        home.needs_more(ChangeEnvironment {
+            service_id: home.app.clone(),
+            environment_id: staging,
+        })
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_warning_names_the_code_that_was_saved_before() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let tx = home.cx.db.begin_write().await.unwrap();
+        let mut source = SourceSpec::of(SourceKind::Image);
+        source.repo = Some("someone/home".into());
+        source.save(&tx, &new_id("src"), &home.app).await.unwrap();
+        let change = home.switch(true).preview(&tx).await.unwrap();
+        assert!(change.warnings[0].contains("someone/home"), "{:?}", change.warnings);
     })
     .await;
 }

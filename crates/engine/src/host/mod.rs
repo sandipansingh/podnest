@@ -42,6 +42,8 @@ pub(crate) use usage::of_server;
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
 /// finds them by it.
 pub const MANAGED: &str = "dev.podnest.managed";
+/// On each container in the server's own network, with the ID of the app that it belongs to.
+pub const HOST_NETWORK: &str = "dev.podnest.host-network";
 /// Holds the ID of the environment a container or network belongs to.
 pub const ENVIRONMENT: &str = "dev.podnest.environment";
 /// On the container that checks a backup, with the ID of the backup. A volume that is made for a

@@ -312,7 +312,8 @@ impl Follow<'_> {
             || {
                 Ended::failed(
                     "Its container is gone, so nobody knows how it ended. This happens when the app \
-                     moves to another server, or the server restarts at the wrong moment.",
+                     moves to another server or leaves the server's own network, or the server \
+                     restarts at the wrong moment.",
                 )
             },
             |state| match state.exit_code {

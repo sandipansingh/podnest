@@ -18,7 +18,8 @@ the server's own network. Docker calls this the host network.
 
 - **The app reaches everything that the server reaches:** the apps and databases of all teams, and
   programs that listen only on `127.0.0.1`. Podnest's rules for the network of apps do not hold for it.
-- **Everyone who can deploy the app, push to its repository or change its env vars can use that too.**
+- **Everyone who can deploy the app, push to its repository, change its env vars or use its deploy
+  hooks can use that too.** Its saved jobs run there as well.
 - Every port that the app opens is open on the server, without HTTPS, a login page or IP rules. Only a
   firewall can close it: that of your provider, or the one under [Server safety](/docs/servers/safety/).
 
@@ -47,7 +48,12 @@ If the firewall under **Server safety** is on, add the app's port there.
 - Versions from before you switched it on do not get it, also if you go back to one.
 
 From then on, whoever changes the app's settings or opens a terminal in it needs the same permission.
-**Switch off** works for everyone who may change the app, and the app restarts at once.
+**Switch off** works for everyone who may change the app. The app restarts at once, and commands that
+run in a copy of it end. The permission is needed until Podnest has checked that nothing of the app is
+left in the server's network, which can take a minute.
+
+Before you go back to an older version of Podnest, switch it off first. Versions up to
+0.1.5-preview.10 do not know this setting.
 
 Previews, Compose projects, one-click services and databases cannot use the server's network.
 

@@ -305,7 +305,7 @@ impl Host for LocalHost {
         let docker = self.docker().await?;
         let network = network_name(&spec.environment_id);
         // Docker's own message would only come after the container is made.
-        if !spec.offline && !spec.host_network {
+        if !spec.offline && spec.host_network.is_none() {
             docker
                 .inspect_network(&network, None::<InspectNetworkOptions>)
                 .await
@@ -319,6 +319,9 @@ impl Host for LocalHost {
         let mut all_labels = check_labels(&spec.labels, &image_labels)?;
         // Podnest's own labels win, so that nobody can hide a container from it.
         all_labels.extend(labels(&spec.environment_id));
+        // Also never one that somebody wrote into a Compose file.
+        all_labels.remove(super::HOST_NETWORK);
+        all_labels.extend(spec.host_network.clone().map(|id| (super::HOST_NETWORK.to_owned(), id)));
         let named = spec.mounts.iter().map(|mount| &mount.source);
         let named = named.filter(|source| !source.starts_with('/'));
         for volume in named.chain(spec.extras.parts.iter().map(|part| &part.volume)) {
@@ -841,7 +844,7 @@ fn body(
     };
     let mut drop_rights: Vec<String> = RIGHTS_NO_APP_HAS.map(str::to_owned).into();
     drop_rights.extend(extras.drop_rights.iter().cloned());
-    if spec.host_network {
+    if spec.host_network.is_some() {
         drop_rights.push(LOW_PORTS.to_owned());
     }
     let mounts = spec.mounts.iter().map(to_mount).chain(extras.parts.iter().map(to_part));
@@ -866,7 +869,7 @@ fn body(
         stop_timeout: extras.stop_seconds.map(Into::into),
         exposed_ports: Some(ports.keys().cloned().collect()),
         host_config: Some(HostConfig {
-            network_mode: Some(match (spec.offline, spec.host_network) {
+            network_mode: Some(match (spec.offline, spec.host_network.is_some()) {
                 (true, _) => "none".to_owned(),
                 (_, true) => "host".to_owned(),
                 _ => network.clone(),
@@ -901,8 +904,8 @@ fn body(
             }),
             ..Default::default()
         }),
-        networking_config: (!spec.offline && !spec.host_network).then(|| NetworkingConfig {
-            endpoints_config: Some(HashMap::from([(network, endpoint)])),
+        networking_config: (!spec.offline && spec.host_network.is_none()).then(|| {
+            NetworkingConfig { endpoints_config: Some(HashMap::from([(network, endpoint)])) }
         }),
         ..Default::default()
     }
