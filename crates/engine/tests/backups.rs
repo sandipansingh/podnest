@@ -9,6 +9,8 @@ mod verify;
 
 #[path = "backups/files.rs"]
 mod files;
+#[path = "backups/storage.rs"]
+mod storage;
 
 use std::{
     fs,

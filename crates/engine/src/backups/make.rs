@@ -26,7 +26,7 @@ use tokio_util::{
 
 use super::{
     Backups, BoxRead, Source,
-    feed::{Overdue, counted},
+    feed::{Overdue, counted_to_end},
     inside::InProject,
     own,
     project::{has_files, kind_name},
@@ -160,7 +160,7 @@ impl Backups<'_> {
     ) -> Result<(u64, String)> {
         let moved = Arc::new(AtomicU64::new(0));
         let work = async {
-            let data = counted(dump.await?, moved.clone());
+            let data = counted_to_end(dump.await?, moved.clone());
             let saved = self.save_file(id, store, name, data).await;
             saved.map_err(|failed| failed.about("database", clean))
         };
