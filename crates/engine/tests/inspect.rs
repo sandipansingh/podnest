@@ -12,7 +12,9 @@ use std::{
 use async_trait::async_trait;
 use axum::Router;
 use machine::Machine;
-use podnest_actions::areas::inspect::{DeleteFile, FilePath, LARGEST_FILE, WriteFile};
+use podnest_actions::areas::inspect::{
+    DeleteFile, FileJob, FilePath, LARGEST_FILE, MakeFolder, RenameFile, WriteFile,
+};
 use podnest_core::{Config, Error, Result, new_id};
 use podnest_db::{
     Db,
@@ -31,7 +33,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, UnixStream},
+    net::{TcpListener, TcpStream, UnixStream},
     time::{sleep, timeout},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -470,6 +472,60 @@ async fn volumes_of_others_are_not_there() {
     docker(&["volume", "rm", &plain]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_file_goes_into_a_volume_without_filling_the_memory() {
+    const SIZE: usize = 300 * 1024 * 1024;
+    let shop = Shop::new().await;
+    shop.sh("mkdir /data/own; chown 33:44 /data/own; echo old > /data/own/film");
+    let send = async |path: &str, size: usize, sent: usize| {
+        let at = shop.at.strip_prefix("http://").unwrap();
+        let (host, at) = at.split_once('/').unwrap();
+        let mut way = TcpStream::connect(host).await.unwrap();
+        let head = format!(
+            "PUT /{at}/files/content?volume={}&environment_id={}&path={path}&size_bytes={size} \
+             HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n",
+            shop.volume, shop.environment
+        );
+        way.write_all(head.as_bytes()).await.unwrap();
+        let part = vec![7; 64 * 1024];
+        let mut left = sent;
+        while left > 0 {
+            let now = left.min(part.len());
+            way.write_all(&part[..now]).await.unwrap();
+            left -= now;
+        }
+        if sent < size {
+            return String::new();
+        }
+        let mut answer = vec![0; 4096];
+        let count = way.read(&mut answer).await.unwrap();
+        String::from_utf8_lossy(&answer[..count]).into_owned()
+    };
+    let memory = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let most = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+        most.trim().trim_end_matches(" kB").parse::<usize>().unwrap() / 1024
+    };
+    let before = memory();
+    let answer = send("own/film", SIZE, SIZE).await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let more = memory() - before;
+    // Other tests in this program take some at the same time.
+    assert!(more < 200, "{more} MB more");
+    let seen = shop.sh("cd /data/own; stat -c '%s %u:%g' film; tr -d '\\007' < film | wc -c");
+    assert_eq!(seen, format!("{SIZE} 0:0\n0"));
+
+    // One that breaks off changes nothing and leaves nothing.
+    send("own/film", 1_000_000, 300_000).await;
+    send("own/other", 1_000_000, 300_000).await;
+    let begun = || shop.sh("ls -A /data/own | wc -l") == "1";
+    sleep(Duration::from_secs(1)).await;
+    soon("the half files are gone", begun).await;
+    assert_eq!(shop.sh("stat -c %s /data/own/film"), SIZE.to_string());
+    let answer = send("nothing/x", 3, 3).await;
+    assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+}
+
 #[test]
 fn files_are_written_and_deleted_by_jobs() {
     run(async {
@@ -530,6 +586,45 @@ fn files_are_written_and_deleted_by_jobs() {
             assert!(!error.is_empty() && !error.contains("bad"), "{path}: {error}");
         }
         assert_eq!(sh("ls -A /data | wc -l"), "6");
+
+        let (service, volume) = (&app.id, &volume_id);
+        let result = async |job: FileJob| {
+            world.finish().await;
+            let job = jobs::Entity::find_by_id(job.job_id).one(world.cx.db.read()).await;
+            let job = job.unwrap().unwrap();
+            if job.state == JobState::Done { Ok(()) } else { Err(job.error.unwrap_or_default()) }
+        };
+        let make = async |path: &str| {
+            let (service_id, volume_id) = (service.clone(), volume.clone());
+            let path = FilePath::parse(path).unwrap();
+            result(world.act(MakeFolder { service_id, volume_id, path }).await).await
+        };
+        let rename = async |path: &str, name: &str| {
+            let (service_id, volume_id) = (service.clone(), volume.clone());
+            let (path, name) = (FilePath::parse(path).unwrap(), name.to_owned());
+            result(world.act(RenameFile { service_id, volume_id, path, name }).await).await
+        };
+        make("own/new $(x)").await.unwrap();
+        assert_eq!(sh("cd /data/own; stat -c '%u:%g %a' 'new $(x)'"), "33:44 755");
+        let there = "There is already something with this name.";
+        for path in ["own/file", "own/new $(x)", "link"] {
+            assert_eq!(make(path).await.unwrap_err(), there, "{path}");
+        }
+        for path in ["nothing/x", "out/x", "large/x"] {
+            make(path).await.unwrap_err();
+        }
+        rename("own/new $(x)", "-rf").await.unwrap();
+        rename("own/file", "a b").await.unwrap();
+        assert_eq!(sh("cd /data/own; stat -c '%u:%g %a' './a b'; wc -c < './a b'"), "55:66 750\n5");
+        // Also not into a folder with that name.
+        for name in ["-rf", "keep", "$(x) -y"] {
+            assert_eq!(rename("own/a b", name).await.unwrap_err(), there, "{name}");
+        }
+        rename("own/nothing", "x").await.unwrap_err();
+        rename("out/hostname", "x").await.unwrap_err();
+        rename("own/a b", "file").await.unwrap();
+        change("own/-rf", None).await.unwrap();
+        assert_eq!(sh("ls -A /data/own | wc -l"), "3");
 
         // Deleting a link leaves what it leads to.
         change("own/keep", None).await.unwrap();
