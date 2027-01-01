@@ -9,9 +9,10 @@ use podnest_integrations::databases::DatabaseEngine;
 
 use crate::host::{Folders, Host};
 
-/// Whether `volume` holds the folder that the image names. Of two places, the inner one counts.
-fn holds(folders: &Folders, name: &str, volume: &str) -> bool {
-    let Some(data) = folders.env.get(name) else { return false };
+/// The name of the volume that holds the folder that the image names, if it has one. Of two places, the
+/// inner one counts.
+fn holder<'a>(folders: &'a Folders, name: &str) -> Option<&'a str> {
+    let data = folders.env.get(name)?;
     let data = data.trim_end_matches('/');
     let above = |place: &str| {
         let place = place.trim_end_matches('/');
@@ -19,7 +20,7 @@ fn holds(folders: &Folders, name: &str, volume: &str) -> bool {
     };
     let places = folders.volumes.iter().filter(|(place, _)| above(place));
     let inner = places.max_by_key(|(place, _)| place.trim_end_matches('/').len());
-    inner.is_some_and(|(_, name)| name.as_deref() == Some(volume))
+    inner?.1.as_deref()
 }
 
 fn version(folders: &Folders, name: &str) -> String {
@@ -41,7 +42,7 @@ pub async fn check_new(
     for mount in &spec.mounts {
         folders.volumes.insert(mount.target.clone(), Some(mount.source.clone()));
     }
-    if holds(&folders, data, volume) {
+    if holder(&folders, data) == Some(volume) {
         return Ok(());
     }
     if !folders.env.contains_key(data) {
@@ -58,16 +59,16 @@ pub async fn check_new(
     )))
 }
 
-/// Fails if the data of a container would be deleted together with it.
+/// Fails if the data of a container would be deleted together with it. Any volume with a name stays: after
+/// going back to an earlier version, the tables already name the other one.
 pub async fn check_old(
     host: &dyn Host,
     engine: &dyn DatabaseEngine,
     container: &str,
-    volume: &str,
 ) -> Result<()> {
     let Some([data, major]) = engine.says_data() else { return Ok(()) };
     let Some(folders) = host.folders(container, &[data, major]).await? else { return Ok(()) };
-    if holds(&folders, data, volume) {
+    if holder(&folders, data).is_some() {
         return Ok(());
     }
     Err(Error::conflict(format!(
@@ -88,7 +89,7 @@ mod tests {
         let case = |data: &str, volumes: &[(&str, Option<&str>)]| {
             let volumes = volumes.iter().map(|(at, name)| ((*at).into(), name.map(Into::into)));
             let env = [("PGDATA".to_owned(), data.to_owned())].into();
-            holds(&Folders { env, volumes: volumes.collect() }, "PGDATA", "vol_1")
+            holder(&Folders { env, volumes: volumes.collect() }, "PGDATA") == Some("vol_1")
         };
         let (all, old) = ("/var/lib/postgresql", "/var/lib/postgresql/data");
         let new = "/var/lib/postgresql/18/docker";
@@ -100,6 +101,6 @@ mod tests {
         assert!(!case(old, &[(old, Some("vol_2"))]));
         assert!(!case("/var/lib/postgresql/data2", &[(old, Some("vol_1"))]));
         assert!(!case(old, &[]));
-        assert!(!holds(&Folders::default(), "PGDATA", "vol_1"));
+        assert_eq!(holder(&Folders::default(), "PGDATA"), None);
     }
 }

@@ -310,9 +310,15 @@ impl Databases {
         Ok(())
     }
 
-    /// Fails if a database that runs under this name keeps its data outside of this volume.
-    pub(crate) async fn check_place(&self, open: &OpenDatabase, volume_id: &str) -> Result<()> {
-        place::check_old(&*self.host, &*open.engine, &open.spec.name, volume_id).await
+    /// Fails if a new database that runs under this name keeps its data outside of its volume.
+    pub(crate) async fn check_place(&self, open: &OpenDatabase) -> Result<()> {
+        match place::check_old(&*self.host, &*open.engine, &open.spec.name).await {
+            Err(Error::Conflict { .. }) => Err(Error::conflict(
+                "The new image keeps its data in another folder than the new version, so the data \
+                 would be lost. Choose an image that is made for that version.",
+            )),
+            checked => checked,
+        }
     }
 
     /// Stops a container of a database and waits until its data is on the disk.
@@ -503,7 +509,7 @@ impl Databases {
             &rows.database.engine,
             ProviderSettings::new(),
         )?;
-        place::check_old(&*self.host, &*engine, &state.id, &rows.volume.id).await
+        place::check_old(&*self.host, &*engine, &state.id).await
     }
 
     /// Leaves a container as it is, because its data would be lost without it. It runs, so that a
