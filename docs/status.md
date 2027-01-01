@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 08:59 IST (03:29 UTC)**, at `main` 140956f0.
+Last refreshed: **1 January 2027, 09:59 IST (04:29 UTC)**, at `main` cff04f90.
 It is refreshed every hour while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -57,23 +57,27 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/core-53` | 480 and version 0.1.5-preview.6 | At 7a2fd984. Three tests of other parts failed in GitHub's full check. The same code had passed an hour earlier, so they fail only now and then. Those parts run again until about 09:15 IST. **Lands next** |
-| Engine batch 34, not pushed yet | 477, 482, 483 | Being joined, after core batch 53 |
+| `batch/work-41` (PR 484) | 477, 482, 483, 486 | Engine batch 34. The first full check passed: 3,390 Rust and 324 browser tests. Also 10 of 10 tests with more Dockers. Joined with the newest `main`, GitHub's full check runs again until about 10:15 IST. **Lands next** |
+| `batch/core-54` | Only tests | Two tests print why they fail, and the login gate test waits for a quiet network. GitHub's full check runs until about 10:20 IST |
 
-**The sixth preview is made when `batch/core-53` is in `main`.** `main` is held free for it.
+**The sixth preview is being made** from cff04f90 (core batch 53). Its memory (125 MB) and the update from
+the fifth preview were tried and are fine. It is published when all tests pass on Intel and ARM, then
+tried on fresh servers.
 
-The failed tests: `a_whole_project_follows_its_pull_request` in `compose_previews.rs`,
-`a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in `template_updates.rs`, and the login
-gate in the browser. The last one is a known fault of the test machine (`ERR_NETWORK_CHANGED`). The Core
-Integrator looks for the cause of the first two. Do not only make them wait longer before it is known.
+Two tests failed once in the full check of core batch 53, and nobody knows why yet:
+`a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5 seconds after a push)
+and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in `template_updates.rs` (a 502 after
+going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15 times. If one fails again, keep its log
+before you start it again. Do not only make it wait longer.
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
 | 477 | `n7go0w` | Cleaning full disks: servers that were away, and projects on a Swarm stay out | Cleared at a6d7aeac, later only tests changed | Engine batch 34 |
-| 480 | `fxt34g` | A small follow-up for the import from Coolify | Cleared | Core batch 53 |
 | 481 | `0ragop` | Docs: Git LFS, deploying everything, new alerts | Only `site/` | Screens Integrator |
 | 482 | `hkar91` | A project that is deleted while it is repaired stops at once | Cleared at 9b0e7867 | Engine batch 34 |
-| 483 | `u5u2d0` | Messages before Podnest's own certificates run out | Cleared at c8251493, has a newer commit | Engine batch 34 |
+| 483 | `u5u2d0` | Messages before Podnest's own certificates run out | Cleared, later only one sentence changed | Engine batch 34 |
+| 486 | `klut1f` | A backup test listens to Docker from the start | Only a test | Engine batch 34 |
+| 488 | `o288n2` | Backup plans that keep by day, week and month | Being reviewed, a draft | Its full checks run, then an engine batch |
 
 ## What is left
 
@@ -96,7 +100,7 @@ own, and went to an Integrator after a review.
 All of this list is in `main`. Google Chat, 1Password and DNS at Hetzner and Hostinger are experimental:
 they were never tried with real accounts.
 
-Keeping backups by day, week and month comes after the beta.
+Keeping backups by day, week and month was planned for after the beta, but is already built: 488.
 
 **Also to do:**
 
@@ -143,11 +147,11 @@ Keeping backups by day, week and month comes after the beta.
 
 ## What to do next
 
-1. Land `batch/core-53` when its failed parts are green.
-2. Publish the sixth preview from that commit and update the test server.
-3. Try there what is new: Git LFS and looking for new commits with the real GitHub, cleaning the disk, and
+1. Publish the sixth preview when its tests are green, and update the test server.
+2. Try there what is new: Git LFS and looking for new commits with the real GitHub, cleaning the disk, and
    deploying all apps at once.
-4. Then engine batch 34.
+3. Land engine batch 34, then `batch/core-54`, one after the other.
+4. Review 488 and land it. A mistake there deletes good backups.
 5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give.
    They were asked on 1 January.
