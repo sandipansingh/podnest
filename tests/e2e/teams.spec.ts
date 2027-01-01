@@ -132,6 +132,8 @@ test('accounts are deleted by their person, or by the owner once they are in no 
   await page.reload()
   await page.getByRole('button', { name: /^Remove Bob Two/ }).click()
   await page.getByRole('button', { name: 'Remove from team' }).click()
+  // Leaving the page at once would stop the request.
+  await expect(page.getByRole('row', { name: /^Bob Two/ })).toHaveCount(0)
   await page.goto(new URL('/teams', page.url()).href)
   await page.getByRole('button', { name: 'Delete the account of Bob Two' }).click()
   const last = page.getByRole('dialog', { name: 'Delete the account of Bob Two?' })

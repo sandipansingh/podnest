@@ -104,7 +104,10 @@ off is finished by `recover`, which `podnest-room` also runs each minute.
 
 `ipv6-visitors on` adds `ipv6-visitors.yml` in the same way. It gives the network `podnest`, which Caddy and `web`
 are in, IPv6. Docker then passes on who comes over IPv6, instead of its own address. Caddy is made again for that,
-so all sites pause for a few seconds, and it joins the networks of the apps again.
+so all sites pause for a few seconds, and it joins the networks of the apps again. Once the network is there, it
+decides whether the file is used, not the setting: with another network than before, Docker Compose stops Caddy and
+`web` first, and cannot go on while a helper is in the network. So going back to a version without the file takes
+the network away before.
 
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 
