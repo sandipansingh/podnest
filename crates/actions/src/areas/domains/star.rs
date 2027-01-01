@@ -22,8 +22,8 @@ use super::{
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{connections, services::Found, tunnel},
-    register_action,
+    areas::{connections, outside_sites, services::Found, tunnel},
+    instance_team, register_action,
 };
 
 /// The row in `settings` with the choice is this and the ID of the domain.
@@ -80,7 +80,8 @@ pub async fn below_of_others(db: &impl ConnectionTrait, star: &str, team_id: &st
             return Ok(true);
         }
     }
-    Ok(false)
+    // Those belong to the install.
+    Ok(outside_sites::below(db, star).await? && instance_team(db).await? != team_id)
 }
 
 pub(super) fn in_the_way(star: &str) -> Error {

@@ -191,7 +191,7 @@ pub fn next_subnet(taken: &[String], reach: Reach) -> Result<String> {
 }
 
 /// The first and last address of a range. IPv6 ranges never overlap ours, so they are empty.
-fn ends(range: &str) -> Result<(u32, u32)> {
+pub(crate) fn ends(range: &str) -> Result<(u32, u32)> {
     let wrong = || Error::invalid("subnet", format!("\"{range}\" is not an address range."));
     let (address, bits) = range.split_once('/').ok_or_else(wrong)?;
     let bits: u32 = bits.parse().map_err(|_| wrong())?;

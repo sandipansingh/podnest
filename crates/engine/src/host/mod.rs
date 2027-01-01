@@ -2,7 +2,7 @@
 //! servers reached over SSH.
 
 mod apart;
-mod beside;
+pub(crate) mod beside;
 mod check;
 pub(crate) mod exec;
 mod local;

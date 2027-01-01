@@ -53,6 +53,14 @@ pub enum SiteTarget {
         port: u16,
     },
     Dashboard,
+    /// A program that Podnest does not run, on another machine. Only `outside_sites` makes one,
+    /// after it looked where the address leads.
+    Outside {
+        address: Ipv4Addr,
+        port: u16,
+        /// It speaks HTTPS. Its certificate is not checked.
+        https: bool,
+    },
     /// The single deploys, each at its own name below a `*`. `web` tells for each request which
     /// one it is, so that a new deploy changes nothing here.
     Deploys,

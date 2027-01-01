@@ -20,7 +20,8 @@ use serde_json::json;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, ROLE_OWNER, Ref, Risk, Target, Undo,
-    areas::domains::read_host, instance_team, register_action,
+    areas::{domains::read_host, outside_sites},
+    instance_team, register_action,
 };
 
 /// Both names of Podnest.
@@ -83,6 +84,7 @@ impl OwnDomains {
             .await?
             .into_iter()
             .map(|domain| domain.host.to_ascii_lowercase())
+            .chain(outside_sites::all(db).await?.into_iter().map(|(_, site)| site.host))
             .filter(|host| *host == self.dashboard || *host == self.apps || host.ends_with(&below))
             .collect();
         taken.sort();

@@ -24,7 +24,7 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, compose, deploy,
+    Engine, compose, deploy, outside_sites,
     routes::{Site, SiteTarget, Sleep, StaticPage},
     server_moves,
 };
@@ -37,6 +37,12 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
+    if server_id == LOCAL_SERVER {
+        // First, so that an app wins if it has the same name.
+        for site in outside_sites::sites(engine).await? {
+            add(site);
+        }
+    }
     let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
     live.retain(|(service, deploy)| Reach::lets_visitors_in(service, deploy));
     let stopped = stopped_apps(engine.cx.db.read()).await?;

@@ -4919,6 +4919,48 @@
         ],
         "type": "object"
       },
+      "EditOutsideSite": {
+        "description": "What is missing stays as it is",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "login_gate": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Scheme"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "EditProject": {
         "properties": {
           "name": {
@@ -8837,6 +8879,42 @@
         ],
         "type": "object"
       },
+      "NewOutsideSite": {
+        "properties": {
+          "address": {
+            "description": "An IPv4 address of another machine. A name is not possible, because it can lead somewhere\nelse later",
+            "type": "string"
+          },
+          "host": {
+            "description": "Such as `home.example.com`",
+            "type": "string"
+          },
+          "login_gate": {
+            "description": "Only signed-in people of the first team get in. On if it is missing",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "For people, such as \"Home Assistant\"",
+            "type": "string"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scheme": {
+            "$ref": "#/components/schemas/Scheme"
+          }
+        },
+        "required": [
+          "name",
+          "host",
+          "scheme",
+          "address",
+          "port"
+        ],
+        "type": "object"
+      },
       "NewOwnPassword": {
         "properties": {
           "current": {
@@ -9568,6 +9646,67 @@
         },
         "required": [
           "environment_id"
+        ],
+        "type": "object"
+      },
+      "OutsideSite": {
+        "description": "A domain that leads to a program which Podnest does not run",
+        "properties": {
+          "active": {
+            "description": "Whether the domain led to this server once. Before that, visitors get nothing",
+            "type": "boolean"
+          },
+          "address": {
+            "description": "Where the program listens, such as `192.168.1.20`",
+            "type": "string"
+          },
+          "checked_at": {
+            "description": "Empty until the first look",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "The domain that visitors open",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "login_gate": {
+            "description": "Only signed-in people of the first team get in",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "problem": {
+            "description": "What is wrong, for people",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scheme": {
+            "$ref": "#/components/schemas/Scheme"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "host",
+          "scheme",
+          "address",
+          "port",
+          "login_gate",
+          "active"
         ],
         "type": "object"
       },
@@ -11668,6 +11807,85 @@
                 "events",
                 "only",
                 "settings"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_OutsideSite": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A domain that leads to a program which Podnest does not run",
+              "properties": {
+                "active": {
+                  "description": "Whether the domain led to this server once. Before that, visitors get nothing",
+                  "type": "boolean"
+                },
+                "address": {
+                  "description": "Where the program listens, such as `192.168.1.20`",
+                  "type": "string"
+                },
+                "checked_at": {
+                  "description": "Empty until the first look",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "host": {
+                  "description": "The domain that visitors open",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "login_gate": {
+                  "description": "Only signed-in people of the first team get in",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "port": {
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "problem": {
+                  "description": "What is wrong, for people",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "scheme": {
+                  "$ref": "#/components/schemas/Scheme"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "host",
+                "scheme",
+                "address",
+                "port",
+                "login_gate",
+                "active"
               ],
               "type": "object"
             },
@@ -15442,6 +15660,13 @@
           "worst"
         ],
         "type": "object"
+      },
+      "Scheme": {
+        "enum": [
+          "http",
+          "https"
+        ],
+        "type": "string"
       },
       "ScimGroup": {
         "description": "A group that the company sent.",
@@ -27401,6 +27626,280 @@
         "summary": "Send a test message",
         "x-podnest-action": "notifications.test",
         "x-podnest-permission": "notifications.update"
+      }
+    },
+    "/outside-sites": {
+      "get": {
+        "operationId": "list_outside_sites",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_OutsideSite"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Domains for programs that Podnest does not run"
+      },
+      "post": {
+        "description": "Visitors get in as soon as the domain leads to this server.",
+        "operationId": "create_outside_site",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOutsideSite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Lead a domain to a program that Podnest does not run",
+        "x-podnest-action": "outside_sites.create",
+        "x-podnest-permission": "system.update"
+      }
+    },
+    "/outside-sites/{id}": {
+      "delete": {
+        "description": "The program itself stays as it is.",
+        "operationId": "delete_outside_site",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Remove a domain of a program that Podnest does not run",
+        "x-podnest-action": "outside_sites.delete",
+        "x-podnest-permission": "system.update"
+      },
+      "patch": {
+        "description": "The domain itself stays. For another one, make a new entry.",
+        "operationId": "change_outside_site",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditOutsideSite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change where a domain leads, or who gets in",
+        "x-podnest-action": "outside_sites.change",
+        "x-podnest-permission": "system.update"
       }
     },
     "/plans": {

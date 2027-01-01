@@ -6,6 +6,7 @@ use hyper::{
     StatusCode,
     header::{HeaderName, HeaderValue},
 };
+use podnest_actions::areas::outside_sites::refused;
 use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
@@ -295,6 +296,9 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     if let SiteTarget::App { .. } | SiteTarget::Deploys = site.to {
         handle.push(keep_apart());
     }
+    if let SiteTarget::Outside { .. } = site.to {
+        handle.push(keep_apart());
+    }
     if let SiteTarget::Dashboard = site.to {
         handle.push(compress_files());
     }
@@ -327,6 +331,18 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             // Only the gate may name a service, so `web` can trust the name.
             remove(&mut dashboard, SERVICE);
             dashboard
+        }
+        SiteTarget::Outside { address, port, https } => {
+            // `outside_sites` looked closer. These are never right.
+            if let Some(why) = refused(*address, *port) {
+                return Err(Error::invalid("address", why));
+            }
+            let mut outside = proxy(&format!("{address}:{port}"), tls);
+            if *https {
+                outside["transport"] =
+                    json!({ "protocol": "http", "tls": { "insecure_skip_verify": true } });
+            }
+            outside
         }
         SiteTarget::Deploys => {
             or_wake(proxy(&format!("{{http.vars.{DEPLOY}}}"), tls), tls, places.web)
@@ -664,6 +680,32 @@ mod tests {
         assert_eq!(dashboard["delete"][0], SERVICE);
         assert!(dashboard["set"][SERVICE].is_null());
         assert_eq!(check["set"][SERVICE][0], "svc_1");
+    }
+
+    #[test]
+    fn a_program_outside_gets_no_cookie_of_podnest_and_is_never_the_server_itself() {
+        let made = |address: &str, port, https| {
+            let to = SiteTarget::Outside { address: address.parse().unwrap(), port, https };
+            config(&[site("home.test", to)], &Tls::Internal)
+        };
+        let handle = |https| {
+            let config = made("192.168.1.20", 8123, https).unwrap();
+            config["apps"]["http"]["servers"]["main"]["routes"][1]["handle"].clone()
+        };
+        let plain = handle(false);
+        assert_eq!(plain[0], keep_apart());
+        assert_eq!(plain[1]["upstreams"][0]["dial"], "192.168.1.20:8123");
+        assert!(plain[1]["transport"].is_null());
+        assert_eq!(handle(true)[1]["transport"]["tls"]["insecure_skip_verify"], true);
+        for (address, port) in [
+            ("127.0.0.1", 8123),
+            ("169.254.169.254", 80),
+            ("10.211.0.2", 3000),
+            ("192.168.1.20", 2375),
+            ("192.168.1.20", 0),
+        ] {
+            assert!(made(address, port, false).is_err(), "{address}:{port}");
+        }
     }
 
     #[test]

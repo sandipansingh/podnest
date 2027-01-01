@@ -25,6 +25,7 @@ use podnest_actions::{
             ACTIVE, Check, DeleteDomain, LOOK, PROOF_DAYS, WAITING, below_of_others, checks,
             needs_proof, proof_name, proof_value, save, star_accounts, star_of, star_states,
         },
+        outside_sites,
         services::Found,
     },
     run,
@@ -47,6 +48,7 @@ use tokio::{
 };
 
 pub use dns::{Dns, Silent};
+pub(crate) use own::check_name;
 pub(crate) use place::cloudflare;
 pub use records::look_after_records;
 pub(crate) use star::certificates as star_certificates;
@@ -635,12 +637,12 @@ enum Leads {
     Unknown,
 }
 
-/// Whether a team already has this name. The database allows it only once too.
+/// Whether somebody already has this name. The database allows a domain only once too.
 async fn in_use(tx: &WriteTx, host: &str) -> Result<bool> {
     let there = domains::Entity::find()
         .filter(domains::Column::Host.eq(host))
         .filter(domains::Column::Status.eq(ACTIVE));
-    Ok(there.one(&**tx).await?.is_some())
+    Ok(there.one(&**tx).await?.is_some() || outside_sites::has(&**tx, host).await?)
 }
 
 enum Said {
