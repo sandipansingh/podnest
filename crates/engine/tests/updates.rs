@@ -214,6 +214,9 @@ async fn the_first_team_hears_once_about_each_version_that_failed() {
         // From long ago, and somebody updated on the server since.
         says("failed", "0.2.0", cx.clock.now_ms() - 2 * DAY.as_millis() as i64);
         updates.look().await;
+        // Somebody went back from this version, and then forward again on the server.
+        says("failed", env!("CARGO_PKG_VERSION"), cx.clock.now_ms());
+        updates.look().await;
         assert_eq!(told(&cx).await, Vec::<Value>::new());
 
         for _ in 0..3 {
