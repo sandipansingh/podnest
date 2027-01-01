@@ -98,6 +98,9 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, start_arguments: 'tunnel run' })).toEqual({
     settings: { start_arguments: 'tunnel run' },
   })
+  expect(editOf(app, { ...form, newest_build_only: 'on' })).toEqual({
+    settings: { newest_build_only: true },
+  })
   expect(editOf(app, { ...form, stop_first: 'on' })).toEqual({ settings: { stop_first: true } })
   expect(editOf(app, { ...form, after_live_command: 'npm run warm' })).toEqual({
     settings: { after_live_command: 'npm run warm' },

@@ -394,6 +394,11 @@
               "null"
             ]
           },
+          "newest_build_only": {
+            "default": false,
+            "description": "A new push also stops a build of this app that an older push started. Off, the older one still\ngoes live first. A deploy whose image is finished always goes on.",
+            "type": "boolean"
+          },
           "output_dir": {
             "default": null,
             "description": "The folder with the finished files of a website, such as `dist`. Only these files are then\nserved, and no program of the app runs.",

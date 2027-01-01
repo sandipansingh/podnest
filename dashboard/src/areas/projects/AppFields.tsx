@@ -168,6 +168,14 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
         </div>
         <div className="@xl:col-span-2">
           <Check
+            label="Build only the newest push"
+            name="newest_build_only"
+            defaultChecked={settings.newest_build_only ?? false}
+            hint="A new push stops a build that an older push started. If you push more often than a build takes, no version goes live until you pause."
+          />
+        </div>
+        <div className="@xl:col-span-2">
+          <Check
             label="Stop the old version first"
             name="stop_first"
             defaultChecked={settings.stop_first ?? false}

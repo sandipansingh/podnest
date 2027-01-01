@@ -28,7 +28,7 @@ use podnest_actions::{
 use podnest_core::new_id;
 use podnest_db::{
     entities::{deploys, domains, jobs, services, settings},
-    kinds::{DeployState, ServiceKind, SourceKind},
+    kinds::{DeployState, DeployTrigger, ServiceKind, SourceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -424,6 +424,62 @@ fn the_newest_push_wins() {
         assert_eq!(app.live().await, Some(third));
         assert_eq!(world.deploy(&second).await.state, DeployState::Canceled);
         assert_eq!(app.visit("/").await.1, "third");
+    });
+}
+
+#[test]
+fn a_newer_push_stops_a_build_if_the_app_wants_that() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let slow = |text: &str, at: &str, seconds: u32| {
+            app.push(&[
+                ("Dockerfile", &SITE.replace("COPY", &format!("RUN sleep {seconds}\nCOPY"))),
+                ("www/index.html", text),
+                ("at", at),
+            ]);
+        };
+        let push = async || {
+            let mut push = CreateDeploy::new(&app.id, None);
+            push.trigger = DeployTrigger::Push;
+            world.act(push).await.id
+        };
+        let until = async |id: &str, state: DeployState| {
+            while world.deploy(id).await.state != state {
+                sleep(Duration::from_millis(50)).await;
+            }
+        };
+        app.set("newest_build_only", json!(true)).await;
+        slow("first", "1", 120);
+        let first = push().await;
+        world.work.look().await.unwrap();
+        until(&first, DeployState::Building).await;
+        // A deploy that a person starts stops nothing.
+        let by_hand = app.queue().await;
+        assert_eq!(world.deploy(&first).await.state, DeployState::Building);
+
+        app.set("before_live_command", json!("sleep 8")).await;
+        slow("second", "2", 1);
+        let start = Instant::now();
+        let second = push().await;
+        let old = world.deploy(&first).await;
+        assert_eq!(old.state, DeployState::Canceled);
+        assert_eq!(old.reason.as_deref(), Some("A newer deploy was started."));
+        assert_eq!(world.deploy(&by_hand).await.state, DeployState::Canceled);
+
+        // It has its image, so the next push lets it go on.
+        let third = async {
+            until(&second, DeployState::Starting).await;
+            let third = push().await;
+            assert_eq!(world.deploy(&second).await.state, DeployState::Starting);
+            third
+        };
+        let (third, ()) = tokio::join!(third, world.finish());
+        assert!(start.elapsed() < Duration::from_secs(100), "the old build went on");
+        assert_eq!(world.deploy(&second).await.state, DeployState::Ready);
+        world.finish().await;
+        assert_eq!(app.live().await, Some(third));
+        assert_eq!(app.visit("/").await.1, "second");
     });
 }
 

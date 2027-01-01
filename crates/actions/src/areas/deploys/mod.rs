@@ -39,7 +39,7 @@ use crate::{
         deploy_times,
         env_vars::{FromDatabase, FromStore, open},
         pending_changes, previews,
-        services::{Found, Reach, SourceSpec},
+        services::{AppSettings, Found, Reach, SourceSpec},
         teams::limits,
         volumes::{beside_folders, needs_for_version},
     },
@@ -243,7 +243,7 @@ impl Action for CreateDeploy {
         queue::cancel_waiting(tx, &group).await?;
         deploys::Entity::update_many()
             .col_expr(deploys::Column::State, Expr::value(DeployState::Canceled))
-            .col_expr(deploys::Column::Reason, Expr::value("A newer deploy was started."))
+            .col_expr(deploys::Column::Reason, Expr::value(NEWER))
             .filter(deploys::Column::ServiceId.eq(&*self.service_id))
             .filter(
                 Condition::any().add(deploys::Column::State.eq(DeployState::Queued)).add(
@@ -279,11 +279,50 @@ impl Action for CreateDeploy {
             payload[NO_CACHE] = true.into();
         }
         if self.at_any_time || !deploy_times::hold(cx, tx, &found, &payload).await? {
+            // Not for one that waits itself, or nothing would go live meanwhile.
+            if self.trigger == DeployTrigger::Push && newest_build_only(&found.service)? {
+                stop_builds(tx, &group).await?;
+            }
             enqueue(cx, tx, &found, JobKind::Deploy, payload).await?;
         }
         let reason = "A deploy cannot be taken back. Go back to an earlier one instead.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
+}
+
+/// Why a deploy was skipped.
+const NEWER: &str = "A newer deploy was started.";
+
+fn newest_build_only(service: &podnest_db::entities::services::Model) -> Result<bool> {
+    Ok(service.kind == ServiceKind::App
+        && AppSettings::read(&service.settings.0)?.newest_build_only)
+}
+
+/// Stops the builds that an older push started. One that has its image is left alone: its command
+/// before going live may already change the database.
+async fn stop_builds(tx: &WriteTx, group: &str) -> Result<()> {
+    let running = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(group))
+        .filter(jobs::Column::State.eq(JobState::Running))
+        .all(&**tx)
+        .await?;
+    for job in running {
+        let Some(id) = job.payload.0["deploy_id"].as_str() else { continue };
+        let deploy = deploys::Entity::find_by_id(id).one(&**tx).await?;
+        if let Some(deploy) = deploy.filter(|deploy| {
+            deploy.state == DeployState::Building && deploy.trigger == DeployTrigger::Push
+        }) {
+            let mut deploy = deploy.into_active_model();
+            deploy.state = Set(DeployState::Canceled);
+            deploy.reason = Set(Some(NEWER.to_owned()));
+            deploy.update(&**tx).await?;
+            // A worker learns it with its next heartbeat, and stops.
+            let mut job = job.into_active_model();
+            job.state = Set(JobState::Canceled);
+            job.update(&**tx).await?;
+        }
+    }
+    Ok(())
 }
 
 /// The biggest upload that is accepted, gzipped.
