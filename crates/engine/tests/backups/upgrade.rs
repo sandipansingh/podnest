@@ -1,5 +1,11 @@
 //! Another version of a database, with a real Docker.
 
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Stdio},
+    sync::mpsc::{Receiver, channel},
+};
+
 use podnest_actions::areas::databases::{
     GoBackToVersion, SetPassword, Upgrade, UpgradeDatabase, volume_in_use, way_back,
 };
@@ -416,24 +422,60 @@ async fn an_older_password_never_gets_a_network() {
     let back = way_back(shop.engine.cx.db.read(), &service).await.unwrap().unwrap();
     shop.run(GoBackToVersion { id: shop.service.clone(), volume_id: back.volume_id }).await;
     docker(&["rm", "-f", &shop.name]).unwrap();
-    let since = docker(&["info", "-f", "{{.SystemTime}}"]).unwrap();
+    let mut events = Events::listen();
     assert_eq!(shop.work_on_all().await, None);
     shop.holds("first");
 
-    let until = docker(&["info", "-f", "{{.SystemTime}}"]).unwrap();
-    let events = |filters: [&str; 2], format: &str| {
-        let [one, two] = filters;
-        let (since, until) = (since.trim(), until.trim());
-        let times = ["events", "--since", since, "--until", until, "--format", format];
-        docker(&[&times[..], &["--filter", one, "--filter", two]].concat()).unwrap()
-    };
-    let name = format!("container={}", shop.name);
-    let made = events(["event=create", &name], "{{.Actor.ID}}");
-    let first = made.lines().next().unwrap();
-    let networks = events(
-        ["type=network", "event=connect"],
-        "{{.Actor.Attributes.container}} {{.Actor.Attributes.name}}",
-    );
-    let network = networks.lines().find_map(|line| line.strip_prefix(first)).unwrap();
-    assert_eq!(network.trim(), "none");
+    let first = events.next(|[kind, action, id, name, _]| {
+        (kind == "container" && action == "create" && name == shop.name).then(|| id.to_owned())
+    });
+    let network = events.next(|[kind, action, _, name, container]| {
+        (kind == "network" && action == "connect" && container == first).then(|| name.to_owned())
+    });
+    assert_eq!(network, "none");
+}
+
+/// What Docker does, from now on. It forgets what is over within seconds if there is much to do.
+struct Events {
+    program: Child,
+    lines: Receiver<String>,
+}
+
+impl Events {
+    fn listen() -> Self {
+        // From a moment ago, because the program needs a moment to begin.
+        let since = docker(&["info", "-f", "{{.SystemTime}}"]).unwrap();
+        let format = "{{.Type}}|{{.Action}}|{{.Actor.ID}}|{{.Actor.Attributes.name}}|\
+                      {{.Actor.Attributes.container}}";
+        let mut program = Command::new("docker")
+            .args(["events", "--since", since.trim(), "--format", format])
+            .args(["--filter", "event=create", "--filter", "event=connect"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(program.stdout.take().unwrap());
+        let (to, lines) = channel();
+        std::thread::spawn(move || {
+            output.lines().map_while(Result::ok).try_for_each(|line| to.send(line))
+        });
+        Self { program, lines }
+    }
+
+    /// Waits for the first one that fits, after those that were looked at before.
+    fn next(&mut self, fits: impl Fn([&str; 5]) -> Option<String>) -> String {
+        loop {
+            let line = self.lines.recv_timeout(Duration::from_secs(30)).expect("no such event");
+            let parts: Vec<_> = line.split('|').collect();
+            if let Some(found) = parts.try_into().ok().and_then(&fits) {
+                return found;
+            }
+        }
+    }
+}
+
+impl Drop for Events {
+    fn drop(&mut self) {
+        self.program.kill().ok();
+        self.program.wait().ok();
+    }
 }

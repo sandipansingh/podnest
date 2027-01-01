@@ -51,8 +51,8 @@ pub(crate) use place::cloudflare;
 pub use records::look_after_records;
 pub(crate) use star::certificates as star_certificates;
 pub use star::look_after_stars;
-pub(crate) use wildcard::certificate;
 pub use wildcard::{Acme, look_after_wildcard};
+pub(crate) use wildcard::{NotRenewed, certificate, not_renewed};
 
 use crate::{
     Engine, compose,
@@ -441,7 +441,7 @@ impl<'a> Server<'a> {
             away_since: away_since(seen.silent, active && !right, before.away_since, now),
             no_certificate_since: (active && live && !ready)
                 .then(|| before.no_certificate_since.unwrap_or(now)),
-            not_renewed_ends_at: ends_at,
+            not_renewed_since: ends_at.map(|_| before.not_renewed_since.unwrap_or(now)),
         };
         let new = self.save(&row, active, check).await?;
         // Caddy may still have the one that ends. It ignores a config that changes nothing.
@@ -701,12 +701,12 @@ pub(crate) fn covers(names: &HashSet<String>, host: &str) -> bool {
 }
 
 /// The star that covers the host, such as `*.shop.com`.
-fn above(host: &str) -> Option<String> {
+pub(crate) fn above(host: &str) -> Option<String> {
     host.split_once('.').map(|(_, above)| format!("*.{above}"))
 }
 
 /// Podnest and Caddy renew when a third of the time is left. Now they have tried for long.
-fn is_late(life: Life, now: i64) -> bool {
+pub(crate) fn is_late(life: Life, now: i64) -> bool {
     life.ends_at - now <= (14 * DAY).min((life.ends_at - life.starts_at) / 5)
 }
 

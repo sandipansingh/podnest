@@ -630,6 +630,34 @@ fn repair_follows_the_database() {
     });
 }
 
+/// The repair waits for the database before it starts what is missing. Exactly then, a person deletes
+/// the project, and whoever removes it finds its lock taken.
+#[test]
+fn a_project_that_is_deleted_while_it_is_repaired_does_not_run() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", Stack::new(site("one"))).await;
+        shop.works().await;
+        docker(&["rm", "-f", &shop.container("web")]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let person = async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            services::ActiveModel {
+                id: Set(shop.id.clone()),
+                deleted_at: Set(Some(world.cx.clock.now_ms())),
+                ..Default::default()
+            }
+            .update(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        };
+        let (repaired, ()) = tokio::join!(compose::repair(&world.engine), person);
+        repaired.unwrap();
+        assert_eq!(runs(&shop.container("web")), None);
+    });
+}
+
 #[test]
 fn a_stopped_project_stays_stopped_until_it_is_started() {
     run(async {

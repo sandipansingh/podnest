@@ -110,6 +110,11 @@ test('an alert says what runs out', () => {
   expect(said('server.memory_high', 'Berlin')).toBe('Berlin runs out of memory')
   expect(said('server.cpu_high', 'Berlin', 'closed')).toBe('Berlin ran out of processor time')
   expect(said('server.cpu_high')).toBe('A server runs out of processor time')
+  expect(said('server.dashboard_certificate')).toBe('The dashboard gets no new certificate')
+  expect(said('server.star_certificate', 'Berlin', 'closed')).toBe(
+    'The certificate of the apps domain was not renewed',
+  )
+  expect(said('server.apps_certificate', 'Berlin')).toBe('Apps on Berlin get no new certificate')
   expect(said('app.memory_high', 'Shop')).toBe('Shop runs out of memory')
   expect(said('app.cpu_high', undefined, 'closed')).toBe('An app ran out of processor time')
 })

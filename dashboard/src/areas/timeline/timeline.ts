@@ -53,6 +53,18 @@ const ALERTS: Record<string, [now: string, before: string]> = {
     'Nobody can open the sites on its server',
     'Nobody could open the sites on its server',
   ],
+  'server.dashboard_certificate': [
+    'The dashboard gets no new certificate',
+    'The dashboard got no new certificate',
+  ],
+  'server.star_certificate': [
+    'The certificate of the apps domain is not renewed',
+    'The certificate of the apps domain was not renewed',
+  ],
+  'server.apps_certificate': [
+    'Apps on its server get no new certificate',
+    'Apps on its server got no new certificate',
+  ],
   'server.memory_high': ['Its server runs out of memory', 'Its server ran out of memory'],
   'server.cpu_high': [
     'Its server runs out of processor time',

@@ -12,13 +12,14 @@ use podnest_actions::{
         servers::{OFFLINE, WAITING},
         services::Found,
         spread::copies_of,
+        swarm::placed,
     },
     run,
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, servers, service_servers, services},
-    kinds::ServiceKind,
+    kinds::{DeployState, ServiceKind},
     sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect},
 };
 use tokio::time::timeout;
@@ -26,6 +27,7 @@ use tokio::time::timeout;
 use crate::{
     Engine, compose,
     deploy::{copies, image_name},
+    host::Host,
     spread,
 };
 
@@ -48,6 +50,15 @@ fn is_stack(service: &services::Model) -> bool {
 
 async fn find(engine: &Engine, id: &str) -> Result<Option<services::Model>> {
     Ok(services::Entity::find_by_id(id).one(engine.cx.db.read()).await?)
+}
+
+/// The same for cleaning a full disk. Not a project on a Docker Swarm: other servers run its versions
+/// too, and the Swarm starts them by itself.
+async fn find_to_clean(engine: &Engine, id: &str) -> Result<Option<services::Model>> {
+    if placed(engine.cx.db.read(), id).await?.is_some() {
+        return Ok(None);
+    }
+    find(engine, id).await
 }
 
 /// Removes the versions above the number that a person chose. `held` says that the caller has
@@ -119,7 +130,7 @@ pub(super) async fn give_up(
 ) -> Result<Vec<Gone>> {
     let db = engine.cx.db.read();
     let Some(_lock) = compose::try_lock(service_id) else { return Ok(Vec::new()) };
-    let Some(service) = find(engine, service_id).await? else { return Ok(Vec::new()) };
+    let Some(service) = find_to_clean(engine, service_id).await? else { return Ok(Vec::new()) };
     let mut rows = Vec::new();
     for row in whole(db, &spare(db, &service, most, None).await?).await? {
         if by_person || is_from_git(db, &service, &row).await? {
@@ -183,7 +194,7 @@ pub(super) async fn with_earlier(engine: &Engine, server_id: &str) -> Result<Vec
     let db = engine.cx.db.read();
     let mut found = Vec::new();
     for id in on(engine, server_id).await? {
-        let Some(service) = find(engine, &id).await? else { continue };
+        let Some(service) = find_to_clean(engine, &id).await? else { continue };
         let count = earlier(db, &service).await?.len();
         if count > 1 {
             found.push((id, count));
@@ -219,7 +230,7 @@ pub async fn leftovers(engine: &Engine, server_id: &str) -> Result<()> {
     for id in on(engine, server_id).await? {
         let Some(_lock) = compose::try_lock(&id) else { continue };
         // Read after the lock, or another version may be live by now.
-        let Some(service) = find(engine, &id).await? else { continue };
+        let Some(service) = find_to_clean(engine, &id).await? else { continue };
         leftovers_of(engine, &service, server_id, false).await?;
     }
     Ok(())
@@ -263,6 +274,9 @@ async fn on_one(engine: &Engine, service: &services::Model, server_id: &str) -> 
     let ids: Vec<String> = by_deploy.keys().cloned().collect();
     for ids in ids.chunks(AT_ONCE) {
         for id in left_over(engine.cx.db.read(), service, ids).await? {
+            if let Err(error) = remove_stopped(engine, service, &*host, &id).await {
+                tracing::warn!("the containers of {id} stay for now: {error}");
+            }
             for image in &by_deploy[&id] {
                 // Docker refuses if a container still uses it, and the others can go anyway.
                 match host.remove_image(image).await {
@@ -275,4 +289,20 @@ async fn on_one(engine: &Engine, service: &services::Model, server_id: &str) -> 
         }
     }
     Ok(())
+}
+
+/// Removes the containers of a version that was given up while this server was away. They would keep
+/// its image for good.
+async fn remove_stopped(
+    engine: &Engine,
+    service: &services::Model,
+    host: &dyn Host,
+    deploy_id: &str,
+) -> Result<()> {
+    let row = deploys::Entity::find_by_id(deploy_id).one(engine.cx.db.read()).await?;
+    let Some(row) = row.filter(|row| row.state == DeployState::Ready && !is_stack(service)) else {
+        return Ok(());
+    };
+    let stopped = copies::missing(host, &copies::names(&row)).await?;
+    copies::remove(host, &stopped).await
 }
