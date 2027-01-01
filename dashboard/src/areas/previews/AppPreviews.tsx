@@ -6,11 +6,12 @@ import type { Preview, Project, Service } from '../../api/schema'
 import { Button, Empty, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, Select, TextArea } from '../../ui/fields'
-import { isRunning } from '../deploys/words'
+import { ago, isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { PreviewData, Retry } from './PreviewData'
 import {
   canHear,
+  changedText,
   isBranch,
   linesOf,
   liveData,
@@ -50,6 +51,7 @@ export default function AppPreviews({ app, project }: { app: Service; project: P
             ) : (
               <PreviewData app={app} project={project} mayChange={mayChange} />
             )}
+            <Refused app={app} />
             <List app={app} project={project} />
           </div>
         )
@@ -96,9 +98,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
   const change = api.useMutation('patch', '/services/{id}/previews/settings', {
     onSuccess: async (answer, { body }) => {
       setAsking(false)
-      const what = body.comments === undefined ? 'Previews' : 'Comments about previews'
-      const on = body.comments ?? body.on
-      offerUndo(`${what} of ${app.name} were switched ${on ? 'on' : 'off'}.`, answer)
+      offerUndo(changedText(app.name, body), answer)
       await refresh()
     },
   })
@@ -116,7 +116,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
         Previews of pull requests
       </h2>
       <Load query={settings}>
-        {({ on, comments, data }) => (
+        {({ on, comments, data, only_touched }) => (
           <Panel>
             <div className="flex flex-col items-start gap-3">
               <p>
@@ -130,6 +130,10 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                 <li>
                   At most {MOST} previews run at once, those of branches too. {MOST} more from other
                   repositories can wait for an approval.
+                </li>
+                <li>
+                  With <code className="font-mono">[skip preview]</code> in its title, a pull
+                  request gets none.
                 </li>
                 <li>Previews count for the limits of the team and the project.</li>
               </ul>
@@ -150,6 +154,15 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                   checked={comments}
                   disabled={change.isPending || !may('services.update')}
                   onChange={() => change.mutate({ ...here, body: { comments: !comments } })}
+                />
+              )}
+              {on && hears && Boolean(app.source?.watch_paths?.length) && (
+                <Check
+                  label="Only for pull requests that change what this app watches"
+                  hint={`The others get no copy of this ${thing}. The folders are in its settings, under "Only if one of these changed".`}
+                  checked={only_touched}
+                  disabled={change.isPending || !may('services.update')}
+                  onChange={() => change.mutate({ ...here, body: { only_touched: !only_touched } })}
                 />
               )}
               {Boolean(failed) && !asking && <Problem error={failed} />}
@@ -181,14 +194,15 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                 ) : (
                   <>
                     <p>
-                      Everyone who can push to the repository can then run code with the env vars of
-                      this {thing}.{!data && ` ${liveData(app)}`}
+                      Everyone who can push to the repository can then run code with the env vars
+                      {app.kind === 'app' && !data && ' and config files'} of this {thing}.
+                      {!data && ` ${liveData(app)}`}
                     </p>
                     <p className="text-muted">
                       {!data &&
                         app.kind === 'app' &&
                         'To prevent it, choose a copy of the database below first. '}
-                      Pull requests from other repositories get no env vars, and wait for your
+                      Pull requests from other repositories get none of that, and wait for your
                       approval.
                     </p>
                   </>
@@ -337,6 +351,40 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
           )
         }}
       </Load>
+    </section>
+  )
+}
+
+/** Pull requests that got nothing although previews are on. Nobody would know why otherwise. */
+function Refused({ app }: { app: Service }) {
+  const settings = api.useQuery(
+    'get',
+    '/services/{id}/previews/settings',
+    { params: { path: { id: app.id } } },
+    { refetchInterval: 10_000 },
+  )
+  const refused = settings.data?.refused ?? []
+  if (refused.length === 0) return null
+  return (
+    <section aria-labelledby="previews-refused" className="flex flex-col gap-3">
+      <h2 id="previews-refused" className="font-medium">
+        Without a preview
+      </h2>
+      <Panel>
+        <ul className="flex flex-col gap-3">
+          {refused.map(({ pull_request, title, reason, at }) => (
+            <li key={pull_request} className="wrap-anywhere">
+              <span className="font-medium">
+                #{pull_request} {title}
+              </span>
+              <p className="text-failed">{reason}</p>
+              <p className="text-muted">
+                Last tried {ago(at, settings.dataUpdatedAt)}. Its next push tries again.
+              </p>
+            </li>
+          ))}
+        </ul>
+      </Panel>
     </section>
   )
 }

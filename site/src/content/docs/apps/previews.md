@@ -16,6 +16,20 @@ settings at GitHub, and then accept that where it is installed. Gitea and Forgej
 issues. Without it, previews work and only the comment is missing. Take away the tick on the
 **Previews** tab if you want no comments.
 
+A preview gets the env vars of the app, and from version 0.1.5-preview.8 also its config files. It never
+gets its volumes. What you set on the preview itself wins. If a pull request got no preview, the **Previews** tab says why.
+
+## Leave out some pull requests
+
+This works from version 0.1.5-preview.8.
+
+- Write `[skip preview]` in the title of a pull request, and it gets none. `[skip ci]` and the other
+  words of [automatic deploys](/docs/apps/auto-deploy/) count too. In a commit message they count for that
+  commit, which is not built.
+- If several apps come from one repository, fill in **Only if one of these changed** in each app's
+  settings. Then tick **Only for pull requests that change what this app watches** on its **Previews**
+  tab. A later push that touches the app still brings its preview.
+
 ## Find the backend of the same pull request
 
 The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number of the
@@ -74,14 +88,15 @@ PostgreSQL, MySQL or MariaDB database, filled from the newest backup of the real
 - Only this one database is copied. If the app uses more, previews get their real login.
 - If something goes wrong, the preview gets no data and does not run. The tab says why.
 - Pull requests from forks never get a copy.
+- The preview gets no config files of the app, because one can hold the login of the real database.
 
 ## Read this before you switch them on
 
 - **A preview can change live data.** It gets the same `DATABASE_URL` as the app. Give previews a
   copy of the database first to prevent this.
-- Everyone who can push to the repository can run code with the app's env vars. This includes bots
+- Everyone who can push to the repository can run code with the app's env vars and config files. This includes bots
   that open pull requests from a branch of the repository, such as Dependabot.
-- A pull request from a fork gets no env vars, and nothing of it is built until a person approves
+- A pull request from a fork gets no env vars or config files, and nothing of it is built until a person approves
   that commit. Each new commit needs a new approval.
 - Azure DevOps and Bitbucket do not give out the code of forks, so those never get a preview.
 - An app can have 10 previews at once, those of branches too. Previews count for the limits of the team and project.

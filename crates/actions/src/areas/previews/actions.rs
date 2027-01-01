@@ -18,6 +18,7 @@ use serde_json::json;
 use super::{
     MOST_OPEN, Pull,
     data::{self, Swap},
+    files, refused,
     state::{Branches, Details, OF_BRANCH, Wanted, all_details, clean_later},
 };
 use crate::{
@@ -41,6 +42,7 @@ pub struct PreviewsState {
     pub on: bool,
     pub branches: Branches,
     pub comments: bool,
+    pub only_touched: bool,
 }
 
 /// Says what of a service gets previews. What is empty stays as it is. Open previews that are no
@@ -54,21 +56,39 @@ pub struct SetPreviews {
     /// Whether a comment on each pull request says where its preview is.
     #[serde(default)]
     pub comments: Option<bool>,
+    /// Whether a pull request has to change something in the folders that the app watches.
+    #[serde(default)]
+    pub only_touched: Option<bool>,
 }
 
 impl SetPreviews {
     pub fn of_pulls(service_id: impl Into<String>, on: bool) -> Self {
-        Self { service_id: service_id.into(), on: Some(on), branches: None, comments: None }
+        Self { on: Some(on), ..Self::none(service_id) }
     }
 
     pub fn of_branches(service_id: impl Into<String>, branches: Branches) -> Self {
-        Self { service_id: service_id.into(), on: None, branches: Some(branches), comments: None }
+        Self { branches: Some(branches), ..Self::none(service_id) }
+    }
+
+    pub fn of_touched(service_id: impl Into<String>, only_touched: bool) -> Self {
+        Self { only_touched: Some(only_touched), ..Self::none(service_id) }
+    }
+
+    fn none(service_id: impl Into<String>) -> Self {
+        Self {
+            service_id: service_id.into(),
+            on: None,
+            branches: None,
+            comments: None,
+            only_touched: None,
+        }
     }
 
     fn after(&self, before: &Wanted) -> Result<Wanted> {
         let mut after = before.clone();
         after.pulls = self.on.unwrap_or(before.pulls);
         after.comments = self.comments.unwrap_or(before.comments);
+        after.only_touched = self.only_touched.unwrap_or(before.only_touched);
         if let Some(new) = &self.branches {
             after.branches = new.clone();
             for name in &mut after.branches.names {
@@ -91,6 +111,8 @@ impl SetPreviews {
     }
 }
 
+/// Nothing is wrong then, and nobody has to do anything.
+pub(super) const OLD_NEWS: &str = "A newer message about it was already here.";
 const MOST_PATTERNS: usize = 20;
 const LONGEST_PATTERN: usize = 200;
 
@@ -119,8 +141,8 @@ impl Action for SetPreviews {
         let mut warnings = Vec::new();
         if (after.pulls && !before.pulls) || (after.branches.on && !before.branches.on) {
             warnings.push(
-                "Everyone who can push to the repository can run code with the env vars of this \
-                 app, on its real database too if the internet can reach that one. Set other \
+                "Everyone who can push to the repository can run code with the env vars and \
+                 config files of this app, on its real database too if the internet can reach that one. Set other \
                  values on the preview itself to prevent it. Pull requests from other repositories \
                  get none, and wait for your yes."
                     .to_owned(),
@@ -148,10 +170,14 @@ impl Action for SetPreviews {
             on: Some(before.pulls),
             branches: Some(before.branches),
             comments: Some(before.comments),
+            only_touched: Some(before.only_touched),
         };
         let undo = Undo::Run { action: Self::NAME, args: json!(back), expects: json!(after) };
-        let Wanted { pulls: on, branches, comments } = after;
-        Ok((PreviewsState { on, branches, comments }, undo))
+        if !after.pulls {
+            refused::forget_all(tx, &self.service_id).await?;
+        }
+        let Wanted { pulls: on, branches, comments, only_touched } = after;
+        Ok((PreviewsState { on, branches, comments, only_touched }, undo))
     }
 }
 
@@ -311,7 +337,7 @@ impl Action for UpdatePreview {
             // The host's messages can arrive in the wrong order.
             let old = |(last, now)| now < last || (now == last && !is_open);
             if details.changed_at.zip(self.pull.changed_at).is_some_and(old) {
-                return Err(Error::conflict("A newer message about it was already here."));
+                return Err(Error::conflict(OLD_NEWS));
             }
             before = is_open.then_some(details.commit);
         }
@@ -763,8 +789,8 @@ fn settings_of(
     Ok(Json(settings.to_json()))
 }
 
-/// Gives the copy what its original has now: source, settings, login gate, site rules and env vars. Says
-/// whether it may use more than before.
+/// Gives the copy what its original has now: source, settings, login gate, site rules, config
+/// files and env vars. Says whether it may use more than before.
 async fn follow(
     cx: &Cx,
     tx: &WriteTx,
@@ -806,6 +832,7 @@ async fn follow(
         deploy_keys::copy(cx, tx, &from.id, &copy.service.id).await?;
     }
 
+    files::follow(cx, tx, original, details).await?;
     copy_vars(cx, tx, original, details).await?;
     Ok(grows)
 }
@@ -847,9 +874,7 @@ pub(super) async fn copy_vars(
         hidden.extend(vars_of(tx, scope, id).await?.into_iter().map(|var| var.name));
     }
     all.retain_mut(|var| {
-        let Some(id) = &var.database_id else {
-            return true;
-        };
+        let Some(id) = &var.database_id else { return true };
         var.database_id = swap.as_ref().and_then(|swap| swap.own_instead_of(id));
         if var.database_id.is_none() {
             var.database_part = None;
@@ -944,6 +969,6 @@ async fn free_name(
 }
 
 /// Text that a stranger wrote.
-fn short(text: &str) -> String {
+pub(super) fn short(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(200).collect()
 }

@@ -38,7 +38,7 @@ mod upload;
 pub use access::Access;
 pub(crate) use buildkit::IMAGE as BUILDKIT_IMAGE;
 pub use source::{
-    Commit, Heads, Repository, commits, differ, fetch, heads, history, is_on, newest, says_skip,
+    Commit, Heads, Repository, commits, common, differ, fetch, heads, history, is_on, newest, says,
     tags,
 };
 pub(crate) use source::{file, folder};

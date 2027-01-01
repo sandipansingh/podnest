@@ -36,11 +36,14 @@ use crate::{
 
 pub(super) use folder::{beside_folders, has_folders, needs_for_version};
 pub use {
-    file::{CreateFile, WriteConfigFile, content as file_content, save as save_file},
+    file::{
+        CreateFile, WriteConfigFile, content as file_content, save as save_file,
+        version as file_version,
+    },
     folder::{AddServerFolder, is_from_before_folders, server_folder_of},
 };
 
-const MOST: usize = 20;
+pub(super) const MOST: usize = 20;
 const LONGEST_PATH: usize = 255;
 /// Folders of the system in every image. A volume in place of one breaks the app.
 const SYSTEM: &[&str] = &[

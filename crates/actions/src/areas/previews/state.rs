@@ -15,7 +15,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::data;
+use super::{data, files, refused};
 use crate::{
     Cx,
     areas::{deploys::deploy_group, git::fits},
@@ -31,6 +31,8 @@ const ON: &str = "previews_on:";
 const BRANCHES: &str = "previews_branches:";
 /// With the ID of a service whose previews are not told as a comment on the pull request.
 const QUIET: &str = "previews_quiet:";
+/// With the ID of a service. See [`Wanted::only_touched`].
+const TOUCHED: &str = "previews_touched:";
 /// With the ID of a preview. Holds [`Written`].
 const COMMENT: &str = "preview_comment:";
 /// With the ID of a preview. Holds [`Details`].
@@ -80,11 +82,15 @@ pub struct Wanted {
     pub branches: Branches,
     /// Whether a comment on the pull request says where the preview is.
     pub comments: bool,
+    /// Whether a pull request gets none while it changes nothing in the folders that the app
+    /// watches. Left out while it is off, so that changes from before it can still be undone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_touched: bool,
 }
 
 impl Default for Wanted {
     fn default() -> Self {
-        Self { pulls: false, branches: Branches::default(), comments: true }
+        Self { pulls: false, branches: Branches::default(), comments: true, only_touched: false }
     }
 }
 
@@ -99,12 +105,15 @@ impl Wanted {
                 .internal()?
                 .unwrap_or_default(),
             comments: read(db, &format!("{QUIET}{service_id}")).await?.is_none(),
+            only_touched: read(db, &format!("{TOUCHED}{service_id}")).await?.is_some(),
         })
     }
 
     pub(super) async fn save(&self, tx: &WriteTx, service_id: &str) -> Result<()> {
         write(tx, &format!("{ON}{service_id}"), self.pulls.then_some(json!(true))).await?;
         write(tx, &format!("{QUIET}{service_id}"), (!self.comments).then_some(json!(true))).await?;
+        let touched = self.only_touched.then_some(json!(true));
+        write(tx, &format!("{TOUCHED}{service_id}"), touched).await?;
         let branches = (self.branches != Branches::default()).then(|| json!(self.branches));
         write(tx, &format!("{BRANCHES}{service_id}"), branches).await
     }
@@ -297,7 +306,17 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
         .await?
         .into_iter()
         .collect();
-    let of_services = [ON, BRANCHES, QUIET, FORK, data::FROM, data::COPIED];
+    let of_services = [
+        ON,
+        BRANCHES,
+        QUIET,
+        TOUCHED,
+        FORK,
+        data::FROM,
+        data::COPIED,
+        files::FILES,
+        refused::REFUSED,
+    ];
     let known = of_services.map(|start| (start, &services)).into_iter();
     let known = known.chain([(DETAILS, &previews), (COMMENT, &previews)]);
     for (start, there) in known {

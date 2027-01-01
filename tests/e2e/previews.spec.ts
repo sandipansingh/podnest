@@ -74,7 +74,7 @@ async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose
 type Pull = { number: number; commit: string; from?: string; title?: string }
 
 /** The signed message of the Git host about a pull request. */
-async function pull(page: Page, { url }: Podnest, connection: string, one: Pull) {
+async function pull(page: Page, { url }: Podnest, connection: string, one: Pull, accepted = true) {
   const body = JSON.stringify({
     action: 'synchronized',
     number: one.number,
@@ -98,7 +98,7 @@ async function pull(page: Page, { url }: Podnest, connection: string, one: Pull)
       'x-gitea-signature': createHmac('sha256', SECRET).update(body).digest('hex'),
     },
   })
-  expect(await answer.json()).toEqual({ accepted: true })
+  expect(await answer.json()).toEqual({ accepted })
 }
 
 async function switchOn(page: Page) {
@@ -157,6 +157,39 @@ test('previews are switched on, shown, removed and switched off', async ({ page,
   await page.getByRole('dialog').getByRole('button', { name: 'Switch off' }).click()
   await expect(page.getByText('There are no open previews.')).toBeVisible()
   await expect(page.getByText('pull requests get no copy of this app.')).toBeVisible()
+})
+
+test('a pull request without a preview is named with the reason', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest)
+  await switchOn(page)
+  const touched = page.getByRole('checkbox', { name: 'Only for pull requests that change' })
+  await expect(touched).toHaveCount(0)
+  for (let number = 1; number <= 10; number++)
+    await pull(page, podnest, git, { number, commit: ONE })
+  await pull(page, podnest, git, { number: 11, commit: ONE, title: 'One too many' }, false)
+  const part = page.getByRole('region', { name: 'Without a preview' })
+  await expect(part).toContainText('#11 One too many', SOON)
+  await expect(part).toContainText('already has 10 previews')
+
+  // With folders to watch, a person can choose that the others get none.
+  const id = page.url().match(/apps\/([^/]+)/)![1]
+  const source = {
+    kind: 'git',
+    connection_id: git,
+    repo: 'acme/shop',
+    branch: 'main',
+    watch_paths: ['apps/web'],
+  }
+  const changed = await page.request.patch(`${podnest.url}/api/v1/services/${id}`, {
+    data: { source },
+    headers: { Origin: podnest.url },
+  })
+  expect(changed.ok(), await changed.text()).toBe(true)
+  await page.reload()
+  await touched.click()
+  await expect(page.getByText('Web gets previews only for pull requests')).toBeVisible()
+  await expect(touched).toBeChecked()
 })
 
 test('a person approves only the commit of a fork that they saw', async ({ page, podnest }) => {

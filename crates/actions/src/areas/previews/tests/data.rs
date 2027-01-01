@@ -10,7 +10,7 @@ const PASSWORD: &str = "p%41s's\"$w/@:#?";
 
 impl Shop {
     /// A database beside the app, which its env vars lead to in every way.
-    async fn with_data(db: podnest_db::Db) -> (Self, String) {
+    pub(super) async fn with_data(db: podnest_db::Db) -> (Self, String) {
         let shop = Self::new(db).await;
         let id = shop.database("Shop db", "postgres", PASSWORD).await;
         let team = shop.team.id.clone();

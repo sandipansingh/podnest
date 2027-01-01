@@ -1,7 +1,7 @@
 use podnest_core::Secret;
 use podnest_db::sea_orm::ActiveValue::Set;
 use podnest_db::{
-    entities::{deploys, env_vars, environments, jobs, services, settings},
+    entities::{deploys, env_vars, environments, jobs, previews, services, settings},
     kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, SourceKind},
     queue::JobKind,
     testing::both,
@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
-    Action, ActorKind, Outcome,
+    Action, Actor, ActorKind, Outcome,
     areas::{
         compose::{CreateCompose, Stack, StackSettings, Web},
         connections::CreateConnection,
@@ -24,12 +24,14 @@ use crate::{
         services::{ChangeService, CreateService, DeleteService, Reach, SourceSpec},
         site_rules::{self, ChangeSiteRules},
     },
-    preview,
+    preview, run,
     testing::Team,
 };
 
 mod compose;
 mod data;
+mod files;
+mod pulls;
 
 const ONE: &str = "1111111111111111111111111111111111111111";
 const TWO: &str = "2222222222222222222222222222222222222222";
@@ -1002,10 +1004,11 @@ async fn undo_brings_back_what_was_wanted() {
             on: Some(false),
             branches: Some(Branches::default()),
             comments: Some(false),
+            only_touched: Some(true),
         };
         let outcome = run(&shop.cx, &shop.team.owner, change).await.unwrap();
         let Outcome::Done { audit_event_id, .. } = outcome else { panic!("it waits") };
-        let quiet = Wanted { comments: false, ..Wanted::default() };
+        let quiet = Wanted { comments: false, only_touched: true, ..Wanted::default() };
         assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), quiet);
         crate::undo(&shop.cx, &shop.team.owner, &audit_event_id).await.unwrap();
         assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), before);

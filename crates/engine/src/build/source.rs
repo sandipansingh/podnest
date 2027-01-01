@@ -281,19 +281,38 @@ pub async fn differ<'a>(
         .map_err(|_| Error::invalid("source", "Comparing two commits took over 15 minutes."))?
 }
 
-/// What a commit's message holds, in any case, if a push of it is not to be deployed.
-const SKIP: [&str; 5] = [
-    "--grep=[skip ci]",
-    "--grep=[ci skip]",
-    "--grep=[no ci]",
-    "--grep=[skip cd]",
-    "--grep=[skip deploy]",
-];
+/// The newest commit that two others have in common, from where each went its own way.
+pub async fn common<'a>(
+    url: impl Into<At<'a>>,
+    one: &str,
+    other: &str,
+    reach: Reach,
+) -> Result<String> {
+    let remote = Remote::at(url.into())?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let steps = async {
+        empty(&git, one).await?;
+        // Only the commits and no files, where the Git server can do that.
+        let args = ["fetch", "-q", "--no-tags", "--filter=tree:0", "origin", one, other];
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        Ok::<_, Error>(git.run(&["merge-base", one, other]).await?)
+    };
+    tokio::time::timeout(LONGEST_FETCH, steps).await.map_err(|_| {
+        Error::invalid("source", "Reading the history of the branch took over 15 minutes.")
+    })?
+}
 
-/// Whether a commit says that it is not to be deployed.
+/// Whether the message of a commit has one of these words, in any case.
 ///
 /// Git looks for that itself, because whoever can push decides how long a message is.
-pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -> Result<bool> {
+pub async fn says<'a>(
+    url: impl Into<At<'a>>,
+    commit: &str,
+    words: &[&str],
+    reach: Reach,
+) -> Result<bool> {
+    let words: Vec<String> = words.iter().map(|word| format!("--grep={word}")).collect();
     let remote = Remote::at(url.into())?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
@@ -303,7 +322,8 @@ pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -
         let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=tree:0", "origin", commit];
         git.run(&args).await.map_err(|failure| failure.explain(None))?;
         let args = ["log", "--no-walk", "-i", "-F", "--format=%H"];
-        let args = [&args[..], &SKIP, &["FETCH_HEAD"]].concat();
+        let words = words.iter().map(String::as_str);
+        let args: Vec<_> = args.into_iter().chain(words).chain(["FETCH_HEAD"]).collect();
         Ok::<_, Error>(!git.run(&args).await?.is_empty())
     };
     // It only looks at one commit, and holds up the deploy meanwhile.
