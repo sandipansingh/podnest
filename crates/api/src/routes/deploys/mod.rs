@@ -1,6 +1,7 @@
 //! Deploys, their logs, and going back to an earlier one.
 
 mod all;
+pub(super) mod commits;
 mod logs;
 pub(super) mod upload;
 mod waits;
@@ -32,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
+use self::commits::CommitPages;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
@@ -56,6 +58,10 @@ pub struct Deploy {
     pub waits_for: Option<String>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
+    /// The page of the commit at its Git host. Empty if Podnest does not know it, such as for a
+    /// repository with a deploy key, or if you may not read the connection to an own Git server
+    #[serde(default)]
+    pub commit_url: Option<String>,
     pub branch: Option<String>,
     /// Whether it was made from a pasted Dockerfile. `POST /services/{id}/dockerfile/show` shows it
     #[serde(default)]
@@ -112,6 +118,7 @@ pub fn routes() -> Routes {
 impl Deploy {
     fn new(
         addresses: &Addresses,
+        commits: &CommitPages,
         row: deploys::Model,
         service: &services::Model,
         waits_for: Option<String>,
@@ -129,6 +136,7 @@ impl Deploy {
             reason: row.reason,
             failed_step: row.failed_step,
             waits_for,
+            commit_url: row.commit_sha.as_ref().and_then(|sha| commits.of(&service.id, sha)),
             commit_sha: row.commit_sha,
             commit_message: row.commit_message,
             branch: row.branch,
@@ -215,12 +223,13 @@ async fn list(
     let addresses =
         Addresses::load(db, &state.config, state.cx.clock.now_ms(), services.keys().copied())
             .await?;
+    let commits = CommitPages::load(&state.cx, &caller.access, services.keys().copied()).await?;
     let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &page.items).await?;
     // One that is gone since the first question is left out.
     let items = page.items.into_iter().filter_map(|row| {
         let service = services.get(&*row.service_id)?;
         let waits_for = waits.remove(&row.id);
-        Some(Deploy::new(&addresses, row, service, waits_for))
+        Some(Deploy::new(&addresses, &commits, row, service, waits_for))
     });
     Ok(Json(Page { items: items.collect(), next: page.next }))
 }
@@ -240,11 +249,12 @@ async fn read(
     caller.require("deploys.read", &found.place.target("deploy", &id))?;
     let addresses =
         Addresses::load(db, &state.config, state.cx.clock.now_ms(), [&*deploy.service_id]).await?;
+    let commits = CommitPages::load(&state.cx, &caller.access, [&*deploy.service_id]).await?;
     let rows = [deploy];
     let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &rows).await?;
     let [deploy] = rows;
     let waits_for = waits.remove(&id);
-    Ok(Json(Deploy::new(&addresses, deploy, &found.service, waits_for)))
+    Ok(Json(Deploy::new(&addresses, &commits, deploy, &found.service, waits_for)))
 }
 
 /// Deploy a service

@@ -6,6 +6,7 @@ import type { Preview, Project, Service } from '../../api/schema'
 import { Button, Empty, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, Select, TextArea } from '../../ui/fields'
+import { CommitId } from '../deploys/CommitId'
 import { isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { PreviewData, Retry } from './PreviewData'
@@ -422,8 +423,7 @@ function Row({ preview, of, projectId, mayApprove, mayRemove }: RowProps) {
             </Link>
           </h3>
           <p className="text-muted wrap-anywhere">
-            {facts || preview.title || 'Branch'} ·{' '}
-            <code className="font-mono">{preview.commit_sha.slice(0, 7)}</code>
+            {facts || preview.title || 'Branch'} · <CommitId of={preview} />
           </p>
           {urlsOf(preview).map((url) => (
             <a

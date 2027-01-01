@@ -3945,6 +3945,13 @@
               "null"
             ]
           },
+          "commit_url": {
+            "description": "The page of the commit at its Git host. Empty if Podnest does not know it, such as for a\nrepository with a deploy key, or if you may not read the connection to an own Git server",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "int64",
             "type": "integer"
@@ -11232,6 +11239,13 @@
                     "null"
                   ]
                 },
+                "commit_url": {
+                  "description": "The page of the commit at its Git host. Empty if Podnest does not know it, such as for a\nrepository with a deploy key, or if you may not read the connection to an own Git server",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "created_at": {
                   "format": "int64",
                   "type": "integer"
@@ -12297,6 +12311,13 @@
                 "commit_sha": {
                   "description": "The newest commit of the pull request or branch",
                   "type": "string"
+                },
+                "commit_url": {
+                  "description": "The page of this commit at its Git host. Empty if Podnest does not know it",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "copy_id": {
                   "description": "The copy of the app, with its deploys and logs",
@@ -14327,6 +14348,13 @@
           "commit_sha": {
             "description": "The newest commit of the pull request or branch",
             "type": "string"
+          },
+          "commit_url": {
+            "description": "The page of this commit at its Git host. Empty if Podnest does not know it",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "copy_id": {
             "description": "The copy of the app, with its deploys and logs",
