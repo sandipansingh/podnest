@@ -3,6 +3,8 @@
 
 mod help;
 
+mod sign_in_length;
+
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, new_id};
 use podnest_db::{
@@ -28,6 +30,10 @@ use crate::{
 };
 
 pub use help::{HelpWithLostPhone, HelpWithPassword};
+
+pub use sign_in_length::{
+    SetSignInDays, sign_in_days, sign_in_days_target, sign_in_lasts_ms, signed_in_at,
+};
 
 /// The row in `settings` that names the connection.
 const KEY: &str = "account_mail";

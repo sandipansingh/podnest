@@ -121,19 +121,21 @@ impl Web {
     /// Signs this person in without a password and returns the cookie. The session is an old one
     /// that ends in a minute.
     pub async fn session(&self, person: &Actor) -> String {
-        self.session_for(person, 60_000).await
+        // The ID says when it began. This one says 1970.
+        let id = new_id("ses");
+        self.session_for(person, &format!("ses_0000000000{}", &id[14..]), 60_000).await
     }
 
     /// One that has just begun, which changes to a person's own sign-in need.
     pub async fn fresh_session(&self, person: &Actor) -> String {
-        self.session_for(person, 30 * 24 * 60 * 60 * 1000).await
+        self.session_for(person, &new_id("ses"), 30 * 24 * 60 * 60 * 1000).await
     }
 
-    async fn session_for(&self, person: &Actor, lasts_ms: i64) -> String {
+    async fn session_for(&self, person: &Actor, id: &str, lasts_ms: i64) -> String {
         let token = guard::new_token("").unwrap();
         let tx = self.cx.db.begin_write().await.unwrap();
         sessions::Entity::insert(sessions::ActiveModel {
-            id: Set(new_id("ses")),
+            id: Set(id.to_owned()),
             user_id: Set(person.id.clone()),
             token_hash: Set(guard::hash_token(&token)),
             last_seen_at: Set(self.cx.clock.now_ms()),

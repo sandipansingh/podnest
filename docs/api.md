@@ -130,6 +130,8 @@ back together with its database, and after that until automatic deploys are resu
 - **Invites by email:** `POST /invites` with `send_email` also sends the link to the person. It needs
   `PUT /account-mail` and a domain for the dashboard. `GET /invites?expired=true` also lists those
   whose link is too old.
+- **How long a sign-in lasts:** `GET` and `PUT /sign-in-days` with `days`: 1, 7, 30 (the usual) or
+  90, for the whole install. A shorter time also counts for who is signed in now.
 - **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
   first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
   shows where it sends emails. It needs every right in the first team. If the settings of that target
