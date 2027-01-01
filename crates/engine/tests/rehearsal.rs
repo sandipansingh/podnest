@@ -14,6 +14,7 @@ use podnest_core::{Secret, new_id};
 use podnest_db::{
     entities::{databases, deploys, jobs},
     kinds::{DeployState, JobState, StoreKind},
+    queue::{self, JobKind, NewJob},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
 };
@@ -246,6 +247,62 @@ fn without_a_copy_the_command_does_not_run() {
 }
 
 /// Waits until the command runs on the copy.
+#[test]
+fn a_busy_server_does_not_hold_up_other_deploys() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, &POSTGRES).await;
+        shop.back_up().await;
+        shop.rehearse(true).await;
+        shop.command("DROP TABLE items", "").await;
+        // Somebody else's backup is checked at this time, and takes long.
+        let other = NewJob {
+            kind: JobKind::Verify,
+            payload: json!({ "handler": "backups.verify" }),
+            server_id: podnest_actions::LOCAL_SERVER.into(),
+            group_key: None,
+            run_at_ms: world.cx.clock.now_ms(),
+        };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let other = queue::enqueue(&tx, other).await.unwrap();
+        jobs::Entity::update_many()
+            .set(jobs::ActiveModel { state: Set(JobState::Running), ..Default::default() })
+            .filter(jobs::Column::Id.eq(&other))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let id = shop.app.queue().await;
+        for _ in 0..600 {
+            world.work.look().await.unwrap();
+            if shop.state().await == Some(RehearsalState::Waiting) && world.engine.checking() == 1 {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        // It only waits, so its place is free.
+        assert_eq!(world.engine.checking(), 1);
+        world.team.clock.advance(Duration::from_secs(29 * 60));
+        sleep(Duration::from_secs(2)).await;
+        assert_eq!(world.engine.checking(), 1);
+        world.team.clock.advance(Duration::from_secs(2 * 60));
+        for _ in 0..100 {
+            if world.deploy(&id).await.state == DeployState::Failed {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        let deploy = world.deploy(&id).await;
+        let reason = deploy.reason.unwrap_or_default();
+        assert_eq!(deploy.state, DeployState::Failed, "{reason}");
+        assert!(reason.contains("Its turn did not come"), "{reason}");
+        assert_eq!(shop.sql("SELECT count(*) FROM items"), "1");
+        assert_eq!(shop.state().await, None);
+        shop.nothing_left(&id);
+    });
+}
+
 async fn wait_for_command(world: &World, deploy: &str) {
     let name = format!("check-{deploy}-rehearsal-command");
     for _ in 0..600 {

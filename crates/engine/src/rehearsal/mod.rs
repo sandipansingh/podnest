@@ -18,14 +18,15 @@ use podnest_actions::areas::{
     deploys::{RUNNING, open_env},
     previews::newest_backup,
     rehearsal::{
-        KINDS, REHEARSE, Rehearsal, RehearsalJob, RehearsalState, end, forget, is_on, is_open,
-        last, rehearse_later,
+        KINDS, REHEARSE, Rehearsal, RehearsalJob, RehearsalState, end, forget, is_on, last,
+        open_job, rehearse_later,
     },
     services::{AppSettings, Found},
 };
 use podnest_core::{ContainerSpec, Error, Extras, OrInternal, Result};
 use podnest_db::{
     entities::{deploys, services},
+    kinds::JobState,
     queue::{Job, JobKind},
     sea_orm::EntityTrait,
 };
@@ -37,15 +38,17 @@ use crate::{
     Engine,
     backups::{Backups, Source},
     databases::Databases,
-    deploy::{self, log::Writer, stopped},
+    deploy::{self, LONGEST, log::Writer, stopped},
     hide::Hidden,
-    host::{CHECK, Host, logs::newest_lines},
+    host::{CHECK, ContainerState, Host, logs::newest_lines},
     work::Handler,
 };
 
 const LOOK_EVERY: Duration = Duration::from_millis(500);
-/// A server checks one backup at a time, for all teams, and this work stands in the same line.
-const LONGEST: Duration = Duration::from_secs(60 * 60);
+/// A server checks one backup at a time, for all teams, and this work stands in the same line. So
+/// the copy and the command together get no more time than the real command, which is `LONGEST`, and
+/// a deploy whose turn does not come gives up after this.
+const TURN: Duration = Duration::from_secs(30 * 60);
 /// How long the parts may take to end by themselves after that.
 const LET_GO: Duration = Duration::from_secs(60);
 /// Docker or the way to the server may be gone for a moment.
@@ -99,24 +102,8 @@ pub(crate) async fn before(
         .await;
         rehearse_later(&engine.cx, service_id, &database.server_id, &wanted).await?;
     }
-    let done = loop {
-        // Asked first, or it could end in between.
-        let open = is_open(db, service_id).await?;
-        let now = last(db, service_id).await?.filter(|last| last.deploy_id == row.id);
-        match now {
-            Some(done) if done.state != RehearsalState::Waiting => break done,
-            Some(_) if open => {}
-            _ => return Err(not_tried("It was interrupted. Deploy again.")),
-        }
-        tokio::select! {
-            () = sleep(LOOK_EVERY) => {}
-            () = stop.cancelled() => {
-                // The job sees by itself that the deploy is over.
-                forget(&engine.cx, service_id, &row.id).await?;
-                return Err(stopped());
-            }
-        }
-    };
+    // Other deploys may use its place meanwhile.
+    let done = engine.checking.during(&row.id, wait(engine, service_id, &row.id, stop)).await?;
     let reason = done.reason.unwrap_or_default();
     match done.state {
         RehearsalState::Passed => {
@@ -127,6 +114,46 @@ pub(crate) async fn before(
         }
         RehearsalState::Failed => Err(Error::conflict(reason)),
         RehearsalState::Impossible | RehearsalState::Waiting => Err(not_tried(&reason)),
+    }
+}
+
+/// Waits until the job has ended.
+async fn wait(
+    engine: &Engine,
+    service_id: &str,
+    deploy_id: &str,
+    stop: &CancellationToken,
+) -> Result<Rehearsal> {
+    let db = engine.cx.db.read();
+    let turn = i64::try_from(TURN.as_millis()).unwrap_or(i64::MAX);
+    let mut waits_since = None;
+    loop {
+        // Asked first, or it could end in between.
+        let job = open_job(db, service_id).await?;
+        let now = last(db, service_id).await?.filter(|last| last.deploy_id == deploy_id);
+        match (now, job) {
+            (Some(done), _) if done.state != RehearsalState::Waiting => return Ok(done),
+            (Some(_), Some(JobState::Waiting)) => {
+                let now = engine.cx.clock.now_ms();
+                if now - *waits_since.get_or_insert(now) > turn {
+                    forget(&engine.cx, service_id, deploy_id).await?;
+                    return Err(not_tried(
+                        "Its turn did not come within 30 minutes, because the server was busy with \
+                         other backups. Deploy again later.",
+                    ));
+                }
+            }
+            (Some(_), Some(_)) => waits_since = None,
+            _ => return Err(not_tried("It was interrupted. Deploy again.")),
+        }
+        tokio::select! {
+            () = sleep(LOOK_EVERY) => {}
+            () = stop.cancelled() => {
+                // The job sees by itself that the deploy is over.
+                forget(&engine.cx, service_id, deploy_id).await?;
+                return Err(stopped());
+            }
+        }
     }
 }
 
@@ -293,10 +320,11 @@ async fn on_copy(
 
     let usage = host.server_usage().await?;
     let free = usage.memory_total_bytes.saturating_sub(usage.memory_used_bytes) / (1024 * 1024);
-    if free < MEMORY_KEPT_MB + app.memory_mb.min(LEAST_MEMORY_MB) {
+    let Some(memory_mb) = memory_for(app.memory_mb, free) else {
         return Err(Error::conflict("The server has too little free memory for it now."));
-    }
+    };
     let hidden = Hidden::new(env.values().cloned());
+    // Like the copy, it counts in no limit of a team: a server has only one of them at a time.
     let spec = ContainerSpec {
         name: name(&job.trial),
         image: app.image,
@@ -305,7 +333,7 @@ async fn on_copy(
         command: Some(vec![command]),
         environment_id: app.environment_id,
         offline: true,
-        memory_mb: app.memory_mb,
+        memory_mb,
         cpu_milli: app.cpu_milli,
         labels: [(CHECK.to_owned(), job.trial.clone())].into(),
         // Names and settings of a network belong to the copy, and folders would be the real ones.
@@ -325,17 +353,23 @@ async fn on_copy(
     };
     let start = Instant::now();
     host.start_beside(&spec, &copy.database.spec.name).await?;
-    let code = wait_for(host, &spec.name).await?;
+    let state = wait_for(host, &spec.name).await?;
     let took_ms = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
-    if code == Some(0) {
+    if state.exit_code == Some(0) {
         return Ok(Ended::Well { took_ms });
+    }
+    if state.perhaps_out_of_memory() && memory_mb < app.memory_mb {
+        // That says nothing about the real one, which may use more.
+        return Err(Error::conflict(format!(
+            "The server had only {memory_mb} MB of free memory for it, and it needed more."
+        )));
     }
     let mut reason = format!(
         "The command before going live failed after {} on a copy of {}",
         took(took_ms),
         now.database
     );
-    if let Some(code) = code {
+    if let Some(code) = state.exit_code {
         reason.push_str(&format!(", with exit code {code}"));
     }
     reason.push_str(
@@ -357,12 +391,19 @@ async fn on_copy(
     Ok(Ended::Badly { took_ms, reason })
 }
 
-/// The exit code of a container once it has ended.
-async fn wait_for(host: &dyn Host, name: &str) -> Result<Option<i64>> {
+/// What the command may use on the copy, so that no running app has to make room for it. `None` if
+/// that is too little.
+fn memory_for(app_mb: u64, free_mb: u64) -> Option<u64> {
+    let left = free_mb.saturating_sub(MEMORY_KEPT_MB);
+    (left >= app_mb.min(LEAST_MEMORY_MB)).then(|| app_mb.min(left))
+}
+
+/// How a container has ended.
+async fn wait_for(host: &dyn Host, name: &str) -> Result<ContainerState> {
     let mut answered = Instant::now();
     loop {
         match host.state(name).await {
-            Ok(Some(state)) if !state.running => return Ok(state.exit_code),
+            Ok(Some(state)) if !state.running => return Ok(state),
             Ok(Some(_)) => answered = Instant::now(),
             Ok(None) => return Err(Error::conflict("Its container was removed.")),
             Err(error) if answered.elapsed() > NO_ANSWER => return Err(error),
@@ -389,7 +430,22 @@ fn took(ms: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::took;
+    use super::{memory_for, took};
+
+    #[test]
+    fn running_apps_keep_their_memory() {
+        // The limit of the app, what is free, and what the command gets.
+        for (app, free, gets) in [
+            (512, 4000, Some(512)),
+            (2048, 1256, Some(1000)),
+            (2048, 512, Some(256)),
+            (2048, 500, None),
+            (128, 384, Some(128)),
+            (128, 100, None),
+        ] {
+            assert_eq!(memory_for(app, free), gets, "{app} {free}");
+        }
+    }
 
     #[test]
     fn times_are_for_people() {

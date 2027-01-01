@@ -73,7 +73,7 @@ async fn the_copy_and_its_backup_stay_only_while_a_job_needs_them() {
         };
         let begin = async || rehearse_later(&cx, &id, "srv_local", &wanted).await.unwrap();
         begin().await;
-        assert!(is_open(db.read(), &id).await.unwrap());
+        assert_eq!(open_job(db.read(), &id).await.unwrap(), Some(JobState::Waiting));
         let jobs = open_jobs(db.read()).await.unwrap();
         assert!(is_tried(&jobs, "dep_1-rehearsal") && is_named(&jobs, "bak_1"));
 
@@ -88,7 +88,7 @@ async fn the_copy_and_its_backup_stay_only_while_a_job_needs_them() {
 
         forget(&cx, &id, "dep_1").await.unwrap();
         assert_eq!(last(db.read(), &id).await.unwrap(), None);
-        assert!(!is_open(db.read(), &id).await.unwrap());
+        assert_eq!(open_job(db.read(), &id).await.unwrap(), None);
     })
     .await;
 }

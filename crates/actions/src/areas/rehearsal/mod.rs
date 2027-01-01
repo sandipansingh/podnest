@@ -86,12 +86,12 @@ pub async fn last(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<
     read(db, LAST, service_id).await?.map(serde_json::from_value).transpose().internal()
 }
 
-/// Whether a job still works on it.
-pub async fn is_open(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+/// The state of the job that works on it: it waits for its turn, or runs. `None` if there is none.
+pub async fn open_job(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<JobState>> {
     let open = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(group(service_id)))
         .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
-    Ok(open.one(db).await?.is_some())
+    Ok(open.one(db).await?.map(|job| job.state))
 }
 
 /// Only for `engine`, in the middle of a deploy that a person was allowed to start: has its command
