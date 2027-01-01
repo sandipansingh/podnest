@@ -189,13 +189,22 @@ export function valuesOf(asked: TemplateVariable[], form: FormData): Record<stri
 export const webAddress = (text: string | null | undefined) =>
   text && /^https?:\/\//i.test(text) ? text : undefined
 
-type Settings = { template?: string; registries?: string[]; update?: object; stopped?: boolean }
+type Settings = {
+  template?: string
+  registries?: string[]
+  memory_mb?: number
+  update?: object
+  stopped?: boolean
+}
 
 const settingsOf = (service: Service) => (service.settings ?? {}) as Settings
 
 export const templateOf = (service: Service) => settingsOf(service).template ?? ''
 
 export const registriesOf = (service: Service) => settingsOf(service).registries ?? []
+
+/** What a person chose. Without it, the template says how much. */
+export const memoryOf = (service: Service) => settingsOf(service).memory_mb
 
 /** Its env vars can stand in the names of its images. */
 export const WHO_USES_THEM = 'update this service or change its env vars'

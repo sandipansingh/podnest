@@ -181,7 +181,9 @@ async function picture(slug, address) {
   }
   const found = process.env.PODNEST_TRY_BROWSER
   browser ??= await playwright.chromium.launch({
-    args: ['--host-resolver-rules=MAP *.apps.test 127.0.0.1:8443', '--no-proxy-server', '--no-sandbox'],
+    args: ['--host-resolver-rules=MAP *.apps.test 127.0.0.1:8443', '--no-sandbox'],
+    // Not through the proxy of a cloud machine.
+    proxy: { server: 'http://127.0.0.1:1', bypass: '*.apps.test' },
     ...(found && { executablePath: found }),
   })
   const page = await browser.newPage({ ignoreHTTPSErrors: true })
@@ -204,6 +206,22 @@ async function picture(slug, address) {
 
 const containersOf = (id) =>
   docker('ps', '-a', '--format', '{{.Names}} {{.Status}}', '--filter', `name=${id}`)
+
+/** Each container with its state and when it started. */
+const startsOf = async (id) => {
+  const names = await docker('ps', '-aq', '--filter', `name=${id}`)
+  if (!names) return []
+  const look = '{{.Name}} {{.State.Status}} {{.State.StartedAt}}'
+  return (await docker('inspect', '--format', look, ...names.split('\n'))).split('\n')
+}
+
+async function until(seconds, wrong, ready) {
+  const start = Date.now()
+  while (!(await ready().catch(() => false))) {
+    if (Date.now() - start > seconds * 1000) throw new Error(`${wrong} in ${seconds} seconds`)
+    await sleep(1000)
+  }
+}
 
 async function tryOne(slug, environment_id) {
   const done = { slug, arch: arch(), steps: {} }
@@ -233,7 +251,7 @@ async function tryOne(slug, environment_id) {
     step = 'open'
     const waited = await opens(url)
     const seen = await picture(slug, url)
-    for (const volume of volumes) await inVolume(volume, 'echo kept > /v/podnest-try')
+    for (const volume of volumes) await inVolume(volume, 'echo kept > /v/podnest-try && chmod 666 /v/podnest-try')
     passed({ waited, seen })
 
     const looks = async (seconds) => {
@@ -243,9 +261,13 @@ async function tryOne(slug, environment_id) {
     }
 
     step = 'restart'
+    const begun = await startsOf(id)
     await call('POST', `/services/${id}/restart`)
-    await sleep(3000)
-    await atRest(id, 600)
+    await until(300, 'it did not restart', async () => {
+      const now = await startsOf(id)
+      // One that only prepares something may have ended long ago.
+      return now.length > 0 && !now.some((one) => begun.includes(one) && one.includes(' running '))
+    })
     passed({ waited: await looks(300) })
 
     step = 'update'

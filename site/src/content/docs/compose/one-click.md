@@ -87,5 +87,9 @@ backups. Stop,
 start, restart and rename work from the service's page. A deleted service can be brought back for
 7 days.
 
+If a service stops because it needs more memory, raise **Memory in MB for each container** on its
+**Settings** tab (from version 0.1.5-preview.7), then update the service or try the install again.
+Each container gets 1024 MB, unless its template says otherwise.
+
 From version 0.1.5-preview.2, its [volumes can be backed up](/docs/apps/volumes/#back-up-the-files).
 This is experimental. The service is offline while the files are copied.

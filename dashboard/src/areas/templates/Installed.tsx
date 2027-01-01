@@ -26,6 +26,7 @@ import { Parts } from './Parts'
 import {
   isOwn,
   isStopped,
+  memoryOf,
   registriesOf,
   stateOf,
   templateOf,
@@ -461,6 +462,7 @@ function Settings(props: Props) {
         teamId={project.team_id}
         may={may}
       />
+      <Memory key={memoryOf(service) ?? 'template'} service={service} may={may} />
       {!stateOf(service, newest).busy && <MoveServer service={service} team_id={project.team_id} />}
       {can('services.delete', place) && <Delete service={service} />}
     </>
@@ -497,6 +499,45 @@ function Rename({ service, may }: { service: Service; may: boolean }) {
       {may && (
         <Button type="submit" look="plain" className="self-start" disabled={save.isPending}>
           Save
+        </Button>
+      )}
+    </form>
+  )
+}
+
+function Memory({ service, may }: { service: Service; may: boolean }) {
+  const refresh = useRefresh()
+  const save = api.useMutation('put', '/services/{id}/memory', {
+    onSuccess: async (answer) => {
+      offerUndo('Saved. The next version that starts uses it.', answer)
+      await refresh()
+    },
+  })
+  return (
+    <form
+      className="flex max-w-120 flex-col gap-4 rounded-lg border border-line bg-panel p-5"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const typed = String(new FormData(event.currentTarget).get('memory_mb'))
+        const memory_mb = typed === '' ? null : Number(typed)
+        save.mutate({ params: { path: { id: service.id } }, body: { memory_mb } })
+      }}
+    >
+      <Field
+        label="Memory in MB for each container"
+        name="memory_mb"
+        type="number"
+        min={16}
+        disabled={!may}
+        defaultValue={memoryOf(service) ?? ''}
+        placeholder="1024"
+        hint="Raise it if the service stops because it needs more. Empty means the usual amount. A container with a limit in the template keeps that one."
+        error={save.error}
+      />
+      <Problem error={save.error} fields={['memory_mb']} />
+      {may && (
+        <Button type="submit" look="plain" className="self-start" disabled={save.isPending}>
+          Save memory
         </Button>
       )}
     </form>

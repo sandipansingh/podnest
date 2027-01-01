@@ -7,6 +7,7 @@
 mod bin;
 mod definition;
 mod install;
+mod memory;
 mod own;
 mod registries;
 mod render;
@@ -19,6 +20,7 @@ mod update;
 pub use bin::{DeleteTemplateService, RenameTemplateService, RestoreTemplateService};
 pub use definition::{Definition, File, Make, Origin, Variable, WebPort};
 pub use install::{InstallBackups, InstallTemplate, Installed, START, is_busy};
+pub use memory::ChangeTemplateMemory;
 pub use own::{
     ChangeTeamTemplate, CreateTeamTemplate, DeleteTeamTemplate, OpenTeamTemplate, Summary,
     TeamTemplate, TeamTemplateContent, TeamTemplateVariable, ValueFrom, find, is_own,

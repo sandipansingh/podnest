@@ -11,7 +11,7 @@ use axum::{
 use podnest_actions::{
     ActorKind, Ref,
     areas::templates::{
-        self, ChangeTeamTemplate, ChangeTemplateRegistries, CreateTeamTemplate, Definition,
+        self, ChangeTeamTemplate, ChangeTemplateMemory, ChangeTemplateRegistries, CreateTeamTemplate, Definition,
         DeleteTeamTemplate, UpdateTemplateService,
     },
 };
@@ -108,6 +108,12 @@ pub struct TemplateRegistries {
     pub registries: Vec<String>,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct TemplateMemory {
+    /// For each container without a limit of its own. Left out, it is what the template says
+    pub memory_mb: Option<u64>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct InstalledTemplate {
     pub id: String,
@@ -123,6 +129,7 @@ pub fn routes() -> Routes {
         .change::<templates::InstallTemplate>(routes!(install))
         .change::<UpdateTemplateService>(routes!(update))
         .change::<ChangeTemplateRegistries>(routes!(change_registries))
+        .change::<ChangeTemplateMemory>(routes!(change_memory))
         .read(routes!(own::list))
         .read(routes!(own::read))
         .change::<CreateTeamTemplate>(routes!(own::create))
@@ -316,5 +323,22 @@ async fn change_registries(
     Body(new): Body<TemplateRegistries>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let action = ChangeTemplateRegistries { id, registries: new.registries };
+    caller.change(&state, plan, action).await
+}
+
+/// Choose how much memory a one-click service may use
+///
+/// The next version that starts uses it. To start one now, update the service.
+#[utoipa::path(put, path = "/services/{id}/memory", operation_id = "change_template_memory",
+    params(("id" = String, Path)), request_body = TemplateMemory,
+    responses((status = 200, body = Changed<Id>)))]
+async fn change_memory(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<TemplateMemory>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let action = ChangeTemplateMemory { id, memory_mb: new.memory_mb };
     caller.change(&state, plan, action).await
 }

@@ -165,6 +165,8 @@ async fn a_template_is_installed_and_updated() {
         let wrong = json!({ "registries": ["con_none"] });
         web.call(&admin, &line, wrong.clone()).await.fails(404, "not_found");
         web.call(&admin, &line, json!({ "registries": [] })).await.fails(409, "conflict");
+        let line = format!("PUT /services/{id}/memory");
+        web.call(&admin, &line, json!({ "memory_mb": 4096 })).await.fails(409, "conflict");
         // Strangers get the same answer as for one that does not exist, whatever kind it is.
         let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
         let git = json!({ "kind": "git", "repo": "https://example.com/a.git" });
@@ -172,7 +174,7 @@ async fn a_template_is_installed_and_updated() {
             "source": git });
         let app = web.call(&admin, "POST /services", app).await.is(200);
         for (method, end) in
-            [("PATCH", ""), ("DELETE", ""), ("POST", "/update"), ("PUT", "/registries")]
+            [("PATCH", ""), ("DELETE", ""), ("POST", "/update"), ("PUT", "/registries"), ("PUT", "/memory")]
         {
             let mut answers = Vec::new();
             for id in [id, app["id"].as_str().unwrap(), "svc_none"] {

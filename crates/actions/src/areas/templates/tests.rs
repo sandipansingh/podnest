@@ -656,3 +656,39 @@ async fn private_images_need_the_right_to_use_their_connection() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn the_memory_of_an_installed_service_can_be_raised() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let id = done(run(cx, &team.owner, install.action()).await).0.id;
+        let change = |memory_mb| ChangeTemplateMemory { id: id.clone(), memory_mb };
+        let newest = async || {
+            let rows = deploys::Entity::find().order_by_desc(deploys::Column::Number);
+            let row = rows.one(cx.db.read()).await.unwrap().unwrap();
+            StackSettings::read(&row.settings.0).unwrap().memory_mb
+        };
+        let busy = error(preview(cx, &team.owner, change(Some(4096))).await);
+        assert!(busy.public_message().contains("still being"), "{busy}");
+        install.goes_live().await;
+        for wrong in [0, 15, u64::MAX] {
+            let error = error(preview(cx, &team.owner, change(Some(wrong))).await);
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "memory_mb"));
+        }
+        assert_eq!(newest().await, 1024);
+        let event = done(run(cx, &team.owner, change(Some(4096))).await).1;
+        // The same version starts again with it, and keeps it from then on.
+        done(install.update(&id).await);
+        assert_eq!(newest().await, 4096);
+        install.goes_live().await;
+        let same = error(install.update(&id).await);
+        assert_eq!(same.public_message(), "It already has the newest version.");
+
+        done(undo(cx, &team.owner, &event).await);
+        assert_eq!(TemplateSettings::of(&install.service().await).unwrap().memory_mb, None);
+        done(install.update(&id).await);
+        assert_eq!(newest().await, 1024);
+    })
+    .await;
+}
