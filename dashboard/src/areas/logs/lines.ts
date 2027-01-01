@@ -52,6 +52,11 @@ export class LogLines {
     return this.#kept.length
   }
 
+  /** When the first of them was written, in milliseconds. */
+  get oldest() {
+    return this.#kept[0]?.at_ms
+  }
+
   /** How many lines came during the pause. */
   get waiting() {
     return this.#waiting.length

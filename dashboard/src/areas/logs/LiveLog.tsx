@@ -10,6 +10,7 @@ import { download } from './download'
 import { type Connection, follow, type Open } from './follow'
 import { type Filter, LogLines } from './lines'
 import { LogRows } from './LogRows'
+import { startText } from './start'
 
 type Props = {
   /**
@@ -157,6 +158,9 @@ function View({ of, name, fill, copy, choice }: ViewProps) {
     lines.filter(next)
   }
 
+  // A build log is always here from its start.
+  const start = 'service' in of ? startText(lines, filter) : undefined
+
   if (state === 'refused' && codeOf(connection.error) === 'not_built_yet') return <Planned />
   return (
     <div className={`flex flex-col gap-3 ${fill ? 'h-full' : 'h-[65dvh] min-h-96'}`}>
@@ -239,6 +243,11 @@ function View({ of, name, fill, copy, choice }: ViewProps) {
             <Download size={16} />
           </Button>
         </div>
+        {start && (
+          <p className="border-b border-line px-4 py-2 text-muted">
+            {start} Podnest can keep them: see Older logs.
+          </p>
+        )}
         <LogRows
           lines={lines}
           filter={filter}
