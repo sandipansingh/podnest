@@ -141,7 +141,10 @@ pub(super) async fn prepare(
         .project
         .services
         .keys()
-        .map(|name| (name.clone(), own_image(service_id, &row.id, name)))
+        .map(|name| {
+            let maker = version.project.built_by(name).unwrap_or(name);
+            (name.clone(), own_image(service_id, &row.id, maker))
+        })
         .collect();
     change.settings = Set(Json(settings.to_json()));
     // `up` works on a version that no job knows.
@@ -160,7 +163,7 @@ pub(super) async fn prepare(
             None => return Ok(None),
         }
     }
-    match images(engine, found, &version, &base, &place, log, stop).await {
+    match images(engine, found, (&version, env), &base, &place, log, stop).await {
         Ok(ids) => version.settings.image_ids = ids,
         Err(error) => {
             remove_images(engine, found, &row).await;
@@ -184,7 +187,7 @@ pub(crate) fn own_image(service_id: &str, deploy_id: &str, name: &str) -> String
 async fn images(
     engine: &Engine,
     found: &Found,
-    version: &Version,
+    (version, env): (&Version, &DeployEnv),
     base: &Path,
     place: &Place,
     log: &log::Writer,
@@ -202,10 +205,17 @@ async fn images(
     }
     let row = find(engine, &version.id).await?;
     let no_cache = is_without_cache(engine.cx.db.read(), &row).await?;
+    // Those of a `.env` file in the project are for the build too.
+    let mut for_build = version.env.clone();
+    for_build.retain(|name, _| env.get(name).is_none_or(|value| value.build_time));
     let mut ids = BTreeMap::new();
     log.is_about(version.project.services.keys().cloned());
     for (name, service) in &version.project.services {
         let own = own_image(&found.service.id, &version.id, name);
+        if let Some(maker) = version.project.built_by(name) {
+            log.say(&format!("{name} uses the image that {maker} builds")).await;
+            continue;
+        }
         let Some(build) = &service.build else {
             let image = service.image.as_deref().unwrap_or_default();
             log.say(&format!("Downloading {image}")).await;
@@ -222,7 +232,7 @@ async fn images(
             root_dir: build.context.clone(),
             method: Method::Dockerfile { path: build.dockerfile.clone(), stage: None },
             args: build.args.clone(),
-            env: version.env.clone(),
+            env: for_build.clone(),
             facts: BTreeMap::new(),
             no_cache,
             login: None,

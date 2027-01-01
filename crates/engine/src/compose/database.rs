@@ -4,7 +4,7 @@ use podnest_actions::areas::services::Found;
 use podnest_core::{ContainerSpec, Error, Extras, Result};
 use podnest_integrations::databases::Inside;
 
-use super::{find, plan::container_name, prepare::own_image, version::Version};
+use super::{find, plan::container_name, version::Version};
 use crate::Engine;
 
 pub(crate) struct ProjectDatabase {
@@ -38,7 +38,7 @@ pub(crate) async fn database(
         kind,
         container: container_name(service_id, name),
         empty: ContainerSpec {
-            image: own_image(service_id, &version.id, name),
+            image: version.image_of(service_id, name)?,
             // It can change how the database works, such as whether names of tables are the same in
             // small letters.
             command: service.command.clone(),
