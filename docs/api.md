@@ -112,6 +112,11 @@ back together with its database, and after that until automatic deploys are resu
 - **Your own name and email:** `PATCH /me` changes the name. `POST /me/email` sends a code to the new
   address and gives a `ticket`. It needs a sign-in from the last 10 minutes. The ticket and the code
   go to `POST /me/email/confirm` within 15 minutes.
+- **Deleting an account:** `DELETE /me` deletes one's own, and `DELETE /people/{user_id}` one that is
+  in no team, as listed by `GET /people/without-team`. The second needs every right in the first
+  team. Both need a sign-in from the last 10 minutes and cannot be undone. They are refused for the
+  last Owner of a team and for accounts that a company manages. The history keeps what the person
+  did, and the event of the deletion keeps their name and email.
 - **Joining with a company login:** `join_role_id` of a company login is the role of people who sign
   in there for the first time without an invite. It is empty at first, so they need one. Only an
   email counts that the provider has checked, of one of its domains, and that has no account here.

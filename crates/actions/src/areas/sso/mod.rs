@@ -329,6 +329,24 @@ pub async fn join_role(tx: &WriteTx, team_id: &str, id: &str) -> Result<Option<r
     }))
 }
 
+/// Refuses to give this email free. It would have no account any more, and a company login that lets
+/// new people join would take its person for a new one. Somebody whom the team removed, or who has
+/// a weaker role, could come back like that. Also for a login that is off, because it can be
+/// switched on again.
+pub async fn check_cannot_join_again(cx: &Cx, tx: &WriteTx, email: &str) -> Result<()> {
+    let Some((_, domain)) = email.rsplit_once('@') else { return Ok(()) };
+    let domain = json!(domain.to_ascii_lowercase());
+    for row in sso_connections::Entity::find().all(&**tx).await? {
+        let listed = row.domains.0.as_array().is_some_and(|all| all.contains(&domain));
+        if listed && open(&cx.secrets, &row)?.contains_key(JOIN_ROLE) {
+            return Err(Error::conflict(
+                "Your company manages accounts with this email. Ask the owner of your team.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Whoever chooses the provider can let it name anyone in the team, also an Owner. So this takes
 /// everything that an Owner may do, and a role with only `sso.*` cannot make itself one.
 fn everything(target: Target) -> Result<Vec<(String, Target)>> {

@@ -13,7 +13,13 @@ use axum::{
 use common::Web;
 use http_body_util::BodyExt;
 use podnest_actions::{
-    Actor, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, areas::password::needs_company_login, testing::Team,
+    Actor, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER,
+    areas::{
+        account::{AskForNewEmail, ChangeOwnEmail},
+        password::needs_company_login,
+    },
+    run,
+    testing::Team,
 };
 use podnest_api::guard;
 use podnest_core::new_id;
@@ -903,6 +909,45 @@ async fn new_people_join_with_the_chosen_role_if_the_owner_allows_it() {
         let page = Browser::default();
         let page = page.sign_in(&web, &oidc, &id, person("two", "two@team.example")).await;
         assert_eq!(page.problem(), "unknown");
+    })
+    .await;
+}
+
+/// Otherwise somebody could get rid of their account, and join again with the role for new people.
+#[tokio::test]
+async fn an_email_that_could_join_again_is_not_given_free() {
+    both(|db| async move {
+        let (web, team, _, id) = with_oidc(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let connection = format!("PATCH /sso-connections/{id}");
+        web.call(&owner, &connection, json!({ "join_role_id": ROLE_ADMIN })).await.is(200);
+        let member = web.fresh_session(&team.member).await;
+        let person = Actor::person(&team.member.id, None);
+        let email = || ChangeOwnEmail {
+            user_id: team.member.id.clone(),
+            old: MEMBER.into(),
+            new: "private@else.example".into(),
+        };
+        let ask = || {
+            let new = "private@else.example".to_owned();
+            AskForNewEmail::new(team.member.id.clone(), new, String::new())
+        };
+        for body in [json!({ "enabled": true }), json!({ "enabled": false })] {
+            web.call(&owner, &connection, body).await.is(200);
+            let why = web.call(&member, "DELETE /me", Value::Null).await.fails(409, "conflict");
+            assert!(why.contains("company manages"), "{why}");
+            let refused = run(&web.cx, &person, email()).await.unwrap_err();
+            assert!(refused.to_string().contains("company manages"), "{refused}");
+            assert_eq!(run(&web.cx, &person, ask()).await.unwrap_err().code(), "conflict");
+        }
+        // Another domain is free, and so is this one when new people need an invite.
+        let other = json!({ "domains": ["else.example"] });
+        web.call(&owner, &connection, other).await.is(200);
+        run(&web.cx, &person, ask()).await.unwrap();
+        let none = json!({ "domains": ["team.example"], "join_role_id": "" });
+        web.call(&owner, &connection, none).await.is(200);
+        run(&web.cx, &person, email()).await.unwrap();
+        web.call(&member, "DELETE /me", Value::Null).await.is(200);
     })
     .await;
 }
