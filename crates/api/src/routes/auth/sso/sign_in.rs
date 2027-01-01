@@ -330,6 +330,19 @@ enum Said {
     Saml(String),
 }
 
+impl Said {
+    /// Whether it can be the answer to this start. For SAML only the helper can tell, later.
+    fn fits(&self, step: &Step) -> bool {
+        match (step, self) {
+            (Step::Oidc(kept), Self::Oidc(Answered { state: Some(state), .. })) => {
+                Callback::new(Secret::from(""), state, (**kept).clone()).is_ok()
+            }
+            (Step::Saml { .. }, Self::Saml(_)) => true,
+            _ => false,
+        }
+    }
+}
+
 /// Who signed in at the provider.
 struct Who {
     /// Together with the provider's name, because a new provider can use the same ids for others.
@@ -348,9 +361,11 @@ async fn finish(
     said: Said,
 ) -> Response {
     let now = state.cx.clock.now_ms();
-    // Taking it first makes every answer count once, also one that is refused below.
-    let waiting = guard::cookie(headers, COOKIE).and_then(|token| waiting::take(token, now));
-    let Some(waiting) = waiting.filter(|waiting| waiting.connection_id == id) else {
+    // Taking it first makes every answer count once, also one that is refused below. An answer to
+    // another tab, or one that another website made up, takes nothing and leaves the cookie.
+    let fits = |waiting: &Waiting| waiting.connection_id == id && said.fits(&waiting.step);
+    let waiting = guard::cookie(headers, COOKIE).and_then(|token| waiting::take(token, now, fits));
+    let Some(waiting) = waiting else {
         return Problem::Expired.into_response();
     };
     let (row, settings) = match enabled(state, id).await {

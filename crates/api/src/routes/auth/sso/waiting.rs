@@ -78,9 +78,18 @@ pub fn add(waiting: Waiting) -> Result<String> {
     Ok(token)
 }
 
-/// Gives it out once, whatever becomes of the answer.
-pub fn take(token: &str, now_ms: i64) -> Option<Waiting> {
-    all().remove(&hash_token(token)).filter(|waiting| !is_over(waiting, now_ms))
+/// Gives it out once, whatever becomes of the answer. If the answer does not fit, it stays: all tabs
+/// of a browser share one token, so an older tab could end the sign-in of a newer one.
+pub fn take(token: &str, now_ms: i64, fits: impl FnOnce(&Waiting) -> bool) -> Option<Waiting> {
+    let token = hash_token(token);
+    // Locked from here to the end, so that two answers at the same time do not both get it.
+    let mut all = all();
+    let waiting = all.get(&token)?;
+    if is_over(waiting, now_ms) {
+        all.remove(&token);
+        return None;
+    }
+    if fits(waiting) { all.remove(&token) } else { None }
 }
 
 #[cfg(test)]
@@ -111,7 +120,12 @@ mod tests {
         assert!(is_full_for(ip6(9999), 1000));
         assert!(!is_full_for(ip, 1000 + MINUTES * 60 * 1000), "they are over by then");
         let token = add(waiting(1000)).unwrap();
-        assert!(take(&token, 1000).is_some());
-        assert!(take(&token, 1000).is_none());
+        assert!(take(&token, 1000, |_| false).is_none());
+        assert!(take(&token, 1000, |_| true).is_some(), "what does not fit uses nothing up");
+        assert!(take(&token, 1000, |_| true).is_none());
+        let token = add(waiting(1000)).unwrap();
+        let over = 1000 + MINUTES * 60 * 1000;
+        assert!(take(&token, over, |_| true).is_none());
+        assert!(take(&token, 1000, |_| true).is_none(), "it is gone");
     }
 }
