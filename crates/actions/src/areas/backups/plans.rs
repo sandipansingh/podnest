@@ -1,7 +1,9 @@
 //! When backups are made by themselves, and how many are kept.
 
 use async_trait::async_trait;
-use podnest_core::{Error, OrInternal, Result, created_at_ms, new_id};
+use chrono::DateTime;
+use chrono_tz::Tz;
+use podnest_core::{Clock, Error, OrInternal, Result, SystemClock, created_at_ms, new_id};
 use podnest_db::{
     WriteTx,
     entities::{backup_plans, backup_stores, backups},
@@ -13,7 +15,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{DAY_MS, PODNEST, Schedule, Thing, store_of_team, warnings_of};
+use super::{ByTime, DAY_MS, Kept, PODNEST, Schedule, Thing, store_of_team, warnings_of};
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
 const MOST_KEPT: i64 = 10_000;
@@ -27,15 +29,22 @@ fn limit(field: &str, value: Option<i64>) -> Result<Option<i64>> {
     }
 }
 
-fn describe(plan: &backup_plans::Model) -> Value {
-    json!({
+fn describe(plan: &backup_plans::Model, by_time: Option<ByTime>) -> Value {
+    let mut all = json!({
         "store_id": plan.store_id,
         "schedule": plan.schedule,
         "time_zone": plan.time_zone,
         "keep_count": plan.keep_count,
         "keep_days": plan.keep_days,
         "enabled": plan.enabled,
-    })
+    });
+    // Left out without them: changes from before Podnest had these can still be undone.
+    if let Some(ByTime { daily, weekly, monthly }) = by_time {
+        all["keep_daily"] = daily.into();
+        all["keep_weekly"] = weekly.into();
+        all["keep_monthly"] = monthly.into();
+    }
+    all
 }
 
 /// A plan and what it protects. A plan of a service in the bin counts as missing.
@@ -50,6 +59,7 @@ async fn find(tx: &WriteTx, id: &str) -> Result<(backup_plans::Model, Thing)> {
 async fn check(
     tx: &WriteTx,
     plan: &mut backup_plans::Model,
+    by_time: ByTime,
     team_id: &str,
 ) -> Result<backup_stores::Model> {
     let store = store_of_team(&**tx, &plan.store_id, team_id).await?;
@@ -57,7 +67,42 @@ async fn check(
     Schedule::parse(&plan.schedule, &plan.time_zone)?;
     plan.keep_count = limit("keep_count", plan.keep_count)?;
     plan.keep_days = limit("keep_days", plan.keep_days)?;
+    limit("keep_daily", Some(by_time.daily))?;
+    limit("keep_weekly", Some(by_time.weekly))?;
+    limit("keep_monthly", Some(by_time.monthly))?;
+    // One of them would delete what the other one keeps.
+    let other = [("keep_count", plan.keep_count), ("keep_days", plan.keep_days)];
+    if let Some((field, _)) = other.iter().find(|(_, limit)| limit.is_some())
+        && by_time.any().is_some()
+    {
+        return Err(Error::invalid(
+            *field,
+            "Leave this empty, or do not keep backups by day, week and month.",
+        ));
+    }
     Ok(store)
+}
+
+/// Which backups a change deletes. Undo does not bring them back, so a person sees them first.
+fn warn_of_lost(lost: &[backups::Model], zone: &str) -> Option<String> {
+    const NAMED: usize = 10;
+    let zone: Tz = zone.parse().unwrap_or_default();
+    let time = |row: &backups::Model| {
+        let made = DateTime::from_timestamp_millis(created_at_ms(&row.id)?)?;
+        Some(made.with_timezone(&zone).format("%-d %B %Y at %H:%M").to_string())
+    };
+    let times: Vec<_> = lost.iter().filter_map(time).collect();
+    let (newest, oldest) = (times.first()?, times.last()?);
+    let what = match times.len() {
+        1 => format!("The backup from {newest} is"),
+        count @ 2..=NAMED => format!("{count} backups are"),
+        count => format!("{count} backups from {oldest} to {newest} are"),
+    };
+    let list = match times.len() {
+        2..=NAMED => format!(" They are from {}.", times.join(", ")),
+        _ => String::new(),
+    };
+    Some(format!("{what} deleted soon after this, and Undo does not bring them back.{list}"))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,6 +131,8 @@ mod backup_plan {
         pub keep_count: Option<i64>,
         pub keep_days: Option<i64>,
         pub enabled: bool,
+        #[serde(default)]
+        pub by_time: super::ByTime,
     }
 
     impl From<Row> for Model {
@@ -125,8 +172,15 @@ impl CreatePlan {
             keep_count,
             keep_days,
             enabled: true,
+            by_time: ByTime::default(),
         };
         Self { row, offline: false }
+    }
+
+    /// The newest of so many days, weeks and months, in place of a number or an age.
+    pub fn by_time(mut self, by_time: ByTime) -> Self {
+        self.row.by_time = by_time;
+        self
     }
 
     /// Only this database inside a project, by its name in the Compose file.
@@ -148,7 +202,7 @@ impl CreatePlan {
         let thing = self.thing(tx).await?;
         thing.check_told(self.offline)?;
         let mut row = self.row.clone().into();
-        let store = check(tx, &mut row, thing.team_id()).await?;
+        let store = check(tx, &mut row, self.row.by_time, thing.team_id()).await?;
         Ok((row, thing.warnings(&store)))
     }
 
@@ -160,8 +214,8 @@ impl CreatePlan {
         team_id: &str,
     ) -> Result<(Value, Vec<String>)> {
         let mut row = self.row.clone().into();
-        let store = check(tx, &mut row, team_id).await?;
-        Ok((describe(&row), warnings_of(&store, false, true)))
+        let store = check(tx, &mut row, self.row.by_time, team_id).await?;
+        Ok((describe(&row, self.row.by_time.any()), warnings_of(&store, false, true)))
     }
 }
 
@@ -189,14 +243,16 @@ impl Action for CreatePlan {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (row, warnings) = self.checked(tx).await?;
-        Ok(Change { after: describe(&row), warnings, ..Default::default() })
+        Ok(Change { after: describe(&row, self.row.by_time.any()), warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (row, _) = self.checked(tx).await?;
         self.thing(tx).await?.check_part(cx, tx).await?;
-        let expects = describe(&row);
+        let by_time = self.row.by_time.any();
+        let expects = describe(&row, by_time);
         backup_plans::Entity::insert(row.into_active_model()).exec_without_returning(&**tx).await?;
+        ByTime::save(tx, &self.row.id, by_time).await?;
         let args = json!({ "id": self.row.id });
         Ok((Ref { id: self.row.id.clone() }, Undo::Run { action: DeletePlan::NAME, args, expects }))
     }
@@ -245,6 +301,9 @@ pub struct PlanEdit {
     pub time_zone: Option<String>,
     pub keep_count: Option<i64>,
     pub keep_days: Option<i64>,
+    pub keep_daily: Option<i64>,
+    pub keep_weekly: Option<i64>,
+    pub keep_monthly: Option<i64>,
     pub enabled: Option<bool>,
 }
 
@@ -254,11 +313,11 @@ pub struct ChangePlan {
     pub edit: PlanEdit,
 }
 
+/// A plan with what it keeps by time.
+type Full = (backup_plans::Model, Option<ByTime>);
+
 impl ChangePlan {
-    async fn rows(
-        &self,
-        tx: &WriteTx,
-    ) -> Result<(backup_plans::Model, backup_plans::Model, Vec<String>)> {
+    async fn rows(&self, tx: &WriteTx) -> Result<(Full, Full, Vec<String>)> {
         let (old, thing) = find(tx, &self.id).await?;
         let edit = self.edit.clone();
         let mut new = backup_plans::Model {
@@ -272,9 +331,17 @@ impl ChangePlan {
             keep_days: edit.keep_days.or(old.keep_days),
             enabled: edit.enabled.unwrap_or(old.enabled),
         };
-        let store = check(tx, &mut new, thing.team_id()).await?;
+        let had = ByTime::of(&**tx, &self.id).await?;
+        let before = had.unwrap_or_default();
+        let keeps = ByTime {
+            daily: edit.keep_daily.unwrap_or(before.daily),
+            weekly: edit.keep_weekly.unwrap_or(before.weekly),
+            monthly: edit.keep_monthly.unwrap_or(before.monthly),
+        };
+        let store = check(tx, &mut new, keeps, thing.team_id()).await?;
         let moved = old.store_id != new.store_id;
-        Ok((old, new, if moved { thing.warnings(&store) } else { Vec::new() }))
+        let warnings = if moved { thing.warnings(&store) } else { Vec::new() };
+        Ok(((old, had), (new, keeps.any()), warnings))
     }
 }
 
@@ -297,21 +364,17 @@ impl Action for ChangePlan {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let (old, new, mut warnings) = self.rows(tx).await?;
-        let less = |old: Option<i64>, new: Option<i64>| {
-            new.is_some_and(|new| old.is_none_or(|old| new < old))
-        };
-        if less(old.keep_count, new.keep_count) || less(old.keep_days, new.keep_days) {
-            warnings.push("Older backups that are over the new limit are deleted.".to_owned());
-        }
+        let ((old, had), (new, keeps), mut warnings) = self.rows(tx).await?;
+        let lost = Kept::load(&**tx).await?.lost(&new, keeps, SystemClock.now_ms());
+        warnings.extend(warn_of_lost(&lost, &new.time_zone));
         if old.enabled && !new.enabled {
             warnings.push("No more backups are made until it is switched on again.".to_owned());
         }
-        Ok(Change { before: describe(&old), after: describe(&new), warnings })
+        Ok(Change { before: describe(&old, had), after: describe(&new, keeps), warnings })
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let (old, new, _) = self.rows(tx).await?;
+        let ((old, had), (new, keeps), _) = self.rows(tx).await?;
         if old.keep_days != new.keep_days {
             let made = backups::Entity::find().filter(backups::Column::PlanId.eq(&self.id));
             for backup in made.all(&**tx).await? {
@@ -321,15 +384,20 @@ impl Action for ChangePlan {
                 backup.update(&**tx).await?;
             }
         }
-        let expects = describe(&new);
+        ByTime::save(tx, &self.id, keeps).await?;
+        let expects = describe(&new, keeps);
         let row = new.into_active_model().reset_all();
         row.update(&**tx).await?;
+        let had = had.unwrap_or_default();
         let edit = PlanEdit {
             store_id: Some(old.store_id),
             schedule: Some(old.schedule),
             time_zone: Some(old.time_zone),
             keep_count: Some(old.keep_count.unwrap_or(0)),
             keep_days: Some(old.keep_days.unwrap_or(0)),
+            keep_daily: Some(had.daily),
+            keep_weekly: Some(had.weekly),
+            keep_monthly: Some(had.monthly),
             enabled: Some(old.enabled),
         };
         let args = serde_json::to_value(Self { id: self.id.clone(), edit }).internal()?;
@@ -362,7 +430,8 @@ impl Action for DeletePlan {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let before = describe(&find(tx, &self.id).await?.0);
+        let by_time = ByTime::of(&**tx, &self.id).await?;
+        let before = describe(&find(tx, &self.id).await?.0, by_time);
         let warnings = vec!["No more backups are made by this plan. Those it made stay.".into()];
         Ok(Change { before, after: Value::Null, warnings })
     }
@@ -379,10 +448,12 @@ impl Action for DeletePlan {
             keep_count: plan.keep_count,
             keep_days: plan.keep_days,
             enabled: plan.enabled,
+            by_time: ByTime::of(&**tx, &self.id).await?.unwrap_or_default(),
         };
         // It may have volumes by the time the plan comes back.
         let again = PutBackPlan(CreatePlan { row, offline: true });
         plan.delete(&**tx).await?;
+        ByTime::forget(tx, [&*self.id]).await?;
         let undo = Undo::Run {
             action: PutBackPlan::NAME,
             args: serde_json::to_value(again).internal()?,

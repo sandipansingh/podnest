@@ -5,7 +5,8 @@ use axum::{
 use podnest_actions::{
     Ref,
     areas::backups::{
-        ChangePlan, CreatePlan, DeletePlan, PODNEST, PlanEdit, Schedule, Thing, goes_offline,
+        ByTime, ChangePlan, CreatePlan, DeletePlan, PODNEST, PlanEdit, Schedule, Thing,
+        goes_offline,
     },
 };
 use podnest_core::{Error, Result};
@@ -49,13 +50,21 @@ pub struct BackupPlan {
     pub keep_count: Option<i64>,
     /// Empty means that their age has no limit
     pub keep_days: Option<i64>,
+    /// The newest backup of so many days, in the time zone of the plan. Days without one do not count
+    pub keep_daily: Option<i64>,
+    /// The newest backup of so many weeks, from Monday to Sunday
+    pub keep_weekly: Option<i64>,
+    /// The newest backup of so many months
+    pub keep_monthly: Option<i64>,
     pub enabled: bool,
     /// Empty while it is switched off
     pub next_run_at: Option<i64>,
 }
 
 impl BackupPlan {
-    fn show(row: backup_plans::Model, now_ms: i64) -> Self {
+    fn show(row: backup_plans::Model, by_time: Option<ByTime>, now_ms: i64) -> Self {
+        let by_time = by_time.unwrap_or_default();
+        let some = |count| Some(count).filter(|&count| count > 0);
         let next = || Schedule::parse(&row.schedule, &row.time_zone).ok()?.after(now_ms);
         Self {
             next_run_at: row.enabled.then(next).flatten(),
@@ -67,6 +76,9 @@ impl BackupPlan {
             time_zone: row.time_zone,
             keep_count: row.keep_count,
             keep_days: row.keep_days,
+            keep_daily: some(by_time.daily),
+            keep_weekly: some(by_time.weekly),
+            keep_monthly: some(by_time.monthly),
             enabled: row.enabled,
         }
     }
@@ -103,7 +115,11 @@ async fn list_plans(
     }
     let now = state.cx.clock.now_ms();
     let id_of = |row: &backup_plans::Model| row.id.clone();
-    let show = |row: backup_plans::Model| Some(BackupPlan::show(row, now));
+    let all = ByTime::all(db).await?;
+    let show = |row: backup_plans::Model| {
+        let by_time = all.get(&row.id).copied().flatten();
+        Some(BackupPlan::show(row, by_time, now))
+    };
     let id = backup_plans::Column::Id;
     Ok(Json(page.read(db, rows, id, Order::OldestFirst, id_of, show).await?))
 }
@@ -121,7 +137,8 @@ async fn read_plan(
     let row = backup_plans::Entity::find_by_id(&id).one(db).await?.ok_or_else(missing)?;
     let thing = Thing::find_saved(db, row.service_id.as_deref(), row.part.as_deref()).await?;
     caller.require("backups.read", &thing.target("backup plan", &id))?;
-    Ok(Json(BackupPlan::show(row, state.cx.clock.now_ms())))
+    let by_time = ByTime::of(db, &id).await?;
+    Ok(Json(BackupPlan::show(row, by_time, state.cx.clock.now_ms())))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -137,6 +154,12 @@ pub struct NewBackupPlan {
     pub time_zone: Option<String>,
     pub keep_count: Option<i64>,
     pub keep_days: Option<i64>,
+    /// The newest backup of so many days. Not together with `keep_count` or `keep_days`
+    pub keep_daily: Option<i64>,
+    /// The newest backup of so many weeks, from Monday to Sunday
+    pub keep_weekly: Option<i64>,
+    /// The newest backup of so many months
+    pub keep_monthly: Option<i64>,
 }
 
 /// Back up regularly
@@ -157,6 +180,11 @@ async fn create_plan(
         new.keep_count,
         new.keep_days,
     )
+    .by_time(ByTime {
+        daily: new.keep_daily.unwrap_or(0),
+        weekly: new.keep_weekly.unwrap_or(0),
+        monthly: new.keep_monthly.unwrap_or(0),
+    })
     .only(new.part)
     .offline(offline);
     caller.change(&state, plan, action).await
@@ -171,6 +199,12 @@ pub struct EditBackupPlan {
     pub keep_count: Option<i64>,
     /// `0` takes the limit away
     pub keep_days: Option<i64>,
+    /// `0` keeps none by day. Not together with `keep_count` or `keep_days`
+    pub keep_daily: Option<i64>,
+    /// `0` keeps none by week
+    pub keep_weekly: Option<i64>,
+    /// `0` keeps none by month
+    pub keep_monthly: Option<i64>,
     pub enabled: Option<bool>,
 }
 
@@ -191,6 +225,9 @@ async fn change_plan(
         time_zone: edit.time_zone,
         keep_count: edit.keep_count,
         keep_days: edit.keep_days,
+        keep_daily: edit.keep_daily,
+        keep_weekly: edit.keep_weekly,
+        keep_monthly: edit.keep_monthly,
         enabled: edit.enabled,
     };
     caller.change(&state, plan, ChangePlan { id, edit }).await

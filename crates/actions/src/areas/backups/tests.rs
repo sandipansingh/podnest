@@ -476,6 +476,116 @@ async fn a_plan_is_checked_changed_and_brought_back() {
 }
 
 #[tokio::test]
+async fn a_plan_keeps_by_day_week_and_month() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let saved = async |id: &str| ByTime::of(shop.cx.db.read(), id).await.unwrap();
+        let all = ByTime { daily: 7, weekly: 4, monthly: 6 };
+        // A number and these together would delete what the other one keeps.
+        let both = shop.new_plan("0 3 * * *", None).by_time(all);
+        assert_eq!(field(shop.fails(both).await), "keep_count");
+        let new = |by_time| {
+            let (service, store) = (shop.service.clone(), shop.store.clone());
+            CreatePlan::new(service, store, "0 * * * *".into(), None, None, None).by_time(by_time)
+        };
+        let wrong = new(ByTime { weekly: -1, ..all });
+        assert_eq!(field(shop.fails(wrong).await), "keep_weekly");
+        let id = shop.run(new(all)).await.0.id;
+        assert_eq!(saved(&id).await, Some(all));
+        let change = |edit| ChangePlan { id: id.clone(), edit };
+        let edit = PlanEdit { keep_days: Some(3), ..Default::default() };
+        assert_eq!(field(shop.fails(change(edit)).await), "keep_days");
+
+        let edit = PlanEdit { keep_monthly: Some(0), ..Default::default() };
+        let (_, event) = shop.run(change(edit)).await;
+        assert_eq!(saved(&id).await, Some(ByTime { monthly: 0, ..all }));
+        shop.undo(&event).await;
+        assert_eq!(saved(&id).await, Some(all));
+        let edit = PlanEdit {
+            keep_count: Some(5),
+            keep_daily: Some(0),
+            keep_weekly: Some(0),
+            keep_monthly: Some(0),
+            ..Default::default()
+        };
+        let (_, event) = shop.run(change(edit)).await;
+        assert_eq!(saved(&id).await, None);
+        assert_eq!(shop.plan_row(&id).await.unwrap().keep_count, Some(5));
+        shop.undo(&event).await;
+        assert_eq!(saved(&id).await, Some(all));
+        assert_eq!(shop.plan_row(&id).await.unwrap().keep_count, None);
+
+        let (_, event) = shop.run(DeletePlan { id: id.clone() }).await;
+        assert_eq!(saved(&id).await, None);
+        shop.undo(&event).await;
+        assert_eq!(saved(&id).await, Some(all));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        service_removed(&shop.cx, &tx, std::slice::from_ref(&shop.service)).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(ByTime::all(shop.cx.db.read()).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+/// Good backups of a plan, made one after the other on the same day.
+async fn good_ones(shop: &Shop, plan: &str, count: usize) -> Vec<String> {
+    let mut all = Vec::new();
+    for _ in 0..count {
+        let new = NewBackup {
+            service_id: shop.service.clone(),
+            part: None,
+            store_id: shop.store.clone(),
+            plan_id: Some(plan.to_owned()),
+            reason: BackupReason::Schedule,
+            expires_at: None,
+        };
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let id = enqueue(&shop.cx, &tx, new).await.unwrap();
+        let mut row = find_backup(&tx, &id).await.unwrap().into_active_model();
+        row.state = Set(BackupState::Done);
+        row.verified_at = Set(Some(1));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        all.push(id);
+    }
+    shop.finish_jobs().await;
+    all
+}
+
+#[tokio::test]
+async fn a_stricter_plan_names_what_it_deletes() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let plan = shop.plan().await;
+        let made = good_ones(&shop, &plan, 4).await;
+        let warnings = async |edit| {
+            let change = ChangePlan { id: plan.clone(), edit };
+            crate::preview(&shop.cx, &shop.team.admin, change).await.unwrap().warnings
+        };
+        let count = |count| PlanEdit { keep_count: Some(count), ..Default::default() };
+        assert!(warnings(count(4)).await.is_empty());
+        let one = warnings(count(3)).await;
+        assert!(one[0].starts_with("The backup from "), "{one:?}");
+        let three = warnings(count(1)).await;
+        assert!(three[0].starts_with("3 backups are deleted"), "{three:?}");
+        assert!(three[0].contains("Undo does not bring them back. They are from "), "{three:?}");
+
+        // One that is being deleted holds no place, or the next good one would go too.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        remove_later(&shop.cx, &tx, &made[3]).await.unwrap();
+        tx.commit().await.unwrap();
+        let old = Kept::load(shop.cx.db.read()).await.unwrap();
+        assert!(old.old(i64::MAX).is_empty());
+        let edit = count(1);
+        shop.run(ChangePlan { id: plan.clone(), edit }).await;
+        let kept = Kept::load(shop.cx.db.read()).await.unwrap();
+        let old: Vec<_> = kept.old(i64::MAX).into_iter().map(|row| row.id.clone()).collect();
+        assert_eq!(old, [made[1].clone(), made[0].clone()]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_password_of_a_store_cannot_be_sent_elsewhere() {
     both(|db| async move {
         let shop = Shop::new(db).await;

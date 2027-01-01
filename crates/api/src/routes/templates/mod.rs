@@ -10,9 +10,12 @@ use axum::{
 };
 use podnest_actions::{
     ActorKind, Ref,
-    areas::templates::{
-        self, ChangeTeamTemplate, ChangeTemplateMemory, ChangeTemplateRegistries,
-        CreateTeamTemplate, Definition, DeleteTeamTemplate, UpdateTemplateService,
+    areas::{
+        backups::ByTime,
+        templates::{
+            self, ChangeTeamTemplate, ChangeTemplateMemory, ChangeTemplateRegistries,
+            CreateTeamTemplate, Definition, DeleteTeamTemplate, UpdateTemplateService,
+        },
     },
 };
 use podnest_core::{Error, Secret};
@@ -97,9 +100,15 @@ pub struct InstallBackups {
     pub schedule: Option<String>,
     /// Such as `Asia/Kolkata`. UTC if it is left out
     pub time_zone: Option<String>,
-    /// The newest 7 stay if this and `keep_days` are left out. `0` means no limit
+    /// The newest 7 stay if nothing says what to keep. `0` means no limit
     pub keep_count: Option<i64>,
     pub keep_days: Option<i64>,
+    /// The newest backup of so many days. Not together with `keep_count` or `keep_days`
+    pub keep_daily: Option<i64>,
+    /// The newest backup of so many weeks, from Monday to Sunday
+    pub keep_weekly: Option<i64>,
+    /// The newest backup of so many months
+    pub keep_monthly: Option<i64>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -268,15 +277,18 @@ async fn install(
     }
     action.variables = new.variables;
     action.registries = new.registries;
-    if let Some(InstallBackups { store_id, schedule, time_zone, keep_count, keep_days }) =
-        new.backups
-    {
+    if let Some(backups) = new.backups {
         action = action.with_backups(templates::InstallBackups {
-            store_id,
-            schedule,
-            time_zone,
-            keep_count,
-            keep_days,
+            store_id: backups.store_id,
+            schedule: backups.schedule,
+            time_zone: backups.time_zone,
+            keep_count: backups.keep_count,
+            keep_days: backups.keep_days,
+            by_time: ByTime {
+                daily: backups.keep_daily.unwrap_or(0),
+                weekly: backups.keep_weekly.unwrap_or(0),
+                monthly: backups.keep_monthly.unwrap_or(0),
+            },
         });
     }
     action.apps_domain.clone_from(&state.config.apps_domain);

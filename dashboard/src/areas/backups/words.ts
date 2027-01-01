@@ -31,7 +31,18 @@ export function sizeText(bytes: number): string {
   return `${unit === 0 || size >= 10 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`
 }
 
-export function keepText(plan: Pick<BackupPlan, 'keep_count' | 'keep_days'>): string {
+type Keeps = Pick<
+  BackupPlan,
+  'keep_count' | 'keep_days' | 'keep_daily' | 'keep_weekly' | 'keep_monthly'
+>
+
+export function keepText(plan: Keeps): string {
+  const times = [
+    plan.keep_daily && `${plan.keep_daily} daily`,
+    plan.keep_weekly && `${plan.keep_weekly} weekly`,
+    plan.keep_monthly && `${plan.keep_monthly} monthly`,
+  ].filter(Boolean)
+  if (times.length > 0) return `Keeps ${times.join(', ').replace(/, ([^,]*)$/, ' and $1')}`
   const days = plan.keep_days && `${plan.keep_days} ${plan.keep_days === 1 ? 'day' : 'days'}`
   const count = plan.keep_count === 1 ? 'the newest backup' : `the newest ${plan.keep_count}`
   if (plan.keep_count && days) return `Keeps ${count}, for up to ${days}`

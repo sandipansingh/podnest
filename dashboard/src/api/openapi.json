@@ -788,8 +788,32 @@
               "null"
             ]
           },
+          "keep_daily": {
+            "description": "The newest backup of so many days, in the time zone of the plan. Days without one do not count",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "keep_days": {
             "description": "Empty means that their age has no limit",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_monthly": {
+            "description": "The newest backup of so many months",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_weekly": {
+            "description": "The newest backup of so many weeks, from Monday to Sunday",
             "format": "int64",
             "type": [
               "integer",
@@ -4318,8 +4342,32 @@
               "null"
             ]
           },
+          "keep_daily": {
+            "description": "`0` keeps none by day. Not together with `keep_count` or `keep_days`",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "keep_days": {
             "description": "`0` takes the limit away",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_monthly": {
+            "description": "`0` keeps none by month",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_weekly": {
+            "description": "`0` keeps none by week",
             "format": "int64",
             "type": [
               "integer",
@@ -6782,7 +6830,15 @@
         "description": "It becomes a backup plan like any other. The service is offline while its volumes are copied",
         "properties": {
           "keep_count": {
-            "description": "The newest 7 stay if this and `keep_days` are left out. `0` means no limit",
+            "description": "The newest 7 stay if nothing says what to keep. `0` means no limit",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_daily": {
+            "description": "The newest backup of so many days. Not together with `keep_count` or `keep_days`",
             "format": "int64",
             "type": [
               "integer",
@@ -6790,6 +6846,22 @@
             ]
           },
           "keep_days": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_monthly": {
+            "description": "The newest backup of so many months",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_weekly": {
+            "description": "The newest backup of so many weeks, from Monday to Sunday",
             "format": "int64",
             "type": [
               "integer",
@@ -7859,7 +7931,31 @@
               "null"
             ]
           },
+          "keep_daily": {
+            "description": "The newest backup of so many days. Not together with `keep_count` or `keep_days`",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "keep_days": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_monthly": {
+            "description": "The newest backup of so many months",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_weekly": {
+            "description": "The newest backup of so many weeks, from Monday to Sunday",
             "format": "int64",
             "type": [
               "integer",
@@ -9848,8 +9944,32 @@
                     "null"
                   ]
                 },
+                "keep_daily": {
+                  "description": "The newest backup of so many days, in the time zone of the plan. Days without one do not count",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "keep_days": {
                   "description": "Empty means that their age has no limit",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "keep_monthly": {
+                  "description": "The newest backup of so many months",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "keep_weekly": {
+                  "description": "The newest backup of so many weeks, from Monday to Sunday",
                   "format": "int64",
                   "type": [
                     "integer",

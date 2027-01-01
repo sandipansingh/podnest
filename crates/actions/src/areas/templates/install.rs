@@ -22,7 +22,7 @@ use super::{
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
     areas::{
-        backups::CreatePlan,
+        backups::{ByTime, CreatePlan},
         compose::{
             Checked, StackSettings, check_registries, count_version, for_sealing_map,
             read_connection, save_version,
@@ -73,6 +73,8 @@ pub struct InstallBackups {
     pub time_zone: Option<String>,
     pub keep_count: Option<i64>,
     pub keep_days: Option<i64>,
+    /// In place of the two above.
+    pub by_time: ByTime,
 }
 
 const DAILY: &str = "0 3 * * *";
@@ -119,7 +121,8 @@ impl InstallTemplate {
 
     /// Makes a backup plan together with it. Without a limit, the newest seven stay.
     pub fn with_backups(mut self, new: InstallBackups) -> Self {
-        let keep = new.keep_count.or_else(|| new.keep_days.is_none().then_some(KEEP));
+        let no_rule = new.keep_days.is_none() && new.by_time == ByTime::default();
+        let keep = new.keep_count.or(no_rule.then_some(KEEP));
         let plan = CreatePlan::new(
             self.id.clone(),
             new.store_id,
@@ -127,7 +130,8 @@ impl InstallTemplate {
             new.time_zone,
             keep,
             new.keep_days,
-        );
+        )
+        .by_time(new.by_time);
         // All its volumes are copied.
         self.backups = Some(plan.offline(true));
         self

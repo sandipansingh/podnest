@@ -27,6 +27,7 @@ services:
       timeout: 20s
       retries: 10
     restart: unless-stopped
+    mem_limit: 3g
   postgres:
     image: postgres:18
     environment:

@@ -3,7 +3,10 @@ use podnest_db::{
     Db,
     entities::*,
     kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, StoreKind},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
     testing::both,
     values::Json,
 };
@@ -13,7 +16,7 @@ use super::*;
 use crate::{
     Action, Actor, ActorKind, Change, Cx, Outcome,
     areas::{
-        backups::{ChangePlan, CreateStore, PlanEdit},
+        backups::{ByTime, ChangePlan, CreateStore, PlanEdit},
         compose::StackSettings,
         connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
@@ -282,6 +285,14 @@ async fn an_install_can_bring_its_backup_plan() {
             (with(&store_id, |new| new.schedule = Some("often".into())), "schedule"),
             (with(&store_id, |new| new.time_zone = Some("Mars".into())), "time_zone"),
             (with(&store_id, |new| new.keep_count = Some(-1)), "keep_count"),
+            (with(&store_id, |new| new.by_time.weekly = -1), "keep_weekly"),
+            (
+                with(&store_id, |new| {
+                    new.keep_count = Some(3);
+                    new.by_time.daily = 7;
+                }),
+                "keep_count",
+            ),
         ] {
             let Error::Invalid { field: found, .. } = error(run(cx, &team.admin, action).await)
             else {
@@ -314,6 +325,18 @@ async fn an_install_can_bring_its_backup_plan() {
             edit: PlanEdit { enabled: Some(false), ..Default::default() },
         };
         done(run(cx, &team.admin, change).await);
+
+        // The usual seven would delete what is kept by day, week and month.
+        let by_time = ByTime { daily: 7, weekly: 4, monthly: 0 };
+        let mut backups = InstallBackups { store_id, ..Default::default() };
+        backups.by_time = by_time;
+        let mut action = install.action().with_backups(backups);
+        action.name = "Second".into();
+        let (made, _) = done(run(cx, &team.admin, action).await);
+        let plan = backup_plans::Entity::find().filter(backup_plans::Column::ServiceId.eq(made.id));
+        let plan = plan.one(cx.db.read()).await.unwrap().unwrap();
+        assert_eq!((plan.keep_count, plan.keep_days), (None, None));
+        assert_eq!(ByTime::of(cx.db.read(), &plan.id).await.unwrap(), Some(by_time));
     })
     .await;
 }

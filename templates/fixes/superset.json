@@ -1,0 +1,3 @@
+{
+  "compose": { "services": { "superset": { "mem_limit": "3g" } } }
+}

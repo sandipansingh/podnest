@@ -22,8 +22,8 @@ use podnest_actions::{
     Action, LOCAL_SERVER, Outcome,
     areas::{
         backups::{
-            CreateBackup, CreatePlan, CreateStore, DeleteBackup, Fields, PODNEST, RestoreData,
-            held_data, is_own,
+            ChangePlan, CreateBackup, CreatePlan, CreateStore, DeleteBackup, Fields, PODNEST,
+            PlanEdit, RestoreData, held_data, is_own,
         },
         databases::{CreateDatabase, NewDatabase},
         projects::CreateProject,
@@ -1023,6 +1023,24 @@ async fn a_plan_makes_missed_backups_once_and_keeps_the_wanted_number() {
         }
         assert_eq!(shop.rows().await.len(), 2);
         assert_eq!(shop.files(), 2);
+
+        // By day, the one that passed its check stays until the newest does too.
+        let edit = PlanEdit { keep_count: Some(0), keep_daily: Some(1), ..Default::default() };
+        shop.run(ChangePlan { id: old, edit }).await;
+        let rows = shop.rows().await;
+        let [older, newest] = &rows[..] else { panic!("{rows:?}") };
+        for (row, left) in [(older, 2), (newest, 1)] {
+            let tx = shop.engine.cx.db.begin_write().await.unwrap();
+            let mut checked = row.clone().into_active_model();
+            checked.verified_at = Set(Some(1));
+            checked.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            shop.backups().tidy().await.unwrap();
+            assert_eq!(shop.work().await, None);
+            assert_eq!(shop.files(), left);
+        }
+        let left: Vec<_> = shop.rows().await.into_iter().map(|row| row.id).collect();
+        assert_eq!(left, std::slice::from_ref(&newest.id));
     })
     .await;
 }
