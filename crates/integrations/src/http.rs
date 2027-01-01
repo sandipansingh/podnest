@@ -1,5 +1,7 @@
 //! How providers talk to the outside.
 
+pub(crate) mod trust;
+
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
@@ -12,6 +14,7 @@ use url::Url;
 use crate::{
     Settings,
     network::{Reach, Unreachable},
+    settings::Read,
 };
 
 /// The longest answer that is read, in bytes, unless a caller sets another limit.
@@ -34,6 +37,20 @@ pub(crate) struct Http {
 
 impl Http {
     pub(crate) fn new(provider: &'static str, settings: &Settings) -> Result<Self> {
+        Self::build(provider, settings, None)
+    }
+
+    /// Like `new`, for a provider with the field `trust::FIELD`: a server of a person's own, whose
+    /// certificate no public authority signed.
+    pub(crate) fn trusting(provider: &'static str, settings: &Settings) -> Result<Self> {
+        Self::build(provider, settings, settings.optional(trust::FIELD))
+    }
+
+    fn build(
+        provider: &'static str,
+        settings: &Settings,
+        certificate: Option<Secret>,
+    ) -> Result<Self> {
         let reach = settings.reach;
         let client = Client::builder()
             .user_agent(concat!("Podnest/", env!("CARGO_PKG_VERSION")))
@@ -42,6 +59,10 @@ impl Http {
             .timeout(Duration::from_secs(30))
             // Following one could hand a token to somebody else, or lead into this network.
             .redirect(Policy::none());
+        let client = match certificate {
+            Some(pem) => trust::add(client, pem.expose())?,
+            None => client,
+        };
         let client = reach.guard(client).build().map_err(|error| Error::Internal(error.into()))?;
         let mut settings: Vec<_> = settings.values().cloned().collect();
         // The longest first, in case one is a part of another.
@@ -183,6 +204,8 @@ impl Http {
             refusal
         } else if error.is_timeout() {
             self.error("did not answer in time.")
+        } else if trust::is_cause_of(&error) {
+            self.error("has a certificate that Podnest does not trust.")
         } else if error.is_connect() {
             self.error("could not be reached. Check the address and the network.")
         } else {

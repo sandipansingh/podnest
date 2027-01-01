@@ -27,7 +27,7 @@ use super::{BackupStore, BoxRead, StoredFile, check_name};
 use crate::{
     Field, Label, Provider, Settings,
     aws::{Signer, set_query},
-    http::{Http, join},
+    http::{Http, join, trust},
     settings::Read,
 };
 
@@ -69,6 +69,13 @@ inventory::submit! {
                 "Part size in MB",
                 "Large files are sent in parts of this size, and one part is held in memory. A \
                  file can have 10,000 parts. If empty, it is 32, enough for files up to 312 GB.",
+            )
+            .optional(),
+            Field::text(
+                trust::FIELD,
+                "Certificate",
+                "Only if the server uses a certificate of its own. Paste it here, or the one of the \
+                 authority that signed it. It starts with -----BEGIN CERTIFICATE-----.",
             )
             .optional(),
         ],
@@ -204,7 +211,7 @@ impl Bucket {
             None => PART_SIZE,
         };
         Ok(Self {
-            http: Http::new("S3 storage", &settings)?,
+            http: Http::trusting("S3 storage", &settings)?,
             url,
             signer: Signer {
                 access_key_id: settings.need("access_key")?,
