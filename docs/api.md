@@ -71,7 +71,7 @@ saved and deleted with `?path=`.
 | Programs outside Podnest | `GET` and `POST /outside-sites` · `PATCH` and `DELETE /outside-sites/{id}` (a domain that leads to an address of another machine, only for an Owner of the install. The list says in `active` whether visitors get in, and in `problem` why not) |
 | Status pages | CRUD `/status-pages` · `POST /status-pages/{id}/notes` · `PUT` and `DELETE /status-pages/{id}/notes/{note}` · `GET /status/{id}`, which everyone can read without signing in while the page is on |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
-| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET` and `PUT /account-mail` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/features` (what this version leaves out) · `GET /system/version` · `POST /system/update` · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET` and `PUT /account-mail` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/features` (what this version leaves out) · `GET /system/version` · `POST /system/update` · `GET` and `PUT /system/dashboard-addresses` (which IP addresses can open the dashboard; webhooks, deploy hooks, public status pages and the login gate stay open) · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
 
 `GET /providers` describes every integration and the fields it needs, so the dashboard builds each
 form by itself. Adding an integration needs no dashboard work.

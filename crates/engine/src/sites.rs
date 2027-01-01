@@ -8,7 +8,7 @@ use std::{
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        app_sleep,
+        app_sleep, dashboard_addresses,
         deploys::{Addresses, is_https, stopped_apps},
         gate, request_logs,
         services::Reach,
@@ -115,7 +115,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
-        let (headers, rules) = Default::default();
+        let headers = BTreeMap::new();
+        let rules = dashboard_addresses::rules(engine.cx.db.read()).await?;
         let (gate, log, sleep) = (None, None, None);
         let to = SiteTarget::Dashboard;
         let dashboard =
