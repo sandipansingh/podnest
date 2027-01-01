@@ -190,7 +190,7 @@ mod tests {
             let found = search.names_in(format!("x{{y:'{text}'}}").as_bytes());
             assert_eq!(found, ["KEY"].into(), "{text}");
         }
-        assert!(search.names_in(KEY[..KEY.len() - 3].as_bytes()).is_empty());
+        assert!(search.names_in(&KEY.as_bytes()[..KEY.len() - 3]).is_empty());
         assert!(search.names_in(b"").is_empty());
     }
 
