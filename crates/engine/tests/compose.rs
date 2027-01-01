@@ -414,16 +414,19 @@ services:
 "#;
         let dockerfile = "FROM busybox:1.37\nARG WORD\nCOPY . /www\nRUN echo $WORD > /www/word\n\
                           CMD echo $GREETING > /www/greeting; exec httpd -f -h /www\n";
-        let push = |page: &str, conf: &str| {
-            repo.push(&[
+        let push = |page: &str, conf: &str, more: &[(&str, &str)]| {
+            let files = [
                 ("deploy/compose.yaml", file),
                 ("deploy/app/Dockerfile", dockerfile),
                 ("deploy/app/index.html", page),
                 ("deploy/conf/a", conf),
                 ("deploy/conf/b", "b1 $HOME ${WORD}"),
-            ])
+            ];
+            repo.push(&[&files, more].concat())
         };
-        let commit = push("one", "a1");
+        let more =
+            ["old", "deep/old", "changed", "turns"].map(|path| format!("deploy/conf/{path}"));
+        let commit = push("one", "a1", &more.each_ref().map(|path| (path.as_str(), "first")));
         let mut stack = Stack::new("");
         stack.path = Some("deploy/compose.yaml".into());
         stack.env.insert("WORD".into(), "built".into());
@@ -443,10 +446,13 @@ services:
         assert_eq!(shop.visit("/word").await, ok("built"));
         assert_eq!(shop.visit("/greeting").await, ok("hello"));
         assert_eq!(shop.sh("web", "cat /conf/a /conf/b"), "a1b1 $HOME ${WORD}");
-        shop.sh("web", "echo mine > /conf/b; echo kept > /data/x");
+        shop.sh("web", "echo mine > /conf/b; echo mine > /conf/changed; echo kept > /data/x");
 
-        push("two", "a2");
+        // What is deleted there goes here too, unless the app changed it.
+        push("two", "a2", &[("deploy/conf/turns/inside", "second")]);
         shop.works().await;
+        let all = "./a ./b ./changed ./turns/inside";
+        assert_eq!(shop.sh("web", "cd /conf; find . -type f | sort | xargs"), all);
         assert_eq!(shop.visit("/").await, ok("two"));
         assert_eq!(shop.sh("web", "cat /conf/a /conf/b /data/x"), "a2mine\nkept");
 
@@ -457,6 +463,10 @@ services:
         assert_eq!(shop.live().await, Some(first.id));
         assert_eq!(shop.visit("/").await, ok("one"));
         assert_eq!(shop.sh("web", "cat /conf/a /conf/b /data/x"), "a1mine\nkept");
+        assert_eq!(
+            shop.sh("web", "cat /conf/old /conf/deep/old /conf/turns /conf/changed"),
+            "firstfirstfirstmine"
+        );
     });
 }
 
@@ -519,6 +529,45 @@ fn a_build_gets_only_the_env_vars_that_are_for_it() {
         // The file itself passes one on, so that one arrives.
         assert_eq!(shop.visit("/").await, ok("BUILDS FILE 15"));
         assert_eq!(shop.visit("/runs").await, ok("value-of-RUNS"));
+    });
+}
+
+#[test]
+fn a_service_gets_the_time_to_stop_that_it_asks_for() {
+    run(async {
+        let world = World::new().await;
+        let file = r#"
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    stop_grace_period: 40s
+    environment: { ROUND: "${ROUND}" }
+    command:
+      - sh
+      - -c
+      - |
+        trap 'kill $$!; sleep 12; echo $$ROUND >> /data/ended; exit' TERM
+        touch /data/ready
+        httpd -f -p 80 -h /data & wait
+    expose: [80]
+    volumes: [ "data:/data" ]
+volumes: { data: {} }
+"#;
+        let mut stack = Stack::new(file);
+        stack.env.insert("ROUND".into(), "one".into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        shop.works().await;
+        assert!(shop.visit("/ready").await.0 == 200);
+        // Each way to end a container gives it the time.
+        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.sh("web", "cat /data/ended"), "one");
+        world.act(StopCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        world.act(StartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.sh("web", "cat /data/ended"), "one\none");
     });
 }
 
