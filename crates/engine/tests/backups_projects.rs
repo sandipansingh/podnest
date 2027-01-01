@@ -388,7 +388,8 @@ fn an_app_runs_again_soon_after_its_backup_was_stopped() {
         let tx = world.cx.db.begin_write().await.unwrap();
         jobs::Entity::delete_many().exec(&*tx).await.unwrap();
         tx.commit().await.unwrap();
-        let backups = Backups::new(&world.engine).resting_at_most(Duration::from_secs(3));
+        let backups =
+            Backups::new(&world.engine).nothing_aside().resting_at_most(Duration::from_secs(3));
         let stop = CancellationToken::new();
         let making = timeout(Duration::from_secs(15), backups.make(&late, &stop));
         let error = making.await.expect("it ends soon").unwrap_err().public_message();
