@@ -3,10 +3,11 @@
 # the server restarts five times, and the script goes on after each. It takes about 40 minutes, and an
 # hour more for the memory after an idle hour.
 #
-#   PODNEST_THROWAWAY=yes ./real-server.sh start    # as root, on a server that holds nothing else
-#   ./real-server.sh report                         # what it found so far
+#   PODNEST_THROWAWAY=yes WIPE=<the server's name> ./real-server.sh start    # as root, on a new, empty server
+#   /root/podnest-trial/run.sh report                                        # what it found so far
 #
-# At the end it uninstalls Podnest with all apps and data. KEEP=1 leaves it there.
+# At the end it uninstalls Podnest with all apps and data. KEEP=1 leaves it there. Then the owner's email and
+# password are in /root/podnest-trial/login, and an API key that may do everything in /root/podnest-trial/api-key.
 # A power cut is the kernel's own "restart now, write nothing to the disk", which is as sudden as a cable.
 #
 # In a container that plays a server there is no such thing, and it would restart the machine below. So there
@@ -17,16 +18,38 @@ dir=/root/podnest-trial log=$dir/report.txt
 case ${1:-} in
   report) cat $log; exit ;;
   start | go-on) ;;
-  *) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  *) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
 [ "$(id -u)" = 0 ] || { echo "Run it as root."; exit 2; }
 played=0; systemd-detect-virt -cq && played=1
 
+refuse() { echo "$1 Refusing, because this is only for a new, empty server. Nothing was changed."; exit 2; }
+only_a_new_server() {
+  local place found
+  [ ! -e /opt/podnest ] && [ ! -e /var/lib/podnest ] && [ ! -e $dir ] || refuse "Podnest or an earlier try is already here."
+  if command -v docker >/dev/null; then
+    found=$(docker ps -aq 2>/dev/null) || refuse "Docker is installed but does not answer, so nobody can see what it holds."
+    [ -z "$found" ] || refuse "Docker has containers."
+    [ -z "$(docker volume ls -q)" ] || refuse "Docker has volumes."
+  fi
+  for place in /var/lib/docker/containers /var/lib/docker/volumes /srv /opt /mnt /media /data /backup /backups /var/www /var/lib/mysql /var/lib/postgresql; do
+    found=$(find "$place" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name containerd ! -name metadata.db ! -name backingFsBlockDev -print -quit 2>/dev/null)
+    [ -z "$found" ] || refuse "$found is there."
+  done
+  # This script itself may lie in a home.
+  found=$(find /root /home/* -mindepth 1 -maxdepth 1 ! -name '.*' ! -name snap ! -samefile "$0" -print -quit 2>/dev/null)
+  [ -z "$found" ] || refuse "$found is there."
+  found=$(findmnt -rno TARGET,SOURCE --real 2>/dev/null | awk '$2 ~ "^/dev/" && $2 !~ "loop" && $1 !~ "^/(boot.*|efi|etc/.*)?$" { print $1; exit }')
+  [ -z "$found" ] || refuse "Another disk is mounted at $found."
+  [ -z "$(ss -Hltn '( sport = :80 or sport = :443 )')" ] || refuse "A program already uses port 80 or 443."
+}
+
 if [ "$1" = start ]; then
   [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a server you can throw away."; exit 2; }
-  [ ! -e /opt/podnest ] && [ ! -e /var/lib/podnest ] && [ ! -e $dir ] || { echo "Podnest or an earlier try is already here. Refusing."; exit 2; }
-  [ -z "$(ls -A /srv 2>/dev/null)" ] || { echo "/srv is not empty, so this is not a fresh server. Refusing."; exit 2; }
-  ! command -v docker >/dev/null || [ -z "$(docker ps -aq)" ] || { echo "Containers run here already. Refusing."; exit 2; }
+  only_a_new_server
+  echo "On this server, $(hostname), the power is cut four times, and everything on it may be lost."
+  # PODNEST_THROWAWAY may be set already for the other scripts, so this needs a word of its own.
+  [ "${WIPE:-}" = "$(hostname)" ] || { echo "If that is right, add this in front: WIPE=$(hostname)   Nothing was changed."; exit 2; }
   mkdir -p $dir; cp "$0" $dir/run.sh
   { echo "INSTALL=$(printf %q "${INSTALL:-curl -fsSL https://podnest.dev/install.sh | sh}")"; echo "TLS=${TLS:-public}"; echo "KEEP=${KEEP:-}"; echo "IDLE=${IDLE:-3600}"; } >$dir/choices
   echo install >$dir/phase
@@ -56,7 +79,7 @@ next() { echo "$1" >$dir/phase; sync; }
 setting() { sed -n "s/^$1=//p" /opt/podnest/.env 2>/dev/null; }
 domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN)
 # The public way in, with the certificate checked. Only a played server has no real one.
-ask() { if [ "$TLS" = internal ]; then curl -ksS -m 20 --noproxy '*' --resolve "$1:443:127.0.0.1" "${@:2}"; else curl -sS -m 20 "${@:2}"; fi; }
+ask() { if [ "$TLS" = internal ]; then curl -ksS -m 20 --noproxy "$1" --resolve "$1:443:127.0.0.1" "${@:2}"; else curl -sS -m 20 "${@:2}"; fi; }
 call() { ask "$domain" -b $dir/cookies -c $dir/cookies -w '\n%{http_code}\n' -X "$1" ${3:+-H 'Content-Type: application/json' -d "$3"} "https://$domain/api/v1$2"; }
 code() { call "$@" | tail -n 1; }
 id() { grep -oE "\"id\":\"$1_[^\"]*\"" | head -n 1 | cut -d'"' -f4; }
@@ -131,8 +154,13 @@ install)
   say "        took $(($(date +%s) - start)) s: $(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' podnest-web)"
   domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN)
   check "the dashboard opens with a certificate that is trusted" dashboard_opens
-  check "the setup link makes the first account" is "$(code POST /setup "{\"token\":\"$(cat /var/lib/podnest/data/setup-token)\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')\"}")" 201
+  (umask 077; echo "ada@example.com $(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" >$dir/login); read -r email password <$dir/login
+  check "the setup link makes the first account" is "$(code POST /setup "{\"token\":\"$(cat /var/lib/podnest/data/setup-token)\",\"email\":\"$email\",\"name\":\"Ada\",\"password\":\"$password\"}")" 201
   team=$(call GET /me | id team); call POST /projects "{\"team_id\":\"$team\",\"name\":\"Trial\"}" >/dev/null
+  if [ -n "$KEEP" ]; then # for what comes after this script
+    (umask 077; call POST /api-keys "{\"team_id\":\"$team\",\"name\":\"Trial\",\"permissions\":[\"*\"]}" | field token >$dir/api-key)
+    check "a key for the tests after this one works" is "$(ask "$domain" -H @<(echo "Authorization: Bearer $(cat $dir/api-key)") -o /dev/null -w '%{http_code}' "https://$domain/api/v1/projects")" 200
+  fi
   environment=$(call GET "/environments?project_id=$(call GET /projects | id prj)" | id env); keep team; keep environment
   receiver
   check "messages have a place to go" is "$(code POST /notification-targets "{\"team_id\":\"$team\",\"provider\":\"webhook\",\"name\":\"Here\",\"settings\":{\"url\":\"http://$address:8099/\"},\"events\":[\"*\"]}")" 200
