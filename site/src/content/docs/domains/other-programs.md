@@ -30,7 +30,8 @@ open it.
 - A name instead of an IP address, because a name can lead somewhere else later.
 - IPv6 addresses, and names below your apps domain.
 
-With HTTPS between Podnest and the program, Podnest does not check the program's certificate. Passwords,
+With HTTPS between Podnest and the program, Podnest does not check the program's certificate. The program
+is asked for your domain, as with HTTP. Passwords,
 IP rules and own pages from [site rules](/docs/domains/site-rules/) belong to apps and do not work here.
 Some programs also have to be told that they are behind a proxy. Home Assistant calls that
 `trusted_proxies`.

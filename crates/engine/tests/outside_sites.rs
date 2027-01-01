@@ -27,6 +27,7 @@ use tokio::time::sleep;
 use world::{Names, World, docker, run};
 
 const SERVER: &str = "203.0.113.7";
+const CADDY: &str = "caddy:2.11.9-alpine";
 const PROGRAM: &str = "192.0.2.10";
 
 async fn world() -> (World, Names) {
@@ -46,12 +47,23 @@ struct Program(String);
 
 impl Program {
     fn start(world: &World) -> Self {
+        let serve = "mkdir /www && echo from outside > /www/index.html \
+                     && exec httpd -f -p 8123 -h /www";
+        Self::run(world, "busybox:1.37", serve)
+    }
+
+    /// One that only speaks HTTPS, and says by which name it was asked for.
+    fn with_https(world: &World) -> Self {
+        let serve = "printf 'https://:8123 {\\n tls internal {\\n on_demand\\n }\\n \
+                     respond \"{http.request.hostport} {http.request.tls.server_name}\"\\n}\\n' > /Caddyfile \
+                     && exec caddy run --config /Caddyfile";
+        Self::run(world, CADDY, serve)
+    }
+
+    fn run(world: &World, image: &str, serve: &str) -> Self {
         let name = format!("{}-program", world.caddy());
         let network = world.caddy().replace("-caddy", "-base");
-        let serve = format!(
-            "ip addr add {PROGRAM}/32 dev lo && mkdir /www && echo from outside > /www/index.html \
-             && exec httpd -f -p 8123 -h /www"
-        );
+        let serve = format!("ip addr add {PROGRAM}/32 dev lo && {serve}");
         docker(&[
             "run",
             "-d",
@@ -61,7 +73,7 @@ impl Program {
             &network,
             "--cap-add",
             "NET_ADMIN",
-            "busybox:1.37",
+            image,
             "sh",
             "-c",
             &serve,
@@ -152,6 +164,29 @@ fn a_domain_leads_to_a_program_on_another_machine_once_it_leads_here() {
         look(&world.engine, Some(&id)).await.unwrap();
         assert_eq!((now().await.active, now().await.problem), (true, None));
         assert_eq!(opens(&world, "home.test").await, (200, "from outside\n".into()));
+    });
+}
+
+#[test]
+fn a_program_with_https_gets_the_name_that_the_visitor_asked_for() {
+    run(async {
+        let (world, names) = world().await;
+        let _program = Program::with_https(&world);
+        names.leads("home.test", &[SERVER]);
+        let secure = OutsideSite { scheme: Scheme::Https, ..site("home.test", PROGRAM) };
+        world.act(CreateOutsideSite::new(secure)).await;
+        world.finish().await;
+        let mut answer = opens(&world, "home.test").await;
+        for _ in 0..50 {
+            if answer.0 == 200 {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            answer = opens(&world, "home.test").await;
+        }
+        // Its links and its sign-in are for this name.
+        let port = world.caddy_at(443).port();
+        assert_eq!(answer, (200, format!("home.test:{port} home.test")));
     });
 }
 
