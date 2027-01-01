@@ -630,6 +630,74 @@ async fn the_owner_sees_where_emails_go_but_no_secret() {
     .await;
 }
 
+#[tokio::test]
+async fn an_invite_arrives_by_email_if_somebody_asks_for_it() {
+    both(|db| async move {
+        let install = Install::new(db.clone()).await;
+        let owner = install.web.session(&install.team.owner).await;
+        let new = |email: &str, send: bool| {
+            let (team, role) = (&install.team.id, ROLE_MEMBER);
+            json!({ "team_id": team, "email": email, "role_id": role, "send_email": send })
+        };
+        install.post(&owner, "/invites", new("quiet@example.com", false)).await.is(200);
+        let plan = install.post(&owner, "/invites?plan=true", new("new@example.com", true)).await;
+        assert_eq!(plan.is(200)["change"]["after"]["email_sent"], true);
+        install.mail.stays_at(0).await;
+
+        let made = install.post(&owner, "/invites", new(" New@Example.com", true)).await.is(200);
+        let mail = install.mail.get(0).await;
+        assert_eq!(mail.to, "new@example.com");
+        let link = made["url"].as_str().unwrap();
+        assert!(mail.text.contains(link), "{}", mail.text);
+        assert!(mail.text.contains("Subject: You are invited to Podnest"), "{}", mail.text);
+        let token = link.split_once("token=").unwrap().1;
+        let join = json!({ "token": token, "name": "New", "password": NEW });
+        install.post("", "/sign-in/invite", join).await.is(200);
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        assert!(!format!("{events:?}").contains(token));
+
+        // Nobody who may not invite can have emails sent, or use up those of somebody else.
+        let member = install.web.session(&install.team.member).await;
+        for _ in 0..3 {
+            let refused = install.post(&member, "/invites", new("more@example.com", true)).await;
+            refused.fails(403, "forbidden");
+        }
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let refused = events.iter().filter(|event| event.action == "invites.create.refused");
+        assert_eq!(refused.count(), 3, "{events:?}");
+        for _ in 0..3 {
+            install.post(&owner, "/invites", new("more@example.com", true)).await.is(200);
+        }
+        let more = install.post(&owner, "/invites", new("more@example.com", true)).await;
+        more.fails(429, "too_many");
+        install.mail.get(3).await;
+        install.mail.stays_at(4).await;
+        // The link alone still works.
+        install.post(&owner, "/invites", new("more@example.com", false)).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_invite_by_email_needs_the_connection_and_a_domain() {
+    both(|db| async move {
+        let mut install = Install::without_mail(db).await;
+        let owner = install.web.session(&install.team.owner).await;
+        let new = json!({
+            "team_id": install.team.id, "email": "new@example.com", "role_id": ROLE_MEMBER,
+            "send_email": true,
+        });
+        install.post(&owner, "/invites", new.clone()).await.fails(409, "conflict");
+        install.choose(&install.team.owner, json!(install.target)).await.is(200);
+        install.web = Web::with_config(&install.web.cx, |config| config.dashboard_domain = None);
+        install.post(&owner, "/invites", new).await.fails(409, "conflict");
+        let list = install.web.call(&owner, "GET /invites", Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]));
+        install.mail.stays_at(0).await;
+    })
+    .await;
+}
+
 /// Each try is slow to hash, and only two at once are, for everybody who signs in.
 #[tokio::test]
 async fn a_good_link_sent_often_at_once_counts_too() {

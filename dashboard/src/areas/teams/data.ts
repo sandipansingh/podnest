@@ -27,12 +27,13 @@ export const useMembers = (team_id: string) =>
       }),
   })
 
+/** Also those whose link is too old. */
 export const useInvites = (team_id: string) =>
   useQuery({
     queryKey: ['get', '/invites', 'all', team_id],
     queryFn: () =>
       readAll(async (after) => {
-        const query = { limit, after, team_id }
+        const query = { limit, after, team_id, expired: true }
         const { data } = await client.GET('/invites', { params: { query } })
         return data!
       }),
