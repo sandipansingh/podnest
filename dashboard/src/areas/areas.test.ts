@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { areas, pages } from './index'
+import type { Role } from '../api/access'
+import { areas, isUseful, pages } from './index'
 
 const folders = Object.keys(import.meta.glob('./*/index.tsx'))
 
@@ -33,4 +34,28 @@ test('pages stay below the path of their area', () => {
       expect(page.path.startsWith(`${area.path}/`), page.path).toBe(true)
     }
   }
+})
+
+test('a link is only there for somebody who sees something behind it', () => {
+  const role = (permissions: string[], extra: Partial<Role> = {}): Role => ({
+    id: 'team_1',
+    name: 'Acme',
+    role: 'Some role',
+    permissions,
+    ...extra,
+  })
+  const links = areas.filter(({ nav }) => nav !== 'none')
+  const of = (...roles: Role[]) =>
+    links.filter((area) => isUseful(area, roles)).map(({ path }) => path)
+  expect(of(role(['*']))).toEqual(links.map(({ path }) => path))
+  const onlyOne = of(role(['*.read'], { project_id: 'prj_1' }))
+  expect(onlyOne).toEqual(expect.arrayContaining(['/projects', '/databases', '/account', '/teams']))
+  for (const path of ['/servers', '/connections', '/settings', '/problems']) {
+    expect(onlyOne).not.toContain(path)
+  }
+  expect(of(role(['projects.read']))).not.toContain('/databases')
+  // Another role can give it.
+  expect(of(role(['projects.read']), role(['servers.read'], { id: 'team_2' }))).toContain(
+    '/servers',
+  )
 })

@@ -67,6 +67,8 @@ services:
       # "on" only if UDP reaches port 443 from outside. Many providers' firewalls let just TCP through.
       PODNEST_HTTP3: ${PODNEST_HTTP3:-off}
       PODNEST_IMAGE: ${PODNEST_IMAGE:?} # where to ask for the newest version
+      # Only for a server that reaches Git hosts through a web proxy, such as http://10.0.0.5:3128.
+      PODNEST_GIT_PROXY: ${PODNEST_GIT_PROXY:-}
     volumes:
       - /var/lib/podnest/data:/var/lib/podnest/data
       - /var/lib/podnest/run/engine:/var/lib/podnest/run/engine

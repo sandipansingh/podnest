@@ -14,6 +14,9 @@ use serde::{
 use serde_json::json;
 use url::Url;
 
+use super::LabelAnswer;
+use super::hooks;
+use super::no_hook_secret;
 use super::{
     Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, NamedRepo, PullAnswer,
     PullRequest, PullState, Push, PushTarget, Repo, Written, is_number, moment,
@@ -108,6 +111,7 @@ struct PushMessage {
 #[derive(Deserialize)]
 struct Named {
     full_name: String,
+    default_branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +149,8 @@ struct PullRequestAnswer {
     base: End,
     user: Option<User>,
     updated_at: Option<String>,
+    // It can also be null.
+    labels: Option<Vec<LabelAnswer>>,
 }
 
 #[derive(Deserialize)]
@@ -211,17 +217,20 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
     let counts = match message.action.as_str() {
         "opened" | "reopened" | "synchronized" | "closed" => true,
         "edited" => message.changes.is_some_and(|it| it.r#ref.is_some() || it.base.is_some()),
-        // Such as a new label. It changes nothing that is built.
+        "label_updated" | "label_cleared" => true,
+        // Such as a new reviewer. It changes nothing that is built.
         _ => false,
     };
     if !counts {
         return Ok(None);
     }
-    let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
+    let relabeled = matches!(message.action.as_str(), "label_updated" | "label_cleared");
+    let PullRequestAnswer { title, state, head, base, user, updated_at, labels } =
+        message.pull_request;
     if !is_commit(&head.sha) {
         return Err(unclear());
     }
-    let repo = message.repository.full_name;
+    let Named { full_name: repo, default_branch: main } = message.repository;
     // One made with `git push` alone (Gitea calls it AGit) seems to come from the repository
     // itself, but anyone who can read it may send one.
     let from_repo = head.repo.map(|head| head.full_name);
@@ -238,6 +247,9 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         author: user.map(|user| user.login),
         from_repo,
         changed_at: moment(updated_at.as_deref()),
+        labels: Some(labels.unwrap_or_default().into_iter().map(|label| label.name).collect()),
+        relabeled,
+        main,
     })))
 }
 
@@ -298,9 +310,7 @@ impl GitHost for Gitea {
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {
-        let secret = self.hook_secret.as_ref().ok_or_else(|| {
-            Error::invalid("hook_secret", "Set a hook secret first. Messages without are refused.")
-        })?;
+        let secret = self.hook_secret.as_ref().ok_or_else(no_hook_secret)?;
         let header = |name: &str| {
             headers.get(format!("x-{}-{name}", self.sender)).and_then(|value| value.to_str().ok())
         };
@@ -315,6 +325,32 @@ impl GitHost for Gitea {
             Some("pull_request") => pull_request(body),
             _ => Ok(None),
         }
+    }
+
+    async fn make_hook(&self, repo: &str, address: &str) -> Result<()> {
+        let secret = self.hook_secret.as_ref().ok_or_else(no_hook_secret)?;
+        let (owner, name) = split(repo)?;
+        let ask = |page: u32| {
+            let request = self.request(Method::GET, &["repos", owner, name, "hooks"])?;
+            Ok(request.query(&[("page", page.to_string()), ("limit", PAGE.into())]))
+        };
+        let hooks = hooks(&self.http, ask).await?;
+        let body = json!({
+            // Forgejo takes this too, and sends the headers of both.
+            "type": "gitea",
+            "active": true,
+            "events": ["push", "pull_request"],
+            "config": { "url": address, "content_type": "json", "secret": secret.expose() },
+        });
+        let request = self.request(Method::POST, &["repos", owner, name, "hooks"])?;
+        self.http.send(request.json(&body)).await?;
+        // Older servers ignore a new secret when a webhook is changed, so a new one takes its place.
+        for hook in hooks.iter().filter(|hook| hook.goes_to(address)) {
+            let id = hook.id.to_string();
+            let request = self.request(Method::DELETE, &["repos", owner, name, "hooks", &id])?;
+            self.http.send(request).await?;
+        }
+        Ok(())
     }
 
     async fn report(&self, status: &CommitStatus) -> Result<()> {
@@ -448,6 +484,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_new_webhook_takes_the_place_of_an_old_one() {
+        const ADDRESS: &str = "https://podnest.test/api/v1/hooks/git/con_1";
+        const HOOKS: &str = "/api/v1/repos/acme/shop/hooks";
+        let server = MockServer::start().await;
+        let hooks = [
+            json!([{ "id": 3, "config": { "url": "https://chat.test/" } }]),
+            json!([{ "id": 4, "config": { "url": ADDRESS, "content_type": "json" } }]),
+            json!([]),
+        ];
+        pages(&server, HOOKS, hooks).await;
+        Mock::given(method("POST"))
+            .and(path(HOOKS))
+            .and(body_json(json!({
+                "type": "gitea", "active": true, "events": ["push", "pull_request"],
+                "config": { "url": ADDRESS, "content_type": "json", "secret": "s3cret" },
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": 5 })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        // Only the old one of the same address goes.
+        Mock::given(method("DELETE"))
+            .and(path(format!("{HOOKS}/4")))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        gitea(&server.uri()).make_hook("acme/shop", ADDRESS).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_list_of_webhooks_without_end_is_given_up() {
+        // Many small pages, and a few large ones.
+        for (filler, asked) in [(0, 10), (900 * 1024, 3)] {
+            let server = MockServer::start().await;
+            let hook = json!([{ "id": 3, "config": { "x": "x".repeat(filler) } }]);
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(hook))
+                .expect(asked)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(201))
+                .expect(0)
+                .mount(&server)
+                .await;
+            let made = gitea(&server.uri()).make_hook("acme/shop", "https://podnest.test/").await;
+            assert!(made.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_old_webhook_stays_if_no_new_one_can_be_made() {
+        let server = MockServer::start().await;
+        let old = json!([{ "id": 4, "config": { "url": "https://podnest.test/" } }]);
+        pages(&server, "/api/v1/repos/acme/shop/hooks", [old, json!([]), json!([])]).await;
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(403)).mount(&server).await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let made = gitea(&server.uri()).make_hook("acme/shop", "https://podnest.test/").await;
+        assert!(made.is_err());
+    }
+
+    #[tokio::test]
     async fn the_clone_address_has_the_token() {
         let git = gitea("https://git.example.com");
         let url = git.clone_url("acme/shop").await.unwrap();
@@ -556,7 +659,7 @@ mod tests {
                 "head": { "ref": "search", "sha": NEXT, "repo": head_repo },
                 "base": { "ref": "main", "sha": MAIN, "repo": { "full_name": "acme/shop" } },
             },
-            "repository": { "full_name": "acme/shop" },
+            "repository": { "full_name": "acme/shop", "default_branch": "trunk" },
         })
         .to_string()
     }
@@ -576,6 +679,9 @@ mod tests {
             author: Some("ada".into()),
             from_repo: Some("acme/shop".into()),
             changed_at: Some(1_798_675_201_000),
+            labels: Some(Vec::new()),
+            relabeled: false,
+            main: Some("trunk".into()),
         };
         let read = signed("pull_request", &body).await.unwrap();
         assert_eq!(read, Some(HookEvent::PullRequest(expected)));
@@ -630,9 +736,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_message_about_a_label_names_all_of_them() {
+        let own = json!({ "full_name": "acme/shop" });
+        for (action, labels, expected) in [
+            ("label_updated", json!([{ "name": "preview" }]), vec!["preview"]),
+            ("label_cleared", json!(null), vec![]),
+        ] {
+            let mut body: serde_json::Value =
+                serde_json::from_str(&pull_request(action, "open", own.clone())).unwrap();
+            body["pull_request"]["labels"] = labels;
+            let read = signed("pull_request", &body.to_string()).await.unwrap();
+            let Some(HookEvent::PullRequest(pull)) = read else { panic!("not read: {body}") };
+            assert!(pull.relabeled && pull.labels.unwrap() == expected, "{action}");
+        }
+    }
+
+    #[tokio::test]
     async fn other_messages_do_nothing() {
-        let labelled = pull_request("label_updated", "open", json!(null));
-        assert_eq!(signed("pull_request", &labelled).await.unwrap(), None);
+        let assigned = pull_request("assigned", "open", json!(null));
+        assert_eq!(signed("pull_request", &assigned).await.unwrap(), None);
         assert_eq!(signed("issue_comment", "{}").await.unwrap(), None);
         let deleted = json!({
             "ref": "refs/heads/old", "after": "0".repeat(40),

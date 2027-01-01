@@ -126,6 +126,12 @@ async fn runs_an_app(host: &dyn Host) {
     let big = ["head", "-c", "20000000", "/dev/zero"].map(str::to_owned);
     assert_eq!(host.exec(&id, &big).await.unwrap().out.len(), 20_000_000);
 
+    // As many old lines as somebody can ask for.
+    let many = ["sh", "-c", "seq 45000 > /proc/1/fd/1"].map(str::to_owned);
+    assert_eq!(host.exec(&id, &many).await.unwrap().exit_code, 0);
+    let last = host.last_logs(&id, 40_000).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    assert_eq!((last.len(), &*last[0].text, &*last[39_999].text), (40_000, "5001", "45000"));
+
     let disk = host.disk().await.unwrap();
     assert!(disk.free_bytes > 0 && disk.free_bytes < disk.total_bytes, "{disk:?}");
 
@@ -412,7 +418,12 @@ async fn another_server_gets_the_caddy_of_podnests_own_server() {
         let site = Site {
             host: "shop.test".into(),
             path: None,
-            to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
+            to: SiteTarget::App {
+                environment_id: env.0.clone(),
+                container,
+                port: 8080,
+                https: false,
+            },
             below: Vec::new(),
             headers: BTreeMap::new(),
             gate: None,
@@ -517,7 +528,7 @@ async fn serves_an_app(install: Install) {
         host: "shop.test".into(),
         path: None,
         below: Vec::new(),
-        to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
+        to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080, https: false },
         headers: BTreeMap::new(),
         gate: None,
         log: None,

@@ -27,7 +27,7 @@ use podnest_actions::{
     areas::{
         backups::{
             ChangePlan, CreateBackup, CreatePlan, CreateStore, DeleteBackup, DeletePlan, Fields,
-            PODNEST, PlanEdit, RestoreData, Schedule, held_data, is_own,
+            PODNEST, PlanEdit, RestoreData, Schedule, StopBackup, held_data, is_own,
         },
         databases::{CreateDatabase, NewDatabase},
         projects::CreateProject,
@@ -976,6 +976,48 @@ async fn a_backup_that_fails_says_why_and_leaves_no_file() {
         let row = shop.row(&id).await;
         assert_eq!((row.state, row.checksum), (BackupState::Failed, None));
         assert_eq!(shop.files(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_backup_that_a_person_stopped_leaves_no_file_and_is_not_made_again() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let more = r#"psql -XqU "$1" -d "$3" -c "CREATE TABLE more AS
+            SELECT sha512(i::text::bytea) FROM generate_series(1, 200000) i""#;
+        shop.client(more, "").unwrap();
+        let id = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let (backups, stop) = (shop.backups(), CancellationToken::new());
+        let stopping = async {
+            while shop.files() == 0 {
+                sleep(Duration::from_millis(1)).await;
+            }
+            shop.run(StopBackup { id: id.clone() }).await;
+            stop.cancel();
+        };
+        let (made, ()) = tokio::join!(backups.make(&id, &stop), stopping);
+        assert_eq!(made.unwrap_err().public_message(), "It was stopped by a person.");
+        assert_eq!(shop.row(&id).await.state, BackupState::Failed);
+        assert_eq!(shop.files(), 0);
+        let open = r#"psql -XAtU "$1" -d "$3" -c "SELECT count(*) FROM pg_stat_activity
+            WHERE application_name = 'pg_dump'""#;
+        for _ in 0..50 {
+            if shop.client(open, "").unwrap() == "0" {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(shop.client(open, "").unwrap(), "0", "the database is left alone");
+
+        // It was stopped at the last moment, so engine only learns it once all is done.
+        let id = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        shop.run(StopBackup { id: id.clone() }).await;
+        backups.make(&id, &CancellationToken::new()).await.unwrap_err();
+        assert_eq!(shop.row(&id).await.state, BackupState::Failed);
+        assert_eq!(shop.files(), 0);
+        assert_eq!(shop.work().await, None, "no job is left");
     })
     .await;
 }

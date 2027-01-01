@@ -30,7 +30,7 @@ async fn sealed(db: &impl ConnectionTrait, id: &str) -> Result<String> {
 }
 
 /// Changes with each new text, and says nothing about it.
-async fn version(db: &impl ConnectionTrait, id: &str) -> Result<String> {
+pub async fn version(db: &impl ConnectionTrait, id: &str) -> Result<String> {
     Ok(sealed(db, id).await?.chars().skip(3).take(12).collect())
 }
 

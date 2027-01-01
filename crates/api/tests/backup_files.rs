@@ -20,7 +20,7 @@ use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use podnest_actions::{
     areas::{
-        backups::{CreateBackup, dumps},
+        backups::{CreateBackup, FILE_ENDING, dumps},
         databases::{CreateDatabase, NewDatabase},
     },
     run,
@@ -82,7 +82,7 @@ impl Shop {
         let key = api_keys::ActiveModel {
             id: Set(new_id("key")),
             team_id: Set(self.team.id.clone()),
-            user_id: Set(self.team.owner.id.clone()),
+            user_id: Set(Some(self.team.owner.id.clone())),
             name: Set("ai".to_owned()),
             token_hash: Set(guard::hash_token(&token)),
             permissions: Set(Json(json!(["*"]))),
@@ -136,7 +136,8 @@ impl Shop {
                 Err(std::io::Error::other("damaged"))
             });
             let end = end.take(usize::from(!whole));
-            Body::from_stream(futures_util::stream::iter([data]).chain(end)).into_response()
+            let body = Body::from_stream(futures_util::stream::iter([data]).chain(end));
+            ([(FILE_ENDING, "zip")], body).into_response()
         });
         let socket = self.web.folder.path().join("engine.sock");
         std::fs::remove_file(&socket).ok();
@@ -219,6 +220,17 @@ async fn a_backup_is_downloaded_only_with_the_rights_to_its_data() {
         assert_eq!(&body[..], b"PGDMP the data");
         assert_eq!(*asked.lock().unwrap(), [format!("/backups/{}/content", shop.backup)]);
         assert!(shop.history().await.contains("\"backups.download\""));
+
+        // Only `engine` knows what the file of a database inside a project is.
+        let tx = shop.web.cx.db.begin_write().await.unwrap();
+        let row = backups::Entity::find_by_id(&shop.backup).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.part = Set(Some("db".into()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let answer = shop.web.router.clone().oneshot(request(&shop.owner, &line, Value::Null));
+        let name = answer.await.unwrap().headers()["content-disposition"].clone();
+        assert_eq!(name, "attachment; filename=\"shop-db-db-2027-01-01T03-00Z.zip\"");
 
         // A damaged file never ends like a whole one.
         shop.engine(false);

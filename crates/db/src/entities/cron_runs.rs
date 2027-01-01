@@ -21,6 +21,10 @@ pub struct Model {
     pub message: Option<String>,
     /// The end of what the command wrote, without the values of env vars.
     pub output: Option<String>,
+    /// What its own container may use, which counts in the limits. Empty if it has none.
+    pub memory_mb: Option<i64>,
+    /// Empty means no limit, if it has a container of its own.
+    pub cpu_milli: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]

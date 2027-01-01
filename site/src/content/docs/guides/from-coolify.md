@@ -43,6 +43,8 @@ From version 0.1.5-preview.6, Coolify's scheduled tasks come over as
 - **Databases start empty.** Move the data yourself, and check the new passwords and addresses.
 - **Domains are added, but still lead to the old server.** Each one starts to work here once you
   [point its name](/docs/domains/own-domain/) to this server.
+- **Paths are no longer cut off.** For an address such as `shop.com/api`, Coolify takes `/api` away before the
+  app sees it. Podnest passes the whole path on. The import names each such address.
 - **Volumes and their data do not come over.**
 - Scheduled backups, tags, notifications and earlier deploys do not come over.
 - Without a memory limit there, an app gets 512 MB here, and a database 1024 MB.

@@ -52,10 +52,22 @@ impl Hidden {
                 }
             }
         }
+        Self::sorted(hidden)
+    }
+
+    fn sorted(mut values: Vec<String>) -> Self {
         // The longest first, in case one value is a part of another.
-        hidden.sort_by(|a, b| Reverse(a.len()).cmp(&Reverse(b.len())).then(a.cmp(b)));
-        hidden.dedup();
-        Self(hidden.into())
+        values.sort_by(|a, b| Reverse(a.len()).cmp(&Reverse(b.len())).then(a.cmp(b)));
+        values.dedup();
+        Self(values.into())
+    }
+
+    /// Hides the values of both. One after the other would not do: a value of the first can be the
+    /// beginning of one of the second, and the rest of that one would stay.
+    pub fn add(&mut self, more: &Self) {
+        if more.0.iter().any(|value| !self.0.contains(value)) {
+            *self = Self::sorted(self.0.iter().chain(more.0.iter()).cloned().collect());
+        }
     }
 
     /// For one whole line. A value that is cut in two by the end of a line is not found.
@@ -131,6 +143,16 @@ mod tests {
 
     fn hidden(values: &[&str]) -> Hidden {
         Hidden::new(values.iter().map(|value| Secret::from(*value)))
+    }
+
+    #[test]
+    fn a_value_that_got_longer_is_hidden_whole() {
+        let mut both = hidden(&["one-secret"]);
+        both.add(&hidden(&["one-secret-and-tail"]));
+        assert_eq!(both.hide("one-secret-and-tail one-secret"), "*** ***");
+        let before = both.clone();
+        both.add(&hidden(&["one-secret"]));
+        assert!(both == before);
     }
 
     #[test]

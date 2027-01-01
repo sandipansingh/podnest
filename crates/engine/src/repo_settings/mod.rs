@@ -15,9 +15,15 @@
 //! Whoever can push writes this file, and may have no account here. So it can only name what is in
 //! `ALLOWED`, and never give an app more memory or processor than its saved settings do.
 
-use std::{io::Read, path::Path};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
 
-use podnest_actions::areas::services::AppSettings;
+use podnest_actions::areas::{
+    env_vars::expected::{Expected, FILES, names_in},
+    services::AppSettings,
+};
 use podnest_core::{Error, Result};
 use serde_json::{Map, Value, json};
 
@@ -25,13 +31,14 @@ pub const FILE: &str = "podnest.toml";
 const LARGEST: u64 = 64 * 1024;
 
 /// A new setting is not allowed by itself. Before you add one, think of a stranger's pull request.
-const ALLOWED: [&str; 11] = [
+const ALLOWED: [&str; 12] = [
     "build",
     "install_command",
     "build_command",
     "output_dir",
     "start_command",
     "before_live_command",
+    "after_live_command",
     "port",
     "health_path",
     "health_timeout_seconds",
@@ -88,10 +95,36 @@ pub fn apply(code: &Path, root_dir: &str, settings: &mut AppSettings) -> Result<
     Ok(names)
 }
 
+/// The names of the env vars in the example file next to it. It is only a hint for people, so a file
+/// that cannot be read is no reason to stop.
+pub fn expected(code: &Path, root_dir: &str) -> Expected {
+    for file in FILES {
+        let Ok(Some(path)) = inside(code, root_dir, file) else { continue };
+        let Ok(open) = std::fs::File::open(path) else { continue };
+        let mut text = Vec::new();
+        if open.take(LARGEST).read_to_end(&mut text).is_ok() {
+            let names = names_in(&String::from_utf8_lossy(&text));
+            return Expected { file: Some(file.to_owned()), names };
+        }
+    }
+    Expected::default()
+}
+
 fn read(code: &Path, root_dir: &str) -> Result<Option<String>> {
+    let Some(path) = inside(code, root_dir, FILE)? else { return Ok(None) };
+    let mut text = Vec::new();
+    std::fs::File::open(path)?.take(LARGEST + 1).read_to_end(&mut text)?;
+    if text.len() as u64 > LARGEST {
+        return Err(wrong("it is larger than 64 KB."));
+    }
+    String::from_utf8(text).map(Some).map_err(|_| wrong("it is not text in UTF-8."))
+}
+
+/// Where a file of the repository is, if it is there and really in the repository.
+fn inside(code: &Path, root_dir: &str, file: &str) -> Result<Option<PathBuf>> {
     let code = code.canonicalize()?;
     // The builder explains what is wrong with a root folder that does not exist.
-    let path = code.join(root_dir.trim_start_matches('/')).join(FILE);
+    let path = code.join(root_dir.trim_start_matches('/')).join(file);
     if path.symlink_metadata().is_err() {
         return Ok(None);
     }
@@ -103,12 +136,7 @@ fn read(code: &Path, root_dir: &str) -> Result<Option<String>> {
     if !path.is_file() {
         return Err(wrong("it is not a file."));
     }
-    let mut text = Vec::new();
-    std::fs::File::open(path)?.take(LARGEST + 1).read_to_end(&mut text)?;
-    if text.len() as u64 > LARGEST {
-        return Err(wrong("it is larger than 64 KB."));
-    }
-    String::from_utf8(text).map(Some).map_err(|_| wrong("it is not text in UTF-8."))
+    Ok(Some(path))
 }
 
 fn wrong(why: &str) -> Error {
@@ -211,6 +239,33 @@ mod tests {
         // Not a crash of engine.
         refused(&format!("port = {}", "[".repeat(60_000)));
         refused(&format!("{}port = 1", "a.".repeat(30_000)));
+    }
+
+    #[test]
+    fn the_example_file_gives_only_names() {
+        let code = tempfile::tempdir().unwrap();
+        let web = code.path().join("apps/web");
+        fs::create_dir_all(&web).unwrap();
+        assert_eq!(expected(code.path(), ""), Expected::default());
+        fs::write(code.path().join(".env.sample"), "B=hunter2").unwrap();
+        fs::write(web.join(".env.sample"), "C=").unwrap();
+        fs::write(web.join(".env.example"), b"A=\xff\nA=").unwrap();
+        let found = |root| {
+            let Expected { file, names } = expected(code.path(), root);
+            (file.unwrap_or_default(), names.join(" "))
+        };
+        assert_eq!(found(""), (".env.sample".to_owned(), "B".to_owned()));
+        assert_eq!(found("/apps/web"), (".env.example".to_owned(), "A".to_owned()));
+        assert_eq!(expected(code.path(), "missing"), Expected::default());
+        // A file outside, a link that leads nowhere and a folder say nothing and stop nothing.
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret"), "SECRET=1").unwrap();
+        let link = code.path().join(".env.example");
+        std::os::unix::fs::symlink(outside.path().join("secret"), &link).unwrap();
+        assert_eq!(found(""), (".env.sample".to_owned(), "B".to_owned()));
+        fs::remove_file(&link).unwrap();
+        fs::create_dir(&link).unwrap();
+        assert_eq!(found(""), (".env.sample".to_owned(), "B".to_owned()));
     }
 
     #[test]

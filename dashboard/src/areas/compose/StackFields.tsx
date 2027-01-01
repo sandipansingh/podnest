@@ -83,6 +83,12 @@ export function Pages({ domains, ...props }: RowsProps<PageRow> & { domains?: st
               onChange={(event) => set(at, { path: event.target.value })}
             />
           </div>
+          <Check
+            label="It speaks only HTTPS inside"
+            hint="For a program that refuses plain HTTP at this port. Its own certificate is not checked."
+            checked={row.https ?? false}
+            onChange={(event) => set(at, { https: event.target.checked })}
+          />
           <Button
             look="danger-soft"
             className="self-start"
@@ -255,7 +261,7 @@ export function PathField({ path, error }: { path?: string | null; error: unknow
       autoCapitalize="none"
       defaultValue={path ?? ''}
       placeholder="compose.yml"
-      hint="In the repository, or in the folder of the app. Empty means one of the usual names."
+      hint="In the repository, or in the folder of the app. Empty means one of the usual names. To put several together, write a colon between them, as in compose.yaml:compose.prod.yaml."
       error={error}
     />
   )

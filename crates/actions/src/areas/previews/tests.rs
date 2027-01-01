@@ -1,7 +1,7 @@
 use podnest_core::Secret;
 use podnest_db::sea_orm::ActiveValue::Set;
 use podnest_db::{
-    entities::{deploys, env_vars, environments, jobs, services, settings},
+    entities::{deploys, env_vars, environments, jobs, previews, services, settings},
     kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, SourceKind},
     queue::JobKind,
     testing::both,
@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::*;
 use crate::{
-    Action, ActorKind, Outcome,
+    Action, Actor, ActorKind, Outcome,
     areas::{
         compose::{CreateCompose, Stack, StackSettings, Web},
         connections::CreateConnection,
@@ -24,12 +24,15 @@ use crate::{
         services::{ChangeService, CreateService, DeleteService, Reach, SourceSpec},
         site_rules::{self, ChangeSiteRules},
     },
-    preview,
+    preview, run,
     testing::Team,
 };
 
 mod compose;
 mod data;
+mod files;
+mod pulls;
+mod vars;
 
 const ONE: &str = "1111111111111111111111111111111111111111";
 const TWO: &str = "2222222222222222222222222222222222222222";
@@ -160,6 +163,9 @@ fn pull(commit: &str) -> Pull {
         author: None,
         from_repo: None,
         changed_at: None,
+        labels: None,
+        relabeled: false,
+        main: None,
     }
 }
 
@@ -496,7 +502,7 @@ async fn what_belongs_to_nothing_is_forgotten() {
                 settings::Entity::find().filter(settings::Column::Key.starts_with("preview"));
             rows.all(shop.cx.db.read()).await.unwrap().len()
         };
-        assert_eq!(count().await, 3);
+        assert_eq!(count().await, 4);
         let tx = shop.cx.db.begin_write().await.unwrap();
         environments::Entity::delete_many().exec(&*tx).await.unwrap();
         tx.commit().await.unwrap();
@@ -1002,10 +1008,14 @@ async fn undo_brings_back_what_was_wanted() {
             on: Some(false),
             branches: Some(Branches::default()),
             comments: Some(false),
+            only_touched: Some(true),
+            label: None,
+            any_base: Some(true),
         };
         let outcome = run(&shop.cx, &shop.team.owner, change).await.unwrap();
         let Outcome::Done { audit_event_id, .. } = outcome else { panic!("it waits") };
-        let quiet = Wanted { comments: false, ..Wanted::default() };
+        let quiet =
+            Wanted { comments: false, only_touched: true, any_base: true, ..Wanted::default() };
         assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), quiet);
         crate::undo(&shop.cx, &shop.team.owner, &audit_event_id).await.unwrap();
         assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), before);

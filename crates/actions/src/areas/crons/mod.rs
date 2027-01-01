@@ -17,7 +17,7 @@ use podnest_db::{
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, PaginatorTrait, QueryFilter, sea_query::Expr,
+        IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, QueryTrait, sea_query::Expr,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -26,9 +26,11 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
+        commands::{open_of_team, services_of_team},
         compose,
         server_safety::more_on_own_server,
         services::{Found, check_user},
+        teams::limits,
     },
     instance_team, register_action,
 };
@@ -50,6 +52,8 @@ pub const STOPPED: &str = "It was stopped by a person.";
 
 /// Runs of one job that may go on at once, with `overlap`. A server has room for 20 of all jobs.
 const MOST_AT_ONCE: u64 = 4;
+/// Jobs and commands of one team that have a container of their own, half of the places of a server.
+const MOST_CONTAINERS: u64 = 10;
 const KIND: &str = "scheduled job";
 const LONGEST_COMMAND: usize = 10_000;
 const DAY_MINUTES: i64 = 24 * 60;
@@ -68,6 +72,13 @@ pub struct CronSpec {
     /// The user inside the container. Empty means that of the container.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Starts the command as a program of its own, in a fresh copy of the container, for an image
+    /// that has no `/bin/sh`.
+    #[serde(default)]
+    pub no_shell: bool,
+    /// Runs in a fresh copy of the container, so a deploy does not cut it off.
+    #[serde(default)]
+    pub own_copy: bool,
     /// Whether it may start while the last run still goes on.
     pub overlap: bool,
     /// Whether to run once, late, when its time passed while the server was off.
@@ -89,6 +100,8 @@ impl CronSpec {
             command: command.into(),
             part: None,
             user: None,
+            no_shell: false,
+            own_copy: false,
             overlap: false,
             run_if_missed: false,
             limit_minutes: 60,
@@ -104,6 +117,8 @@ impl CronSpec {
             command: row.command.clone(),
             part: row.part.clone(),
             user: row.run_as.clone(),
+            no_shell: row.no_shell,
+            own_copy: row.own_copy,
             overlap: row.overlap,
             run_if_missed: row.run_if_missed,
             limit_minutes: row.limit_minutes,
@@ -145,6 +160,14 @@ impl CronSpec {
             }
             check_user(user)?;
         }
+        for (on, field) in [(self.no_shell, "no_shell"), (self.own_copy, "own_copy")] {
+            if on && !owner.can_copy() {
+                return wrong(field, "Only an app or a Compose project can have such a job.");
+            }
+        }
+        if self.no_shell {
+            words(command)?;
+        }
         Ok(Self {
             name: clean_name(&self.name)?,
             command: command.to_owned(),
@@ -158,6 +181,16 @@ impl CronSpec {
     fn next(&self, now_ms: i64) -> Result<Option<i64>> {
         let schedule = Schedule::parse(&self.schedule, &self.time_zone)?;
         Ok(if self.enabled { schedule.after(now_ms) } else { None })
+    }
+}
+
+/// The program and its arguments in a command that runs without a shell.
+pub fn words(command: &str) -> Result<Vec<String>> {
+    let words = compose::split_words(command);
+    let words = words.ok_or_else(|| Error::invalid("command", "A quote in it stays open."))?;
+    match words.first() {
+        Some(program) if !program.is_empty() => Ok(words),
+        _ => Err(Error::invalid("command", "It does not start with the name of a program.")),
     }
 }
 
@@ -280,6 +313,11 @@ impl Owner {
         database.then(|| (IN_DATABASE.to_owned(), self.target(cron_id))).into_iter().collect()
     }
 
+    /// Whether `engine` can make a container like the one that runs.
+    fn can_copy(&self) -> bool {
+        matches!(self, Self::Service(found) if found.service.kind != ServiceKind::Database)
+    }
+
     /// Several containers are one service, so somebody has to choose.
     fn has_parts(&self) -> bool {
         matches!(self, Self::Service(found)
@@ -356,6 +394,8 @@ impl<P: Place> Action for CreateAt<P> {
             enabled: spec.enabled,
             part: spec.part,
             run_as: spec.user,
+            no_shell: spec.no_shell,
+            own_copy: spec.own_copy,
             overlap: spec.overlap,
             limit_minutes: spec.limit_minutes,
             next_at,
@@ -380,6 +420,8 @@ pub struct ChangeAt<P> {
     pub part: Option<String>,
     /// An empty text goes back to the user of the container.
     pub user: Option<String>,
+    pub no_shell: Option<bool>,
+    pub own_copy: Option<bool>,
     pub overlap: Option<bool>,
     pub run_if_missed: Option<bool>,
     pub limit_minutes: Option<i64>,
@@ -401,6 +443,8 @@ impl<P: Place> ChangeAt<P> {
             command: None,
             part: None,
             user: None,
+            no_shell: None,
+            own_copy: None,
             overlap: None,
             run_if_missed: None,
             limit_minutes: None,
@@ -417,6 +461,8 @@ impl<P: Place> ChangeAt<P> {
             && self.command.is_none()
             && self.part.is_none()
             && self.user.is_none()
+            && self.no_shell.is_none()
+            && self.own_copy.is_none()
             && self.overlap.is_none()
             && self.run_if_missed.is_none()
             && self.limit_minutes.is_none()
@@ -430,6 +476,8 @@ impl<P: Place> ChangeAt<P> {
             command: self.command.clone().unwrap_or(old.command),
             part: self.part.clone().or(old.part),
             user: self.user.clone().or(old.user),
+            no_shell: self.no_shell.unwrap_or(old.no_shell),
+            own_copy: self.own_copy.unwrap_or(old.own_copy),
             overlap: self.overlap.unwrap_or(old.overlap),
             run_if_missed: self.run_if_missed.unwrap_or(old.run_if_missed),
             limit_minutes: self.limit_minutes.unwrap_or(old.limit_minutes),
@@ -489,6 +537,8 @@ impl<P: Place> Action for ChangeAt<P> {
         row.command = Set(spec.command);
         row.part = Set(spec.part);
         row.run_as = Set(spec.user);
+        row.no_shell = Set(spec.no_shell);
+        row.own_copy = Set(spec.own_copy);
         row.overlap = Set(spec.overlap);
         row.run_if_missed = Set(spec.run_if_missed);
         row.limit_minutes = Set(spec.limit_minutes);
@@ -755,6 +805,29 @@ pub async fn enqueue(
 pub async fn is_full(tx: &WriteTx, cron: &crons::Model) -> Result<bool> {
     let most = if cron.overlap { MOST_AT_ONCE } else { 1 };
     Ok(open_runs(tx, &cron.id).await? >= most)
+}
+
+/// Fails if a run that got a container of its own does not fit beside what runs already. Call it
+/// after saving what the container may use, in the same change.
+pub async fn hold_own_container(tx: &WriteTx, found: &Found) -> Result<()> {
+    let team = &found.place.project.team_id;
+    let jobs = crons::Entity::find()
+        .select_only()
+        .column(crons::Column::Id)
+        .filter(crons::Column::ServiceId.in_subquery(services_of_team(team)))
+        .into_query();
+    let runs = cron_runs::Entity::find()
+        .filter(cron_runs::Column::CronId.in_subquery(jobs))
+        .filter(cron_runs::Column::State.is_in(OPEN))
+        .filter(cron_runs::Column::MemoryMb.is_not_null())
+        .count(&**tx)
+        .await?;
+    if runs + open_of_team(tx, team).await? > MOST_CONTAINERS {
+        return Err(Error::conflict(format!(
+            "{MOST_CONTAINERS} jobs and commands of this team run in containers of their own already."
+        )));
+    }
+    limits::hold(tx, &found.service.environment_id, None).await
 }
 
 /// Only its own user sees the processes of a run, so `engine` could not stop it any more.

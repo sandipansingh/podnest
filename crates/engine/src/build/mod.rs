@@ -38,8 +38,8 @@ mod upload;
 pub use access::Access;
 pub(crate) use buildkit::IMAGE as BUILDKIT_IMAGE;
 pub use source::{
-    Commit, Heads, Repository, commits, differ, fetch, heads, history, is_on, newest, says_skip,
-    tags,
+    Commit, Heads, Repository, commits, common, differ, fetch, fetch_with, heads, history, is_on,
+    newest, says, says_skip, tags,
 };
 pub(crate) use source::{file, folder};
 pub use ssh::{SshKey, host_key};
@@ -230,15 +230,7 @@ impl Builder {
     ) -> Result<Built> {
         check(req)?;
         let root = source::folder(&req.source, &req.root_dir)?;
-        let has_dockerfile = match &req.method {
-            Method::Dockerfile { .. } | Method::Written { .. } => true,
-            Method::Auto => root.join(dockerfile::DEFAULT).exists(),
-            Method::Static { .. }
-            | Method::Railpack
-            | Method::Nixpacks
-            | Method::Heroku
-            | Method::Paketo => false,
-        };
+        let has_dockerfile = builds_dockerfile(&req.method, &root);
         if !req.bases.is_empty() && !has_dockerfile {
             return Err(failed(
                 "The app's settings name private base images, but it is not built from a \
@@ -372,6 +364,19 @@ impl Builder {
 
     fn last_values(&self) -> MutexGuard<'_, HashMap<String, String>> {
         self.last_values.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Whether the code in this folder is built from a Dockerfile.
+pub(crate) fn builds_dockerfile(method: &Method, folder: &Path) -> bool {
+    match method {
+        Method::Dockerfile { .. } | Method::Written { .. } => true,
+        Method::Auto => folder.join(dockerfile::DEFAULT).exists(),
+        Method::Static { .. }
+        | Method::Railpack
+        | Method::Nixpacks
+        | Method::Heroku
+        | Method::Paketo => false,
     }
 }
 

@@ -8,8 +8,16 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# For AI apps that run elsewhere. The command line tool does not need it.
+http = ["dep:bytes", "dep:http", "dep:http-body", "dep:http-body-util", "rmcp/transport-streamable-http-server"]
+
 [dependencies]
+bytes = { version = "1", optional = true }
 getrandom = "0.4"
+http = { version = "1", optional = true }
+http-body = { version = "1", optional = true }
+http-body-util = { version = "0.1", optional = true }
 percent-encoding = "2"
 podnest-core = { path = "../core" }
 reqwest = { version = "0.13", features = ["json", "query"] }

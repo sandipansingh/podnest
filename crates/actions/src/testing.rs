@@ -96,7 +96,7 @@ impl Team {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(key_id.clone()),
             team_id: Set(team_id.clone()),
-            user_id: Set(owner.id.clone()),
+            user_id: Set(Some(owner.id.clone())),
             name: Set("test".to_owned()),
             token_hash: Set(key_id.clone()),
             permissions: Set(Json(json!(["*"]))),

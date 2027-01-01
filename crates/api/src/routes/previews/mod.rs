@@ -7,17 +7,19 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::{
-    Ref,
+    Ref, Target,
     areas::{
+        base_domains::Bases,
         previews::{
             ApprovePreview, Branches, ClosePreview, Copied, DataState, Details, HiddenData,
-            OF_BRANCH, PreviewsState, RetryPreviewData, SetPreviewData, SetPreviews, Wanted,
-            all_copied, all_details, hidden_data, pages,
+            OF_BRANCH, PreviewsState, Refused, RequestPreview, RetryPreviewData, SetPreviewData,
+            SetPreviewVars, SetPreviews, VarValue, Wanted, WantedVar, all_copied, all_details,
+            hidden_data, pages, preview_vars, refused,
         },
         services::{Found, free_domain},
     },
 };
-use podnest_core::created_at_ms;
+use podnest_core::{Error, Secret, created_at_ms};
 use podnest_db::{
     entities::{deploys, previews, services},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
@@ -52,11 +54,15 @@ pub struct Preview {
     pub from_repo: Option<String>,
     /// Whether the change comes from another repository
     pub from_fork: bool,
-    /// The newest commit of the pull request or branch
+    /// The newest commit of the pull request or branch. Empty for an image
     pub commit_sha: String,
     /// The page of this commit at its Git host. Empty if Podnest does not know it
     #[serde(default)]
     pub commit_url: Option<String>,
+    /// The tag of the image that it runs. Only for an app that runs a finished image
+    pub tag: Option<String>,
+    /// When it is closed if nobody asks for it again. Only for an image
+    pub closes_at: Option<i64>,
     /// Nothing of this commit is built until a person approves it
     pub needs_approval: bool,
     /// Only for a preview with a database of its own
@@ -116,6 +122,35 @@ pub struct PreviewSettings {
     pub comments: bool,
     /// Empty if previews use the env vars of the app as they are, with its real database
     pub data: Option<CopiedDatabase>,
+    /// Whether a pull request gets one only if it changes something in the folders that the app
+    /// watches. Without such folders it changes nothing
+    pub only_touched: bool,
+    /// Only pull requests with this label get one. Empty if all do
+    pub label: Option<String>,
+    /// Whether pull requests into other branches than the one of the app get one too
+    pub any_base: bool,
+    /// Pull requests that have no preview of their newest commit, the newest first. Left out in the
+    /// answer to a change
+    #[serde(default)]
+    pub refused: Vec<RefusedPull>,
+}
+
+/// A pull request that got no preview, or no newer version of it. Its next push tries again
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct RefusedPull {
+    /// Empty for a branch that a person asked for
+    pub pull_request: Option<u64>,
+    pub branch: Option<String>,
+    /// Written by the author of the pull request, who may be a stranger
+    pub title: String,
+    pub reason: String,
+    pub at: i64,
+}
+
+impl From<Refused> for RefusedPull {
+    fn from(Refused { pull_request, branch, title, reason, at }: Refused) -> Self {
+        Self { pull_request, branch, title, reason, at }
+    }
 }
 
 /// Gives each new preview a copy of a database, in which names, addresses and other texts are hidden
@@ -156,6 +191,10 @@ pub struct ChangePreviewSettings {
     pub on: Option<bool>,
     pub branches: Option<BranchPreviews>,
     pub comments: Option<bool>,
+    pub only_touched: Option<bool>,
+    /// Only pull requests with this label. An empty text means all of them
+    pub label: Option<String>,
+    pub any_base: Option<bool>,
 }
 
 impl From<Branches> for BranchPreviews {
@@ -170,6 +209,55 @@ impl From<BranchPreviews> for Branches {
     }
 }
 
+/// An env var that only the previews of an app get
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PreviewEnvVar {
+    pub name: String,
+    /// Empty if it is secret. `${PODNEST_URL}` stands for the address of each preview, and
+    /// `${PODNEST_PULL_REQUEST}` for the number of its pull request
+    pub value: Option<String>,
+    pub secret: bool,
+    pub build_time: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PreviewEnvVars {
+    pub items: Vec<PreviewEnvVar>,
+}
+
+/// An env var that only previews get, as it is from now on
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewPreviewEnvVar {
+    pub name: String,
+    /// Leave it out to keep the saved value
+    #[schema(value_type = Option<String>)]
+    pub value: Option<Secret>,
+    /// On by default. Nobody can see the value again
+    pub secret: Option<bool>,
+    /// On by default. Whether the build sees it too
+    pub build_time: Option<bool>,
+}
+
+/// All of them: one that is left out is removed
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewPreviewEnvVars {
+    pub items: Vec<NewPreviewEnvVar>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewPreview {
+    /// A branch of the app's repository. Leave it out for an image
+    pub branch: Option<String>,
+    /// For an app that runs a finished image: the tag to run instead of its own, such as `pr-12`.
+    /// The name of the image always stays
+    pub tag: Option<String>,
+    /// The number of the pull request that the image was made from. Needed with a tag
+    pub pull_request: Option<u64>,
+    /// Only with a tag: after how many days without another call it is closed, from 1 to 90. 14 if
+    /// it is left out
+    pub days: Option<u32>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Approval {
     /// The commit you looked at. If the pull request has a newer one, this is refused
@@ -179,13 +267,17 @@ pub struct Approval {
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(list))
+        .change::<RequestPreview>(routes!(request))
         .read(routes!(settings))
         .change::<SetPreviews>(routes!(set))
+        .read(routes!(vars))
+        .change::<SetPreviewVars>(routes!(set_vars))
         .change::<SetPreviewData>(routes!(set_data))
         .change::<SetPreviewData>(routes!(stop_data))
         .change::<RetryPreviewData>(routes!(retry_data))
         .change::<ApprovePreview>(routes!(approve))
         .change::<ClosePreview>(routes!(close))
+        .change::<ClosePreview>(routes!(close_pull))
 }
 
 /// Only the ones that are open, or only the closed ones.
@@ -224,6 +316,7 @@ async fn list(
     let live: HashMap<String, deploys::Model> =
         live.all(db).await?.into_iter().map(|row| (row.service_id.clone(), row)).collect();
     let mut copied = all_copied(db, copies.keys().map(|id| &**id)).await?;
+    let bases = Bases::load(db).await?;
     let commits = CommitPages::load(&state.cx, &caller.access, [&*id]).await?;
     let domain = state.config.apps_domain.as_deref();
     let mut items = Vec::new();
@@ -232,7 +325,8 @@ async fn list(
         let Some(copy) = copies.get(&details.copy_id) else { continue };
         let data = copied.remove(&copy.id).map(Into::into);
         let live = live.get(&copy.id).filter(|_| copy.deleted_at.is_none());
-        let pages = match live.zip(free_domain(domain, &copy.server_id)) {
+        let domain = bases.of(copy).or(free_domain(domain, &copy.server_id));
+        let pages = match live.zip(domain) {
             Some((live, domain)) => pages(copy, Some(live), domain)?,
             None => Vec::new(),
         };
@@ -273,9 +367,66 @@ impl Preview {
             from_fork: details.from_fork,
             commit_sha: details.commit,
             commit_url: None,
+            tag: details.tag,
+            closes_at: details.until,
             closed_at: row.closed_at,
         }
     }
+}
+
+/// Make a preview of a branch or an image, also while previews are switched off
+///
+/// That of a branch shows up in the list a moment later. If it cannot be made, `refused` in the
+/// settings says why. It follows each push until the branch is deleted or the preview is closed.
+///
+/// That of an image belongs to the number of a pull request. The same call again deploys it again,
+/// also if the tag is the same.
+#[utoipa::path(post, path = "/services/{id}/previews", operation_id = "make_preview",
+    params(("id" = String, Path)), request_body = NewPreview,
+    responses((status = 200, body = Changed<Id>)))]
+async fn request(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewPreview>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let request = match new {
+        NewPreview { tag: Some(tag), branch: None, pull_request, days } => {
+            // Without a number, the action says what is missing.
+            RequestPreview::of_image(id, tag, pull_request.unwrap_or_default(), days)
+        }
+        NewPreview { branch: Some(branch), tag: None, pull_request: None, days: None } => {
+            RequestPreview::of_branch(id, branch)
+        }
+        _ => {
+            let message = "Give a branch, or a tag with the number of a pull request.";
+            return Err(Error::invalid("branch", message).into());
+        }
+    };
+    caller.change(&state, plan, request).await
+}
+
+/// Close the preview of a pull request by its number
+#[utoipa::path(delete, path = "/services/{id}/previews/pull-requests/{number}",
+    operation_id = "close_preview_of_pull_request",
+    params(("id" = String, Path), ("number" = i64, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+async fn close_pull(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, number)): Path<(String, i64)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let db = state.cx.db.read();
+    caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
+    let row = previews::Entity::find()
+        .filter(previews::Column::ServiceId.eq(id))
+        .filter(previews::Column::PullRequest.eq(number))
+        .filter(previews::Column::PullRequest.ne(OF_BRANCH))
+        .filter(previews::Column::ClosedAt.is_null());
+    let row = row.one(db).await?.ok_or_else(|| Error::not_found("preview"))?;
+    caller.change(&state, plan, ClosePreview { id: row.id, changed_at: None }).await
 }
 
 /// What of an app gets previews
@@ -288,9 +439,21 @@ async fn settings(
 ) -> Answer<PreviewSettings> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    let Wanted { pulls, branches, comments } = Wanted::read(db, &id).await?;
+    let Wanted { pulls: on, branches, comments, only_touched, label, any_base } =
+        Wanted::read(db, &id).await?;
     let data = hidden_data(db, &id).await?.map(Into::into);
-    Ok(Json(PreviewSettings { on: pulls, branches: branches.into(), comments, data }))
+    let refused = refused(&state.cx, db, &id).await?.into_iter().map(Into::into).collect();
+    let branches = branches.into();
+    Ok(Json(PreviewSettings {
+        on,
+        branches,
+        comments,
+        data,
+        only_touched,
+        label,
+        any_base,
+        refused,
+    }))
 }
 
 /// Change what of an app gets previews. Open ones that no longer fit are removed
@@ -313,9 +476,55 @@ async fn set(
                 on: new.on,
                 branches: new.branches.map(Into::into),
                 comments: new.comments,
+                only_touched: new.only_touched,
+                label: new.label,
+                any_base: new.any_base,
             },
         )
         .await
+}
+
+/// Env vars that only the previews of an app get, by name
+#[utoipa::path(get, path = "/services/{id}/previews/env-vars", operation_id = "list_preview_env_vars",
+    params(("id" = String, Path)), responses((status = 200, body = PreviewEnvVars)))]
+async fn vars(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<PreviewEnvVars> {
+    let db = state.cx.db.read();
+    let target = Found::find_active(db, &id).await?.place.target("env var", "");
+    caller.require("env_vars.read", &Target { id: None, ..target })?;
+    let items = preview_vars(&state.cx, db, &id).await?.into_iter().map(|var| PreviewEnvVar {
+        name: var.name,
+        value: (!var.secret).then(|| var.value.expose().to_owned()),
+        secret: var.secret,
+        build_time: var.build_time,
+    });
+    Ok(Json(PreviewEnvVars { items: items.collect() }))
+}
+
+/// Set the env vars that only the previews of an app get
+///
+/// They go before those of the app. An open preview gets them with the next push. Pull requests from
+/// other repositories never get them.
+#[utoipa::path(put, path = "/services/{id}/previews/env-vars", operation_id = "set_preview_env_vars",
+    params(("id" = String, Path)), request_body = NewPreviewEnvVars,
+    responses((status = 200, body = Changed<Id>)))]
+async fn set_vars(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewPreviewEnvVars>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let vars = new.items.into_iter().map(|var| WantedVar {
+        name: var.name,
+        value: var.value.map(VarValue),
+        secret: var.secret.unwrap_or(true),
+        build_time: var.build_time.unwrap_or(true),
+    });
+    caller.change(&state, plan, SetPreviewVars { service_id: id, vars: vars.collect() }).await
 }
 
 /// Give previews a copy of a database with hidden data. It counts for previews made from now on

@@ -299,7 +299,7 @@ fn token_of(team_id: &str, user_id: &str) -> Result<Secret> {
 }
 
 /// Where `web` reaches itself.
-fn own_address(state: &AppState) -> String {
+pub(crate) fn own_address(state: &AppState) -> String {
     let mut address = state.config.web_addr;
     if address.ip().is_unspecified() {
         address.set_ip(IpAddr::V4(Ipv4Addr::LOCALHOST));

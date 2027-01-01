@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::{ACTIVE, find, target, tell_engine};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{gate::APPLY, services::Found},
+    areas::{base_domains, gate::APPLY, services::Found},
     register_action,
 };
 
@@ -48,10 +48,14 @@ impl Action for SwitchDomain {
         }
         let warns = self.is_off && row.status == ACTIVE;
         let warnings = warns.then(|| format!("Visitors of {} no longer reach the app.", row.host));
+        let mut warnings: Vec<_> = warnings.into_iter().collect();
+        if self.is_off {
+            warnings.extend(base_domains::warning(&**tx, &row).await?);
+        }
         Ok(Change {
             before: describe(&row, row.is_off),
             after: describe(&row, self.is_off),
-            warnings: warnings.into_iter().collect(),
+            warnings,
         })
     }
 

@@ -13,6 +13,7 @@ use std::{collections::HashMap, time::Duration};
 use podnest_actions::areas::{
     app_sleep::{
         WAKE, all, asleep_apps, blocker, count_again, forget, is_asleep, of, set_asleep, wake,
+        wakeable,
     },
     backups::is_going_back,
     deploys::{is_stopped, switch_group},
@@ -32,7 +33,7 @@ use tokio::time::sleep;
 pub(crate) use caddy::{VISITS, add_logs, logging, steps};
 
 use crate::{
-    Engine, backups, compose, deploy, sites,
+    Engine, backups, compose, deploy, importance as low_memory, sites,
     work::{Every, Handler},
 };
 
@@ -48,7 +49,10 @@ inventory::submit! {
     Handler {
         kind: JobKind::Switch,
         name: SLEEP,
-        run: |engine, job, _| Box::pin(async move { fall_asleep(&engine, service_id(&job)?).await }),
+        run: |engine, job, _| Box::pin(async move {
+            let why = if job.payload["low_memory"] == true { Why::LowMemory } else { Why::Quiet };
+            fall_asleep(&engine, service_id(&job)?, why).await
+        }),
     }
 }
 
@@ -58,6 +62,15 @@ inventory::submit! {
         name: WAKE,
         run: |engine, job, _| Box::pin(async move { wake_up(&engine, &job).await }),
     }
+}
+
+/// Why an app falls asleep.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// Nobody visited it for the time that was chosen.
+    Quiet,
+    /// Its server runs out of memory, see `importance`.
+    LowMemory,
 }
 
 fn service_id(job: &Job) -> Result<&str> {
@@ -82,6 +95,7 @@ async fn look(engine: &Engine) -> Result<()> {
         forget(&tx, id).await?;
         tx.commit().await?;
     }
+    let wakeable = if asleep.is_empty() { asleep.clone() } else { wakeable(db).await? };
     // By server, because one question to its Caddy is enough for all.
     let mut quiet: HashMap<String, Vec<String>> = HashMap::new();
     for (id, service) in rows {
@@ -91,7 +105,7 @@ async fn look(engine: &Engine) -> Result<()> {
         let blocked = blocker(db, &service).await?.is_some();
         if asleep.contains(&id) {
             // It got a scheduled job or a port meanwhile, for example.
-            if blocked || !may.contains_key(&id) {
+            if blocked || !wakeable.contains(&id) {
                 wake(&engine.cx, &service).await?;
             }
         } else if !blocked && is_due(engine, &service).await? {
@@ -110,7 +124,7 @@ async fn look(engine: &Engine) -> Result<()> {
             if let Some(sleep) = may.get(&id)
                 && ages.get(&id).is_some_and(|age| *age >= ms(sleep.after_minutes))
             {
-                sleep_soon(engine, &server_id, &id).await?;
+                sleep_soon(engine, &server_id, &id, Why::Quiet).await?;
             }
         }
     }
@@ -132,14 +146,20 @@ async fn is_due(engine: &Engine, service: &services::Model) -> Result<bool> {
     let Some(live) = live else { return Ok(false) };
     let since = sleep.since_ms.max(live.live_at.unwrap_or_default());
     Ok(engine.cx.clock.now_ms() - since >= ms(sleep.after_minutes)
-        && !is_stopped(db, &service.id).await?
-        && !is_going_back(db, &service.id).await?
-        && !is_moving(db, &service.id).await?
-        && !backups::is_restoring(db, &service.id).await?)
+        && is_free(engine, &service.id).await?)
+}
+
+/// Whether it runs, and nothing else is done with it now.
+pub(crate) async fn is_free(engine: &Engine, id: &str) -> Result<bool> {
+    let db = engine.cx.db.read();
+    Ok(!is_stopped(db, id).await?
+        && !is_going_back(db, id).await?
+        && !is_moving(db, id).await?
+        && !backups::is_restoring(db, id).await?)
 }
 
 /// How long nobody visited, by service. Caddy's own clock counts, because it wrote the files.
-async fn ages(engine: &Engine, server_id: &str) -> Result<HashMap<String, i64>> {
+pub(crate) async fn ages(engine: &Engine, server_id: &str) -> Result<HashMap<String, i64>> {
     const SCRIPT: &str = r#"cd "$1" 2>/dev/null || exit 0
 now=$(date +%s)
 for file in *; do [ ! -f "$file" ] || echo "$file $((now - $(stat -c %Y "$file")))"; done"#;
@@ -163,17 +183,40 @@ async fn is_quiet(engine: &Engine, service: &services::Model) -> Result<bool> {
     if age.is_none_or(|age| age < ms(sleep.after_minutes)) {
         return Ok(false);
     }
+    Ok(visitors(engine, service).await? == Some(0))
+}
+
+/// How many requests are open now. `None` if it has no address, so that nobody could wake it.
+pub(crate) async fn visitors(engine: &Engine, service: &services::Model) -> Result<Option<u64>> {
     // A visit is written down when it ends, and a WebSocket can stay open for hours.
     let sites = sites::of(engine, &service.server_id).await?;
     let ours = |site: &&crate::routes::Site| {
         site.sleep.as_ref().is_some_and(|sleep| sleep.service_id == service.id)
     };
     let hosts: Vec<&str> = sites.iter().filter(ours).map(|site| &*site.host).collect();
+    if hosts.is_empty() {
+        return Ok(None);
+    }
     let caddy = engine.caddy(&service.server_id).await?;
-    Ok(caddy.open_requests(&hosts).await? == 0)
+    caddy.open_requests(&hosts).await.map(Some)
 }
 
-async fn sleep_soon(engine: &Engine, server_id: &str, id: &str) -> Result<()> {
+/// Whether the app may fall asleep for this reason right now.
+async fn may_sleep(engine: &Engine, service: &services::Model, why: Why) -> Result<bool> {
+    match why {
+        Why::Quiet => Ok(is_due(engine, service).await? && is_quiet(engine, service).await?),
+        Why::LowMemory => Ok(low_memory::may_sleep(engine, service).await?
+            && visitors(engine, service).await? == Some(0)),
+    }
+}
+
+/// Returns false if something else happens to the app.
+pub(crate) async fn sleep_soon(
+    engine: &Engine,
+    server_id: &str,
+    id: &str,
+    why: Why,
+) -> Result<bool> {
     let group = switch_group(id);
     let tx = engine.cx.db.begin_write().await?;
     // Whatever else happens to the app goes first. The next look is in a minute.
@@ -181,20 +224,23 @@ async fn sleep_soon(engine: &Engine, server_id: &str, id: &str) -> Result<()> {
         .filter(jobs::Column::GroupKey.eq(&group))
         .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
     if open.one(&*tx).await?.is_some() {
-        return Ok(());
+        return Ok(false);
     }
     let job = NewJob {
         kind: JobKind::Switch,
-        payload: json!({ "handler": SLEEP, "service_id": id }),
+        payload: json!({
+            "handler": SLEEP, "service_id": id, "low_memory": why == Why::LowMemory
+        }),
         server_id: server_id.to_owned(),
         group_key: Some(group),
         run_at_ms: engine.cx.clock.now_ms(),
     };
     enqueue(&tx, job).await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
 }
 
-async fn fall_asleep(engine: &Engine, id: &str) -> Result<()> {
+async fn fall_asleep(engine: &Engine, id: &str, why: Why) -> Result<()> {
     let db = engine.cx.db.read();
     let service = match Found::find_active(db, id).await {
         Err(Error::NotFound { .. }) => return Ok(()),
@@ -205,10 +251,7 @@ async fn fall_asleep(engine: &Engine, id: &str) -> Result<()> {
     let host = engine.host(&service.server_id).await?;
     // After a crash in the middle it sleeps already, and only its containers may still run.
     if !is_asleep(db, id).await? {
-        if blocker(db, &service).await?.is_some()
-            || !is_due(engine, &service).await?
-            || !is_quiet(engine, &service).await?
-        {
+        if blocker(db, &service).await?.is_some() || !may_sleep(engine, &service, why).await? {
             return Ok(());
         }
         let tx = engine.cx.db.begin_write().await?;
@@ -222,7 +265,10 @@ async fn fall_asleep(engine: &Engine, id: &str) -> Result<()> {
         let quiet = async {
             engine.apply_routes(&service.server_id).await?;
             sleep(ON_ITS_WAY).await;
-            is_quiet(engine, &service).await
+            match why {
+                Why::Quiet => is_quiet(engine, &service).await,
+                Why::LowMemory => Ok(visitors(engine, &service).await? == Some(0)),
+            }
         };
         let quiet = quiet.await;
         if !matches!(quiet, Ok(true)) {
@@ -237,7 +283,7 @@ async fn fall_asleep(engine: &Engine, id: &str) -> Result<()> {
     let row = deploy::find(engine, live).await?;
     deploy::stop_version(&*host, &row).await?;
     tracing::info!("{id} sleeps until somebody visits it");
-    Ok(())
+    if why == Why::LowMemory { low_memory::tell(engine, &service).await } else { Ok(()) }
 }
 
 async fn wake_up(engine: &Engine, job: &Job) -> Result<()> {

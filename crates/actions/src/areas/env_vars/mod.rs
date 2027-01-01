@@ -27,11 +27,19 @@ use crate::{
 };
 
 mod connect;
+pub mod expected;
+mod paste;
+mod refs;
+mod share;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use connect::refuse_connected;
 pub use connect::{ConnectDatabase, DatabasePart, DisconnectDatabase, FromDatabase, NewVariable};
+pub use paste::{PasteEnvVars, PutBackEnvVars};
+pub use refs::fill as fill_others;
+pub(crate) use refs::uses_others;
+pub use share::ShareEnvVar;
 
 /// Linux takes at most 128 KB in one variable, name included.
 const LONGEST_VALUE: usize = 100 * 1024;
@@ -610,7 +618,7 @@ pub fn check_value(value: &Secret) -> Result<()> {
 }
 
 /// Like `for_sealing`, for a value that may be missing.
-mod maybe_sealed {
+pub(crate) mod maybe_sealed {
     use podnest_core::Secret;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

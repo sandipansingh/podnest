@@ -27,6 +27,6 @@ fn everything_about_keys_is_risky() {
     let registry = Registry::collect();
     let keys: Vec<_> =
         registry.entries().filter(|entry| entry.name.starts_with("api_keys.")).collect();
-    assert_eq!(keys.len(), 4);
+    assert_eq!(keys.len(), 5);
     assert!(keys.iter().all(|entry| entry.risk == Risk::Risky));
 }

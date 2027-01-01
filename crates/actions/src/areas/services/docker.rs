@@ -11,8 +11,10 @@ use crate::areas::{compose::USUAL_RIGHTS, volumes::clean_path};
 
 const MOST: usize = 20;
 const LONGEST: usize = 255;
-/// The queue of the app waits for it at each new version.
-const LONGEST_STOP: u32 = 60;
+/// Some apps finish a long piece of work first. Only an old version gets all of this.
+const LONGEST_STOP: u32 = 3600;
+/// The most that one app may hold up a server that turns off.
+const SERVER_OFF: u32 = 60;
 
 /// Options for the app's container. They count for each new version from its deploy on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -113,7 +115,7 @@ impl DockerOptions {
             return Err(wrong("stop_signal", "It looks like SIGINT."));
         }
         if self.stop_seconds.is_some_and(|seconds| !(1..=LONGEST_STOP).contains(&seconds)) {
-            return Err(wrong("stop_seconds", "It must be between 1 and 60."));
+            return Err(wrong("stop_seconds", "It must be between 1 and 3600."));
         }
         for (name, limit) in &self.ulimits {
             if !["core", "memlock", "nofile", "nproc", "stack"].contains(&&**name) {
@@ -158,7 +160,9 @@ impl DockerOptions {
             read_only: self.read_only,
             init: self.init,
             stop_signal: self.stop_signal.clone(),
-            stop_seconds: self.stop_seconds,
+            // Docker waits for it when the server turns off. The engine gives an old version its
+            // whole time by itself.
+            stop_seconds: self.stop_seconds.map(|seconds| seconds.min(SERVER_OFF)),
             ulimits: self.ulimits.iter().map(|(name, l)| (name.clone(), l.soft, l.hard)).collect(),
             sysctls: self.sysctls.clone(),
             hosts: self.hosts.iter().map(|(name, address)| format!("{name}:{address}")).collect(),
@@ -202,6 +206,15 @@ mod tests {
     }
 
     #[test]
+    fn a_long_end_never_holds_up_a_server_that_turns_off() {
+        for (wanted, docker) in [(30, 30), (60, 60), (3600, 60)] {
+            let read = read(json!({ "stop_seconds": wanted })).unwrap();
+            assert_eq!(read.docker.stop_seconds, Some(wanted));
+            assert_eq!(read.docker.extras().stop_seconds, Some(docker));
+        }
+    }
+
+    #[test]
     fn nothing_gives_a_right_over_the_server() {
         for wrong in [
             json!({ "privileged": true }),
@@ -225,7 +238,7 @@ mod tests {
             json!({ "tmpfs": { "/tmp": 513 } }),
             json!({ "tmpfs": { "/proc": 1 } }),
             json!({ "stop_signal": "9" }),
-            json!({ "stop_seconds": 121 }),
+            json!({ "stop_seconds": 3601 }),
         ] {
             assert!(read(wrong.clone()).is_err(), "{wrong}");
         }

@@ -249,6 +249,17 @@ pub async fn answer(
         serves.statuses.lock().unwrap().push((path.to_owned(), body));
         return axum::Json(json!({})).into_response();
     }
+    if path.ends_with("/hooks") {
+        if method == Method::GET {
+            return axum::Json(json!([])).into_response();
+        }
+        if serves.refuses.load(Ordering::Relaxed) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let body = serde_json::from_slice(&body).unwrap();
+        serves.comments.lock().unwrap().push((format!("{method} {path}"), body));
+        return axum::Json(json!({ "id": 12 })).into_response();
+    }
     if ["/comments", "/notes", "/threads"].iter().any(|part| path.contains(part)) {
         if serves.refuses.load(Ordering::Relaxed) {
             return StatusCode::FORBIDDEN.into_response();

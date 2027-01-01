@@ -12,7 +12,7 @@ import { imageFor, removeBefore } from './extras'
 import { limitsOf, versionFrom } from './form'
 import { Ask, Line, Waits } from './parts'
 
-/** The update to a newer version, and the way back. */
+/** The update to a newer version, and the way back from it or from before it was emptied. */
 export function Version({ database, place }: { database: Database; place: Place }) {
   const versions = useVersions(database)
   const [asks, setAsks] = useState<'update' | 'back'>()
@@ -67,18 +67,22 @@ export function Version({ database, place }: { database: Database; place: Place 
                   }
                 >
                   <p>
-                    It had version {back.version} until {when(back.since)}.
+                    {back.version === version
+                      ? `Its data from ${when(back.since)} is still there.`
+                      : `It had version ${back.version} until ${when(back.since)}.`}
                   </p>
                   <p className="text-muted">
-                    You can go back to that version and the data from then, until {when(back.until)}
-                    .
+                    You can go back to {back.version !== version && 'that version and '}the data
+                    from then, until {when(back.until)}.
                   </p>
                 </Line>
               )}
               {asks === 'update' && (
                 <Update {...{ database, place, newer, done, close }} from={version} />
               )}
-              {asks === 'back' && back && <GoBack {...{ database, back, done, close }} />}
+              {asks === 'back' && back && (
+                <GoBack {...{ database, back, done, close }} same={back.version === version} />
+              )}
             </>
           )
         }}
@@ -179,22 +183,29 @@ function Update(props: {
 function GoBack(props: {
   database: Database
   back: DatabaseWayBack
+  /** Only the data is another, such as after it was emptied. */
+  same: boolean
   done: (answer: object) => void
   close: () => void
 }) {
-  const { database, back, done, close } = props
+  const { database, back, same, done, close } = props
   const { id, name } = database
   const changed = useChanged()
   const go = api.useMutation('post', '/databases/{id}/go-back', {
     onSuccess: async (answer) => {
-      await changed(`${name} goes back to version ${back.version}.`, answer)
+      await changed(
+        `${name} goes back to ${same ? 'its data from before' : `version ${back.version}`}.`,
+        answer,
+      )
       done(answer)
     },
   })
   return (
     <Confirm
       look="warn"
-      title={`Go back to version ${back.version} of ${name}?`}
+      title={
+        same ? `Bring back the data of ${name}?` : `Go back to version ${back.version} of ${name}?`
+      }
       action="Go back"
       pending={go.isPending}
       error={go.error}

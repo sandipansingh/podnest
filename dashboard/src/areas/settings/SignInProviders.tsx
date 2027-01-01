@@ -16,6 +16,7 @@ import { AccountMail } from './AccountMail'
 import { isForbidden, OnlyFirstTeam, Page } from './Page'
 import { SignInLength } from './SignInLength'
 import { type Entered, returnAddress, signInKinds, startsAt, toSend } from './sign-in-providers'
+import { DashboardAddresses } from './DashboardAddresses'
 
 type One = { provider: Provider; saved: SignInProviderSettings | undefined }
 
@@ -71,6 +72,7 @@ export default function SignInProviders() {
           </Section>
           <AccountMail />
           <SignInLength />
+          <DashboardAddresses />
         </>
       )}
     </Page>

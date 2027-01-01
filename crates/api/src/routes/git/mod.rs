@@ -2,6 +2,7 @@
 //! in `routes/connections`.
 
 mod github;
+mod webhooks;
 mod workflow;
 
 use axum::{
@@ -38,7 +39,7 @@ pub struct Branch {
 
 pub fn routes() -> Routes {
     let routes = Routes::new().read(routes!(list_repos)).read(routes!(list_branches));
-    workflow::routes(github::routes(routes))
+    webhooks::routes(workflow::routes(github::routes(routes)))
 }
 
 async fn host(state: &AppState, caller: &Caller, id: &str) -> Result<Box<dyn GitHost>> {

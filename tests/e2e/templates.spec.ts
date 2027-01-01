@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, openSettings, type Podnest, setUp, test } from "./podnest.ts";
+import { copied, expect, openSettings, type Podnest, setUp, test } from "./podnest.ts";
 
 // Only `web` runs here, and the list, the installation and the deploys are the part of `engine`.
 // So these tests play that part. `crates/engine/tests/template_updates.rs` has the real one.
@@ -180,14 +180,11 @@ test("an installation shows its passwords once", async ({ page, podnest }) => {
     "SMTP_HOST",
   ]);
 
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Copy all of them" }).click();
   await expect(
     page.getByRole("status").filter({ hasText: /^Copied$/ }),
   ).toBeAttached();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    "=made-1",
-  );
+  expect(await copied(page)).toContain("=made-1");
   await page.getByRole("button", { name: "I saved them" }).click();
   await expect(page.getByRole("heading", { name: "Our blog" })).toBeVisible();
   await expect(page.getByText("made-1")).toHaveCount(0);

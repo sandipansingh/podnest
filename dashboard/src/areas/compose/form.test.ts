@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Service } from '../../api/schema'
-import { choicesOf, editOf, filesOf, linesOf, moveOf, pagesOf } from './form'
+import { choicesOf, editOf, filesOf, linesOf, moveOf, pageRows, pagesOf } from './form'
 
 const settings = {
   path: null,
@@ -33,6 +33,14 @@ test('empty rows are left out', () => {
   ])
   expect(filesOf([{ path: '', text: '' }])).toEqual({ files: {} })
   expect(linesOf(' /a \n\n/b:ro\n')).toEqual(['/a', '/b:ro'])
+})
+
+test('HTTPS inside is only named where it is on', () => {
+  const row = { service: 'web', port: '8443', host: '', path: '/' }
+  const safe = { service: 'web', port: 8443, host: null, path: '/', https: true }
+  expect(pagesOf([{ ...row, https: true }])).toEqual([safe])
+  expect(pagesOf([{ ...row, https: false }])[0]).not.toHaveProperty('https')
+  expect(pagesOf(pageRows([safe]))).toEqual([safe])
 })
 
 test('the domain of a page is written like those under Domains', () => {

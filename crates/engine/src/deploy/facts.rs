@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use podnest_actions::areas::{
+    base_domains::Bases,
     deploys::DeployEnv,
     services::{AppSettings, BuildMethod, Found, Reach, free_domain},
 };
 use podnest_core::Result;
 use podnest_db::{
-    entities::{deploys, domains},
+    entities::{deploys, domains, servers},
     sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 
@@ -20,6 +21,9 @@ pub(crate) const URL: &str = "PODNEST_URL";
 pub(crate) const COMMIT: &str = "PODNEST_COMMIT";
 /// Or the tag.
 pub(crate) const BRANCH: &str = "PODNEST_BRANCH";
+/// The name of the server where a container runs. Builds do not get it: one image can run on
+/// several servers.
+pub(crate) const SERVER: &str = "PODNEST_SERVER";
 
 /// Those that are known, and that the person did not set to something else. None of them is secret.
 pub(crate) async fn of(
@@ -49,6 +53,21 @@ pub(crate) async fn of(
 pub(crate) fn open(env: &DeployEnv) -> BTreeSet<String> {
     let open = env.iter().filter(|(_, var)| var.build_time && !var.secret);
     open.map(|(name, _)| name.clone()).collect()
+}
+
+/// The name that a person gave the server where the app runs. None if they set the env var
+/// themselves.
+pub(crate) async fn server(
+    engine: &Engine,
+    found: &Found,
+    env: &DeployEnv,
+) -> Result<Option<String>> {
+    if env.contains_key(SERVER) {
+        return Ok(None);
+    }
+    let id = &found.service.server_id;
+    let server = servers::Entity::find_by_id(id).one(engine.cx.db.read()).await?;
+    Ok(server.map(|server| server.name))
 }
 
 /// The commands and the folder from the settings, under the names that Railpack or Nixpacks know.
@@ -103,9 +122,10 @@ fn commands_among(
     (all, unused)
 }
 
-/// The app's oldest own domain, or else the address that it has by itself.
+/// The app's oldest own domain, or else the one below the base domain of its project, or else the
+/// address that it has by itself.
 /// None if visitors cannot open it, or if it is on another server and has no domain.
-pub(super) async fn address(
+pub(crate) async fn address(
     engine: &Engine,
     db: &impl ConnectionTrait,
     found: &Found,
@@ -126,8 +146,10 @@ pub(super) async fn address(
         .one(db)
         .await?;
     let every = free_domain(engine.config.apps_domain.as_deref(), &found.service.server_id);
+    let below_base = Bases::load(db).await?.address(&found.service);
     Ok(own
         .map(|domain| domain.host)
+        .or(below_base)
         .or_else(|| every.map(|domain| format!("{}.{domain}", found.service.slug))))
 }
 
@@ -169,6 +191,7 @@ mod tests {
                 secret: false,
                 store: None,
                 database: None,
+                template: None,
             };
             [(name.to_owned(), value)].into()
         };

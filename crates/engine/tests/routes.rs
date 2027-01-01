@@ -186,6 +186,7 @@ impl World {
                 environment_id: self.environment(environment),
                 container: format!("{}-{name}", self.id),
                 port: 8080,
+                https: false,
             },
         )
     }

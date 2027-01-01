@@ -7,7 +7,7 @@ use std::{
 
 use futures_util::future::try_join_all;
 use podnest_actions::areas::{
-    compose::{After, Restart, Web},
+    compose::{After, Restart, Web, original},
     services::Found,
 };
 use podnest_core::{Error, Result, new_id};
@@ -26,7 +26,7 @@ use crate::{
     Engine,
     deploy::{
         SERVICE,
-        check::{SCRIPT, Seen, explain_crash},
+        check::{SCRIPT, Seen, ask_beside, explain_crash},
         log, source,
     },
     host::{ContainerState, Health, Host},
@@ -150,11 +150,29 @@ async fn change(
     }
 
     let mut beside = Beside::new();
+    // Copies share one, and whoever starts later joins those that stay.
+    let mut doors: BTreeMap<String, String> = BTreeMap::new();
+    let mut kept_copies = BTreeSet::new();
+    for (plan, _) in planned.iter().zip(&start).filter(|(_, start)| !**start) {
+        if version.settings.copies.contains_key(original(&plan.name)) {
+            kept_copies.insert(original(&plan.name).to_owned());
+            let state = there.iter().find(|state| state.name == plan.spec.name);
+            if let Some(door) = state.and_then(door) {
+                doors.insert(original(&plan.name).to_owned(), door.clone());
+            }
+        }
+    }
     for (plan, start) in planned.iter_mut().zip(&start) {
         let old = there.iter().find(|state| state.name == plan.spec.name && state.running);
         let Some(old) = old.filter(|_| *start && mode == Mode::Update && plan.can_overlap) else {
             continue;
         };
+        // A copy that stays is reached by the name of all. The next one is led to it by that too, so
+        // it must not start before the old one is gone.
+        let copies_stay = kept_copies.contains(original(&plan.name));
+        if copies_stay {
+            continue;
+        }
         // Both do not fit, so the old one stops first.
         if room == 0 {
             continue;
@@ -165,10 +183,19 @@ async fn change(
             continue;
         }
         room -= 1;
-        open_door(&mut plan.spec, &new_id("door"));
+        let door = doors.entry(original(&plan.name).to_owned()).or_insert_with(|| new_id("door"));
+        open_door(&mut plan.spec, door);
         stay.insert(old.name.clone());
         plan.spec.name = next_name(&found.service.id, &plan.name);
         beside.insert(plan.name.clone());
+    }
+    for (plan, start) in planned.iter_mut().zip(&start) {
+        if *start
+            && mode == Mode::Update
+            && let Some(door) = doors.get(original(&plan.name))
+        {
+            open_door(&mut plan.spec, door);
+        }
     }
 
     // Everything that can fail comes before the first container is stopped.
@@ -439,6 +466,11 @@ async fn works(
         }
         for web in &version.settings.web {
             is_website = page(&*host, (found, beside), version, web, end).await?;
+            let copies = version.settings.copies.get(&web.service).copied().unwrap_or(1);
+            for copy in (2..=copies).filter(|_| is_website) {
+                let web = Web { service: format!("{}.{copy}", web.service), ..web.clone() };
+                page(&*host, (found, beside), version, &web, end).await?;
+            }
         }
     }
     if !is_website {
@@ -542,7 +574,7 @@ async fn page(
         let (wait, how) = guess.how(left);
         let command = ["sh", "-c", SCRIPT, "sh", &port.to_string(), path, &wait, how];
         let asked_at = Instant::now();
-        let asked = host.run_beside(&container, &command.map(str::to_owned)).await;
+        let asked = ask_beside(host, &container, web.https, &command.map(str::to_owned)).await;
         let seen = asked.map(|output| Seen::read(&String::from_utf8_lossy(&output.out)));
         if seen.as_ref().is_ok_and(|seen| seen.status.is_some_and(|status| status < 500)) {
             return Ok(true);

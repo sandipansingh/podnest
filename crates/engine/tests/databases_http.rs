@@ -164,13 +164,29 @@ fn from_a_request_to_a_running_database() {
         let port = std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
         browser.ask(&public, json!({ "enabled": true, "port": port })).await;
         browser.becomes(id, "running").await;
+        // It has to be good for the address that the program uses.
+        let certificate = format!("POST /databases/{id}/certificate");
+        browser.ask(&certificate, json!({ "address": "127.0.0.1" })).await;
+        browser.becomes(id, "running").await;
         let shown = browser.ask(&format!("GET /databases/{id}/connection"), Value::Null).await;
+        assert!(shown["certificate_names"].as_array().unwrap().contains(&json!("127.0.0.1")));
         let file = folder.path().join("ca.pem");
         std::fs::write(&file, shown["certificate"].as_str().unwrap()).unwrap();
-        let outside = url.replace(&format!("{name}:5432"), &format!("127.0.0.1:{port}"));
-        let outside = format!("{outside}?sslmode=verify-ca&sslrootcert=/ca.pem");
         let mount = format!("{}:/ca.pem:ro", file.display());
-        assert_eq!(app_reads(&["--network", "host", "-v", &mount], &outside), "kept");
+        let outside = |host: &str| {
+            let address = url.replace(&format!("{name}:5432"), &format!("{host}:{port}"));
+            format!("{address}?sslmode=verify-full&sslrootcert=/ca.pem")
+        };
+        let network = ["--network", "host", "-v", &mount];
+        assert_eq!(app_reads(&network, &outside("127.0.0.1")), "kept");
+        let wrong = std::process::Command::new("docker")
+            .args(["run", "--rm"])
+            .args(network)
+            .args(["postgres:17-alpine", "psql", "-Xc", "SELECT 1", &outside("localhost")])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&wrong.stderr).into_owned();
+        assert!(!wrong.status.success() && said.contains("does not match host name"), "{said}");
 
         browser.ask(&format!("DELETE /services/{id}"), Value::Null).await;
         for _ in 0..200 {

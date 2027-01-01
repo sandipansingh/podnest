@@ -39,6 +39,18 @@ For a server that you already have, change it under **Settings**, then check the
 - This is only the way of Podnest itself. **Visitors do not come this way.** For a domain they must
   reach the server's own ports 80 and 443, or you use a [tunnel](/docs/domains/cloudflare-tunnel/).
 
+## A server with only an IPv6 address
+
+Podnest reaches other servers over IPv4 at first. For a server with only an IPv6 address, the check
+fails and says so. If Podnest's own server has IPv6, run this there, then check the server again:
+
+```sh
+sudo podnest-admin ipv6 on
+```
+
+Podnest restarts for that, which cuts off a running deploy. Your sites keep running. To undo it, use
+`off` instead of `on`. Apps themselves still cannot reach addresses that have only IPv6.
+
 ## Change the key of Podnest
 
 From version 0.1.5-preview.11. Do this if somebody else may have the key that Podnest signs in with, such
@@ -56,18 +68,6 @@ and names the key, until it is gone.
 
 If Podnest cannot sign in any more at all, change the key too: the server's page then shows a line to add
 to `.ssh/authorized_keys` there. Check the server again after that.
-
-## A server with only an IPv6 address
-
-Podnest reaches other servers over IPv4 at first. For a server with only an IPv6 address, the check
-fails and says so. If Podnest's own server has IPv6, run this there, then check the server again:
-
-```sh
-sudo podnest-admin ipv6 on
-```
-
-Podnest restarts for that, which cuts off a running deploy. Your sites keep running. To undo it, use
-`off` instead of `on`. Apps themselves still cannot reach addresses that have only IPv6.
 
 ## Choose where something runs
 

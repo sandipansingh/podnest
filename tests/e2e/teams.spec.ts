@@ -188,6 +188,26 @@ test('an Admin is only offered what they may give', async ({ page, podnest, brow
   await expect(bob.getByRole('button', { name: 'New role' })).toHaveCount(0)
 })
 
+test('whoever removes somebody sees which of their keys stop', async ({
+  page,
+  podnest,
+  browser,
+}) => {
+  await start(page, podnest)
+  const bob = await join(browser, await invite(page, 'bob@example.com', 'Member'), 'Bob')
+  await openSettings(bob, 'API keys')
+  await bob.getByRole('button', { name: 'New key' }).click()
+  await bob.getByLabel('Name', { exact: true }).fill('Nightly script')
+  // Only an owner decides that.
+  await expect(bob.getByLabel('The key belongs to the team')).toHaveCount(0)
+  await bob.getByRole('checkbox', { name: 'Read everything' }).check()
+  await bob.getByRole('button', { name: 'Create key' }).click()
+  await bob.getByRole('button', { name: 'I saved it' }).click()
+  await page.reload()
+  await page.getByRole('button', { name: /^Remove Bob/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('These API keys stop working: Nightly script')
+})
+
 test('an invite that was taken back does not work', async ({ page, podnest, browser }) => {
   await start(page, podnest)
   const link = await invite(page, 'bob@example.com', 'Member')
@@ -348,6 +368,37 @@ test('a limit is set, changed and removed', async ({ page, podnest }) => {
   await limits.getByRole('button', { name: 'Remove the limit of My Shop' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove limit' }).click()
   await expect(limits.getByText('There are no limits.', { exact: false })).toBeVisible()
+})
+
+test('new apps start with the defaults of their team', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await part(page, 'Limits').click()
+  const newApps = region(page, 'New apps')
+  await expect(newApps).toContainText('512 MB of memory')
+  await newApps.getByRole('button', { name: 'Change defaults' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Memory in MB').fill('1024')
+  await form.getByLabel('Processor cores').fill('0.5')
+  await form.getByRole('button', { name: 'Save defaults' }).click()
+  await expect(newApps).toContainText('1 GB of memory')
+  await expect(newApps).toContainText('0.5 cores of the processor')
+
+  const { items } = await (await page.request.get(`${podnest.url}/api/v1/projects`)).json()
+  await page.goto(`${podnest.url}/projects/${items[0].id}/new-app`)
+  await page.getByRole('radio', { name: 'Docker image' }).check()
+  await page.getByLabel('Image', { exact: true }).fill('nginx:1.29')
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByText('More settings', { exact: true }).click()
+  await expect(page.getByLabel('Memory in MB')).toHaveValue('1024')
+  await expect(page.getByLabel('Processor cores')).toHaveValue('0.5')
+  // An empty field means no limit, also when the team has a default.
+  await page.getByLabel('Processor cores').fill('')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await page.waitForURL(/\/apps\//)
+  const app = page.url().split('/apps/')[1]
+  const made = await (await page.request.get(`${podnest.url}/api/v1/services/${app}`)).json()
+  expect(made.settings.memory_mb).toBe(1024)
+  expect(made.settings.cpu_milli ?? null).toBeNull()
 })
 
 test('a team is renamed, gets a logo and is deleted', async ({ page, podnest }) => {

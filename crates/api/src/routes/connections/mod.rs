@@ -1,17 +1,22 @@
 //! Connections to Git hosts, DNS providers, clouds and others, and what each provider needs.
 
+pub(crate) mod room;
+
 use std::collections::BTreeMap;
 
 use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::areas::{
-    connections::{
-        ChangeConnection, ConnectionRef, CreateConnection, DeleteConnection, Fields, provider,
-        read_settings, target_of,
+use podnest_actions::{
+    areas::{
+        connections::{
+            ChangeConnection, ConnectionRef, CreateConnection, DeleteConnection, Fields, open,
+            provider, read_settings, target_of,
+        },
+        git::health,
     },
-    git::health,
+    instance_team,
 };
 use podnest_core::{Error, Result, Secret, SecretBox};
 use podnest_db::{
@@ -19,10 +24,19 @@ use podnest_db::{
     kinds::ConnectionKind,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use podnest_integrations::{Label, ProviderInfo, all};
+use podnest_integrations::{
+    Label, ProviderInfo,
+    ai::AiProvider,
+    all,
+    clouds::CloudProvider,
+    dns::DnsProvider,
+    git::GitHost,
+    network::Reach,
+    registries::{self, ImageRegistry},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 use crate::{
@@ -39,6 +53,8 @@ pub fn routes() -> Routes {
         .change::<ChangeConnection>(routes!(change))
         .change::<DeleteConnection>(routes!(delete))
         .read(routes!(list_providers))
+        .read(routes!(test))
+        .read(routes!(list_image_tags))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -162,11 +178,7 @@ async fn read(
     caller: Caller,
     Path(id): Path<String>,
 ) -> Answer<Connection> {
-    let row = connections::Entity::find_by_id(id)
-        .one(state.cx.db.read())
-        .await?
-        .ok_or_else(|| Error::not_found("connection"))?;
-    caller.require("connections.read", &target_of(&row.team_id, &row.id))?;
+    let row = find(&state, &caller, &id).await?;
     let last = health::last_messages(state.cx.db.read(), [&*row.id]).await?.remove(&row.id);
     Ok(Json(show(&state.cx.secrets, row, last)?))
 }
@@ -210,6 +222,98 @@ async fn delete(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<ConnectionRef>, ApiError> {
     caller.change(&state, plan, DeleteConnection { id }).await
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Tested {
+    pub ok: bool,
+    /// Why it does not work
+    pub problem: Option<String>,
+}
+
+/// Opens a connection for a question that changes nothing at the provider.
+async fn find(state: &AppState, caller: &Caller, id: &str) -> Result<connections::Model> {
+    let row = connections::Entity::find_by_id(id).one(state.cx.db.read()).await?;
+    let row = row.ok_or_else(|| Error::not_found("connection"))?;
+    caller.require("connections.read", &target_of(&row.team_id, &row.id))?;
+    Ok(row)
+}
+
+async fn reach(state: &AppState, row: &connections::Model) -> Result<Reach> {
+    Ok(Reach::new(instance_team(state.cx.db.read()).await? == row.team_id))
+}
+
+/// Try a connection now
+///
+/// It asks the provider something harmless, such as for the list of repositories. Secret stores and
+/// log services cannot be tried this way.
+#[utoipa::path(get, path = "/connections/{id}/test", operation_id = "test_connection",
+    params(("id" = String, Path)), responses((status = 200, body = Tested)))]
+async fn test(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Tested> {
+    let row = find(&state, &caller, &id).await?;
+    let cx = &state.cx;
+    let asked = async {
+        match row.kind {
+            ConnectionKind::Git => open::<dyn GitHost>(cx, &row).await?.repos().await.map(drop),
+            ConnectionKind::Dns => open::<dyn DnsProvider>(cx, &row).await?.zones().await.map(drop),
+            ConnectionKind::Ai => open::<dyn AiProvider>(cx, &row).await?.models().await.map(drop),
+            ConnectionKind::Cloud => {
+                open::<dyn CloudProvider>(cx, &row).await?.options().await.map(drop)
+            }
+            ConnectionKind::Registry => {
+                let registry = open::<dyn ImageRegistry>(cx, &row).await?;
+                registries::check_login(&*registry, reach(&state, &row).await?).await
+            }
+            ConnectionKind::Secrets | ConnectionKind::Logs => {
+                Err(Error::conflict("Podnest cannot try this kind of connection by itself."))
+            }
+        }
+    };
+    let asked = match room::ask(&row.team_id, room::LONGEST, asked).await {
+        // It says nothing about the connection.
+        Err(Error::TooMany) => return Err(Error::TooMany.into()),
+        asked => asked,
+    };
+    health::answered(cx, &row, &asked).await?;
+    let problem = match asked {
+        Ok(()) => None,
+        Err(error @ Error::Internal(_)) => return Err(error.into()),
+        Err(error) => Some(error.public_message()),
+    };
+    Ok(Json(Tested { ok: problem.is_none(), problem }))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct OfImage {
+    /// With or without a version, such as `ghcr.io/acme/shop`.
+    image: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ImageTags {
+    /// `latest` first, then by the numbers in the names, at most 5,000
+    pub tags: Vec<String>,
+}
+
+/// Versions of an image, asked from the registry of a connection
+#[utoipa::path(get, path = "/connections/{id}/image-tags", operation_id = "list_image_tags",
+    params(("id" = String, Path), OfImage), responses((status = 200, body = ImageTags)))]
+async fn list_image_tags(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(of): Query<OfImage>,
+) -> Answer<ImageTags> {
+    let row = find(&state, &caller, &id).await?;
+    let registry = open::<dyn ImageRegistry>(&state.cx, &row).await?;
+    let reach = reach(&state, &row).await?;
+    let tags = registries::tags(&*registry, of.image.trim(), reach);
+    Ok(Json(ImageTags { tags: room::ask(&row.team_id, room::LONGEST, tags).await? }))
 }
 
 #[derive(Debug, Serialize, ToSchema)]

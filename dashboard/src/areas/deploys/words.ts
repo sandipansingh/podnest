@@ -79,11 +79,15 @@ const FAILED: Partial<Record<DeployState, string>> = {
   checking: 'It did not answer',
 }
 
+/** What Podnest writes then, see `after.rs`. The version stays live. */
+const AFTER_FAILED = 'The command after going live failed'
+
 /** What went wrong, in a few words: the step at which it failed, or errors once it was live. */
 export function troubleOf(deploy: Deploy): string | undefined {
   const { state, failed_step, live, live_at } = deploy
   if (state === 'failed') return (failed_step && FAILED[failed_step]) ?? 'This deploy failed'
   if (state !== 'ready' || !live_at || !deploy.reason) return undefined
+  if (deploy.reason.startsWith(AFTER_FAILED)) return 'The command after going live failed'
   if (!live) return 'Visitors got errors'
   // Somebody chose a version that was undone before.
   return wasUndone(deploy) ? undefined : 'Visitors get errors'

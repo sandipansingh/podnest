@@ -99,6 +99,12 @@ pub async fn measured(db: &impl ConnectionTrait, service_id: &str) -> Result<Opt
     get(db, MEASURED, service_id).await
 }
 
+/// The copy of an app is measured too, with the same size. What was measured stays.
+pub async fn copy(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+    let Some(watched) = of(&**tx, from).await? else { return Ok(()) };
+    put(tx, KEY, to, json!(Saved { watched, changed_at: cx.clock.now_ms() })).await
+}
+
 /// Every app that is measured: the ID of its service, what a person chose, and when.
 pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<(String, Watched, i64)>> {
     let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));

@@ -19,11 +19,7 @@ Open **Connections**, choose **New connection**, pick **Any Git address**.
 
 ## Add the webhook
 
-The dashboard does not show the webhook address yet. Its form is:
+The dashboard shows the webhook address when you save the connection. Later you find it under
+**Connections**, **Change**.
 
-```
-https://<your dashboard>/api/v1/hooks/git/<connection id>
-```
-
-To find the connection id, sign in to the dashboard and open
-`https://<your dashboard>/api/v1/connections` in the same browser.
+Add it where your Git server sends messages about pushes, with the hook secret.

@@ -186,6 +186,26 @@ fn what_was_pushed_before_it_was_switched_on_is_found() {
 }
 
 #[test]
+fn an_app_that_is_deployed_by_hand_looks_again_afterwards() {
+    run(async {
+        let world = World::new().await;
+        let (app, _host) = open_shop(&world).await;
+        app.push_text("one");
+        app.deploy().await;
+        look_every(&world, &app.id, Some(5)).await;
+        after(&world, 6).await;
+        app.set("deploy_by_hand", json!(true)).await;
+        app.push_text("two");
+        after(&world, 6).await;
+        assert_eq!(deploys_of(&world, &app.id).await.len(), 1);
+        app.set("deploy_by_hand", json!(false)).await;
+        after(&world, 6).await;
+        assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "two");
+        assert_eq!(deploys_of(&world, &app.id).await.len(), 2);
+    });
+}
+
+#[test]
 fn a_webhook_and_a_look_never_deploy_a_commit_twice() {
     run(async {
         // The second one follows the main branch without its name.

@@ -540,8 +540,8 @@ volumes: { data: {} }
     let project = Project::read(text, &|_| None).unwrap();
     let copies: Vec<_> = project.services.iter().map(|(name, s)| (&**name, s.on_swarm())).collect();
     assert_eq!(copies, [("conf", 2), ("db", 1), ("job", 1), ("web", 3)]);
-    assert_eq!(project.totals(1, false), (400, Some(2000)));
-    assert_eq!(project.totals(1, true), (700, Some(3500)));
+    assert_eq!(project.totals(1, false, &BTreeMap::new()), (400, Some(2000)));
+    assert_eq!(project.totals(1, true, &BTreeMap::new()), (700, Some(3500)));
 
     for wrong in ["101", "-1", "many"] {
         let text = format!("services: {{ web: {{ image: a, deploy: {{ replicas: {wrong} }} }} }}");
@@ -784,4 +784,31 @@ fn networks_that_have_no_effect_are_named() {
     assert!(notes(fixed, "one: ").contains("ipv4_address of the service a"));
     let apart = "a: { image: x }, b: { image: x, networks: [one] }";
     assert!(notes(apart, "one: ").contains("can reach each other"));
+}
+
+#[test]
+fn copies_without_a_swarm_need_a_service_that_can_have_them() {
+    let file = "services:\n  web: { image: a, ports: ['80:80'], deploy: { replicas: 3 } }\n  \
+                db: { image: b, volumes: ['/data'], deploy: { replicas: 2 } }\n  \
+                job: { image: c, restart: 'no', deploy: { replicas: 2 } }\n  \
+                many: { image: d, mem_limit: 10m, deploy: { replicas: 50 } }\n  \
+                one: { image: e, deploy: { replicas: 1 } }\n";
+    let mut project = Project::read(file, &|_| None).unwrap();
+    let copies = |open_ports: bool| {
+        project.copies(open_ports, &BTreeSet::new()).0.into_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(copies(false), [("many".to_owned(), 10), ("web".to_owned(), 3)]);
+    assert_eq!(copies(true), [("many".to_owned(), 10)]);
+    let tasks = ["many".to_owned()].into();
+    let (none, notes) = project.copies(true, &tasks);
+    assert!(
+        none.is_empty() && notes.iter().any(|note| note == "many runs once, because it is a task.")
+    );
+    let (copies, notes) = project.copies(true, &BTreeSet::new());
+    assert!(notes.contains(&"web runs once, because it opens a port of the server.".to_owned()));
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    assert_eq!(project.totals(100, false, &copies).0, 4 * 100 + 10 * 10);
+    project.add_copies(&copies);
+    assert_eq!(project.services.len(), 14);
+    assert_eq!(project.totals(100, false, &copies).0, 4 * 100 + 10 * 10, "each is counted once");
 }

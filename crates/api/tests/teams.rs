@@ -335,6 +335,40 @@ async fn an_invite_that_was_taken_back_stops_working() {
 }
 
 #[tokio::test]
+async fn new_apps_get_the_defaults_of_their_team() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let member = web.session(&team.member).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let line = format!("/teams/{}/app-defaults", team.id);
+        let (get, put) = (format!("GET {line}"), format!("PUT {line}"));
+        let none = json!({ "memory_mb": null, "cpu_milli": null });
+        assert_eq!(web.call(&member, &get, Value::Null).await.is(200), none);
+        let some = json!({ "memory_mb": 1024, "cpu_milli": null });
+        web.call(&member, &put, some.clone()).await.fails(403, "forbidden");
+        web.call(&owner, &put, json!({ "memory_mb": 2 })).await.fails(400, "invalid");
+        web.call(&owner, &put, some.clone()).await.is(200);
+        assert_eq!(web.call(&member, &get, Value::Null).await.is(200), some);
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &get, Value::Null).await.fails(404, "not_found");
+        web.call(&stranger, &put, some).await.fails(404, "not_found");
+
+        let list = format!("GET /environments?project_id={project}");
+        let environments = web.call(&owner, &list, Value::Null).await.is(200);
+        let new = json!({
+            "environment_id": environments["items"][0]["id"], "kind": "app", "name": "Web",
+        });
+        let app = web.call(&owner, "POST /services", new).await.is(200);
+        let app = format!("GET /services/{}", text(&app["id"]));
+        let app = web.call(&owner, &app, Value::Null).await.is(200);
+        assert_eq!(app["settings"]["memory_mb"], 1024);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn limits_are_read_by_the_team_and_set_by_the_owner_of_the_install() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;

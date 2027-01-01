@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use podnest_core::{ContainerCommand, Error, Result, Secret};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Inside {
@@ -104,6 +104,15 @@ impl Inside {
         self.command(what, about).env(CHANGES, "1")
     }
 
+    /// Like `empty`, with the administrator of a real one, who can own something in a file.
+    pub fn empty_of(self, password: &Secret, admin: &str) -> BTreeMap<String, Secret> {
+        let mut settings = self.empty(password);
+        if self == Self::Postgres {
+            settings.insert("POSTGRES_USER".to_owned(), Secret::from(admin));
+        }
+        settings
+    }
+
     /// The settings for a new, empty one, for a check.
     pub fn empty(self, password: &Secret) -> BTreeMap<String, Secret> {
         let name = || Secret::from("podnest_check");
@@ -130,6 +139,58 @@ impl Inside {
     /// Prints what the server holds.
     pub fn look(self) -> ContainerCommand {
         self.command("look", "")
+    }
+
+    /// Prints the administrator, and the database that the settings name, if they do. Each on a line.
+    pub fn main(self) -> ContainerCommand {
+        self.command("main", "")
+    }
+
+    /// The databases of the person in it.
+    pub fn names(self, about: &str) -> Vec<String> {
+        match self {
+            Self::Mysql | Self::Mariadb => {
+                about.lines().take_while(|name| !name.is_empty()).map(str::to_owned).collect()
+            }
+            // Without any, this is an error.
+            _ => self.parts(about).unwrap_or_default(),
+        }
+    }
+
+    /// What `look` would print if the server held only this database. One that is not there belongs to
+    /// the administrator.
+    pub fn only(self, about: &str, database: &str, admin: &str) -> Result<String> {
+        if self != Self::Postgres {
+            return Ok(database.to_owned());
+        }
+        let wrong = |_| Error::conflict("The database did not say which databases it holds.");
+        let mut about: Value = serde_json::from_str(about).map_err(wrong)?;
+        let mut all = about["databases"].as_array().into_iter().flatten();
+        let one = all.find(|one| one["name"] == database).cloned().unwrap_or_else(|| {
+            let owner = admin.replace('"', "\"\"");
+            json!({
+                "name": database, "options": format!("OWNER \"{owner}\""), "has_rights": false,
+                "rights": [],
+            })
+        });
+        about["databases"] = json!([one]);
+        if let Some(settings) = about["settings"].as_array_mut() {
+            settings.retain(|one| one["database"].is_null() || one["database"] == database);
+        }
+        Ok(about.to_string())
+    }
+
+    /// Reads a file of somebody from its standard input into this database, which is the only one of
+    /// `about`. Only for an empty server that nobody needs, after `prepare`: the file can hold
+    /// programs, and what belongs to other databases may stay there.
+    pub fn import(self, about: &str, database: &str) -> ContainerCommand {
+        let script = match self {
+            Self::Postgres => super::postgres::IMPORT,
+            Self::Mysql | Self::Mariadb => super::mysql::WITHOUT_ITS_SERVER,
+            Self::Mongodb => "",
+        };
+        let command = self.command("import", about).env("PODNEST_PART", database);
+        command.env("PODNEST_IMPORT", script)
     }
 
     /// What to copy one after the other. Each is a complete picture of one moment.
@@ -261,7 +322,9 @@ mod tests {
 
         fn start_with(kind: Inside, image: &str, env: &[(&str, &str)], command: &[&str]) -> Self {
             let mut docker = Command::new("docker");
-            docker.args(["run", "-d"]);
+            // As most Compose files do. MongoDB runs twice at its first start, and sometimes the
+            // second one finds the port still taken by the first and ends.
+            docker.args(["run", "-d", "--restart", "unless-stopped"]);
             docker.args(
                 env.iter().flat_map(|(name, value)| ["-e".into(), format!("{name}={value}")]),
             );
@@ -275,8 +338,11 @@ mod tests {
                 }
                 sleep(Duration::from_millis(250));
             }
-            let logs = Command::new("docker").args(["logs", "--tail", "5", &container.1]).output();
-            panic!("{image} did not start: {}", String::from_utf8_lossy(&logs.unwrap().stderr));
+            let logs = Command::new("docker").args(["logs", "--tail", "20", &container.1]).output();
+            let logs = logs.unwrap();
+            let (out, err) =
+                (String::from_utf8_lossy(&logs.stdout), String::from_utf8_lossy(&logs.stderr));
+            panic!("{image} did not start: {out}{err}");
         }
 
         fn empty(kind: Inside, image: &str) -> Self {
@@ -915,5 +981,201 @@ mod tests {
             assert!(kind.parts(about).is_err());
         }
         assert!(Inside::Postgres.parts("no").is_err());
+    }
+
+    /// A file of somebody goes into an empty server of the same image. What comes out of that fits into
+    /// the real one. Returns why a file is refused.
+    fn take(real: &Container, image: &str, name: &str, file: &[u8]) -> Result<Copy, String> {
+        let kind = real.0;
+        let main = String::from_utf8(real.ok(&kind.main(), b"")).unwrap();
+        let admin = main.lines().next().unwrap();
+        let about = String::from_utf8(real.ok(&kind.look(), b"")).unwrap();
+        let about = kind.only(about.trim_end(), name, admin).unwrap();
+        let env = kind.empty_of(&Secret::from("random"), admin);
+        let env: Vec<_> = env.iter().map(|(name, value)| (&**name, value.expose())).collect();
+        let empty = Container::start(kind, image, &env);
+        empty.ok(&kind.prepare(&about), b"");
+        let out = empty.run(&kind.import(&about, name), file);
+        if !out.status.success() {
+            return Err(String::from_utf8(out.stderr).unwrap());
+        }
+        let parts = kind.parts(&about).unwrap().into_iter();
+        let parts =
+            parts.map(|part| (part.clone(), empty.ok(&kind.dump(&about, &part), b""))).collect();
+        Ok(Copy { about, parts })
+    }
+
+    #[test]
+    fn a_file_goes_into_one_database_of_postgres() {
+        let (kind, image) = (Inside::Postgres, "postgres:17-alpine");
+        let env = [("POSTGRES_USER", "sh-op"), ("POSTGRES_PASSWORD", "secret")];
+        let real = Container::start(kind, image, &env);
+        let sql = |db: &str, user: &str, text: &str| {
+            let text = text.replace('\'', "'\\''");
+            real.sh(&format!("psql -XAtq -v ON_ERROR_STOP=1 -U {user} -d '{db}' -c '{text}'"))
+        };
+        sql("postgres", "sh-op", "CREATE ROLE writer LOGIN PASSWORD 'w'");
+        sql("postgres", "sh-op", "CREATE ROLE reader LOGIN");
+        sql("postgres", "sh-op", "CREATE DATABASE \"my blog\" OWNER writer");
+        sql("postgres", "sh-op", "CREATE DATABASE other");
+        sql("my blog", "sh-op", "ALTER DATABASE \"my blog\" SET search_path = own, public");
+        sql("my blog", "sh-op", "GRANT CONNECT ON DATABASE \"my blog\" TO reader");
+        sql("other", "sh-op", "CREATE TABLE stays AS SELECT 1 AS v");
+        sql("my blog", "writer", "CREATE TABLE public.old AS SELECT 1 AS v");
+
+        let file = b"CREATE ROLE intruder SUPERUSER LOGIN;
+            CREATE EXTENSION citext; CREATE SCHEMA own; CREATE TYPE own.mood AS ENUM ('good');
+            CREATE DOMAIN own.small AS int CHECK (VALUE < 9);
+            CREATE TABLE own.items (id serial PRIMARY KEY, v citext, m own.mood, s own.small);
+            CREATE TABLE plain AS SELECT 2 AS v;
+            CREATE VIEW own.seen AS SELECT v FROM own.items;
+            CREATE FUNCTION own.f() RETURNS int LANGUAGE sql AS 'SELECT 1';
+            CREATE PROCEDURE own.p() LANGUAGE sql AS 'SELECT 1';
+            ALTER TABLE own.items OWNER TO intruder;
+            INSERT INTO own.items (v, m, s) VALUES ('from a file', 'good', 3);";
+        let copy = take(&real, image, "my blog", file).unwrap();
+        real.load(&copy);
+        // The app's own account can use everything.
+        sql("my blog", "writer", "INSERT INTO own.items (v) SELECT v FROM own.seen");
+        sql(
+            "my blog",
+            "writer",
+            "DROP FUNCTION own.f(); DROP PROCEDURE own.p(); DROP VIEW own.seen",
+        );
+        sql("my blog", "writer", "DROP TABLE plain; ALTER TYPE own.mood ADD VALUE 'bad'");
+        assert_eq!(sql("my blog", "writer", "SELECT DISTINCT v FROM items"), "from a file");
+        assert_eq!(sql("my blog", "writer", "SELECT to_regclass('public.old')"), "");
+        assert_eq!(sql("other", "sh-op", "SELECT v FROM stays"), "1");
+        let roles = "SELECT string_agg(rolname, ' ' ORDER BY rolname) FROM pg_roles WHERE rolname !~ '^pg_'";
+        assert_eq!(sql("postgres", "sh-op", roles), "reader sh-op writer");
+        let rights = "SELECT has_database_privilege('reader', 'my blog', 'CONNECT')";
+        assert_eq!(sql("postgres", "sh-op", rights), "t");
+
+        // What was downloaded, into a database that is not there yet.
+        let (_, blog) = real.copy().parts.into_iter().find(|(name, _)| name == "my blog").unwrap();
+        real.load(&take(&real, image, "new", &blog).unwrap());
+        assert_eq!(sql("new", "sh-op", "SELECT DISTINCT v FROM own.items"), "from a file");
+        // The database that the settings name.
+        real.load(&take(&real, image, "sh-op", &blog).unwrap());
+        assert_eq!(sql("sh-op", "sh-op", "SELECT DISTINCT v FROM own.items"), "from a file");
+        let error = take(&real, image, "new", b"SELECT 1;").err().unwrap();
+        assert!(error.contains("no tables"), "{error}");
+    }
+
+    /// Its image puts extensions with tables of their own into each new database.
+    #[test]
+    fn a_file_goes_into_a_database_with_postgis() {
+        let (kind, image) = (Inside::Postgres, "postgis/postgis:17-3.5");
+        let env = [("POSTGRES_PASSWORD", "secret"), ("POSTGRES_DB", "shop")];
+        let real = Container::start(kind, image, &env);
+        let sql = |db: &str, text: &str| {
+            real.sh(&format!("psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d {db} -c \"{text}\""))
+        };
+        sql(
+            "shop",
+            "CREATE TABLE places (id int, v geometry(Point));
+            INSERT INTO places VALUES (1, 'POINT(1 1)'), (2, 'POINT(9 9)')",
+        );
+        let all = "SELECT string_agg(extname, ', ' ORDER BY extname) FROM pg_extension";
+        let before = sql("shop", all);
+        assert!(before.contains("postgis_tiger_geocoder"), "{before}");
+        let (_, packed) = real.copy().parts.into_iter().find(|(name, _)| name == "shop").unwrap();
+        let plain = real.ok(
+            &ContainerCommand::new(["pg_dump", "-U", "postgres", "shop"].map(String::from)),
+            b"",
+        );
+        for file in [packed, plain] {
+            sql("shop", "DROP TABLE places");
+            real.load(&take(&real, image, "shop", &file).unwrap());
+            assert_eq!(sql("shop", all), before);
+            let nearest = "SELECT id FROM places ORDER BY v <-> 'POINT(8 8)'::geometry LIMIT 1";
+            assert_eq!(sql("shop", nearest), "2");
+        }
+        let error = take(&real, image, "shop", b"SELECT 1;").err().unwrap();
+        assert!(error.contains("no tables"), "{error}");
+    }
+
+    fn file_into_mysql(kind: Inside, image: &str, env: &[(&str, &str)]) {
+        let real = Container::start(kind, image, env);
+        let sql = |text: &str| {
+            let command = ContainerCommand::new([
+                "sh",
+                "-c",
+                "exec $(command -v mariadb || command -v mysql) -uroot -N -B",
+            ])
+            .env("MYSQL_PWD", real.password());
+            String::from_utf8(real.ok(&command, text.as_bytes())).unwrap().trim().to_owned()
+        };
+        let odd = "o`d.*$";
+        sql("CREATE DATABASE IF NOT EXISTS shop; CREATE DATABASE `o``d.*$`; CREATE DATABASE other;
+             CREATE TABLE shop.old AS SELECT 1 AS v; CREATE TABLE other.stays AS SELECT 1 AS v;
+             CREATE TABLE `o``d.*$`.t AS SELECT 'odd' AS v; CREATE VIEW `o``d.*$`.seen AS SELECT v FROM t;"
+            .replace("FROM t;", "FROM `o``d.*$`.t;").as_str());
+        let file = b"CREATE TABLE `items` (id INT AUTO_INCREMENT PRIMARY KEY, v TEXT);
+INSERT INTO `items` (v) VALUES ('from a file');
+CREATE DEFINER=`gone`@`%` VIEW seen AS SELECT v FROM items;";
+        real.load(&take(&real, image, "shop", file).unwrap());
+        assert_eq!(sql("SELECT v FROM shop.seen"), "from a file");
+        assert_eq!(sql("SHOW TABLES FROM shop LIKE 'old'"), "");
+        assert_eq!(sql("SELECT v FROM other.stays"), "1");
+
+        // A download holds all databases. Only the one that is asked for comes out of it.
+        let all = real.ok(&ContainerCommand::new(["gzip", "-dc"]), &real.copy().parts[0].1);
+        sql("DROP TABLE `o``d.*$`.t; INSERT INTO shop.items (v) VALUES ('newer')");
+        real.load(&take(&real, image, odd, &all).unwrap());
+        assert_eq!(sql("SELECT v FROM `o``d.*$`.seen"), "odd");
+        assert_eq!(sql("SHOW TABLES FROM `o``d.*$`"), "seen\nt");
+        assert_eq!(sql("SELECT count(*) FROM shop.items"), "2");
+        let refused = |name: &str, file: &[u8]| take(&real, image, name, file).err().unwrap();
+        let error = refused("new", &all);
+        assert!(error.contains("several databases") && error.contains("shop"), "{error}");
+        let error = refused("new", &all[..all.len() / 2]);
+        assert!(error.contains("not complete"), "{error}");
+        let error = refused("new", b"SELECT 1;");
+        assert!(error.contains("no tables"), "{error}");
+    }
+
+    #[test]
+    fn a_file_goes_into_one_database_of_mysql_and_mariadb() {
+        let env = [("MYSQL_ROOT_PASSWORD", "secret"), ("MYSQL_DATABASE", "shop")];
+        file_into_mysql(Inside::Mysql, "mysql:8.4", &env);
+        file_into_mysql(Inside::Mariadb, "mariadb:11.8", &env);
+    }
+
+    #[test]
+    fn a_file_goes_into_one_database_of_mongodb() {
+        let (kind, image) = (Inside::Mongodb, "mongo:8.0");
+        let env =
+            [("MONGO_INITDB_ROOT_USERNAME", "root"), ("MONGO_INITDB_ROOT_PASSWORD", "secret")];
+        let real = Container::start(kind, image, &env);
+        let js = |db: &str, text: &str| {
+            real.sh(&format!(
+                "mongosh --quiet -u root -p secret --authenticationDatabase admin '{db}' --eval '{text}'"
+            ))
+        };
+        js("shop", "db.items.insertOne({ v: \"first\" })");
+        js("other", "db.stays.insertOne({ v: 1 })");
+        let copy = real.copy();
+        let (_, shop) = copy.parts.iter().find(|(name, _)| name == "shop").unwrap();
+        let shop = real.ok(&ContainerCommand::new(["gzip", "-dc"]), shop);
+        js("shop", "db.items.updateMany({}, { $set: { v: \"second\" } }); db.newer.insertOne({})");
+        let first = "print(db.items.findOne().v)";
+        // Into another name, and into the same.
+        real.load(&take(&real, image, "blog", &shop).unwrap());
+        assert_eq!((js("blog", first), js("shop", first)), ("first".into(), "second".into()));
+        real.load(&take(&real, image, "shop", &shop).unwrap());
+        assert_eq!(js("shop", first), "first");
+        assert_eq!(js("shop", "print(db.getCollectionNames().join())"), "items");
+        assert_eq!(js("other", "print(db.stays.countDocuments())"), "1");
+
+        let all = real.sh(
+            "mongodump --quiet -u root -p secret --authenticationDatabase admin --archive | base64 -w0",
+        );
+        let all = real.ok(&ContainerCommand::new(["base64", "-d"]), all.as_bytes());
+        let error = take(&real, image, "new", &all).err().unwrap();
+        assert!(error.contains("several databases"), "{error}");
+        real.load(&take(&real, image, "blog", &all).unwrap());
+        let error = take(&real, image, "new", b"{}").err().unwrap();
+        assert!(error.contains("not an archive"), "{error}");
     }
 }

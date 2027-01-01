@@ -37,11 +37,13 @@ const DASHBOARD: &str = "deploy.test";
 /// The address of the app, and the address of one deploy, which no list of Caddy names.
 const GATED: [&str; 2] = ["shop.test", "shop-k3x9q2mf7a.test"];
 const ASLEEP: &str = "shop-p7w2c4nd1b.test";
+/// A deploy whose app speaks only HTTPS.
+const SAFE: &str = "shop-h5t8v2rq6s.test";
 const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"},"apps":{}}"#;
 
 /// Answers with the request it got. It also tries to set Podnest's cookies.
 const APP: &str = r#"
-import json
+import json, ssl, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class App(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -67,7 +69,12 @@ class App(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(text)
     do_GET = do_POST = do_PUT = do_DELETE = do_OPTIONS = answer
-ThreadingHTTPServer(("0.0.0.0", 8080), App).serve_forever()
+server = ThreadingHTTPServer(("0.0.0.0", 8080), App)
+if len(sys.argv) > 1:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(sys.argv[1])
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()
 "#;
 
 /// Takes the place of the container `podnest-web` and passes everything on to this test.
@@ -146,14 +153,23 @@ impl World {
             docker(&args);
         };
         start("shop", &[], &[PYTHON, "python", "-c", APP]);
+        let made = rcgen::generate_simple_self_signed(["inside.invalid".to_owned()]).unwrap();
+        let both = made.cert.pem() + &made.signing_key.serialize_pem();
+        std::fs::write(folder.path().join("app.pem"), both).unwrap();
+        let pem = format!("{}:/app.pem:ro", folder.path().join("app.pem").display());
+        start("safe", &["-v", &pem], &[PYTHON, "python", "-c", APP, "/app.pem"]);
         let host = "host.docker.internal:host-gateway";
         let web = ["--network-alias", "podnest-web.podnest", "--add-host", host];
         start("web", &web, &[PYTHON, "python", "-c", WEB, &web_port]);
         let environment = environment_of(&cx, &service_id).await;
         docker(&["network", "create", "--subnet", "10.213.78.0/28", &network_of(&environment)]);
-        docker(&["network", "connect", &network_of(&environment), &name("shop")]);
+        for app in ["shop", "safe"] {
+            docker(&["network", "connect", &network_of(&environment), &name(app)]);
+        }
         // The second one has no container, like a version that sleeps.
-        for (deploy, host) in [(name("shop"), GATED[1]), (name("asleep"), ASLEEP)] {
+        for (deploy, host) in
+            [(name("shop"), GATED[1]), (name("asleep"), ASLEEP), (name("safe"), SAFE)]
+        {
             new_deploy(&cx, &service_id, &deploy, host).await;
         }
         let owner = folder.path().metadata().unwrap();
@@ -199,6 +215,7 @@ impl World {
             environment_id: self.id.clone(),
             container: format!("{}-shop", self.id),
             port: 8080,
+            https: false,
         };
         let sites = [
             site(DASHBOARD, SiteTarget::Dashboard, None),
@@ -325,7 +342,7 @@ async fn new_deploy(cx: &Cx, service_id: &str, id: &str, host: &str) {
         state: Set(DeployState::Ready),
         image: Set(Some("podnest-app/shop:1".to_owned())),
         url_id: Set(url_id.to_owned()),
-        settings: Set(Json(json!({ "port": 8080 }))),
+        settings: Set(Json(json!({ "port": 8080, "https_inside": host == SAFE }))),
         trigger: Set(DeployTrigger::Manual),
         ..Default::default()
     })
@@ -465,6 +482,9 @@ async fn a_member_reaches_everything(world: &World) {
         let text = app.to_string().to_lowercase();
         assert!(!text.contains("podnest"), "the app learns nothing about Podnest: {text}");
     }
+    let pass = world.enter(SAFE, "/", &session).await;
+    let answer = world.ask("GET", SAFE, "/").header("cookie", &pass).send().await.unwrap();
+    assert_eq!(answer.status(), 200);
     let pass = world.enter(ASLEEP, "/", &session).await;
     let answer = world.ask("GET", ASLEEP, "/").header("cookie", &pass).send().await.unwrap();
     assert_eq!(answer.status(), 503);

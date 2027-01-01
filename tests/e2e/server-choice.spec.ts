@@ -18,7 +18,10 @@ async function start(page: Page, podnest: Podnest, second = true) {
     return (await answer.json()) as { id: string }
   }
   const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
-  const project = await post('/projects', { team_id: me.teams[0].id, name: 'Shop' })
+  const project = await post('/projects', {
+    team_id: me.teams[0].id,
+    name: 'Shop',
+  })
   if (!second) return { project: project.id, paris: '' }
   const paris = await post('/servers', { name: 'Paris', host: '192.0.2.1' })
   await post('/servers', { name: 'Oslo', host: '192.0.2.2' })
@@ -63,6 +66,28 @@ test('an app is made on the chosen server', async ({ page, podnest }) => {
   await expect(page.getByText('Add a domain of your own that leads to that server.')).toBeVisible()
 })
 
+test('an app is copied to the chosen server', async ({ page, podnest }) => {
+  const { project, paris } = await start(page, podnest)
+  await page.goto(`${podnest.url}/projects/${project}/new-app`)
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/web')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
+  const parts = page.getByRole('navigation', { name: 'Parts' })
+  await parts.getByRole('link', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Copy app' }).click()
+  const form = page.getByRole('dialog', { name: 'Copy Web', exact: true })
+  // It stays where the original is, unless somebody chooses.
+  await expect(form.getByLabel(label, { exact: true })).toHaveValue('srv_local')
+  await form.getByLabel(label, { exact: true }).selectOption('Paris')
+  await form.getByRole('button', { name: 'Copy app' }).click()
+  const question = page.getByRole('dialog', { name: 'Copy Web to Web copy?' })
+  await expect(question).toContainText('neither side can reach the other by its name: Web.')
+  await question.getByRole('button', { name: 'Create the copy' }).click()
+  await expect(page.getByRole('heading', { name: 'Web copy', level: 1 })).toBeVisible()
+  expect(await serverOf(page, podnest, 'Web copy')).toBe(paris)
+})
+
 test('a database is made on the chosen server', async ({ page, podnest }) => {
   const { paris } = await start(page, podnest)
   const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
@@ -101,6 +126,7 @@ test('a Compose project is made on the chosen server', async ({ page, podnest })
 test('a one-click service is installed on the chosen server', async ({ page, podnest }) => {
   const { paris } = await start(page, podnest)
   await page.goto(`${podnest.url}/templates`)
+  await expect(page.getByRole('heading', { name: 'One-click services', level: 1 })).toBeVisible()
   await page.route(/\/api\/v1\/templates\/blog$/, (route) =>
     route.fulfill({
       json: {

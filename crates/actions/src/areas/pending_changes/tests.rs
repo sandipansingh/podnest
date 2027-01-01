@@ -16,7 +16,7 @@ use crate::{
         compose::{ChangeCompose, CreateCompose, Stack},
         connections::CreateConnection,
         databases::{CreateDatabase, NewDatabase},
-        deploys::{CreateDeploy, seal_env},
+        deploys::{ApplyEnv, CreateDeploy, seal_env},
         env_vars::{
             ChangeEnvVar, ConnectDatabase, CreateEnvVar, DatabasePart, DeleteEnvVar,
             DisconnectDatabase, FromStore,
@@ -169,8 +169,9 @@ async fn what_engine_writes_into_a_version_is_no_change() {
         // Said, but the same as the default. A setting that is new in Podnest looks like this.
         shop.set("memory_mb", json!(512)).await;
         assert_eq!(shop.seen().await, NOTHING);
-        // It counts at once.
+        // They count at once.
         shop.set("undo_on_errors", json!(true)).await;
+        shop.set("deploy_by_hand", json!(true)).await;
         assert_eq!(shop.seen().await, NOTHING);
     })
     .await;
@@ -205,6 +206,55 @@ async fn a_setting_waits_until_a_deploy_with_it_is_live() {
         // Going back shows what this version does not have.
         shop.make_live(&first).await;
         assert_eq!(shop.seen().await.len(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_env_vars_that_no_build_uses_need_no_build() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let refused = async |text: &str| {
+            let answer = run(&shop.cx, &shop.team.owner, ApplyEnv::new(&shop.app)).await;
+            let Err(error) = answer else { panic!("it was not refused: {text}") };
+            assert!(error.public_message().contains(text), "{error}");
+        };
+        refused("No env var has changed").await;
+        let live = shop.found().await.service.live_deploy_id.unwrap();
+        let tx = shop.db.begin_write().await.unwrap();
+        let image = Set(Some("podnest-app/site:1".to_owned()));
+        let row = deploys::ActiveModel { id: Set(live.clone()), image, ..Default::default() };
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let mut color = shop.var("COLOR", "blue", true);
+        color.build_time = false;
+        let first = shop.go(color).await.0.id;
+        assert_eq!(shop.pending().await.needs_build, None);
+        for (name, build_time, why) in
+            [("API", true, "The build uses an env var"), ("PORT", false, "The port of the app")]
+        {
+            let mut var = shop.var(name, "x", false);
+            var.build_time = build_time;
+            let id = shop.go(var).await.0.id;
+            refused(why).await;
+            shop.go(DeleteEnvVar { id }).await;
+        }
+        let event = shop.set("memory_mb", json!(1024)).await;
+        refused("Not only env vars").await;
+        undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
+
+        let id = shop.go(ApplyEnv::new(&shop.app)).await.0.id;
+        let row = deploys::Entity::find_by_id(&id).one(shop.db.read()).await.unwrap().unwrap();
+        assert_eq!(row.settings.0["health_path"], "/from-podnest-toml");
+        assert_eq!(open_env(&shop.cx, &row).unwrap()["COLOR"].value.expose(), "blue");
+        assert!(shop.pending().await.on_its_way);
+        // It would take the place of the one that waits, which can have new code.
+        refused("not over yet").await;
+        shop.finish(&id).await;
+        assert_eq!(shop.seen().await, NOTHING);
+        shop.go(DeleteEnvVar { id: first }).await;
+        assert_eq!(shop.seen().await.len(), 1);
     })
     .await;
 }
@@ -272,6 +322,43 @@ async fn env_vars_of_every_level_wait() {
         change.build_time = Some(false);
         shop.go(change).await;
         assert_eq!(shop.seen().await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_value_that_uses_others_is_compared_as_it_was_typed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let host = CreateEnvVar::new(ScopeType::Project, &shop.project, "HOST", "hunter2".into());
+        let host = shop.go(host).await.0.id;
+        shop.go(shop.var("URL", "http://${{HOST}}", false)).await;
+        let id = shop.begin().await;
+        let row = deploys::Entity::find_by_id(&id).one(shop.db.read()).await.unwrap().unwrap();
+        let mut env = open_env(&shop.cx, &row).unwrap();
+        // What `engine` does when it starts.
+        crate::areas::env_vars::fill_others(&mut env).unwrap();
+        assert_eq!(env["URL"].value.expose(), "http://hunter2");
+        // The project's one is a secret, so this is one too.
+        assert!(env["URL"].secret);
+        let mut row = row.into_active_model();
+        row.env_sealed = Set(Some(crate::areas::deploys::seal_env(&shop.cx, &id, &env).unwrap()));
+        let tx = shop.db.begin_write().await.unwrap();
+        deploys::Entity::update(row).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.finish(&id).await;
+        assert_eq!(shop.seen().await, NOTHING);
+
+        // Only the one that changed is named.
+        let mut change = ChangeEnvVar::new(&host);
+        change.value = Some("hunter3".into());
+        shop.go(change).await;
+        let all = shop.pending().await;
+        let names: Vec<_> = all.changes.iter().map(|one| &*one.name).collect();
+        assert_eq!(names, ["HOST"]);
+        // A name that is gone stops the next deploy, and not this page.
+        shop.go(DeleteEnvVar { id: host }).await;
+        assert_eq!(shop.pending().await.changes.len(), 1);
     })
     .await;
 }
@@ -400,6 +487,7 @@ async fn a_volume_waits_until_the_container_is_made_again() {
             id: volume.clone(),
             name: name.map(Into::into),
             mount_path: path.map(Into::into),
+            owner: None,
         };
         shop.go(change(Some("files"), None)).await;
         assert_eq!(shop.seen().await, NOTHING);
@@ -407,6 +495,13 @@ async fn a_volume_waits_until_the_container_is_made_again() {
         let moved = one(PendingKind::Volume, "files", json!("/data"), json!("/files"));
         assert_eq!(shop.seen().await, moved);
         restart().await;
+
+        let owner = Some("1000".to_owned());
+        shop.go(ChangeVolume { owner, ..change(None, None) }).await;
+        let given = one(PendingKind::Volume, "files", json!("/files"), json!("/files"));
+        assert_eq!(shop.seen().await, given);
+        restart().await;
+        assert_eq!(shop.seen().await, NOTHING);
 
         let text = "password=hunter3".into();
         shop.go(WriteConfigFile { service_id: shop.app.clone(), id: file.clone(), content: text })

@@ -10,19 +10,19 @@ use std::{fs, sync::atomic::Ordering, time::Duration};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use git_host::{HOOK_SECRET, Shop, TOKEN, message};
 use podnest_actions::{
-    LOCAL_SERVER,
+    Actor, LOCAL_SERVER, Outcome,
     areas::{
         deploys::Rollback,
-        git::{PushJob, enqueue},
+        git::{PushJob, enqueue, webhooks::CreateWebhook},
     },
 };
 use podnest_db::{
-    entities::{audit_events, deploys, jobs},
-    kinds::{DeployState, DeployTrigger},
+    entities::{audit_events, connections, deploys, jobs},
+    kinds::{DeployState, DeployTrigger, JobState},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use world::{World, docker, git, run};
 
@@ -86,6 +86,43 @@ async fn deploys_a_push(provider: &'static str) {
 
 fn image_of(container: &str) -> String {
     docker(&["inspect", "-f", "{{.Image}}", container])
+}
+
+/// Creates the webhook of `acme/shop`, and returns what the host was told and the job's end.
+async fn makes_a_webhook(
+    provider: &'static str,
+    refused: bool,
+) -> (Vec<(String, Value)>, JobState) {
+    let mut world = World::new().await;
+    world.has_dashboard();
+    let shop = Shop::new(&world, provider).await;
+    shop.host.refuses.store(refused, Ordering::Relaxed);
+    let row = connections::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap();
+    let action = CreateWebhook { connection_id: row.id.clone(), repo: shop.repo.clone() };
+    let done = podnest_actions::run(&world.cx, &Actor::system("test"), action).await.unwrap();
+    let Outcome::Done { value, .. } = done else { panic!("it waits") };
+    world.finish().await;
+    let job = jobs::Entity::find_by_id(&value.job_id).one(world.cx.db.read()).await;
+    let job = job.unwrap().unwrap();
+    assert!(!format!("{job:?}").contains(HOOK_SECRET), "{job:?}");
+    let told = shop.host.comments.lock().unwrap().clone();
+    for (_, body) in &told {
+        assert!(body.to_string().contains(&format!("/api/v1/hooks/git/{}", row.id)), "{body}");
+        assert!(body.to_string().contains(HOOK_SECRET), "{body}");
+    }
+    (told, job.state)
+}
+
+#[test]
+fn a_webhook_is_created_at_the_host() {
+    run(async {
+        let (told, end) = makes_a_webhook("gitlab", false).await;
+        assert_eq!((&*told[0].0, end), ("POST /api/v4/projects/acme%2Fshop/hooks", JobState::Done));
+        let (told, end) = makes_a_webhook("gitea", false).await;
+        assert_eq!((&*told[0].0, end), ("POST /api/v1/repos/acme/shop/hooks", JobState::Done));
+        let (told, end) = makes_a_webhook("forgejo", true).await;
+        assert_eq!((told.len(), end), (0, JobState::Failed));
+    });
 }
 
 #[test]
@@ -443,6 +480,37 @@ fn a_tag_has_to_be_on_the_branch_if_there_is_one() {
         let all: Vec<_> = shop.deploys().await.into_iter().filter_map(|d| d.commit_sha).collect();
         assert_eq!(all, [one]);
         shop.shows("/", "one").await;
+    });
+}
+
+#[test]
+fn an_app_that_is_deployed_by_hand_ignores_pushes() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        shop.pushed(&shop.app.push_text("one")).await;
+        shop.shows("/", "one").await;
+        shop.app.set("deploy_by_hand", json!(true)).await;
+        let answer = shop.send(shop.message("main", &shop.app.push_text("two"))).await;
+        assert_eq!(answer, (200, json!({ "accepted": false })));
+        shop.wait().await;
+        assert_eq!(shop.deploys().await.len(), 1);
+        // A person still gets the newest commit.
+        shop.app.deploy().await;
+        shop.shows("/", "two").await;
+        // One that was pushed just before, and waits.
+        shop.app.set("deploy_by_hand", json!(false)).await;
+        shop.app.push_text("three");
+        let push = PushJob { service_id: shop.app.id.clone(), ..Default::default() };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        enqueue(&tx, LOCAL_SERVER, &push, world.cx.clock.now_ms()).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.app.set("deploy_by_hand", json!(true)).await;
+        shop.wait().await;
+        assert_eq!(shop.deploys().await.len(), 2);
+        shop.app.set("deploy_by_hand", json!(false)).await;
+        shop.pushed(&shop.app.push_text("four")).await;
+        shop.shows("/", "four").await;
     });
 }
 
