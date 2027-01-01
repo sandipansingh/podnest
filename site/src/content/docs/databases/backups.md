@@ -14,6 +14,9 @@ Three faults with databases are fixed in 0.1.5-preview.8, and two of them could 
 version is 0.1.5-preview.7 or older, [update Podnest](/docs/operate/update/) before you restart, change
 or restore a database. Don't go back to an older preview
 afterwards if a PostgreSQL uses an image of your own. The [databases page](/docs/databases/) has the details.
+
+Known fault in 0.1.5-preview.9: it can't restore a backup of a database with the image `postgis/postgis`.
+The restore stops and changes nothing, and the backup itself stays good. The next preview corrects it.
 :::
 
 First [add a place](/docs/databases/backup-stores/) where backups are kept.
