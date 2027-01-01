@@ -171,7 +171,8 @@ pub struct CronRun {
     pub exit_code: Option<i64>,
     /// Why it was skipped, stopped or failed.
     pub message: Option<String>,
-    /// The end of what the command wrote. The values of env vars are replaced by `***`.
+    /// The end of what the command wrote. The values of env vars are replaced by `***`. It grows
+    /// while the command runs.
     pub output: Option<String>,
 }
 

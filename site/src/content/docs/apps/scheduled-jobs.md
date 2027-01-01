@@ -18,8 +18,8 @@ You can also run it late if it was missed while Podnest was off, and let up to 4
 For a Compose project, open the project, choose **Scheduled jobs** and pick the **Service** that runs
 the command. This is experimental.
 
-From version 0.1.5-preview.7, to end a run that goes on, open **Runs** and press **Stop**. What it did until then stays, nobody gets a
-message, and the job runs again at its next time.
+From version 0.1.5-preview.7, **Runs** shows what a job writes while it runs, and **Stop** ends a run.
+What it did until then stays, nobody gets a message, and the job runs again at its next time.
 
 Everyone who may see the app can read the command, so put secrets in an env var.
 
