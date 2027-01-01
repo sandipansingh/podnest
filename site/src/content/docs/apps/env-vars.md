@@ -13,6 +13,11 @@ paste the text of a `.env` file. The next deploy uses what you change.
 - **Who gets them:** one app, or a wider group so several apps share them: an environment, a project
   or a team. A closer value with the same name wins.
 
+A name has letters, digits, `_`, `.` and `-`, and starts with a letter or `_`. Use a dot or a dash
+only if your app asks for it, as Elasticsearch does with `discovery.type`. Many shells drop such
+names, so an app with its own start command, or a scheduled job, may not get them. A build may leave
+them out too.
+
 Live logs hide the values of secrets.
 
 ## In a Dockerfile
