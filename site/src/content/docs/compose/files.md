@@ -19,6 +19,11 @@ safe values.
 In a repository, a path may lead above the folder of the Compose file, as in `../conf`, but not out of
 the repository or out of the folder that you chose in it.
 
+A project from Git can have several Compose files. Write their paths with a colon between them, as in
+`compose.yaml:compose.prod.yaml`. A later one adds to those before it or changes them, by the rules of
+Docker Compose, and paths start at the folder of the first one. The tags `!reset` and `!override` are
+not supported. Podnest checks what comes out, like any other file.
+
 A project from Git can have files of its own, such as a `./secret.conf` that must not be in the
 repository. Write them in the form for a new project, or later under **Settings**, **Open its files**.
 `${NAME}` in them is filled in. They take the place of a file with the same path in the repository, in

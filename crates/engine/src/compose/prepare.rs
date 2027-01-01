@@ -9,7 +9,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
     compose::{
         BuildSecret, Content, Dockerfile, From, MOST_BYTES, StackSettings, above, check_file,
-        missing_warning, project_path,
+        merge, missing_warning, project_path,
     },
     deploys::{DeployEnv, RUNNING, is_without_cache},
     previews::is_fork,
@@ -43,6 +43,8 @@ const USUAL_NAMES: [&str; 4] =
     ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 /// They are saved with every version.
 const MOST_FILES: usize = 1000;
+/// For one project.
+const MOST_COMPOSE_FILES: usize = 10;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
 
 /// A build takes no longer secret. `build::check_env` says so too, after the file was read.
@@ -96,7 +98,7 @@ pub(super) async fn prepare(
         told.commit_sha = Some(commit.id.clone());
         change.commit_sha = Set(Some(commit.id));
         let root = folder(code.path(), &from.root_dir)?;
-        let (path, text) = compose_file(&root, settings.path.as_deref())?;
+        let (path, text) = compose_files(&root, settings.path.as_deref())?;
         base = Base { root, folder: path.rsplit_once('/').map_or("", |(at, _)| at).to_owned() };
         let files = settings.own_files(&engine.cx, service_id)?;
         if files.contains_key(path.rsplit('/').next().unwrap_or(&path)) {
@@ -345,6 +347,22 @@ fn secret_of(base: &Path, path: &str) -> Result<Secret> {
     })
 }
 
+/// Several files have a colon between them, like in `COMPOSE_FILE` of Docker Compose. Paths in all
+/// of them start at the folder of the first one, whose path is given back.
+fn compose_files(root: &Path, path: Option<&str>) -> Result<(String, String)> {
+    let all = path.filter(|path| path.contains(':') && !root.join(path).exists());
+    let Some(all) = all else { return compose_file(root, path) };
+    let paths: Vec<_> = all.split(':').map(str::trim).filter(|path| !path.is_empty()).collect();
+    if paths.len() > MOST_COMPOSE_FILES {
+        let message = format!("More than {MOST_COMPOSE_FILES} Compose files are too many.");
+        return Err(Error::invalid("path", message));
+    }
+    let files: Vec<_> =
+        paths.into_iter().map(|path| compose_file(root, Some(path))).collect::<Result<_>>()?;
+    let first = files.first().map(|(path, _)| path.clone()).unwrap_or_default();
+    Ok((first, merge(&files)?))
+}
+
 fn compose_file(root: &Path, path: Option<&str>) -> Result<(String, String)> {
     let path = match path {
         Some(path) => path.trim_start_matches("./"),
@@ -494,6 +512,23 @@ fn closed_ports(ports: &BTreeSet<(u16, bool)>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_compose_files_are_named_with_colons() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| std::fs::write(root.path().join(path), text).unwrap();
+        std::fs::create_dir(root.path().join("deploy")).unwrap();
+        write("deploy/a.yaml", "services: { web: { image: a } }");
+        write("b.yaml", "services: { web: { image: b } }");
+        let read = |path: &str| compose_files(root.path(), Some(path));
+        let (first, text) = read("./deploy/a.yaml: b.yaml").unwrap();
+        assert_eq!((&*first, &*text), ("deploy/a.yaml", r#"{"services":{"web":{"image":"b"}}}"#));
+        assert!(read("deploy/a.yaml:c.yaml").is_err());
+        assert!(read("deploy/a.yaml:../b.yaml").is_err());
+        // One with such a name worked before.
+        write("a:b.yaml", "x");
+        assert_eq!(read("a:b.yaml").unwrap().1, "x");
+    }
 
     #[test]
     fn a_path_from_above_is_found_in_the_repository() {

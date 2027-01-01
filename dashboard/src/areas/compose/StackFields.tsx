@@ -250,7 +250,7 @@ export function PathField({ path, error }: { path?: string | null; error: unknow
       autoCapitalize="none"
       defaultValue={path ?? ''}
       placeholder="compose.yml"
-      hint="In the repository, or in the folder of the app. Empty means one of the usual names."
+      hint="In the repository, or in the folder of the app. Empty means one of the usual names. To put several together, write a colon between them, as in compose.yaml:compose.prod.yaml."
       error={error}
     />
   )
