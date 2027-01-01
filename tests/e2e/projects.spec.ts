@@ -437,3 +437,32 @@ test('from an app in staging, the way back leads to staging', async ({ page, pod
   await page.getByRole('dialog').getByRole('button', { name: 'Delete app' }).click()
   await isOpen()
 })
+
+test('Visit leads to the own domain of an app once it works', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  let status = 'waiting_for_dns'
+  await page.route(/\/api\/v1\/services\/[^/]+$/, async (route) => {
+    const response = await route.fetch()
+    const json = { ...(await response.json()), live_deploy_id: 'dep_1', url: 'https://web.a.test' }
+    return route.fulfill({ response, json })
+  })
+  await page.route(/\/api\/v1\/services\/[^/]+\/domains\?/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: 'dom_1', host: 'shop.com', path: '/', headers: {}, access_rules: {}, status },
+        ],
+        next: null,
+      },
+    }),
+  )
+  const visit = page.getByRole('link', { name: 'Visit', exact: true })
+  await page.reload()
+  await expect(visit).toHaveAttribute('href', 'https://web.a.test')
+  status = 'live'
+  await page.reload()
+  await expect(visit).toHaveAttribute('href', 'https://shop.com')
+  await expect(page.getByRole('region', { name: 'Details' })).toContainText('shop.com')
+})
