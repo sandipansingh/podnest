@@ -484,3 +484,93 @@ fn a_stack_from_git_keeps_its_folder_and_file() {
     assert_eq!(found.mounts.len(), 1);
     assert!(noted(&found, "exclude_from_hc"));
 }
+
+fn task(fields: Value) -> Value {
+    let mut task = json!({ "uuid": "t", "name": "Nightly", "command": "run", "frequency": "daily" });
+    task.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    task
+}
+
+fn app_with_task(fields: Value) -> FoundService {
+    app_with(json!({
+        "git_repository": "a/b", "server_timezone": "Asia/Kolkata", "tasks": [task(fields)],
+    }))
+}
+
+#[test]
+fn scheduled_tasks_keep_their_times_and_limit() {
+    for (theirs, ours) in [
+        ("every_minute", "* * * * *"),
+        ("hourly", "0 * * * *"),
+        ("@weekly", "0 0 * * 0"),
+        ("yearly", "0 0 1 1 *"),
+        ("*/5 1-3 * * 1", "*/5 1-3 * * 1"),
+    ] {
+        let found = app_with_task(json!({ "frequency": theirs }));
+        assert_eq!(found.crons[0].schedule, ours);
+        assert_eq!(found.crons[0].time_zone, "Asia/Kolkata");
+    }
+    // Seconds there, whole minutes here.
+    for (seconds, minutes) in
+        [(json!(300), 5), (json!(301), 6), (json!(1), 1), (json!(36_000), 600), (Value::Null, 5)]
+    {
+        let found = app_with_task(json!({ "timeout": seconds }));
+        assert_eq!(found.crons[0].limit_minutes, minutes, "{seconds}");
+    }
+    let found = app_with_task(json!({ "container": "abc-123", "enabled": true }));
+    assert_eq!((found.crons[0].part.as_deref(), found.notes.len()), (None, 1), "{:?}", found.notes);
+}
+
+#[test]
+fn a_task_that_does_not_fit_is_listed_with_the_reason() {
+    for (fields, reason) in [
+        (json!({ "use_shell": false }), "without a shell"),
+        (json!({ "command": null }), "does not show its command"),
+    ] {
+        let found = app_with_task(fields);
+        assert!(found.crons.is_empty() && noted(&found, "Nightly"), "{:?}", found.notes);
+        assert!(noted(&found, reason), "{:?}", found.notes);
+    }
+    let found = app_with_task(json!({ "enabled": false }));
+    assert!(found.crons.len() == 1 && noted(&found, "switched off in Coolify too: Nightly"));
+
+    let found = app_with(json!({ "git_repository": "a/b", "tasks": [task(json!({}))] }));
+    assert_eq!(found.crons[0].time_zone, "UTC");
+    assert!(noted(&found, "time zone"), "{:?}", found.notes);
+}
+
+#[test]
+fn a_task_of_a_stack_finds_its_part() {
+    let two = json!([{ "name": "web" }, { "name": "web-worker" }]);
+    for (parts, databases, container, expected) in [
+        (&two, json!([]), json!("web"), Some("web")),
+        (&two, json!([]), json!("web-worker-abc"), Some("web-worker")),
+        (&two, json!([]), json!("web-abc-120000"), Some("web")),
+        (&two, json!([{ "name": "db" }]), json!("db"), Some("db")),
+        // Coolify itself does not run these.
+        (&two, json!([]), Value::Null, None),
+        (&two, json!([]), json!("gone"), None),
+        // With only one, it does not look at the name.
+        (&json!([{ "name": "web" }]), json!([]), Value::Null, Some("web")),
+        (&json!([{ "name": "web" }]), json!([]), json!("gone"), Some("web")),
+    ] {
+        let found = service_with(json!({
+            "applications": parts, "databases": databases, "server_timezone": "UTC",
+            "docker_compose_raw": "services: {}", "tasks": [task(json!({ "container": container }))],
+        }));
+        let part = found.crons.first().map(|cron| cron.part.as_deref().unwrap());
+        assert_eq!(part, expected, "{container}");
+        assert_eq!(noted(&found, "which part"), expected.is_none(), "{:?}", found.notes);
+    }
+
+    // An app from a Compose file has its parts only in the file.
+    let file = "services:\n  web:\n    image: x\n  db:\n    image: y\n";
+    for (container, expected) in [("db-abc-120000", Some("db")), ("gone", None)] {
+        let found = app_with(json!({
+            "git_repository": "a/b", "build_pack": "dockercompose", "docker_compose_raw": file,
+            "tasks": [task(json!({ "container": container }))],
+        }));
+        let part = found.crons.first().map(|cron| cron.part.as_deref().unwrap());
+        assert_eq!(part, expected, "{container}");
+    }
+}
