@@ -129,6 +129,9 @@ pub(super) async fn prepare(
     {
         log.say(&closed).await;
     }
+    if !settings.swarm {
+        settings.copies = version.project.copies(settings.open_ports).0;
+    }
     settings.count(Some(&version.project));
     count(engine, service_id, &settings).await?;
     learn::from_live(engine, found, &version.project, &mut settings).await;

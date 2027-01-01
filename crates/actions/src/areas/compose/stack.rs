@@ -237,6 +237,7 @@ pub fn check_file(
                 .to_owned(),
         );
     }
+    warnings.extend(project.copies(open_ports).1);
     warnings.extend(project.notes);
     let images = project
         .services
@@ -394,6 +395,10 @@ pub struct StackSettings {
     /// and have no images for them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reads_profiles: bool,
+    /// Only in a deploy: the services that run more than once, and how often. Versions from before
+    /// run each once.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub copies: BTreeMap<String, u32>,
     /// The network name by which visitors reach a service that replaced another without a stop.
     /// The others have the name of their container.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -434,6 +439,7 @@ impl Default for StackSettings {
             not_a_website: None,
             run_once: BTreeSet::new(),
             reads_profiles: false,
+            copies: BTreeMap::new(),
             doors: BTreeMap::new(),
         }
     }
@@ -486,7 +492,8 @@ impl StackSettings {
 
     /// Saves what the services of a file may use together, or that this is not known.
     pub fn count(&mut self, project: Option<&Project>) {
-        let totals = project.map(|project| project.totals(self.memory_mb, self.swarm));
+        let totals =
+            project.map(|project| project.totals(self.memory_mb, self.swarm, &self.copies));
         self.total_memory_mb = totals.map(|(memory, _)| memory);
         self.total_cpu_milli = totals.and_then(|(_, cpu)| cpu);
     }
