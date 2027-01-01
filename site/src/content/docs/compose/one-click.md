@@ -15,9 +15,24 @@ The templates are adapted from the open collections of Dokploy (MIT) and Coolify
 1. In your project choose **One-click service**, then pick one.
 2. Read **Good to know first**. Some services open ports on the server.
 3. Give it a **name**, pick the project and environment, and fill in what it asks for.
-4. Choose **Install**.
+4. Look at **Backups**, see below.
+5. Choose **Install**.
 
 Podnest makes the passwords and shows them once. Save them then.
+
+## Backups from the start
+
+From version 0.1.5-preview.7, an install also makes a daily
+[backup plan](/docs/databases/backups/) for a service that keeps data. This is experimental.
+
+- It needs a place that keeps the backups. If your team has none yet, the form says that the service
+  gets no backups, and links to where you add one.
+- The newest 7 backups stay. Change or delete the plan at any time on the service's **Backups** tab.
+- The service is offline while its files are copied, so choose an hour with few visitors.
+- Untick **Back it up every day** to install it without backups.
+- Your role needs the rights to plan backups and to restart the service. Without them it gets none.
+- An install over the API or by an AI gets backups only if the request names a place. The plan that it
+  shows first warns if there are none.
 
 ## Your own templates
 

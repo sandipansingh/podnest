@@ -155,9 +155,12 @@ impl Stack {
 }
 
 /// What a check found, for the person who decides.
+#[derive(Default)]
 pub struct Checked {
     /// The image or the build folder of each service.
     pub images: BTreeMap<String, String>,
+    /// The volumes that hold its data.
+    pub volumes: BTreeSet<String>,
     pub warnings: Vec<String>,
     /// The variables without a value.
     pub missing: BTreeSet<String>,
@@ -225,7 +228,7 @@ pub fn check_file(
             (name.clone(), build.or_else(|| service.image.clone()).unwrap_or_default())
         })
         .collect();
-    Ok(Checked { images, warnings, missing: project.missing })
+    Ok(Checked { images, volumes: project.volumes, warnings, missing: project.missing })
 }
 
 /// Fails if a folder has a wrong path, or lies in another one that the app can write.

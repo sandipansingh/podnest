@@ -96,6 +96,7 @@ async fn a_template_says_what_it_asks_for() {
         let one = web.call(&member, "GET /templates/ghost", Value::Null).await.is(200);
         assert_eq!(one["license"], "MIT");
         assert_eq!(one["compose"], COMPOSE);
+        assert_eq!(one["keeps_data"], false);
         assert_eq!(
             one["variables"],
             json!([
@@ -189,6 +190,48 @@ async fn a_template_is_installed_and_updated() {
         web.call(&member, "POST /services/svc_none/update", Value::Null)
             .await
             .fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_install_brings_a_backup_plan() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let admin = web.session(&team.admin).await;
+        let call = async |line: &str, body: Value| web.call(&admin, line, body).await;
+        let content = json!({
+            "name": "Our app",
+            "compose": "services: { app: { image: 'app:1', volumes: ['data:/data'] } }\nvolumes: { data: {} }\n",
+        });
+        let new = json!({ "team_id": team.id, "content": content });
+        let template = call("POST /team-templates", new).await.is(200)["id"].clone();
+        let template = template.as_str().unwrap();
+        let one = call(&format!("GET /templates/{template}"), Value::Null).await.is(200);
+        assert_eq!(one["keeps_data"], true);
+
+        let place = json!({ "team_id": team.id, "kind": "webdav", "name": "NAS",
+            "settings": { "url": "https://nas.example.com/b" } });
+        let store = call("POST /backup-stores", place).await.is(200)["id"].clone();
+        let project = web.new_project(&admin, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let environment = call(&line, Value::Null).await.is(200)["items"][0]["id"].clone();
+        let install = format!("POST /templates/{template}/install");
+        let plain = json!({ "environment_id": environment, "name": "Plain" });
+        let plan = call(&format!("{install}?plan=true"), plain.clone()).await.is(200);
+        assert!(plan["change"]["warnings"].to_string().contains("no backups"), "{plan}");
+        call(&install, plain).await.is(200);
+        assert_eq!(call("GET /backup-plans", Value::Null).await.is(200)["items"], json!([]));
+
+        let new = json!({ "environment_id": environment, "name": "Safe",
+            "backups": { "store_id": store, "time_zone": "Asia/Kolkata", "keep_days": 30 } });
+        let id = call(&install, new).await.is(200)["id"].clone();
+        let plans = call("GET /backup-plans", Value::Null).await.is(200);
+        let [plan] = &**plans["items"].as_array().unwrap() else { panic!("{plans}") };
+        assert_eq!((&plan["service_id"], &plan["store_id"]), (&id, &store));
+        assert_eq!((&plan["schedule"], &plan["enabled"]), (&json!("0 3 * * *"), &json!(true)));
+        assert_eq!((&plan["keep_count"], &plan["keep_days"]), (&Value::Null, &json!(30)));
+        assert!(plan["next_run_at"].is_i64());
     })
     .await;
 }

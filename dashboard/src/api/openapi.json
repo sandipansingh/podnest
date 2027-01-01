@@ -6778,8 +6778,61 @@
         ],
         "type": "object"
       },
+      "InstallBackups": {
+        "description": "It becomes a backup plan like any other. The service is offline while its volumes are copied",
+        "properties": {
+          "keep_count": {
+            "description": "The newest 7 stay if this and `keep_days` are left out. `0` means no limit",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keep_days": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "schedule": {
+            "description": "Five cron fields. Every day at 3 if it is left out",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "store_id": {
+            "description": "The place that keeps them",
+            "type": "string"
+          },
+          "time_zone": {
+            "description": "Such as `Asia/Kolkata`. UTC if it is left out",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "store_id"
+        ],
+        "type": "object"
+      },
       "InstallTemplate": {
         "properties": {
+          "backups": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InstallBackups",
+                "description": "Backs up all its volumes regularly. Left out, it gets no backups"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "environment_id": {
             "type": "string"
           },
@@ -17184,6 +17237,10 @@
                   "null"
                 ]
               },
+              "keeps_data": {
+                "description": "Whether it has volumes, so that its data can be backed up",
+                "type": "boolean"
+              },
               "license": {
                 "description": "Empty for a team's own",
                 "type": "string"
@@ -17211,6 +17268,7 @@
               "source",
               "license",
               "compose",
+              "keeps_data",
               "variables"
             ],
             "type": "object"

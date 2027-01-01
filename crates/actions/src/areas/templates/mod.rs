@@ -18,7 +18,7 @@ mod update;
 
 pub use bin::{DeleteTemplateService, RenameTemplateService, RestoreTemplateService};
 pub use definition::{Definition, File, Make, Origin, Variable, WebPort};
-pub use install::{InstallTemplate, Installed, START, is_busy};
+pub use install::{InstallBackups, InstallTemplate, Installed, START, is_busy};
 pub use own::{
     ChangeTeamTemplate, CreateTeamTemplate, DeleteTeamTemplate, OpenTeamTemplate, Summary,
     TeamTemplate, TeamTemplateContent, TeamTemplateVariable, ValueFrom, find, is_own,
@@ -27,7 +27,7 @@ pub use own::{
 pub use registries::ChangeTemplateRegistries;
 pub use render::{Fill, Rendered, Values};
 pub use settings::{TemplateSettings, UpdateMark};
-pub use stack::check;
+pub use stack::{check, keeps_data};
 pub use update::UpdateTemplateService;
 
 /// The ID of a template's row. It starts with the name, so that a list in the order of the IDs is

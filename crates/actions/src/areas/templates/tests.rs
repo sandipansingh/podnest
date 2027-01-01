@@ -2,7 +2,7 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     Db,
     entities::*,
-    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind},
+    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, StoreKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
     testing::both,
     values::Json,
@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    Action, Actor, ActorKind, Cx, Outcome,
+    Action, Actor, ActorKind, Change, Cx, Outcome,
     areas::{
+        backups::{ChangePlan, CreateStore, PlanEdit},
         compose::StackSettings,
         connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
@@ -158,6 +159,14 @@ impl Install {
     }
 }
 
+/// A blog with a volume in place of the file.
+fn with_data(version: &str) -> Definition {
+    let mut template = blog(version, json!([]));
+    template.compose = template.compose.replace("'./files/app.conf:/app.conf'", "'data:/data'");
+    template.compose += "volumes: { data: {} }\n";
+    template
+}
+
 fn done<T>(outcome: Result<Outcome<T>>) -> (T, String) {
     match outcome.unwrap() {
         Outcome::Done { value, audit_event_id } => (value, audit_event_id),
@@ -239,34 +248,128 @@ async fn a_plan_says_what_would_run() {
     .await;
 }
 
-/// Env vars have a permission of their own, so an install is no way around it.
 #[tokio::test]
-async fn typed_env_vars_need_their_own_right() {
+async fn an_install_can_bring_its_backup_plan() {
     both(|db| async move {
         let install = Install::new(db).await;
-        for (id, permissions, may) in [
-            ("key_1", json!(["services.*"]), false),
-            ("key_2", json!(["services.*", "env_vars.create"]), true),
+        let (cx, team) = (&install.cx, &install.team);
+        let settings = [("url".into(), Some("https://nas.example.com/b".into()))];
+        let place = |team_id: &str| {
+            let settings = settings.clone().into_iter().collect();
+            CreateStore::new(team_id.into(), StoreKind::Webdav, "NAS".into(), settings)
+        };
+        let store_id = done(run(cx, &team.admin, place(&team.id)).await).0.id;
+        let other = Team::add(cx, "other").await;
+        let foreign = done(run(cx, &other.owner, place(&other.id)).await).0.id;
+        let with = |store_id: &str, change: fn(&mut InstallBackups)| {
+            let mut backups = InstallBackups { store_id: store_id.into(), ..Default::default() };
+            change(&mut backups);
+            install.action().with_backups(backups)
+        };
+
+        // Without volumes there is nothing to copy, and nothing to warn about.
+        assert!(!keeps_data(&blog("1", json!([]))) && keeps_data(&with_data("1")));
+        let nothing = error(run(cx, &team.admin, with(&store_id, |_| ())).await);
+        assert!(nothing.public_message().contains("no volumes"), "{nothing}");
+        install.list(&with_data("1")).await;
+
+        let change = preview(cx, &team.admin, install.action()).await.unwrap();
+        assert_eq!(change.after["backups"], Value::Null);
+        let warns = |change: &Change, of: &str| change.warnings.iter().any(|one| one.contains(of));
+        assert!(warns(&change, "no backups"), "{:?}", change.warnings);
+        for (action, field) in [
+            (with(&foreign, |_| ()), "store_id"),
+            (with(&store_id, |new| new.schedule = Some("often".into())), "schedule"),
+            (with(&store_id, |new| new.time_zone = Some("Mars".into())), "time_zone"),
+            (with(&store_id, |new| new.keep_count = Some(-1)), "keep_count"),
         ] {
-            let tx = install.cx.db.begin_write().await.unwrap();
+            let Error::Invalid { field: found, .. } = error(run(cx, &team.admin, action).await)
+            else {
+                panic!("{field}")
+            };
+            assert_eq!(found, field);
+        }
+        // Nothing is left of an install that was refused.
+        assert!(services::Entity::find().one(cx.db.read()).await.unwrap().is_none());
+
+        let action = with(&store_id, |new| new.time_zone = Some("Asia/Kolkata".into()));
+        let change = preview(cx, &team.admin, action).await.unwrap();
+        assert_eq!(change.after["backups"]["schedule"], "0 3 * * *");
+        assert!(warns(&change, "offline while its volumes are copied"));
+        assert!(!warns(&change, "no backups"));
+
+        let action = with(&store_id, |new| new.time_zone = Some("Asia/Kolkata".into()));
+        let (made, event) = done(run(cx, &team.admin, action).await);
+        let plan = backup_plans::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        assert_eq!((plan.service_id.as_ref(), &plan.store_id), (Some(&made.id), &store_id));
+        assert_eq!((&*plan.schedule, &*plan.time_zone), ("0 3 * * *", "Asia/Kolkata"));
+        assert_eq!((plan.keep_count, plan.keep_days, plan.part), (Some(7), None, None));
+        assert!(plan.enabled);
+        // It is a plan like any other, and goes to the bin and comes back with its service.
+        done(undo(cx, &team.admin, &event).await);
+        let back = RestoreTemplateService { id: made.id };
+        done(run(cx, &team.admin, back).await);
+        let change = ChangePlan {
+            id: plan.id,
+            edit: PlanEdit { enabled: Some(false), ..Default::default() },
+        };
+        done(run(cx, &team.admin, change).await);
+    })
+    .await;
+}
+
+/// Env vars and backups have permissions of their own, so an install is no way around them.
+#[tokio::test]
+async fn what_an_install_brings_needs_its_own_right() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        install.list(&with_data("1")).await;
+        let settings = [("url".into(), Some("https://nas.example.com/b".into()))];
+        let place = CreateStore::new(
+            team.id.clone(),
+            StoreKind::Webdav,
+            "NAS".into(),
+            settings.into_iter().collect(),
+        );
+        let store_id = done(run(cx, &team.admin, place).await).0.id;
+        let backups = || InstallBackups { store_id: store_id.clone(), ..Default::default() };
+        let (create, env, plan) = ("services.create", "env_vars.create", "backups.create");
+        for (number, (permissions, backed_up, missing)) in [
+            (vec!["services.*"], false, Some(env)),
+            (vec!["services.*", env], false, None),
+            (vec!["services.*", env], true, Some(plan)),
+            (vec![create, env, plan], true, Some("services.restart")),
+            (vec![create, env, plan, "services.restart"], true, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("key_{number}");
+            let tx = cx.db.begin_write().await.unwrap();
             api_keys::Entity::insert(api_keys::ActiveModel {
-                id: Set(id.into()),
-                team_id: Set(install.team.id.clone()),
-                user_id: Set(install.team.owner.id.clone()),
-                name: Set(id.into()),
-                token_hash: Set(id.into()),
-                permissions: Set(Json(permissions.clone())),
+                id: Set(id.clone()),
+                team_id: Set(team.id.clone()),
+                user_id: Set(team.owner.id.clone()),
+                name: Set(id.clone()),
+                token_hash: Set(id.clone()),
+                permissions: Set(Json(json!(permissions))),
                 ..Default::default()
             })
             .exec_without_returning(&*tx)
             .await
             .unwrap();
             tx.commit().await.unwrap();
-            let key = Actor { kind: ActorKind::ApiKey, id: id.into(), ip: None };
-            let answer = run(&install.cx, &key, install.action()).await;
-            assert_eq!(answer.is_ok(), may, "{permissions}");
-            if let Err(error) = answer {
-                assert!(error.public_message().contains("env_vars.create"), "{error}");
+            let key = Actor { kind: ActorKind::ApiKey, id, ip: None };
+            let action = install.action();
+            let action = if backed_up { action.with_backups(backups()) } else { action };
+            let answer = run(cx, &key, action).await.map(drop);
+            match (answer, missing) {
+                (Ok(()), None) => {}
+                (Err(error), Some(missing)) => {
+                    assert!(error.public_message().contains(missing), "{missing}: {error}");
+                }
+                other => panic!("{permissions:?} {other:?}"),
             }
         }
     })

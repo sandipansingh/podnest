@@ -169,6 +169,61 @@ test('an installation shows its passwords once', async ({ page, podnest }) => {
   await expect(page.getByText('made-1')).toHaveCount(0)
 })
 
+test('an install has daily backups, unless there is no place or nobody wants them', async ({
+  page,
+  podnest,
+}) => {
+  await start(page, podnest)
+  await page.route(/\/api\/v1\/templates\/blog$/, (route) =>
+    route.fulfill({ json: { ...details, needs: [], variables: [], keeps_data: true } }),
+  )
+  const sent: { backups?: object }[] = []
+  await page.route(/\/api\/v1\/templates\/blog\/install$/, (route) => {
+    sent.push(route.request().postDataJSON())
+    const message = 'This place for backups was not found.'
+    const error = { code: 'invalid', message, field: 'store_id' }
+    return route.fulfill({ status: 400, json: { error } })
+  })
+  const install = page.getByRole('button', { name: 'Install' })
+  await page.goto(`${podnest.url}/templates/blog`)
+  await expect(page.getByText(/no place to keep them yet/)).toBeVisible()
+  await install.click()
+  await expect.poll(() => sent).toHaveLength(1)
+  expect(sent[0]).not.toHaveProperty('backups')
+
+  // A place is added, and is found without another choice.
+  await page.getByRole('link', { name: 'Add a place for backups' }).click()
+  await expect(page).toHaveURL(/\/backups\/stores$/)
+  const team_id = await page.evaluate(async () => {
+    const me = await (await fetch('/api/v1/me')).json()
+    const settings = { url: 'https://nas.example.com/b' }
+    const body = { team_id: me.teams[0].id, kind: 'webdav', name: 'NAS', settings }
+    const headers = { 'content-type': 'application/json' }
+    await fetch('/api/v1/backup-stores', { method: 'POST', headers, body: JSON.stringify(body) })
+    return body.team_id
+  })
+  expect(team_id).toBeTruthy()
+  await page.goto(`${podnest.url}/templates/blog`)
+  const daily = page.getByRole('checkbox', { name: 'Back it up every day' })
+  await expect(daily).toBeChecked()
+  await expect(page.getByText(/offline while its files are copied/)).toBeVisible()
+  await page.getByLabel('Time of the backup').fill('04:30')
+  await install.click()
+  await expect(page.getByText('This place for backups was not found.')).toBeVisible()
+  expect(sent[1]?.backups).toMatchObject({
+    store_id: expect.stringMatching(/^bst_/),
+    schedule: '30 4 * * *',
+    time_zone: expect.stringMatching(/./),
+    keep_count: 7,
+  })
+
+  await daily.uncheck()
+  await expect(page.getByText(/nobody can bring it back/)).toBeVisible()
+  await install.click()
+  await expect.poll(() => sent).toHaveLength(3)
+  expect(sent[2]).not.toHaveProperty('backups')
+})
+
 test('an update that breaks says why, and that the old version runs', async ({ page, podnest }) => {
   const { service, deploys } = await installed(page, await start(page, podnest))
   await page.route(/\/api\/v1\/services\/svc_1\/update$/, (route) => {

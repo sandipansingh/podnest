@@ -24,6 +24,7 @@ import { ago } from '../deploys/words'
 import { useEnvironments, useProjects, useRefresh } from '../projects/data'
 import { ServerChoice } from '../projects/ServerChoice'
 import { useTemplate } from './data'
+import { InstallBackups, usual, useInstallBackups } from './InstallBackups'
 import { markFor } from './marks'
 import { Parts } from './Parts'
 import { needText, valuesOf, webAddress, WHO_USES_THEM } from './words'
@@ -245,7 +246,7 @@ function InProject({ project, ...props }: InstallProps & { project: Project }) {
           <Empty>Your role does not allow new services in this project.</Empty>
         ) : (
           <InstallForm
-            // The registries belong to the team.
+            // The registries and the places for backups belong to the team.
             key={project.team_id}
             teamId={project.team_id}
             environments={allowed}
@@ -260,6 +261,18 @@ function InProject({ project, ...props }: InstallProps & { project: Project }) {
 function InstallForm(props: InstallProps & { teamId: string; environments: Environment[] }) {
   const { template, teamId, environments, onMade } = props
   const [registries, setRegistries] = useState<string[]>([])
+  const [environmentId, setEnvironmentId] = useState<string>()
+  // The one that was chosen may be in another project.
+  const environment = environments.find(({ id }) => id === environmentId) ?? environments[0]!
+  const [backups, setBackups] = useState(usual)
+  const places = useInstallBackups(
+    {
+      team_id: teamId,
+      project_id: environment.project_id,
+      environment_id: environment.id,
+    },
+    backups,
+  )
   const navigate = useNavigate()
   const refresh = useRefresh()
   // A second click can come before the button is off, and would install it twice.
@@ -300,11 +313,17 @@ function InstallForm(props: InstallProps & { teamId: string; environments: Envir
             ...(server && { server_id: String(server) }),
             variables: valuesOf(template.variables, form),
             registries,
+            ...(template.keeps_data && places.chosen && { backups: places.chosen }),
           },
         })
       }}
     >
-      <Select label="Environment" name="environment_id">
+      <Select
+        label="Environment"
+        name="environment_id"
+        value={environment.id}
+        onChange={(event) => setEnvironmentId(event.target.value)}
+      >
         {environments.map(({ id, name }) => (
           <option key={id} value={id}>
             {name}
@@ -324,8 +343,16 @@ function InstallForm(props: InstallProps & { teamId: string; environments: Envir
         <Asked key={variable.name} variable={variable} />
       ))}
       <Registries teamId={teamId} chosen={registries} change={setRegistries} who={WHO_USES_THEM} />
-      <Problem error={install.error} fields={['name', 'server_id']} />
-      <Button look="go" type="submit" className="mt-1 h-10" disabled={install.isPending}>
+      {template.keeps_data && (
+        <InstallBackups of={places} wish={backups} error={install.error} change={setBackups} />
+      )}
+      <Problem error={install.error} fields={['name', 'server_id', 'store_id', 'schedule']} />
+      <Button
+        look="go"
+        type="submit"
+        className="mt-1 h-10"
+        disabled={install.isPending || (template.keeps_data && places.isPending)}
+      >
         Install
       </Button>
     </form>

@@ -57,6 +57,8 @@ pub struct TemplateDetails {
     pub checked_at: Option<i64>,
     /// Its Docker Compose file
     pub compose: String,
+    /// Whether it has volumes, so that its data can be backed up
+    pub keeps_data: bool,
     /// What a person can fill in. Passwords and addresses are made by Podnest
     pub variables: Vec<TemplateVariable>,
 }
@@ -82,6 +84,22 @@ pub struct InstallTemplate {
     /// Connections to registries, for private images. Each image gets the login of its own registry
     #[serde(default)]
     pub registries: Vec<String>,
+    /// Backs up all its volumes regularly. Left out, it gets no backups
+    pub backups: Option<InstallBackups>,
+}
+
+/// It becomes a backup plan like any other. The service is offline while its volumes are copied
+#[derive(Deserialize, ToSchema)]
+pub struct InstallBackups {
+    /// The place that keeps them
+    pub store_id: String,
+    /// Five cron fields. Every day at 3 if it is left out
+    pub schedule: Option<String>,
+    /// Such as `Asia/Kolkata`. UTC if it is left out
+    pub time_zone: Option<String>,
+    /// The newest 7 stay if this and `keep_days` are left out. `0` means no limit
+    pub keep_count: Option<i64>,
+    pub keep_days: Option<i64>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -214,6 +232,7 @@ fn details(definition: Definition) -> TemplateDetails {
     TemplateDetails {
         variables: variables.collect(),
         docs: definition.docs.clone(),
+        keeps_data: templates::keeps_data(&definition),
         compose: definition.compose.clone(),
         template: definition.into(),
         team_id: None,
@@ -242,6 +261,17 @@ async fn install(
     }
     action.variables = new.variables;
     action.registries = new.registries;
+    if let Some(InstallBackups { store_id, schedule, time_zone, keep_count, keep_days }) =
+        new.backups
+    {
+        action = action.with_backups(templates::InstallBackups {
+            store_id,
+            schedule,
+            time_zone,
+            keep_count,
+            keep_days,
+        });
+    }
     action.apps_domain.clone_from(&state.config.apps_domain);
     Ok(match caller.change(&state, plan, action).await? {
         ChangeAnswer::Done(Changed { value, audit_event_id }) => {
