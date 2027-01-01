@@ -111,3 +111,14 @@ test('an update takes the official image if none is filled in', () => {
   const own = { version: '18', image: 'pgvector/pgvector:pg18' }
   expect(versionFrom(form(own), 'sto_1')).toEqual({ ...own, store_id: 'sto_1' })
 })
+
+test('a MongoDB with transactions is a replica set, beside its other settings', () => {
+  const options = 'storage.journal.commitIntervalMs = 50'
+  const filled = form({ engine: 'mongodb', replica_set: 'on', options })
+  expect(newFrom(filled).settings).toEqual({
+    options: {
+      'storage.journal.commitIntervalMs': '50',
+      'replication.replSetName': 'podnest',
+    },
+  })
+})

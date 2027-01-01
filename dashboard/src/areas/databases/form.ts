@@ -63,8 +63,13 @@ export function limitsOf(settings: unknown): Limits {
 export const isStopped = (settings: unknown) =>
   (settings as { stopped?: unknown } | null | undefined)?.stopped === true
 
+/** What makes a MongoDB a replica set of one server. The server takes no other name. */
+const replicaSet = { 'replication.replSetName': 'podnest' }
+
 export function newFrom(form: FormData): NewService {
-  const limits = filled(limitsFrom(form))
+  const wanted = limitsFrom(form)
+  if (form.has('replica_set')) wanted.options = { ...wanted.options, ...replicaSet }
+  const limits = filled(wanted)
   const server = text(form, 'server_id')
   return {
     environment_id: text(form, 'environment_id') ?? '',
