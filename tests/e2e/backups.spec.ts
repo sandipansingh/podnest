@@ -155,6 +155,10 @@ async function standIn(
     if (path.endsWith('/verify')) {
       lists[name] = items.map((item) => ({ ...item, check: { state: 'running' } }))
     }
+    if (path.endsWith('/stop')) {
+      const ended = { state: 'failed', error: 'It was stopped by a person.' }
+      lists[name] = items.map((item) => (item.id === id ? { ...item, ...ended } : item))
+    }
     const made = path === '/backup-stores' ? 'sto_2' : 'new'
     return route.fulfill({ json: { id: id ?? made, finished: true, audit_event_id: 'evt_1' } })
   })
@@ -289,6 +293,22 @@ test('a backup can be made now, and deleted after a question', async ({ page, po
     { request: 'POST /backups', body: { service_id: 'svc_1', store_id: 'sto_1' } },
     { request: 'DELETE /backups/bkp_0', body: null },
   ])
+})
+
+test('a backup that runs is stopped after a question', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const long = { ...backup, id: 'bkp_0', service_id: blog.id, state: 'running', verified_at: null }
+  const changes = await standIn(page, { backups: [long, backup], services: [service, blog] })
+  await page.goto(`${podnest.url}/backups`)
+  await page.getByRole('button', { name: /^Stop the backup of blog/ }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText('it runs again after a few seconds')
+  await page.screenshot({ path: '/tmp/shots/stop.png' })
+  await question.getByRole('button', { name: 'Stop backup' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('Failed: It was stopped by a person.')).toBeVisible()
+  await page.screenshot({ path: '/tmp/shots/stop2.png' })
+  expect(changes).toEqual([{ request: 'POST /backups/bkp_0/stop', body: null }])
 })
 
 test('a plan is made, changed, switched off and deleted', async ({ page, podnest }) => {

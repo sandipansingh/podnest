@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    MAKE, NewBackup, Thing, enqueue_as, find_backup, is_named, open_jobs, remove_later, store_of_team,
-    target_of,
+    MAKE, NewBackup, Thing, enqueue_as, find_backup, is_named, open_jobs, remove_later,
+    store_of_team, target_of,
 };
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
