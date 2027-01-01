@@ -2,7 +2,7 @@
 
 mod world;
 
-use std::fs;
+use std::{fs, process::Command};
 
 use podnest_actions::{
     areas::{
@@ -137,7 +137,18 @@ impl<'a> Shop<'a> {
             _ => 3306,
         };
         let answers = format!("(< /dev/tcp/127.0.0.2/{port}) 2> /dev/null");
-        self.sh(id, &format!("until {answers}; do sleep 0.5; done"));
+        let (db, wait) = (format!("{id}-db"), format!("until {answers}; do sleep 0.5; done"));
+        let waited = Command::new("docker").args(["exec", &db, "bash", "-c", &wait]).output();
+        if !waited.unwrap().status.success() {
+            // It stopped while it set itself up. Only its own log says why.
+            let state = docker(&["inspect", "-f", "{{json .State}}", &db]);
+            let log = Command::new("docker").args(["logs", "--tail", "60", &db]).output().unwrap();
+            panic!(
+                "{db} stopped: {state}\n{}{}",
+                String::from_utf8_lossy(&log.stdout),
+                String::from_utf8_lossy(&log.stderr)
+            );
+        }
         self.sh(id, &self.sample.write.replace("TEXT", text));
     }
 
