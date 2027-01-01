@@ -12,7 +12,7 @@ use serde_json::json;
 use super::{
     BranchJob, BranchPush, UpdatePreview,
     actions::can_have,
-    branches::{LONGEST_NAME, save_job},
+    branches::{LONGEST_NAME, free_line, save_job},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -93,15 +93,17 @@ impl Action for RequestPreview {
         Ok(Found::find_active(&**tx, &self.service_id).await?.target())
     }
 
-    /// As for doing it by hand: another image of a private registry.
+    /// It deploys what the caller chooses, with the secrets of an app that is there already. And as for
+    /// doing it by hand, another image of a private registry needs the right to its connection.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        if matches!(self.what, What::Branch(_)) {
-            return Ok(Vec::new());
+        let mut needs = vec![("deploys.create".to_owned(), self.target(tx).await?)];
+        if matches!(self.what, What::Image { .. }) {
+            let found = Found::find_active(&**tx, &self.service_id).await?;
+            if let Some(source) = SourceSpec::find(&**tx, &self.service_id).await? {
+                needs.extend(source.needs(None, &found.place.project.team_id));
+            }
         }
-        let found = Found::find_active(&**tx, &self.service_id).await?;
-        let source = SourceSpec::find(&**tx, &self.service_id).await?;
-        let team_id = &found.place.project.team_id;
-        Ok(source.map_or_else(Vec::new, |source| source.needs(None, team_id)))
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -138,6 +140,7 @@ impl Action for RequestPreview {
         if source.tag_pattern.is_none() && source.branch.as_deref() == Some(branch) {
             return Err(Error::invalid("branch", "This is the branch of the app itself."));
         }
+        free_line(tx, &self.service_id, branch).await?;
         Ok(Change { after: json!({ "branch": branch }), warnings, ..Default::default() })
     }
 

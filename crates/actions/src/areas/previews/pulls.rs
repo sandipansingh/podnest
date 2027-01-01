@@ -6,7 +6,10 @@ use podnest_db::{
     entities::{connections, jobs, previews, services},
     kinds::JobState,
     queue::{self, JobKind, NewJob},
-    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, sea_query::Expr},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -49,15 +52,16 @@ pub struct PullJob {
 }
 
 impl PullJob {
-    fn group(service_id: &str, number: u64) -> String {
-        format!("{PULL}:{service_id}:{number}")
+    /// One look of an app runs at a time, because a slow Git host would hold up the jobs of everybody.
+    fn group(service_id: &str) -> String {
+        format!("{PULL}:{service_id}")
     }
 
     /// Of those for one pull request only the newest counts, also if an older one runs already.
     /// `false` if too many wait already. Then the app's settings say so.
     async fn save(&self, cx: &Cx, server_id: &str) -> Result<bool> {
         let tx = cx.db.begin_write().await?;
-        stop_looks(&tx, &Self::group(&self.service_id, self.pull.number)).await?;
+        stop_looks(&tx, &self.service_id, self.pull.number).await?;
         let saved = self.add(&tx, server_id, cx.clock.now_ms()).await?;
         tx.commit().await?;
         self.note_if_full(cx, saved).await?;
@@ -78,7 +82,7 @@ impl PullJob {
 
     async fn add(&self, tx: &WriteTx, server_id: &str, run_at_ms: i64) -> Result<bool> {
         let waiting = jobs::Entity::find()
-            .filter(jobs::Column::GroupKey.starts_with(format!("{PULL}:{}:", self.service_id)))
+            .filter(jobs::Column::GroupKey.eq(Self::group(&self.service_id)))
             .filter(jobs::Column::State.eq(JobState::Waiting));
         if waiting.count(&**tx).await? >= MOST_WAITING {
             return Ok(false);
@@ -89,7 +93,7 @@ impl PullJob {
             kind: JobKind::Check,
             payload,
             server_id: server_id.to_owned(),
-            group_key: Some(Self::group(&self.service_id, self.pull.number)),
+            group_key: Some(Self::group(&self.service_id)),
             run_at_ms,
         };
         queue::enqueue(tx, job).await?;
@@ -112,19 +116,43 @@ impl PullJob {
     }
 }
 
+/// In the payload of a look that runs while something newer about its pull request arrived. It stays
+/// a running job until it ends, so that the next one of the app waits for it.
+const OLD: &str = "old";
+
 /// The look, if nothing newer about its pull request arrived since it began.
 pub(super) async fn running(tx: &WriteTx, job_id: &str) -> Result<Option<jobs::Model>> {
     let job = jobs::Entity::find_by_id(job_id).filter(jobs::Column::State.eq(JobState::Running));
-    Ok(job.one(&**tx).await?)
+    Ok(job.one(&**tx).await?.filter(|job| job.payload.0[OLD] != true))
 }
 
-async fn stop_looks(tx: &WriteTx, group: &str) -> Result<()> {
-    jobs::Entity::update_many()
-        .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
-        .filter(jobs::Column::GroupKey.eq(group))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
-        .exec(&**tx)
-        .await?;
+/// The looks at one pull request that did not end yet.
+async fn looks_at(
+    db: &impl ConnectionTrait,
+    service_id: &str,
+    number: u64,
+) -> Result<Vec<jobs::Model>> {
+    let looks = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(PullJob::group(service_id)))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+    let mut looks = looks.all(db).await?;
+    looks.retain(|job| job.payload.0["pull"]["number"] == number);
+    Ok(looks)
+}
+
+async fn stop_looks(tx: &WriteTx, service_id: &str, number: u64) -> Result<()> {
+    for look in looks_at(&**tx, service_id, number).await? {
+        let waits = look.state == JobState::Waiting;
+        let mut payload = look.payload.clone();
+        let mut look = look.into_active_model();
+        if waits {
+            look.state = Set(JobState::Canceled);
+        } else {
+            payload.0[OLD] = json!(true);
+            look.payload = Set(payload);
+        }
+        look.update(&**tx).await?;
+    }
     Ok(())
 }
 
@@ -145,9 +173,12 @@ pub async fn received(
     let mut count = 0;
     for (found, source) in apps_of(cx, connection, Some(&pull.repo)).await? {
         let app = found.service;
+        if !pull.open {
+            // First, or a look could still make one after `open` was read.
+            forget_look(cx, &app.id, pull.number).await?;
+        }
         let open = newest(cx, &app.id, pull.number).await?.filter(|row| row.closed_at.is_none());
         if !pull.open {
-            forget_look(cx, &app.id, pull.number).await?;
             note(cx, &app.id, pull, None).await?;
             if let Some(row) = open {
                 count += usize::from(close(cx, actor, row, pull).await?);
@@ -223,13 +254,9 @@ async fn look(cx: &Cx, app: &services::Model, provider: &str, pull: &Pull) -> Re
 }
 
 async fn forget_look(cx: &Cx, service_id: &str, number: u64) -> Result<()> {
-    let group = PullJob::group(service_id, number);
-    let looks = jobs::Entity::find()
-        .filter(jobs::Column::GroupKey.eq(&group))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
-    if looks.one(cx.db.read()).await?.is_some() {
+    if !looks_at(cx.db.read(), service_id, number).await?.is_empty() {
         let tx = cx.db.begin_write().await?;
-        stop_looks(&tx, &group).await?;
+        stop_looks(&tx, service_id, number).await?;
         tx.commit().await?;
     }
     Ok(())

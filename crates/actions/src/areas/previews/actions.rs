@@ -334,6 +334,16 @@ impl UpdatePreview {
         let mut found = Vec::new();
         for row in previews::Entity::find().filter(same).all(&**tx).await? {
             let details = Details::find(&**tx, &row.id).await?;
+            if self.tag.is_some() && details.from_fork {
+                // From before the app ran an image. Once a fork, always a fork.
+                if row.closed_at.is_none() {
+                    return Err(Error::conflict(
+                        "This pull request has a preview of code from another repository. Remove \
+                         that one first.",
+                    ));
+                }
+                continue;
+            }
             // Nothing of a fork may come near the env vars, so it is no other one's preview, and
             // what was a fork once stays one.
             if !details.from_fork || row.pull_request == number {

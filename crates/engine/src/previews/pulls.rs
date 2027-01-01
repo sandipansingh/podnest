@@ -107,6 +107,10 @@ async fn look_at(engine: &Engine, service_id: &str) {
         let mut details = all_details(db, rows.iter().map(|row| &*row.id)).await?;
         for row in rows {
             let Some(details) = details.remove(&row.id) else { continue };
+            // Nobody knows where the pull request of an image is.
+            if details.tag.is_some() {
+                continue;
+            }
             match state(engine, &row, &details).await {
                 Ok(Some(state)) if !state.open => close(engine, &row, state).await?,
                 // It says nothing about the others, such as when a repository was replaced.
