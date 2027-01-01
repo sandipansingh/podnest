@@ -1,6 +1,6 @@
 //! What an app and its build get from Podnest as env vars, next to those of the person.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use podnest_actions::areas::{
     deploys::DeployEnv,
@@ -38,6 +38,12 @@ pub(crate) async fn of(
         .filter(|(name, _)| !env.contains_key(*name))
         .filter_map(|(name, value)| Some((name.to_owned(), value?)))
         .collect())
+}
+
+/// The names of the env vars that the build sees and that are not secret.
+pub(crate) fn open(env: &DeployEnv) -> BTreeSet<String> {
+    let open = env.iter().filter(|(_, var)| var.build_time && !var.secret);
+    open.map(|(name, _)| name.clone()).collect()
 }
 
 /// The commands and the folder from the settings, under the names that Railpack or Nixpacks know.

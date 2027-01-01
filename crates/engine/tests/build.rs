@@ -163,6 +163,7 @@ impl Bench {
             method,
             args: BTreeMap::new(),
             env: BTreeMap::new(),
+            open: None,
             facts: BTreeMap::new(),
             no_cache: false,
             login: None,

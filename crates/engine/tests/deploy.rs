@@ -148,6 +148,41 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
 }
 
 #[test]
+fn a_dockerfile_gets_its_arguments_from_env_vars_that_are_not_secret() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let open = "a=1, \"b\" $c\nand more";
+        // The last one reaches every step of a Dockerfile, also without an `ARG`.
+        for (name, value) in
+            [("OPEN", open), ("BUILDKIT_SYNTAX", "x"), ("HTTP_PROXY", "http://proxy.test")]
+        {
+            app.open_env(name, value).await;
+        }
+        app.env("HIDDEN", "sesame").await;
+        app.env("MOUNTED", "poppy").await;
+        let dockerfile = SITE.replace(
+            "CMD",
+            "ARG OPEN HIDDEN\nARG MOUNTED BUILDKIT_SYNTAX\n\
+             RUN printf '%s|' \"$OPEN\" \"$HIDDEN\" \"$HTTP_PROXY\" >/app/www/arguments\n\
+             RUN --mount=type=secret,id=MOUNTED true\nCMD",
+        );
+        app.push(&[("Dockerfile", &dockerfile), ("www/index.html", "one")]);
+        let deploy = app.deploy().await;
+        let log = world.log(&deploy.id).await.join("\n");
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}", deploy.reason);
+        assert_eq!(app.visit("/arguments").await.1, format!("{open}|||"));
+        assert!(log.contains("\"ARG HIDDEN\", but HIDDEN is a secret"), "{log}");
+        assert!(!log.contains("ARG MOUNTED\", but") && !log.contains("sesame"), "{log}");
+
+        // A new value is not taken from the cache.
+        app.change_env("OPEN", "two").await;
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/arguments").await.1, "two|||");
+    });
+}
+
+#[test]
 fn the_address_works_as_soon_as_the_first_version_is_ready() {
     run(async {
         let world = World::new().await;
@@ -1565,6 +1600,7 @@ fn no_other_name_of_docker_hub_gets_around_the_list() {
                 method: Method::Auto,
                 args: [].into(),
                 env: [].into(),
+                open: None,
                 facts: Default::default(),
                 no_cache: false,
                 login: None,

@@ -223,6 +223,7 @@ async fn images(
             method: Method::Dockerfile { path: build.dockerfile.clone(), stage: None },
             args: build.args.clone(),
             env: version.env.clone(),
+            open: None,
             facts: BTreeMap::new(),
             no_cache,
             login: None,

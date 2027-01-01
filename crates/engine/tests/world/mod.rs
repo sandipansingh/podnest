@@ -711,6 +711,13 @@ impl App<'_> {
         self.world.act(CreateEnvVar::new(scope.0, scope.1, name, Secret::from(value))).await;
     }
 
+    /// An env var that is not secret.
+    pub async fn open_env(&self, name: &str, value: &str) {
+        let mut new = CreateEnvVar::new(ScopeType::Service, &*self.id, name, Secret::from(value));
+        new.secret = false;
+        self.world.act(new).await;
+    }
+
     pub async fn change_env(&self, name: &str, value: &str) {
         let row = env_vars::Entity::find()
             .filter(env_vars::Column::ScopeId.eq(&self.id))
