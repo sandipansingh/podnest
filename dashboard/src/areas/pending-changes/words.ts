@@ -14,6 +14,7 @@ const SETTINGS: Record<string, string> = {
   start_command: 'Start command',
   start_arguments: 'Arguments for the image’s own program',
   before_live_command: 'Command before going live',
+  after_live_command: 'Command after going live',
   port: 'Port',
   health_path: 'Health check path',
   health_timeout_seconds: 'Seconds to wait for the health check',
