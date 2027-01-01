@@ -51,6 +51,7 @@ export default function Updates() {
       }
     >
       <Load query={query}>{(found) => <Now now={found} progress={progress} />}</Load>
+      {settings.data && <Look on={settings.data.values['updates.look'] === true} />}
       {settings.data && <Automatic on={settings.data.values['updates.automatic'] === true} />}
       <Section title="If a new version makes trouble">
         <List label="Ways back">
@@ -95,7 +96,7 @@ function Now({ now, progress }: NowProps) {
   // This page was loaded with the version from before an update.
   const [loaded] = useState(now.version)
   const time = useNow()
-  const { update, engine, version } = now
+  const { update, engine, version, newest } = now
   return (
     <div className="flex flex-col gap-4">
       {progress !== 'going' && engine.status !== 'ok' && (
@@ -132,7 +133,10 @@ function Now({ now, progress }: NowProps) {
       )}
       <Facts
         facts={[
-          { title: 'Version', value: `Podnest ${version}` },
+          {
+            title: 'Version',
+            value: newest ? `Podnest ${version}. ${newest} is out` : `Podnest ${version}`,
+          },
           {
             title: 'Deploys',
             value:
@@ -184,6 +188,40 @@ function Ask({ close, started }: { close: () => void; started: () => void }) {
     >
       <p>The dashboard is away for about a minute. Your sites keep running.</p>
     </Confirm>
+  )
+}
+
+function Look({ on }: { on: boolean }) {
+  const can = useCan()
+  const save = useChangeSettings(
+    on ? 'Podnest no longer looks for new versions.' : 'Podnest looks for new versions now.',
+  )
+  return (
+    <Section title="New versions">
+      <List label="New versions">
+        <Row
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              Say when a new version is out
+              <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>
+            </span>
+          }
+          about="Once a day, Podnest asks where its versions are kept which one is the newest. It sends nothing about your server. You see it here, and your places for notifications hear about it once."
+        >
+          {can('settings.update') && (
+            <Button
+              look={on ? 'warn-soft' : 'go-soft'}
+              aria-label={`Switch looking for new versions ${on ? 'off' : 'on'}`}
+              disabled={save.isPending}
+              onClick={() => save.change({ 'updates.look': !on })}
+            >
+              {on ? 'Switch off' : 'Switch on'}
+            </Button>
+          )}
+        </Row>
+      </List>
+      <Problem error={save.error} />
+    </Section>
   )
 }
 

@@ -42,6 +42,8 @@ const KNOWN: &[(&str, Kind)] = &[
     ("name", Kind::Name),
     // Whether Podnest updates itself once a day. Off when missing.
     ("updates.automatic", Kind::Switch),
+    // Whether Podnest asks once a day which version is the newest, and tells. Off when missing.
+    ("updates.look", Kind::Switch),
 ];
 
 /// The names from `dashboard/design/tokens.css` that can have an own color. The background and the
