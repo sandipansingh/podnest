@@ -57,7 +57,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `scim_users` | team_id, user_id (unique per team), user_name (unique per team, always in lower case), email, external_id, display_name, given_name, family_name, created_account. A person that a company sends by SCIM. They are active while they are in the team |
 | `scim_groups` | team_id, name (unique per team), external_id, role_id (the role its people get, empty until an Owner picks one) |
 | `scim_group_members` | group_id, scim_user_id. Unique per pair |
-| `api_keys` | team_id, user_id, name, token_hash, permissions, project_id, expires_at, last_used_at, for_ai (its risky changes wait for a person) |
+| `api_keys` | team_id, user_id (empty for a key of the team), name, token_hash, permissions, project_id, expires_at, last_used_at, for_ai (its risky changes wait for a person) |
 | `limits` | scope_type, scope_id, cpu_milli, memory_mb, disk_mb, services_max |
 
 ## Projects and services

@@ -134,6 +134,9 @@ back together with its database, and after that until automatic deploys are resu
   whose link is too old.
 - **How long a sign-in lasts:** `GET` and `PUT /sign-in-days` with `days`: 1, 7, 30 (the usual) or
   90, for the whole install. A shorter time also counts for who is signed in now.
+- **Keys of a team:** `POST /api-keys/for-team` makes a key that belongs to no person. Its `user_id` is
+  empty, and it goes on working when its maker leaves. It needs every right in the team and a sign-in
+  from the last 10 minutes. Nobody can change it afterwards.
 - **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
   first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
   shows where it sends emails. It needs every right in the first team. If the settings of that target

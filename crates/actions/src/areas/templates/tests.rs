@@ -595,7 +595,7 @@ async fn what_an_install_brings_needs_its_own_right() {
             api_keys::Entity::insert(api_keys::ActiveModel {
                 id: Set(id.clone()),
                 team_id: Set(team.id.clone()),
-                user_id: Set(team.owner.id.clone()),
+                user_id: Set(Some(team.owner.id.clone())),
                 name: Set(id.clone()),
                 token_hash: Set(id.clone()),
                 permissions: Set(Json(json!(permissions))),

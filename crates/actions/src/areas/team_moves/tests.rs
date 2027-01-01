@@ -899,7 +899,7 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
         all.insert(api_keys::ActiveModel {
             id: Set(new_id("key")),
             team_id: Set(all.team.id.clone()),
-            user_id: Set(all.boss.id.clone()),
+            user_id: Set(Some(all.boss.id.clone())),
             name: Set("ci".into()),
             token_hash: Set("y".into()),
             permissions: Set(Json(json!(["*"]))),
