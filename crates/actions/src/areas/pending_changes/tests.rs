@@ -226,7 +226,9 @@ async fn only_env_vars_that_no_build_uses_need_no_build() {
         row.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
 
-        let first = shop.go(shop.var("COLOR", "blue", true)).await.0.id;
+        let mut color = shop.var("COLOR", "blue", true);
+        color.build_time = false;
+        let first = shop.go(color).await.0.id;
         assert_eq!(shop.pending().await.needs_build, None);
         for (name, build_time, why) in
             [("API", true, "The build uses an env var"), ("PORT", false, "The port of the app")]

@@ -4,10 +4,16 @@ mod world;
 
 use podnest_actions::{
     Outcome,
-    areas::deploys::{ApplyEnv, Rollback},
+    areas::{
+        deploys::{ApplyEnv, Rollback},
+        env_vars::CreateEnvVar,
+    },
     run as act,
 };
-use podnest_db::{kinds::DeployState, testing::both};
+use podnest_db::{
+    kinds::{DeployState, ScopeType},
+    testing::both,
+};
 use serde_json::json;
 use world::{World, docker, run, runs};
 
@@ -16,7 +22,11 @@ fn a_changed_env_var_needs_no_build_and_brings_no_new_code() {
     run(both(|db| async move {
         let world = World::on(db).await;
         let app = world.app("shop").await;
-        app.env("COLOR", "red").await;
+        // The build does not see it. Otherwise it would have to run again.
+        let mut color =
+            CreateEnvVar::new(ScopeType::Service, &app.id, "COLOR", "red".to_owned().into());
+        color.build_time = false;
+        world.act(color).await;
         let commit = app.push_text("one");
         let first = app.deploy().await;
         assert_eq!(first.state, DeployState::Ready, "{:?}", first.reason);
@@ -61,7 +71,10 @@ fn without_its_image_the_live_version_stays() {
         let app = world.app("shop").await;
         app.push_text("one");
         let first = app.deploy().await;
-        app.env("COLOR", "blue").await;
+        let mut color =
+            CreateEnvVar::new(ScopeType::Service, &app.id, "COLOR", "blue".to_owned().into());
+        color.build_time = false;
+        world.act(color).await;
         docker(&["rmi", "--force", first.image.as_deref().unwrap()]);
         let Outcome::Done { value, .. } =
             act(&world.cx, &world.team.owner, ApplyEnv::new(&app.id)).await.unwrap()
