@@ -55,5 +55,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/metabase"
-  }
+  },
+  "fixed": true
 }

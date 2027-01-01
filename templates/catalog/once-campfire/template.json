@@ -13,7 +13,7 @@
     "37signals"
   ],
   "docs": "https://github.com/basecamp/once-campfire",
-  "version": "-v1.5.10}",
+  "version": "v1.5.10",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/once-campfire.yaml",

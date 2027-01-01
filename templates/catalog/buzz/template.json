@@ -14,7 +14,7 @@
     "block"
   ],
   "docs": "https://github.com/block/buzz",
-  "version": "-0.3.0}",
+  "version": "0.3.0",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/buzz.yaml",

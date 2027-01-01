@@ -1,6 +1,6 @@
 {
   "ok": false,
-  "version": "-v1.0.0}",
+  "version": "v1.0.0",
   "checked_at": "2026-12-31T05:22:59.248Z",
   "seconds": 0,
   "reason": "not tested: it needs docker_socket"

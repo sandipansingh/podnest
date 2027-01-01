@@ -1,0 +1,93 @@
+name: one-click
+
+# Installs the most used one-click services through Podnest itself, on Intel and on ARM: open, restart,
+# update, go back, delete, restore. templates/try/try.mjs has the steps. It downloads many GB and runs
+# other people's programs, so it is not a part of the other checks, has no rights and saves no cache.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-mnhskl]
+    paths: [templates/try/**, .github/workflows/one-click.yml]
+
+concurrency:
+  group: one-click-${{ github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: false
+      - run: mkdir -p dashboard/dist && cargo build -p podnest-server
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: server-${{ matrix.on }}
+          path: target/debug/podnest-server
+          if-no-files-found: error
+          retention-days: 3
+
+  try:
+    needs: build
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        on: [ubuntu-24.04, ubuntu-24.04-arm]
+        services:
+          - uptime-kuma n8n wordpress-with-mariadb nextcloud ghost
+          - gitea vaultwarden grafana umami plausible minio nocodb
+          - immich jellyfin paperless-ngx
+          - open-webui stirling-pdf directus freshrss metabase
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          check-latest: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: server-${{ matrix.on }}
+          path: program
+      - name: Make room for large images
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - run: npm --prefix templates/converter ci
+      - run: npm --prefix tests/e2e ci
+      - run: npx --prefix tests/e2e playwright install --with-deps chromium
+      - name: Start Podnest
+        run: |
+          chmod +x program/podnest-server
+          sudo templates/try/start.sh /tmp/podnest-try "$PWD/program/podnest-server"
+      # shellcheck disable=SC2086
+      - run: sudo env "PATH=$PATH" PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" node templates/try/try.mjs /tmp/podnest-try $SERVICES
+        env:
+          SERVICES: ${{ matrix.services }}
+      - if: always()
+        run: |
+          sudo mkdir -p /tmp/podnest-try/results
+          sudo cp /tmp/podnest-try/*.log /tmp/podnest-try/results/
+          sudo chown -R "$USER" /tmp/podnest-try/results
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: results-${{ matrix.on }}-${{ strategy.job-index }}
+          path: /tmp/podnest-try/results
+          retention-days: 7

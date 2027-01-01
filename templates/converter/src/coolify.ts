@@ -119,7 +119,9 @@ export function convertCoolify({ slug, text, commit }: { slug: string; text: str
   }
 
   const needs = clean(compose, web, oneTime);
-  const first = compose.services[web[0]?.service ?? Object.keys(compose.services)[0]].image ?? "";
+  const image = compose.services[web[0]?.service ?? Object.keys(compose.services)[0]].image ?? "";
+  // People see the version, so a tag that can be changed counts as its default: `${TAG:-1.2}` is 1.2.
+  const first = image.replace(/\$\{\w+:?-([^}]*)\}/g, "$1");
   const tag = /:([^:/@]+)(@|$)/.exec(first)?.[1];
 
   return {
