@@ -41,6 +41,7 @@ use crate::{
     mark, register_action,
 };
 
+pub(crate) use docker::check_user;
 pub use docker::{DockerOptions, Ulimit};
 pub use dockerfile::{FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_dockerfile};
 pub(crate) use dockerfile::{refused_dockerfile, seal_dockerfile};

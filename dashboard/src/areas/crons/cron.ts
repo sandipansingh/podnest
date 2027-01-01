@@ -17,10 +17,12 @@ export const isServer = (at: At) => at.crons === '/servers/{id}/crons'
 export const placeOf = (at: At) => (isServer(at) ? 'server' : nounOf({ kind: at.kind ?? 'app' }))
 
 /** What the form holds. */
-type Always = Omit<NewCron, 'part'>
+type Always = Omit<NewCron, 'part' | 'user'>
 export type Filled = Required<{ [Key in keyof Always]: NonNullable<NewCron[Key]> }> & {
   /** The service, only in a Compose project. */
   part?: string | null
+  /** The user inside the container. Not for a server. */
+  user?: string | null
 }
 
 export const readForm = (form: FormData): Filled => {
@@ -31,6 +33,7 @@ export const readForm = (form: FormData): Filled => {
     time_zone: text('time_zone'),
     command: text('command'),
     ...(form.has('part') && { part: text('part') }),
+    ...(form.has('user') && { user: text('user') }),
     limit_minutes: Number(text('limit_minutes')),
     run_if_missed: form.has('run_if_missed'),
     overlap: form.has('overlap'),
@@ -41,7 +44,8 @@ export const readForm = (form: FormData): Filled => {
 /** Only what is different, so that nothing is written over that somebody else changed. */
 export function changesOf(old: Filled, filled: Filled): EditCron {
   const changed = Object.entries(filled).filter(
-    ([key, value]) => old[key as keyof Filled] !== value,
+    // The server says `null` for a field that the form shows empty.
+    ([key, value]) => (old[key as keyof Filled] ?? '') !== value,
   )
   return Object.fromEntries(changed)
 }

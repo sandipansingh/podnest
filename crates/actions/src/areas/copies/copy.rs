@@ -443,6 +443,7 @@ async fn copy_crons(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
             overlap: Set(cron.overlap),
             limit_minutes: Set(cron.limit_minutes),
             next_at: Set(None),
+            run_as: Set(cron.run_as),
         })
         .exec_without_returning(&**tx)
         .await?;

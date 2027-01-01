@@ -13,6 +13,9 @@ Open the app and choose **Scheduled jobs**. A job has:
 - a time zone;
 - a time limit in minutes.
 
+From version 0.1.5-preview.7, a job can have a **User**, such as `www-data` or `33`, for a program that
+refuses to run as root. Without one it runs as the user of the container.
+
 You can also run it late if it was missed while Podnest was off, and let up to 4 runs go at once.
 
 For a Compose project, open the project, choose **Scheduled jobs** and pick the **Service** that runs

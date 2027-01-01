@@ -484,6 +484,40 @@ fn a_command_ends_whatever_it_did_to_its_user_and_env_vars() {
 }
 
 #[test]
+fn a_job_runs_as_the_chosen_user_and_is_still_found() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let app = world.app("shop").await;
+        let service = app.id.clone();
+        let live = deploy(&app).await;
+        let spec = CronSpec { user: Some("33".into()), ..hourly("id -u") };
+        let cron = world.cron(&service, spec).await;
+        let run = world.run_now(&cron).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("33")), "{run:?}");
+
+        // It is over its time after a restart, so it has to be found again.
+        world
+            .change(&cron, |change| change.command = Some("echo x >> /tmp/ran; sleep 300".into()))
+            .await;
+        world.start_now(&cron, &live).await;
+        until("the command", || sleeps(&live)).await;
+        world.work.kill();
+        world.restart_engine();
+        world.team.clock.advance(Duration::from_secs(3601));
+        queue::recover(&world.cx.db, &*world.cx.clock, LOCAL_SERVER).await.unwrap();
+        world.finish().await;
+        // The next one is due by now.
+        let run = world.runs(&cron).await.remove(1);
+        assert!(run.message.unwrap().contains("longer than 60 minutes"));
+        assert!(!sleeps(&live));
+
+        world.change(&cron, |change| change.user = Some("nobody-here".into())).await;
+        let run = world.run_now(&cron).await;
+        assert_eq!(run.message.as_deref(), Some("This container has no user nobody-here."));
+    }));
+}
+
+#[test]
 fn what_a_command_leaves_in_the_background_ends_with_the_run() {
     run(async {
         let world = World::new().await;

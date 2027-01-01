@@ -104,6 +104,7 @@ async fn wrong_input_is_refused() {
             (CronSpec { limit_minutes: 0, ..base.clone() }, "limit_minutes"),
             (CronSpec { limit_minutes: 1441, ..base.clone() }, "limit_minutes"),
             (CronSpec { part: Some("web".into()), ..base.clone() }, "part"),
+            (CronSpec { user: Some("-u root".into()), ..base.clone() }, "user"),
         ] {
             let result = run(&cx, &team.owner, CreateCron::new(&service, spec)).await;
             assert_eq!(field(result), wrong);
@@ -150,6 +151,39 @@ async fn a_change_can_be_undone_and_moves_the_next_run() {
         let on = find(&cx, &made.id).await.unwrap();
         assert_eq!((on.enabled, on.command.as_str()), (true, "npm run mails"));
         assert!(on.next_at.unwrap() > cx.clock.now_ms());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_user_can_be_chosen_and_undone_but_not_while_it_runs() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let (made, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
+        let change = async |user: &str| {
+            let mut change = ChangeCron::new(&made.id);
+            change.user = Some(user.to_owned());
+            run(&cx, &team.owner, change).await
+        };
+        let user = async || find(&cx, &made.id).await.unwrap().run_as;
+        let (_, event) = done(change(" www-data ").await);
+        assert_eq!(user().await.as_deref(), Some("www-data"));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(user().await, None);
+
+        // Nobody else could find the processes of a run, so it could not be stopped.
+        done(change("33").await);
+        let (started, _) = done(run(&cx, &team.owner, RunCron::new(&made.id)).await);
+        let refused = change("").await;
+        assert!(matches!(refused, Err(Error::Conflict { .. })), "{refused:?}");
+        done(change("33").await);
+        done(run(&cx, &team.owner, StopCron::new(started.id)).await);
+        done(change("").await);
+        assert_eq!(user().await, None);
+
+        let on_server = CronSpec { user: Some("33".into()), ..hourly() };
+        let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
+        assert_eq!(field(run(&cx, &team.owner, on_server).await), "user");
     })
     .await;
 }
