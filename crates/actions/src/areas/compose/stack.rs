@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::file::{From as Source, Project, project_path, read_env_file, server_folder};
+use super::fill::needed;
 use crate::{Cx, areas::services::BaseImage};
 
 const MOST_FILES: usize = 200;
@@ -152,9 +153,7 @@ impl Stack {
         let (compose, files) = (self.compose.clone(), self.files.clone());
         let content = Content { compose, files, raw: BTreeMap::new() };
         settings.seal(cx, service_id, &content)?;
-        settings.count_text(self.compose.expose(), &|name| {
-            self.env.get(name).map(|value| value.expose().to_owned())
-        });
+        settings.count_content(&content, &self.env);
         Ok(settings)
     }
 }
@@ -450,9 +449,20 @@ impl StackSettings {
     }
 
     /// The same before a deploy, when some values may still be missing. The deploy counts again.
-    pub fn count_text(&mut self, text: &str, env: &dyn Fn(&str) -> Option<String>) {
-        let env = |name: &str| env(name).or_else(|| Some("1".to_owned()));
-        self.count(Project::read(text, &env).ok().as_ref());
+    /// Values in the file `.env` next to it count too, like in Docker Compose.
+    pub fn count_content(&mut self, content: &Content, env: &BTreeMap<String, Secret>) {
+        let beside = content.files.get(".env").map(|text| read_env_file(text.expose()));
+        let beside = beside.unwrap_or_default();
+        let env = |name: &str| {
+            env.get(name).or_else(|| beside.get(name)).map(|value| value.expose().to_owned())
+        };
+        let text = content.compose.expose();
+        // A made-up value must not take the place of the one that the file names for this case.
+        let needed = needed(text, &env);
+        let made_up =
+            |name: &str| env(name).or_else(|| needed.contains(name).then(|| "1".to_owned()));
+        let project = Project::read(text, &env).or_else(|_| Project::read(text, &made_up));
+        self.count(project.ok().as_ref());
     }
 
     pub fn check(&self) -> Result<()> {

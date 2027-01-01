@@ -33,7 +33,7 @@ use crate::{
     areas::{
         connections::{find_in_team, target_of},
         crons,
-        deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
+        deploys::{DeployEnv, EnvValue, current_env, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
         environments::Place,
         git_polls,
@@ -558,7 +558,11 @@ impl Action for ChangeCompose {
         if !self.only_name() {
             // A file from Git is not known here. The next deploy counts it.
             let content = settings.open(cx, &self.id)?;
-            settings.count_text(content.compose.expose(), &|_| None);
+            let env = current_env(cx, &**tx, &found).await?;
+            // What comes from a database or another place is only known in the deploy.
+            let known = env.into_iter().filter(|(_, v)| v.store.is_none() && v.database.is_none());
+            let known = known.map(|(name, value)| (name, value.value)).collect();
+            settings.count_content(&content, &known);
             if let Some(live) = live_settings(tx, &found.service).await? {
                 settings.count_at_least(&live);
             }
