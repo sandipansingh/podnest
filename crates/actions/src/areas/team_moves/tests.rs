@@ -881,6 +881,7 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
                 role_id: Set(crate::ROLE_ADMIN.into()),
                 project_id: Set(project.cloned()),
                 environment_id: Set(environment.cloned()),
+                ..Default::default()
             })
             .await;
         }

@@ -25,7 +25,8 @@ use super::{
     sso::check_cannot_join_again,
 };
 use crate::{
-    Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, instance_team, mark, register_action,
+    Action, Change, Cx, GIVE_ACCESS, ROLE_OWNER, Risk, Target, Undo, instance_team, mark,
+    register_action,
 };
 
 pub use help::{HelpWithLostPhone, HelpWithPassword};
@@ -195,7 +196,8 @@ impl Action for SetAccountMail {
 
     /// Whoever chooses the mail server can read the links for new passwords, so can be anyone.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(vec![("*".to_owned(), self.target(tx).await?)])
+        let target = self.target(tx).await?;
+        Ok(vec![("*".to_owned(), target.clone()), (GIVE_ACCESS.to_owned(), target)])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -236,7 +238,8 @@ impl Action for SetAccountMail {
 /// with an email.
 ///
 /// SCIM may change the email of an account that it made. With a link to that address, a stolen SCIM
-/// token would lead into the account. It cannot change the one of an Owner.
+/// token would lead into the account. It cannot change the one of an Owner
+/// who stays.
 pub async fn is_run_by_company(db: &impl ConnectionTrait, user_id: &str) -> Result<bool> {
     if needs_company_login(db, user_id).await? {
         return Ok(true);
@@ -253,6 +256,7 @@ pub async fn is_run_by_company(db: &impl ConnectionTrait, user_id: &str) -> Resu
         .filter(members::Column::UserId.eq(user_id))
         .filter(members::Column::RoleId.eq(ROLE_OWNER))
         .filter(members::Column::ProjectId.is_null())
+        .filter(members::Column::EndsAt.is_null())
         .all(db)
         .await?;
     Ok(made.iter().any(|person| !owns.iter().any(|member| member.team_id == person.team_id)))
@@ -472,7 +476,7 @@ impl Action for ResetForgottenPassword {
             return Err(Error::conflict("This link was used already. Ask for a new one."));
         }
         if let Some(maker) = &self.made_by {
-            help::check_may_still_help(tx, maker, &self.user_id).await?;
+            help::check_may_still_help(tx, maker, &self.user_id, 0).await?;
         }
         Ok(Change {
             after: json!({ "password": "changed", "with": "a link" }),
@@ -481,7 +485,11 @@ impl Action for ResetForgottenPassword {
         })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {
+        // A preview knows no time. So only this finds out that the maker's access has ended.
+        if let Some(maker) = &self.made_by {
+            help::check_may_still_help(tx, maker, &self.user_id, cx.clock.now_ms()).await?;
+        }
         let mut user = find_user(tx, &self.user_id).await?.into_active_model();
         user.password_hash = Set(Some(self.new_hash.expose().to_owned().into()));
         user.update(&**tx).await?;

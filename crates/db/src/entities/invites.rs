@@ -15,6 +15,8 @@ pub struct Model {
     pub token_hash: String,
     pub expires_at: i64,
     pub used_at: Option<i64>,
+    /// When the access ends that it gives. Empty means that it has no end.
+    pub ends_at: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]

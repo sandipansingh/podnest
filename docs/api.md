@@ -115,6 +115,11 @@ back together with its database, and after that until automatic deploys are resu
 - **Invites by email:** `POST /invites` with `send_email` also sends the link to the person. It needs
   `PUT /account-mail` and a domain for the dashboard. `GET /invites?expired=true` also lists those
   whose link is too old.
+- **Access that ends by itself:** `ends_at` of a member or an invite is the moment when the access
+  ends, in milliseconds. From then on, sessions and API keys of that person reach nothing in the
+  team. The team hears about it 3 days before and at the end. An Owner whose access ends does not
+  count as the one that each team needs. Whoever has an end themselves cannot give access to
+  others. It is refused for people of a company's user sync.
 - **How long a sign-in lasts:** `GET` and `PUT /sign-in-days` with `days`: 1, 7, 30 (the usual) or
   90, for the whole install. A shorter time also counts for who is signed in now.
 - **Helping somebody who cannot sign in:** `POST /people/{user_id}/password-link` gives a link for a

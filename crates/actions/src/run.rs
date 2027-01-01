@@ -14,8 +14,8 @@ use podnest_db::{
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    Access, Actor, ActorKind, Change, Feature, Features, Registry, Target, Undo, audit::record_at,
-    plan, registry::AnyAction,
+    Access, Actor, ActorKind, Change, Feature, Features, GIVE_ACCESS, Registry, Target, Undo,
+    audit::record_at, plan, registry::AnyAction,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,7 +193,9 @@ pub(crate) fn require(
         return Ok(());
     }
     let mut target = target.clone();
-    let error = if access.sees_team(&target.team_id) {
+    let error = if access.sees_team(&target.team_id) && permission == GIVE_ACCESS {
+        Error::conflict("Your own access here ends by itself, so you cannot give any to others.")
+    } else if access.sees_team(&target.team_id) {
         Error::Forbidden { permission: permission.to_owned() }
     } else {
         // Someone from another team must not learn that it exists. Nor may they fill that team's

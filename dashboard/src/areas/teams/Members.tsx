@@ -6,7 +6,9 @@ import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
 import type { Invite, Member, Role, Team } from '../../api/schema'
 import { Button, Field, Load, Problem } from '../../ui'
+import { today } from '../../ui/calendar'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { DayField } from '../../ui/DayField'
 import { Check, focus } from '../../ui/fields'
 import { useNow } from '../../ui/now'
 import { Table, Tools } from '../../ui/Table'
@@ -14,6 +16,7 @@ import { BarActions } from '../../ui/Trail'
 import { closeUndo } from '../../ui/undo'
 import { readAll, useProjects, useRefresh } from '../projects/data'
 import { useAllEnvironments, useInvites, useMembers, useRoles } from './data'
+import { endInWords, endOf, lastDay } from './ends'
 import { GrantFields, readGrant } from './Grant'
 import { Help } from './Help'
 import { Face, Filter, FormWindow, IconButton, Named, OnlyOnce, Section, When } from './parts'
@@ -76,7 +79,12 @@ export default function Members({ team }: { team: Team }) {
                     </Named>
                   ),
                 },
-                { title: 'Role', cell: ({ member }) => <RoleCell {...names.said(member)} /> },
+                {
+                  title: 'Role',
+                  cell: ({ member }) => (
+                    <RoleCell {...names.said(member)} ends_at={member.ends_at} />
+                  ),
+                },
                 {
                   title: 'Where',
                   wideOnly: true,
@@ -94,14 +102,33 @@ export default function Members({ team }: { team: Team }) {
 }
 
 /** On a phone a narrower place stands below the role, as there is no room for its column. */
-function RoleCell({ role, where }: { role: string; where: string }) {
+function RoleCell(props: { role: string; where: string; ends_at?: number | null }) {
+  const { role, where, ends_at } = props
+  const now = useNow()
   return (
     <>
       {role}
       {where !== WHOLE_TEAM && <span className="block text-muted md:hidden">{where}</span>}
+      {ends_at && <span className="block text-muted">{endInWords(ends_at, now)}</span>}
     </>
   )
 }
+
+/** For a freelancer, or a helper for some days. Read it with `readEnd`. */
+function LastDay({ given }: { given?: number | null }) {
+  const [day, choose] = useState(() => lastDay(given))
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="font-medium">Last day</span>
+      <DayField label="Last day" value={day} min={today()} choose={choose} empty="No end" />
+      <input type="hidden" name="ends_at" value={day} />
+      <p className="text-muted">After this day the access ends by itself.</p>
+    </div>
+  )
+}
+
+const readEnd = (form: FormData, before?: number | null) =>
+  endOf(String(form.get('ends_at') ?? ''), before)
 
 type Given = Pick<Member, 'role_id' | 'project_id' | 'environment_id'>
 
@@ -227,11 +254,19 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
           error={add.error}
           fields={FIELDS}
           send={(form) =>
-            add.mutate({ body: { team_id, user_id: member.user_id, ...readGrant(form) } })
+            add.mutate({
+              body: {
+                team_id,
+                user_id: member.user_id,
+                ...readGrant(form),
+                ends_at: readEnd(form),
+              },
+            })
           }
           close={close}
         >
           <GrantFields team_id={team_id} permission="members.create" error={add.error} />
+          <LastDay />
         </FormWindow>
       )}
       {open === 'change' && (
@@ -241,7 +276,12 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
           pending={change.isPending}
           error={change.error}
           fields={FIELDS}
-          send={(form) => change.mutate({ params, body: readGrant(form) })}
+          send={(form) =>
+            change.mutate({
+              params,
+              body: { ...readGrant(form), ends_at: readEnd(form, member.ends_at) },
+            })
+          }
           close={close}
         >
           <GrantFields
@@ -250,6 +290,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
             given={member}
             error={change.error}
           />
+          <LastDay given={member.ends_at} />
         </FormWindow>
       )}
       {open === 'remove' && (
@@ -382,6 +423,7 @@ function NewInvite({ team }: { team: Team }) {
                 email: String(form.get('email')),
                 send_email: wantsEmail(form),
                 ...readGrant(form),
+                ends_at: readEnd(form),
               },
             })
           }
@@ -400,6 +442,7 @@ function NewInvite({ team }: { team: Team }) {
             error={create.error}
           />
           <GrantFields team_id={team.id} permission="invites.create" error={create.error} />
+          <LastDay />
           <SendEmail />
         </FormWindow>
       )}
@@ -430,7 +473,10 @@ function OpenInvites({ team }: { team: Team }) {
                     title: 'Email',
                     cell: (invite) => <Named icon={<Face icon={Mail} />}>{invite.email}</Named>,
                   },
-                  { title: 'Role', cell: (invite) => <RoleCell {...names.said(invite)} /> },
+                  {
+                    title: 'Role',
+                    cell: (invite) => <RoleCell {...names.said(invite)} ends_at={invite.ends_at} />,
+                  },
                   {
                     title: 'Where',
                     wideOnly: true,
@@ -448,7 +494,9 @@ function OpenInvites({ team }: { team: Team }) {
                 ]}
                 actions={(invite) => (
                   <>
-                    {invite.expires_at <= now && <NewLink invite={invite} done={setMade} />}
+                    {invite.expires_at <= now && !(invite.ends_at && invite.ends_at <= now) && (
+                      <NewLink invite={invite} done={setMade} />
+                    )}
                     <TakeBack invite={invite} />
                   </>
                 )}
@@ -470,7 +518,7 @@ function NewLink({ invite, done }: { invite: Invite; done: (made?: Made) => void
     done(link)
   })
   if (!can('invites.create', invite)) return null
-  const { team_id, email, role_id, project_id, environment_id } = invite
+  const { team_id, email, role_id, project_id, environment_id, ends_at } = invite
   return (
     <>
       <IconButton
@@ -493,6 +541,7 @@ function NewLink({ invite, done }: { invite: Invite; done: (made?: Made) => void
                 role_id,
                 project_id,
                 environment_id,
+                ends_at,
                 send_email: wantsEmail(form),
               },
             })

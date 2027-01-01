@@ -15,6 +15,7 @@ use podnest_db::{
     entities::{audit_events, jobs, members, roles, scim_users, undo_steps, users},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
     },
     testing::both,
     values::Json,
@@ -780,6 +781,20 @@ async fn a_link_of_the_owner_ends_with_their_rights() {
         set(None).await;
         let tx = web.cx.db.begin_write().await.unwrap();
         members::Entity::delete_many()
+            .filter(members::Column::TeamId.eq(&team.id))
+            .filter(members::Column::UserId.eq(&second.owner.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+
+        // The maker had a last day, and it is over.
+        join(web, &team.id, &second.owner.id, ROLE_OWNER).await;
+        let ticket = link_of(&second.owner).await;
+        let tx = web.cx.db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::EndsAt, Expr::value(web.cx.clock.now_ms()))
             .filter(members::Column::TeamId.eq(&team.id))
             .filter(members::Column::UserId.eq(&second.owner.id))
             .exec(&*tx)

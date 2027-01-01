@@ -3,6 +3,9 @@
 //! Whoever gives a role away needs everything that the role can do, in the same place. Each action
 //! here says so in `needs`, so undo and approved plans are held to it as well.
 
+pub mod ends;
+#[cfg(test)]
+mod ends_tests;
 pub mod invites;
 pub mod limits;
 pub mod members;
@@ -28,8 +31,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo, areas::settings::Logo, instance_team,
-    mark, register_action,
+    Action, Change, Cx, GIVE_ACCESS, ROLE_OWNER, Ref, Risk, Target, Undo, areas::settings::Logo,
+    instance_team, mark, register_action,
 };
 
 const MOST_COLORS: usize = 30;
@@ -65,6 +68,10 @@ impl Action for CreateTeam {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(team_target(instance_team(&**tx).await?, "team", &self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(vec![(GIVE_ACCESS.to_owned(), self.target(tx).await?)])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -279,7 +286,8 @@ impl Action for DeleteTeam {
     }
 }
 
-/// Fails if nobody is left who can look after the whole team. Call it after changing or removing a
+/// Fails if nobody is left who can look after the whole team. An Owner whose access ends by itself
+/// does not count, because nobody would be there the day after. Call it after changing or removing a
 /// member in any other way than with the actions here.
 pub async fn keeps_an_owner(tx: &WriteTx, team_id: &str) -> Result<()> {
     let owners = entities::members::Entity::find()
@@ -287,6 +295,7 @@ pub async fn keeps_an_owner(tx: &WriteTx, team_id: &str) -> Result<()> {
         .filter(entities::members::Column::RoleId.eq(ROLE_OWNER))
         .filter(entities::members::Column::ProjectId.is_null())
         .filter(entities::members::Column::EnvironmentId.is_null())
+        .filter(entities::members::Column::EndsAt.is_null())
         .all(&**tx)
         .await?;
     let people = owners.iter().map(|owner| owner.user_id.as_str());
@@ -296,7 +305,7 @@ pub async fn keeps_an_owner(tx: &WriteTx, team_id: &str) -> Result<()> {
         .count(&**tx)
         .await?;
     if active == 0 {
-        let message = "A team needs at least one Owner. Make someone else Owner first.";
+        let message = "A team needs at least one Owner whose access does not end. Make someone else Owner first.";
         return Err(Error::conflict(message));
     }
     Ok(())

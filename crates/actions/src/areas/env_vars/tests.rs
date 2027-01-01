@@ -106,6 +106,7 @@ impl Shop {
             role_id: Set(role),
             project_id: Set(project.map(Into::into)),
             environment_id: Set(None),
+            ..Default::default()
         })
         .exec_without_returning(&*tx)
         .await

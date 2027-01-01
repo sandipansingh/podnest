@@ -20,7 +20,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Access, Action, Actor, Change, Cx, Risk, Target, Undo, register_action};
+use crate::{Access, Action, Actor, Change, Cx, GIVE_ACCESS, Risk, Target, Undo, register_action};
 
 const OWN: &str = "me.api_keys";
 const MOST_PERMISSIONS: usize = 200;
@@ -85,7 +85,7 @@ impl Action for CreateApiKey {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let permissions = clean_permissions(&self.permissions)?;
         let project = self.project_id.as_deref();
-        check_power(tx, &self.team_id, &self.user_id, project, &permissions).await?;
+        check_power(tx, &self.team_id, &self.user_id, project, &permissions, 0).await?;
         let after = describe(
             &self.id,
             &clean_name(&self.name)?,
@@ -102,7 +102,10 @@ impl Action for CreateApiKey {
             return Err(Error::invalid("expires_at", "The key would already be expired."));
         }
         let name = clean_name(&self.name)?;
-        let permissions = json!(clean_permissions(&self.permissions)?);
+        let permissions = clean_permissions(&self.permissions)?;
+        let (project, now) = (self.project_id.as_deref(), cx.clock.now_ms());
+        check_power(tx, &self.team_id, &self.user_id, project, &permissions, now).await?;
+        let permissions = json!(permissions);
         let undo = Undo::Run {
             action: DeleteOwnApiKey::NAME,
             args: json!({ "id": self.id }),
@@ -168,7 +171,8 @@ impl Action for CreateTeamKey {
 
     /// Whoever leaves the team may still know the token. So only an Owner decides to have one.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(vec![("*".to_owned(), self.target(tx).await?)])
+        let target = self.target(tx).await?;
+        Ok(vec![("*".to_owned(), target.clone()), (GIVE_ACCESS.to_owned(), target)])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -248,14 +252,19 @@ impl Action for EditApiKey {
         if self.permissions.is_some() {
             let permissions = self.permissions_after(&key)?;
             let project = key.project_id.as_deref();
-            check_power(tx, &key.team_id, person_of(&key)?, project, &permissions).await?;
+            check_power(tx, &key.team_id, person_of(&key)?, project, &permissions, 0).await?;
         }
         Ok(Change { before: describe_row(&key), after: self.after(&key)?, warnings: Vec::new() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(KeyRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(KeyRef, Undo)> {
         let key = find(tx, &self.id).await?;
         let after = self.after(&key)?;
+        if self.permissions.is_some() {
+            let (permissions, project) = (self.permissions_after(&key)?, key.project_id.as_deref());
+            let (person, now) = (person_of(&key)?, cx.clock.now_ms());
+            check_power(tx, &key.team_id, person, project, &permissions, now).await?;
+        }
         let undo = Undo::Run {
             action: Self::NAME,
             args: json!({
@@ -480,15 +489,17 @@ async fn check_project(tx: &WriteTx, team_id: &str, project_id: &str) -> Result<
 
 /// Refuses to give a key what its person may not do. `Access` would not let the key do it anyway,
 /// but later the person could get a better role, and the key would silently get stronger.
+///
+/// A preview knows no time and gives 0, so only `apply` refuses somebody whose access is over.
 async fn check_power(
     tx: &WriteTx,
     team_id: &str,
     user_id: &str,
     project_id: Option<&str>,
     permissions: &[String],
+    now_ms: i64,
 ) -> Result<()> {
-    // The time only matters for keys, and this is a person.
-    let access = Access::load(&**tx, &Actor::person(user_id, None), 0).await?;
+    let access = Access::load(&**tx, &Actor::person(user_id, None), now_ms).await?;
     if !access.sees_team(team_id) {
         return Err(Error::not_found("team"));
     }

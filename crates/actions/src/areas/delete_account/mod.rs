@@ -47,6 +47,7 @@ async fn check_not_last_owner(tx: &WriteTx, user_id: &str) -> Result<()> {
             .filter(members::Column::RoleId.eq(ROLE_OWNER))
             .filter(members::Column::ProjectId.is_null())
             .filter(members::Column::EnvironmentId.is_null())
+            .filter(members::Column::EndsAt.is_null())
     };
     let owned = whole_team().filter(members::Column::UserId.eq(user_id)).all(&**tx).await?;
     for team_id in owned.into_iter().map(|member| member.team_id) {

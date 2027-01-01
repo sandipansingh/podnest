@@ -5,6 +5,7 @@ import type { InviteDetails } from '../../api/schema'
 import { Button, buttonLook, Field, Load, Problem, Submit } from '../../ui'
 import { openLoginPage } from '../sign-in/leave'
 import { keepNext } from '../sign-in/next'
+import { dayInWords } from '../teams/ends'
 import { SignedOutFrame, welcome } from '../../ui/SignedOutFrame'
 
 export default function Join() {
@@ -53,6 +54,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
       <p className="break-words">
         You are invited to <strong className="font-medium">{invite.team}</strong> as {invite.role},
         with the email {invite.email}.
+        {invite.ends_at && ` Your access lasts until ${dayInWords(invite.ends_at)}.`}
       </p>
       <Load query={me}>
         {(person) => {

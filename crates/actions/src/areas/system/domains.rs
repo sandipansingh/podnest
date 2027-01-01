@@ -237,6 +237,7 @@ impl ChangeOwnDomains {
             .filter(members::Column::TeamId.eq(instance_team(db).await?))
             .filter(members::Column::RoleId.eq(ROLE_OWNER))
             .filter(members::Column::ProjectId.is_null())
+            .filter(members::Column::EndsAt.is_null())
             .all(db)
             .await?;
         let with_password = users::Entity::find()

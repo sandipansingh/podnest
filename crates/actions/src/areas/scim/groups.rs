@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::{
     ScimRef, is_like_owner, needs_of, refresh_role, sent_by_the_company, target, text_or_none,
 };
-use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
+use crate::{Action, Change, Cx, GIVE_ACCESS, Risk, Target, Undo, register_action};
 
 /// SQLite and PostgreSQL both limit how many values one statement can have.
 const AT_ONCE: usize = 500;
@@ -332,7 +332,9 @@ impl Action for SetScimGroupRole {
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let target = self.target(tx).await?;
         let role = self.role(tx, &target.team_id).await?;
-        Ok(needs_of(role.as_slice(), &target))
+        let mut needs = needs_of(role.as_slice(), &target);
+        needs.push((GIVE_ACCESS.to_owned(), target));
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

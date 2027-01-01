@@ -20,6 +20,7 @@ use podnest_actions::{
     areas::{
         account::sign_in_lasts_ms,
         password::{AccountRef, ChangePassword, account, strict_teams},
+        teams::ends::still_ahead,
         two_factor::team::required_of,
     },
     record, set_instance_team,
@@ -328,6 +329,7 @@ async fn me(State(state): State<AppState>, caller: Caller) -> Answer<Me> {
     let user = user.ok_or(Error::SignedOut)?;
     let joined = members::Entity::find()
         .filter(members::Column::UserId.eq(user.id.as_str()))
+        .filter(still_ahead(members::Column::EndsAt, state.cx.clock.now_ms()))
         .all(db)
         .await?;
     let ids = joined.iter().map(|member| member.team_id.as_str());

@@ -10,8 +10,11 @@ use podnest_actions::{
     Actor, Ref, Target,
     areas::{
         account::{AccountMail, account_mail},
-        teams::invites::{
-            self as actions, CreateInvite, DeleteInvite, MadeInvite as Made, VALID_DAYS,
+        teams::{
+            ends::still_ahead,
+            invites::{
+                self as actions, CreateInvite, DeleteInvite, MadeInvite as Made, VALID_DAYS,
+            },
         },
     },
 };
@@ -55,7 +58,10 @@ pub struct Invite {
     pub project_id: Option<String>,
     /// Empty means every environment.
     pub environment_id: Option<String>,
+    /// When the link stops working.
     pub expires_at: i64,
+    /// When the access ends that it gives. Empty means never.
+    pub ends_at: Option<i64>,
 }
 
 impl From<invites::Model> for Invite {
@@ -68,6 +74,7 @@ impl From<invites::Model> for Invite {
             project_id: row.project_id,
             environment_id: row.environment_id,
             expires_at: row.expires_at,
+            ends_at: row.ends_at,
         }
     }
 }
@@ -94,7 +101,10 @@ async fn list_invites(
         .filter(invites::Column::TeamId.is_in(caller.access.team_ids()))
         .filter(invites::Column::UsedAt.is_null());
     if !which.expired {
-        rows = rows.filter(invites::Column::ExpiresAt.gt(state.cx.clock.now_ms()));
+        let now = state.cx.clock.now_ms();
+        rows = rows
+            .filter(invites::Column::ExpiresAt.gt(now))
+            .filter(still_ahead(invites::Column::EndsAt, now));
     }
     if let Some(team_id) = team_id {
         rows = rows.filter(invites::Column::TeamId.eq(team_id));
@@ -123,6 +133,8 @@ pub struct NewInvite {
     pub project_id: Option<String>,
     /// Empty means every environment.
     pub environment_id: Option<String>,
+    /// When the access ends by itself. Empty means never.
+    pub ends_at: Option<i64>,
     /// Podnest also sends the link to the person, if an Owner has switched on emails to people. Not
     /// if the change waits for an approval first.
     #[serde(default)]
@@ -155,6 +167,7 @@ async fn create_invite(
     let mut invite = CreateInvite::new(new.team_id, email, new.role_id, url, hash);
     invite.project_id = new.project_id;
     invite.environment_id = new.environment_id;
+    invite.ends_at = new.ends_at;
     invite.send_email = new.send_email;
     if !new.send_email {
         return caller.change(&state, plan, invite).await;
@@ -214,6 +227,8 @@ pub struct InviteDetails {
     pub team: String,
     pub email: String,
     pub role: String,
+    /// When the access ends by itself. Empty means never.
+    pub ends_at: Option<i64>,
 }
 
 async fn find_open(state: &AppState, token: &Secret) -> Result<invites::Model> {
@@ -242,7 +257,8 @@ async fn check_invite(
     let missing = || Error::not_found("invite");
     let team = teams::Entity::find_by_id(&invite.team_id).one(db).await?.ok_or_else(missing)?;
     let role = roles::Entity::find_by_id(&invite.role_id).one(db).await?.ok_or_else(missing)?;
-    Ok(Json(InviteDetails { team: team.name, role: role.name, email: invite.email }))
+    let (team, role) = (team.name, role.name);
+    Ok(Json(InviteDetails { team, role, email: invite.email, ends_at: invite.ends_at }))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
