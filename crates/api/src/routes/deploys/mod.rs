@@ -1,5 +1,6 @@
 //! Deploys, their logs, and going back to an earlier one.
 
+mod all;
 mod logs;
 pub(super) mod upload;
 mod waits;
@@ -14,7 +15,9 @@ use podnest_actions::{
     ActorKind, Ref,
     areas::{
         backups::GoBackWithDatabase,
-        deploys::{Addresses, CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy},
+        deploys::{
+            Addresses, CancelDeploy, CreateDeploy, DeployAll, ResumeDeploys, Rollback, UploadDeploy,
+        },
         services::Found,
     },
 };
@@ -94,6 +97,7 @@ pub fn routes() -> Routes {
         .read(routes!(read))
         .read(routes!(logs::logs))
         .change::<CreateDeploy>(routes!(create))
+        .change::<DeployAll>(routes!(all::create_all))
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))

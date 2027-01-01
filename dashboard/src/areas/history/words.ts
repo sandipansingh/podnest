@@ -12,6 +12,7 @@ const DONE: Record<string, string> = {
   cancel: 'canceled',
   change: 'changed',
   create: 'created',
+  create_all: 'created for everything in an environment',
   delete: 'deleted',
   delete_own: 'deleted',
   failed: 'failed',

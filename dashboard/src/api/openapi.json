@@ -2373,6 +2373,46 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_StartedDeploys": {
+        "allOf": [
+          {
+            "properties": {
+              "skipped": {
+                "description": "These got none",
+                "items": {
+                  "$ref": "#/components/schemas/SkippedDeploy"
+                },
+                "type": "array"
+              },
+              "started": {
+                "description": "Each got a deploy, which waits for its turn",
+                "items": {
+                  "$ref": "#/components/schemas/StartedDeploy"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "started",
+              "skipped"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_TestResult": {
         "allOf": [
           {
@@ -8225,6 +8265,18 @@
         "required": [
           "name"
         ],
+        "type": "object"
+      },
+      "NewDeploys": {
+        "properties": {
+          "only_not_live": {
+            "description": "Leave out those that visitors see already. Without it, they get a new deploy too",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NewDomain": {
@@ -16228,6 +16280,26 @@
         ],
         "type": "object"
       },
+      "SkippedDeploy": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why, in words for people",
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "name",
+          "reason"
+        ],
+        "type": "object"
+      },
       "SourceKind": {
         "enum": [
           "github",
@@ -16431,6 +16503,48 @@
         },
         "required": [
           "deploy_id"
+        ],
+        "type": "object"
+      },
+      "StartedDeploy": {
+        "properties": {
+          "deploy_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "name",
+          "deploy_id"
+        ],
+        "type": "object"
+      },
+      "StartedDeploys": {
+        "properties": {
+          "skipped": {
+            "description": "These got none",
+            "items": {
+              "$ref": "#/components/schemas/SkippedDeploy"
+            },
+            "type": "array"
+          },
+          "started": {
+            "description": "Each got a deploy, which waits for its turn",
+            "items": {
+              "$ref": "#/components/schemas/StartedDeploy"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "started",
+          "skipped"
         ],
         "type": "object"
       },
@@ -23695,6 +23809,99 @@
         "summary": "Rename an environment",
         "x-podnest-action": "environments.rename",
         "x-podnest-permission": "environments.update"
+      }
+    },
+    "/environments/{id}/deploys": {
+      "post": {
+        "description": "Every app and Compose project gets a deploy of its newest code. What cannot be deployed now is\nleft out, such as an app that somebody stopped. `warnings` of a look first (`?plan=true`) say\nwhich ones and why.",
+        "operationId": "deploy_environment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDeploys"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_StartedDeploys"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Deploy everything in an environment",
+        "x-podnest-action": "deploys.create_all",
+        "x-podnest-permission": "deploys.create"
       }
     },
     "/environments/{id}/duplicate": {
