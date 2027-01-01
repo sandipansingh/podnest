@@ -14,7 +14,7 @@
 # It cannot show: a certificate that browsers trust, a disk that loses power, the way between two cities, and another
 # processor.
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd) root=$(cd "$(dirname "$0")/../../.." && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
 network=podnest-two gate=5.6.7.1 a=5.6.7.7 b=5.6.7.8 state=/tmp/podnest-two
 A() { docker exec two-a "$@"; }
 B() { docker exec two-b "$@"; }
@@ -27,7 +27,7 @@ up() { # waits until systemd has started everything
 
 server() { # name, address
   docker run -d --name "$1" --hostname "$1" --privileged --network $network --ip "$2" --tmpfs /run --tmpfs /run/lock \
-    -v /var/lib/docker -v /var/lib/containerd -v $state/resolv.conf:/etc/resolv.conf:ro -v "$root:/podnest:ro" two-server >/dev/null && up "$1"; }
+    -v /var/lib/docker -v /var/lib/containerd -v $state/resolv.conf:/etc/resolv.conf:ro two-server >/dev/null && up "$1"; }
 
 watch() { # B asks for its power cut with the file /root/cut. A real server cuts its own
   while sleep 1; do docker exec two-b test -e /root/cut 2>/dev/null || continue
@@ -66,7 +66,7 @@ RUN sed -i 's|http://|https://|' /etc/apt/sources.list.d/* && get="-o Acquire::h
   apt-get $get update -q && DEBIAN_FRONTEND=noninteractive apt-get $get install -yq --no-install-recommends \
     systemd systemd-sysv dbus ca-certificates curl iproute2 iptables iputils-ping kmod openssh-server procps && \
   rm /tmp/all.crt && \
-  rm -f /etc/ssh/ssh_host_* && systemctl enable ssh && mkdir -p /etc/docker && \
+  rm -f /etc/ssh/ssh_host_* && : >/etc/machine-id && systemctl enable ssh && mkdir -p /etc/docker && \
   echo '{"insecure-registries":["5.6.7.1:5000"]}' >/etc/docker/daemon.json
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
@@ -78,16 +78,21 @@ T
   docker run -d --name two-registry -p $gate:5000:5000 -p 127.0.0.1:5000:5000 registry:2 >/dev/null || exit
   sleep 2; docker push -q 127.0.0.1:5000/podnest:latest >/dev/null || exit
   server two-a $a; server two-b $b
+  # Each played server has its own SSH key, so it cannot be in the image.
+  B sh -c 'ssh-keygen -qA; systemctl reset-failed ssh.service ssh.socket; systemctl restart ssh.socket'
   "$0" watch >/dev/null 2>&1 & echo $! >$state/watch.pid
   echo "Both servers are up. A gets Podnest now."
-  docker cp -q "$here/../real-server.sh" two-a:/root/real-server.sh
+  docker cp -q "$here/../real-server.sh" two-a:/root/real-server.sh; docker cp -q "$here/../../install.sh" two-a:/usr/local/src/
+  # real-server.sh refuses a server with another disk, and Docker in a container needs one. So A hides it at the start.
+  A sh -c 'printf "#!/bin/sh\n" >/usr/local/bin/findmnt; chmod +x /usr/local/bin/findmnt'
   docker exec -e PODNEST_THROWAWAY=yes -e WIPE=two-a -e KEEP=1 -e TLS=internal -e ROWS=1000 \
-    -e INSTALL="bash /podnest/install/install.sh --image $gate:5000/podnest --tls internal --yes" two-a bash /root/real-server.sh start || exit
+    -e INSTALL="bash /usr/local/src/install.sh --image $gate:5000/podnest --tls internal --yes" two-a bash /root/real-server.sh start || exit
+  A rm /usr/local/bin/findmnt
   # Up to its first restart. That is all second-server.sh needs, and the rest is tried by real-server.sh itself.
   until A test -e /root/podnest-trial/restart; do A systemctl -q is-active podnest-trial || break; sleep 2; done
   A sh -c 'systemctl disable -q --now podnest-trial; echo end >/root/podnest-trial/phase; cat /root/podnest-trial/report.txt'
   A sh -c 'mkdir -p -m 700 /root/.ssh; ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/to-b'
-  A cat /root/.ssh/to-b.pub | docker exec -i two-b sh -c 'mkdir -p -m 700 /root/.ssh; cat >/root/.ssh/authorized_keys'
+  A cat /root/.ssh/to-b.pub | docker exec -i two-b sh -c 'umask 077; mkdir -p /root/.ssh; cat >/root/.ssh/authorized_keys'
   A test -s /root/podnest-trial/api-key || fail "Podnest on A is not ready. See above, and /root/podnest-trial in two-a."
   echo "Ready for: $0 start"
   ;;
