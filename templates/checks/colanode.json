@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "v0.1.6",
-  "checked_at": "2026-12-31T07:11:35.078Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T08:17:41.779Z",
+  "seconds": 81,
+  "memory_mb": {
+    "minio": 75,
+    "postgres": 33,
+    "server": 108,
+    "valkey": 5
+  }
 }

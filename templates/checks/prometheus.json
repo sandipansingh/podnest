@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:11:46.786Z",
-  "seconds": 21
+  "checked_at": "2027-01-01T07:50:31.524Z",
+  "seconds": 22,
+  "memory_mb": {
+    "prometheus": 37
+  }
 }

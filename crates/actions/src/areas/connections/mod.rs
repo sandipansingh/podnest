@@ -541,7 +541,7 @@ fn filled(fields: &Fields) -> Settings {
     fields.iter().filter_map(filled).collect()
 }
 
-fn seal(secrets: &SecretBox, id: &str, settings: &Settings) -> Result<String> {
+pub(crate) fn seal(secrets: &SecretBox, id: &str, settings: &Settings) -> Result<String> {
     let plain: BTreeMap<_, _> = settings.iter().map(|(name, one)| (name, one.expose())).collect();
     secrets.seal(&serde_json::to_vec(&plain).internal()?, &place(id))
 }
@@ -550,7 +550,7 @@ fn place(id: &str) -> String {
     format!("connections:{id}")
 }
 
-async fn find(tx: &WriteTx, id: &str) -> Result<connections::Model> {
+pub(crate) async fn find(tx: &WriteTx, id: &str) -> Result<connections::Model> {
     let row = connections::Entity::find_by_id(id).one(&**tx).await?;
     row.ok_or_else(|| Error::not_found("connection"))
 }

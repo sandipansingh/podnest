@@ -58,6 +58,20 @@ later:
 sudo podnest-admin change-domain --domain deploy.example.com --apps-domain apps.example.com
 ```
 
+## Next to another web server
+
+From version 0.1.5-preview.11. If your server has more than one IPv4 address, another web server such as
+nginx can keep one of them. Let it listen only on its own address, and give Podnest the other one:
+
+```sh
+curl -fsSL https://podnest.dev/install.sh | sh -s -- --bind 203.0.113.7
+```
+
+Podnest then uses the ports 80 and 443 only on that address, and no IPv6 address. If Podnest is installed
+already, add the line `PODNEST_BIND=203.0.113.7` to `/opt/podnest/.env` and run
+`sudo podnest-admin update --with-caddy`. All sites pause for a few seconds. Apps on other servers still use all
+addresses of those servers.
+
 ## Create the first account
 
 The installer ends with a link like this:
@@ -67,7 +81,7 @@ Ready: https://deploy.example.com/setup?token=...
 ```
 
 The link works once. Open it and fill in your name, email and a password of at least 10 characters.
-This account owns the install.
+This account owns the install. If you like, give your first team a name. Without one, it gets yours.
 
 ![The first screen asks for your name, email and password](../../../assets/docs/setup.png)
 

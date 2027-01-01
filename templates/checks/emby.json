@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4.10.2",
-  "checked_at": "2026-12-30T23:55:53.633Z",
-  "seconds": 29
+  "checked_at": "2027-01-01T07:21:33.740Z",
+  "seconds": 40,
+  "memory_mb": {
+    "emby": 194
+  }
 }

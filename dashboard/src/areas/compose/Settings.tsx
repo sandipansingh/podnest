@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
@@ -5,18 +6,19 @@ import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { TextArea } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
 import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
+import { domainsOf } from '../domains/data'
 import { GitPoll } from '../git-polls/GitPoll'
-import { GitFields } from '../projects/AppFields'
+import { DeployWhen, GitFields } from '../projects/AppFields'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
 import SwarmSetting from '../swarm/SwarmSetting'
 import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
+import { CodeArea } from './CodeArea'
 import {
   editOf,
   type FileRow,
@@ -37,6 +39,7 @@ import {
   StackFields,
   useShownSettings,
 } from './StackFields'
+import { BuildPlace } from '../projects/BuildPlace'
 
 type Props = { service: Service; project: Project }
 
@@ -47,9 +50,26 @@ export default function Settings({ service, project }: Props) {
     project_id: project.id,
     environment_id: service.environment_id,
   }
-  const { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds } =
-    settingsOf(service)
-  const chosen = { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds }
+  const {
+    path,
+    web,
+    open_ports,
+    server_folders,
+    registries,
+    build_on,
+    memory_mb,
+    timeout_seconds,
+  } = settingsOf(service)
+  const chosen = {
+    path,
+    web,
+    open_ports,
+    server_folders,
+    registries,
+    build_on,
+    memory_mb,
+    timeout_seconds,
+  }
   // New values from the server, for example after an undo, start the form again.
   const saved = JSON.stringify([service.name, service.source, chosen])
   const [changed, setChanged] = useState(false)
@@ -90,6 +110,7 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
   const [files, setFiles] = useState<FileRow[]>([])
   const [problem, setProblem] = useState<string>()
   const repository = useGit(project)
+  const domains = useQuery(domainsOf(service.id))
   // The file comes from the other place from now on: Git or this page.
   const [moves, setMoves] = useState(repository.cameBack && service.source?.kind === 'inline')
   const refresh = useRefresh()
@@ -156,7 +177,13 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
     if (next.length < files.length) setChanged(true)
   }
 
-  const own = toGit || (git && !moves) ? REPOSITORY : pasted || toPaste ? ['compose'] : []
+  const own = toGit
+    ? REPOSITORY
+    : git && !moves
+      ? [...REPOSITORY, 'tag_pattern', 'watch_paths']
+      : pasted || toPaste
+        ? ['compose']
+        : []
   return (
     <form onSubmit={send} onChange={() => setChanged(true)}>
       <fieldset
@@ -179,7 +206,7 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
           )}
           {toPaste && (
             <>
-              <TextArea label="Compose file" name="compose" required rows={16} error={error} />
+              <CodeArea label="Compose file" name="compose" required rows={16} error={error} />
               <Files rows={files} change={changeFiles} />
             </>
           )}
@@ -195,27 +222,31 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
               />
               <GitFields source={source} error={error} noun="project" />
               <PathField path={settings.path} error={error} />
+              <DeployWhen source={source} error={error} />
+              {pasted && <Files git rows={files} change={changeFiles} />}
             </>
           )}
-          {!git && !moves && mayEdit && !pasted && (
+          {!moves && mayEdit && !pasted && (
             <div className="flex flex-col items-start gap-2">
-              <p>Compose file</p>
+              <p>{git ? 'Files of its own' : 'Compose file'}</p>
               <p className="text-muted">
-                It can hold passwords, so it is written to the history who opens it.
+                {git && 'They are used together with those from the repository. '}
+                {git ? 'They' : 'It'} can hold passwords, so it is written to the history who opens{' '}
+                {git ? 'them' : 'it'}.
               </p>
               <Button
                 look="plain"
                 disabled={show.isPending}
                 onClick={() => show.mutate({ params: { path: { id: service.id } } })}
               >
-                Open the Compose file
+                {git ? 'Open its files' : 'Open the Compose file'}
               </Button>
               <Problem error={show.error} />
             </div>
           )}
-          {pasted && !moves && (
+          {pasted && !git && !moves && (
             <>
-              <TextArea
+              <CodeArea
                 label="Compose file"
                 name="compose"
                 required
@@ -243,14 +274,25 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
                   : 'Take the file from Git instead'}
             </Button>
           )}
-          <Pages rows={pages} change={changePages} />
+          <Pages
+            rows={pages}
+            change={changePages}
+            domains={domains.data?.items.map(({ host }) => host)}
+          />
           <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
           <BaseImages teamId={project.team_id} saved={settings.base_images ?? []} />
+          <BuildPlace
+            saved={settings.build_on ?? 'server'}
+            github={false}
+            teamId={project.team_id}
+            runsOn={service.server_id}
+            error={error}
+          />
         </Card>
         <Card>
           <StackFields settings={settings} error={error} />
           <Problem error={problem ? new Error(problem) : undefined} />
-          <Problem error={error} fields={['name', ...own, ...shownSettings]} />
+          <Problem error={error} fields={['name', 'build_on', ...own, ...shownSettings]} />
           {mayEdit && (
             <Button type="submit" disabled={save.isPending} className="self-start">
               Save settings

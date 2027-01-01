@@ -298,5 +298,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/postiz"
-  }
+  },
+  "fixed": true
 }

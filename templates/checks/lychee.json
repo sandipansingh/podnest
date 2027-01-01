@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "7.13.1",
-  "checked_at": "2026-12-31T07:31:44.769Z",
-  "seconds": 75
+  "checked_at": "2027-01-01T08:37:54.349Z",
+  "seconds": 78,
+  "memory_mb": {
+    "lychee": 208,
+    "lychee-mariadb": 136,
+    "lychee-worker": 54
+  }
 }

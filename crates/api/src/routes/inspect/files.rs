@@ -6,12 +6,15 @@ use axum::{
     Json,
     body::Body as Content,
     extract::{DefaultBodyLimit, Path, State},
-    http::header,
+    http::{HeaderMap, header},
     response::{IntoResponse, Response},
 };
 use podnest_actions::{
     ActorKind,
-    areas::inspect::{DeleteFile, FileJob, FilePath, FoundVolume, ReadFile, WriteFile},
+    areas::inspect::{
+        DeleteFile, FileJob, FilePath, FoundVolume, MakeFolder, ReadFile, RenameFile, UploadFile,
+        WriteFile,
+    },
 };
 use podnest_core::{Error, Result as CoreResult, Secret};
 use podnest_db::{entities::jobs, kinds::JobState, sea_orm::EntityTrait};
@@ -21,7 +24,10 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::UtoipaMethodRouter, routes};
 
 use super::engine;
-use crate::{Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query};
+use crate::{
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query,
+    routes::deploys::upload::told_size,
+};
 
 /// 5 MB in base64, and some room around it.
 const LARGEST_REQUEST: usize = 7 * 1024 * 1024;
@@ -164,6 +170,110 @@ async fn write(
 ) -> Result<ChangeAnswer<ChangedFile>, ApiError> {
     let path = FilePath::parse(&new.path)?;
     let action = WriteFile::new(id, new.volume_id, path, new.content_base64);
+    finished(&state, caller.change(&state, plan, action).await?).await
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct UploadPlace {
+    volume_id: String,
+    /// From the top of the volume, such as `films/one.mp4`. The folder must exist
+    path: String,
+}
+
+/// Send a large file
+///
+/// The body is the file itself, of at most 1 GB. It needs a `Content-Length`. A file with this name
+/// is replaced once all of the new one is there. An AI cannot use this.
+#[utoipa::path(put, path = "/services/{id}/files/content", operation_id = "upload_file",
+    params(("id" = String, Path), UploadPlace),
+    request_body(content = String, content_type = "application/octet-stream"),
+    responses((status = 200, body = Changed<ChangedFile>)))]
+pub async fn upload(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Query(place): Query<UploadPlace>,
+    headers: HeaderMap,
+    body: Content,
+) -> Result<ChangeAnswer<ChangedFile>, ApiError> {
+    let path = FilePath::parse(&place.path)?;
+    let size = match told_size(&headers) {
+        Some(size) => size,
+        None if plan.plan => 0,
+        None => return Err(Error::invalid("file", "The size of the file is missing.").into()),
+    };
+    let action = UploadFile { service_id: id, volume_id: place.volume_id, path, size_bytes: size };
+    if caller.actor.kind == ActorKind::Mcp {
+        // It could not show the person who approves it what is in the file.
+        let message = "An AI cannot send files this way. It can write a small one.";
+        return Err(Error::conflict(message).into());
+    }
+    let (service_id, volume_id) = (action.service_id.clone(), action.volume_id.clone());
+    let path = action.path.clone();
+    // Written down first, because nothing may change without a record.
+    let audit_event_id = match caller.change(&state, plan, action).await? {
+        ChangeAnswer::Done(changed) => changed.audit_event_id,
+        ChangeAnswer::Preview(change) => return Ok(ChangeAnswer::Preview(change)),
+        ChangeAnswer::Waiting { plan_id, change } => {
+            return Ok(ChangeAnswer::Waiting { plan_id, change });
+        }
+    };
+    let found = FoundVolume::find(state.cx.db.read(), &service_id, &volume_id).await?;
+    let address = address(&found, "files/content", path.as_str())?;
+    let address = format!("{address}&size_bytes={size}");
+    engine::send_file(&state.config.engine_socket, &address, body).await?;
+    Ok(ChangeAnswer::Done(Changed {
+        value: ChangedFile { id: volume_id, done: true },
+        audit_event_id,
+    }))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewFolder {
+    pub volume_id: String,
+    /// The folder around it must exist
+    pub path: String,
+}
+
+/// Create a folder
+#[utoipa::path(post, path = "/services/{id}/files/folder", operation_id = "create_folder",
+    params(("id" = String, Path)), request_body = NewFolder,
+    responses((status = 200, body = Changed<ChangedFile>)))]
+pub async fn make_folder(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewFolder>,
+) -> Result<ChangeAnswer<ChangedFile>, ApiError> {
+    let path = FilePath::parse(&new.path)?;
+    let action = MakeFolder { service_id: id, volume_id: new.volume_id, path };
+    finished(&state, caller.change(&state, plan, action).await?).await
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct NewName {
+    pub volume_id: String,
+    pub path: String,
+    /// Only the name, without a folder. Nothing may have it yet
+    pub name: String,
+}
+
+/// Rename a file or folder
+#[utoipa::path(post, path = "/services/{id}/files/rename", operation_id = "rename_file",
+    params(("id" = String, Path)), request_body = NewName,
+    responses((status = 200, body = Changed<ChangedFile>)))]
+pub async fn rename(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewName>,
+) -> Result<ChangeAnswer<ChangedFile>, ApiError> {
+    let path = FilePath::parse(&new.path)?;
+    let action = RenameFile { service_id: id, volume_id: new.volume_id, path, name: new.name };
     finished(&state, caller.change(&state, plan, action).await?).await
 }
 

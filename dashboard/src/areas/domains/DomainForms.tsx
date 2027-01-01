@@ -7,7 +7,16 @@ import { offerUndo } from '../../ui/changes'
 import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { Window } from '../../ui/Window'
 import { DOMAINS } from './data'
-import { changesOf, type Domain, readHeaders, writeHeaders } from './domain'
+import {
+  BY_SETTINGS,
+  changesOf,
+  type Domain,
+  pageChoices,
+  pagesOf,
+  readHeaders,
+  readPage,
+  writeHeaders,
+} from './domain'
 import { readHost, readName } from './host'
 import { nounOf } from '../projects/noun'
 
@@ -20,6 +29,43 @@ function readTarget(form: FormData, own: string): string | ApiError {
   const { host, problem } = readHost(text(form, 'redirect_to'))
   if (problem !== undefined) return wrong('redirect_to', problem)
   return host === own ? wrong('redirect_to', 'It cannot lead to itself.') : host
+}
+
+/** Made of several services, which can each have pages. */
+const isProject = ({ kind }: Service) => kind === 'compose' || kind === 'template'
+
+/** The pages of a project, once they are known. Nothing for an app. */
+function usePages(app: Service | undefined) {
+  const parts = api.useQuery(
+    'get',
+    '/compose/{id}/services',
+    { params: { path: { id: app?.id ?? '' } } },
+    { enabled: app !== undefined && isProject(app) },
+  )
+  return parts.data && pagesOf(parts.data.items)
+}
+
+type PageProps = { choices: ReturnType<typeof pageChoices>; error: unknown }
+
+/** Which page of a project visitors of a domain see. */
+function PageChoice({ choices, error }: PageProps) {
+  return (
+    <Select
+      // The list comes later than the window.
+      key={choices.all.length}
+      label="Page"
+      name="service"
+      defaultValue={choices.now}
+      hint="The service and its port that answer this domain."
+      error={error}
+    >
+      {choices.all.map(({ value, name }) => (
+        <option key={value} value={value}>
+          {name}
+        </option>
+      ))}
+    </Select>
+  )
 }
 
 type AddProps = {
@@ -43,6 +89,9 @@ export function AddDomain({ apps, taken, added, close }: AddProps) {
     },
   })
   const error = mistake ?? create.error
+  // With several apps to choose from, the page is chosen later.
+  const choices = pageChoices(usePages(apps.length === 1 ? apps[0] : undefined) ?? [])
+  const listed = choices.all.length > 2
 
   const send = (form: FormData) => {
     const { host, problem } = readName(text(form, 'host'))
@@ -57,7 +106,11 @@ export function AddDomain({ apps, taken, added, close }: AddProps) {
     setMistake(undefined)
     create.mutate({
       params: { path: { id: app } },
-      body: { host, redirect_to: target || null },
+      body: {
+        host,
+        redirect_to: target || null,
+        ...(form.has('service') && readPage(text(form, 'service'))),
+      },
     })
   }
 
@@ -85,8 +138,9 @@ export function AddDomain({ apps, taken, added, close }: AddProps) {
             ))}
           </Select>
         )}
+        {listed && <PageChoice choices={choices} error={error} />}
         <Target error={error} />
-        <Problem error={error} fields={['host', 'redirect_to']} />
+        <Problem error={error} fields={['host', 'redirect_to', ...(listed ? ['service'] : [])]} />
         <Buttons pending={create.isPending} close={close}>
           Add domain
         </Buttons>
@@ -95,9 +149,9 @@ export function AddDomain({ apps, taken, added, close }: AddProps) {
   )
 }
 
-type ChangeProps = { serviceId: string; domain: Domain; close: () => void }
+type ChangeProps = { app: Service; domain: Domain; close: () => void }
 
-export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
+export function ChangeDomain({ app, domain, close }: ChangeProps) {
   const queries = useQueryClient()
   const [mistake, setMistake] = useState<ApiError>()
   const change = api.useMutation('patch', '/services/{id}/domains/{item}', {
@@ -108,6 +162,10 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
     },
   })
   const error = mistake ?? change.error
+  const pages = usePages(app)
+  const choices = pageChoices(pages ?? [], domain)
+  const chosen = choices.now !== BY_SETTINGS || domain.port != null
+  const listed = choices.all.length > 2 || chosen
 
   const send = (form: FormData) => {
     const target = readTarget(form, domain.host)
@@ -117,12 +175,17 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
     setMistake(undefined)
     const body = changesOf(domain, {
       path: text(form, 'path'),
-      port: text(form, 'port'),
+      // Without a choice, a page that only its port names stays as it is.
+      page:
+        !form.has('service') || text(form, 'service') === choices.now
+          ? undefined
+          : text(form, 'service'),
+      port: form.has('port') ? text(form, 'port') : undefined,
       redirect_to: target,
       headers,
     })
     if (Object.keys(body).length === 0) return close()
-    change.mutate({ params: { path: { id: serviceId, item: domain.id } }, body })
+    change.mutate({ params: { path: { id: app.id, item: domain.id } }, body })
   }
 
   return (
@@ -138,16 +201,20 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
           hint="/ means the whole domain."
           error={error}
         />
-        <Field
-          label="Port inside"
-          name="port"
-          type="number"
-          min={1}
-          max={65535}
-          defaultValue={domain.port ?? ''}
-          hint="The one that answers this domain. Leave it empty to use the one from the settings."
-          error={error}
-        />
+        {isProject(app) ? (
+          listed && <PageChoice choices={choices} error={error} />
+        ) : (
+          <Field
+            label="Port inside"
+            name="port"
+            type="number"
+            min={1}
+            max={65535}
+            defaultValue={domain.port ?? ''}
+            hint="The one that answers this domain. Leave it empty to use the one from the settings."
+            error={error}
+          />
+        )}
         <TextArea
           label="Headers"
           name="headers"
@@ -155,7 +222,15 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
           hint="Added to every answer. One on each line, such as X-Frame-Options: DENY"
           error={error}
         />
-        <Problem error={error} fields={['redirect_to', 'path', 'port', 'headers']} />
+        <Problem
+          error={error}
+          fields={[
+            'redirect_to',
+            'path',
+            ...(isProject(app) ? (listed ? ['service'] : []) : ['port']),
+            'headers',
+          ]}
+        />
         <Buttons pending={change.isPending} close={close}>
           Save
         </Buttons>

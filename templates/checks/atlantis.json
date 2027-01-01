@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.50.0",
-  "checked_at": "2026-12-31T09:11:41.200Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:41:45.640Z",
+  "seconds": 48,
+  "memory_mb": {
+    "atlantis": 23,
+    "atlantis-init": 0
+  }
 }

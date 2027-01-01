@@ -9,13 +9,13 @@ use axum::{
     Router,
     body::Body,
     extract::{Path, State},
-    http::header,
+    http::{HeaderMap, HeaderValue, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use bytes::Bytes;
 use futures_util::{TryStreamExt, stream};
-use podnest_actions::areas::backups::is_own;
+use podnest_actions::areas::backups::{FILE_ENDING, is_own};
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::services,
@@ -25,7 +25,7 @@ use podnest_db::{
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
-use super::{Backups, BoxRead, project};
+use super::{Backups, BoxRead, plain, project};
 use crate::{
     inspect::{Refusal, Room},
     monitoring::Hosts,
@@ -64,28 +64,38 @@ async fn content(
     let backups = Backups::new(&engine);
     let row = backups.find(&id).await?;
     let room = downloads.room.take(&row.store_id)?;
-    let data = backups.for_people(&id).await?;
-    let kind = [(header::CONTENT_TYPE, "application/octet-stream")];
-    Ok((kind, Body::from_stream(send(data, room, downloads.stop, PATIENCE))).into_response())
+    let (ending, data) = backups.for_people(&id).await?;
+    let mut about = HeaderMap::new();
+    about.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    if let Some(ending) = ending {
+        about.insert(FILE_ENDING, HeaderValue::from_static(ending));
+    }
+    Ok((about, Body::from_stream(send(data, room, downloads.stop, PATIENCE))).into_response())
 }
 
 impl Backups<'_> {
-    /// The data of a backup in the form that other programs know. **Read it to the end:** only the
-    /// last read tells whether it was whole.
-    pub async fn for_people(&self, id: &str) -> Result<BoxRead> {
+    /// The data of a backup in the form that other programs know, and what its name ends with if only
+    /// the backup itself tells. **Read it to the end:** only the last read tells whether it was whole.
+    pub async fn for_people(&self, id: &str) -> Result<(Option<&'static str>, BoxRead)> {
         let row = self.find(id).await?;
-        if row.state != BackupState::Done || is_own(&row) || row.part.is_some() {
+        if row.state != BackupState::Done || is_own(&row) {
             return Err(Error::conflict("This backup cannot be downloaded."));
         }
         let data = self.read(id).await?;
+        if row.part.is_some() {
+            let (ending, data) = plain::plain(data).await?;
+            return Ok((Some(ending), data));
+        }
         let service = match &row.service_id {
             Some(id) => services::Entity::find_by_id(id).one(self.engine.cx.db.read()).await?,
             None => None,
         };
         match service {
             // Without Podnest's own first line it is a normal archive.
-            Some(service) if service.kind != ServiceKind::Database => project::files_in(data).await,
-            _ => Ok(data),
+            Some(service) if service.kind != ServiceKind::Database => {
+                Ok((None, project::files_in(data).await?))
+            }
+            _ => Ok((None, data)),
         }
     }
 }

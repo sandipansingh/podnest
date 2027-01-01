@@ -31,9 +31,9 @@ use crate::{
 /// The label with a deploy's ID on the container of its command.
 const BEFORE: &str = "dev.podnest.before";
 const LOOK_EVERY: Duration = Duration::from_millis(250);
-/// A command that waits for an answer nobody gives must not block all later deploys. The time starts
-/// again when engine does.
-const LONGEST: Duration = Duration::from_secs(60 * 60);
+/// A command that waits for an answer nobody gives must not block all later deploys. An app can have
+/// another limit. The time starts again when engine does.
+const USUAL_MINUTES: u32 = 60;
 /// Time to end well after it was asked to stop.
 const GRACE: Duration = Duration::from_secs(20);
 /// Docker or the way to the server may be gone for a moment.
@@ -66,9 +66,9 @@ pub(super) async fn run(
     log: &Writer,
     stop: &CancellationToken,
 ) -> Result<()> {
-    let Some(command) = AppSettings::read(&row.settings.0)?.before_live_command else {
-        return Ok(());
-    };
+    let settings = AppSettings::read(&row.settings.0)?;
+    let Some(command) = settings.before_live_command else { return Ok(()) };
+    let minutes = settings.before_live_minutes.unwrap_or(USUAL_MINUTES);
     let name = name(&found.service.id);
     let mut old = host.state(&name).await?;
     // Of a deploy that was stopped a moment ago, or made but never started.
@@ -104,7 +104,9 @@ pub(super) async fn run(
         host.start(&spec(engine, found, row, command).await?).await?;
     }
     let lines = BuildLog::new(log.sender(), &super::values(&super::open_env(&engine.cx, row)?));
-    super::until(stop, follow(host, &name, &lines)).await?;
+    // It builds nothing any more, so the next app gets its place.
+    let ended = super::until(stop, follow(host, &name, minutes, &lines));
+    engine.checking.during(&row.id, ended).await?;
     log.say("The command before going live is done").await;
     Ok(())
 }
@@ -192,17 +194,20 @@ async fn spec(
 }
 
 /// Writes down what the command says until it ends. Fails if it failed.
-async fn follow(host: &dyn Host, name: &str, log: &BuildLog) -> Result<()> {
+async fn follow(host: &dyn Host, name: &str, minutes: u32, log: &BuildLog) -> Result<()> {
+    let longest = Duration::from_secs(u64::from(minutes) * 60);
     let start = Instant::now();
     let mut answered = start;
     let mut since = 0;
     let mut last = VecDeque::new();
     let state = loop {
-        let left = LONGEST.saturating_sub(start.elapsed());
+        let left = longest.saturating_sub(start.elapsed());
         if left.is_zero() {
-            return Err(Error::conflict(
-                "The command before going live did not end within an hour, so it was stopped.",
-            ));
+            return Err(Error::conflict(format!(
+                "The command before going live did not end within its limit of {minutes} minute{}, so \
+                 it was stopped. You can raise the limit in the app's settings.",
+                if minutes == 1 { "" } else { "s" },
+            )));
         }
         // Looked at first, so that nothing it wrote before its end is missed.
         let state = host.state(name).await;

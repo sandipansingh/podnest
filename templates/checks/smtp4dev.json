@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.16",
-  "checked_at": "2026-12-31T08:34:01.819Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:33:21.735Z",
+  "seconds": 41,
+  "memory_mb": {
+    "smtp4dev": 69
+  }
 }

@@ -6,7 +6,7 @@ use podnest_actions::areas::services::{Found, SourceSpec};
 use podnest_core::{OrInternal, Result};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, jobs},
+    entities::{deploys, jobs, previews as previews_table},
     kinds::{DeployState, JobState, SourceKind},
     queue::{self, Job, JobKind, NewJob},
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
@@ -107,6 +107,25 @@ async fn save(
     tx.commit().await
 }
 
+/// Several apps can come from one repository, also with the same name. A preview has the name of its
+/// app's check, because a host can only require one before a merge that is the same for every pull
+/// request. That of a branch has it too: a pull request takes it over without a new deploy.
+async fn check_name(engine: &Engine, found: &Found) -> Result<String> {
+    let name = |found: &Found| {
+        let (project, environment) = (&found.place.project.name, &found.place.environment.name);
+        format!("{OWN_STATUS}{project}/{environment}/{}", found.service.name)
+    };
+    let db = engine.cx.db.read();
+    let preview = previews_table::Entity::find()
+        .filter(previews_table::Column::EnvironmentId.eq(&found.place.environment.id))
+        .one(db)
+        .await?;
+    Ok(match preview {
+        Some(row) => format!("{}/preview", name(&Found::find(db, &row.service_id).await?)),
+        None => name(found),
+    })
+}
+
 async fn report(engine: &Engine, job: Job) -> Result<()> {
     let job: ReportJob = serde_json::from_value(job.payload).internal()?;
     let db = engine.cx.db.read();
@@ -131,12 +150,11 @@ async fn report(engine: &Engine, job: Job) -> Result<()> {
     if runs && job.shown {
         return again(engine, &found.service.server_id, &job, LOOK_AGAIN_MS).await;
     }
-    let (service, place) = (&found.service.name, &found.place);
+    let place = &found.place;
     let status = CommitStatus {
         repo,
         commit,
-        // Several apps can come from one repository, also with the same name.
-        context: format!("{OWN_STATUS}{}/{}/{service}", place.project.name, place.environment.name),
+        context: check_name(engine, &found).await?,
         state,
         description: description.to_owned(),
         url: engine

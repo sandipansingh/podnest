@@ -15,10 +15,10 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::data;
+use super::{Pull, data, files, refused, vars};
 use crate::{
     Cx,
-    areas::{deploys::deploy_group, git::fits},
+    areas::{deploys::deploy_group, git::fits, services::SourceSpec},
 };
 
 /// The name of the job's handler in `engine`, which removes the containers, images and network of
@@ -31,6 +31,12 @@ const ON: &str = "previews_on:";
 const BRANCHES: &str = "previews_branches:";
 /// With the ID of a service whose previews are not told as a comment on the pull request.
 const QUIET: &str = "previews_quiet:";
+/// With the ID of a service. See [`Wanted::only_touched`].
+const TOUCHED: &str = "previews_touched:";
+/// With the ID of a service. See [`Wanted::label`].
+const LABEL: &str = "previews_label:";
+/// With the ID of a service. See [`Wanted::any_base`].
+const ANY_BASE: &str = "previews_any_base:";
 /// With the ID of a preview. Holds [`Written`].
 const COMMENT: &str = "preview_comment:";
 /// With the ID of a preview. Holds [`Details`].
@@ -80,38 +86,89 @@ pub struct Wanted {
     pub branches: Branches,
     /// Whether a comment on the pull request says where the preview is.
     pub comments: bool,
+    /// Whether a pull request gets none while it changes nothing in the folders that the app
+    /// watches. Left out while it is off, so that changes from before it can still be undone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_touched: bool,
+    /// Only pull requests with this label get one. Left out for the same reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Also pull requests into other branches than the one of the app, such as one into the branch of
+    /// another pull request. Left out for the same reason.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub any_base: bool,
 }
 
 impl Default for Wanted {
     fn default() -> Self {
-        Self { pulls: false, branches: Branches::default(), comments: true }
+        Self {
+            pulls: false,
+            branches: Branches::default(),
+            comments: true,
+            only_touched: false,
+            label: None,
+            any_base: false,
+        }
     }
 }
 
 impl Wanted {
     pub async fn read(db: &impl ConnectionTrait, service_id: &str) -> Result<Self> {
         let branches = read(db, &format!("{BRANCHES}{service_id}")).await?;
+        let pulls = read(db, &format!("{ON}{service_id}")).await?.is_some();
+        let any_base = match read(db, &format!("{ANY_BASE}{service_id}")).await? {
+            Some(any_base) => any_base == json!(true),
+            // Switched on before there was this choice. An app without a branch took all of them
+            // then, and keeps them until somebody chooses.
+            None if pulls => SourceSpec::find(db, service_id)
+                .await?
+                .is_some_and(|source| source.branch.is_none()),
+            None => false,
+        };
         Ok(Self {
-            pulls: read(db, &format!("{ON}{service_id}")).await?.is_some(),
+            pulls,
+            any_base,
             branches: branches
                 .map(serde_json::from_value)
                 .transpose()
                 .internal()?
                 .unwrap_or_default(),
             comments: read(db, &format!("{QUIET}{service_id}")).await?.is_none(),
+            only_touched: read(db, &format!("{TOUCHED}{service_id}")).await?.is_some(),
+            label: read(db, &format!("{LABEL}{service_id}"))
+                .await?
+                .and_then(|label| label.as_str().map(str::to_owned)),
         })
     }
 
     pub(super) async fn save(&self, tx: &WriteTx, service_id: &str) -> Result<()> {
         write(tx, &format!("{ON}{service_id}"), self.pulls.then_some(json!(true))).await?;
         write(tx, &format!("{QUIET}{service_id}"), (!self.comments).then_some(json!(true))).await?;
+        let touched = self.only_touched.then_some(json!(true));
+        write(tx, &format!("{TOUCHED}{service_id}"), touched).await?;
+        let label = self.label.as_ref().map(|label| json!(label));
+        write(tx, &format!("{LABEL}{service_id}"), label).await?;
+        let any_base = (self.pulls || self.any_base).then(|| json!(self.any_base));
+        write(tx, &format!("{ANY_BASE}{service_id}"), any_base).await?;
         let branches = (self.branches != Branches::default()).then(|| json!(self.branches));
         write(tx, &format!("{BRANCHES}{service_id}"), branches).await
     }
 
     /// Whether this preview may stay.
-    pub fn keeps(&self, row: &previews::Model) -> bool {
-        if row.pull_request == OF_BRANCH { self.branches.take(&row.branch) } else { self.pulls }
+    pub fn keeps(&self, row: &previews::Model, details: &Details) -> bool {
+        details.asked
+            || if row.pull_request == OF_BRANCH {
+                self.branches.take(&row.branch)
+            } else {
+                self.pulls
+            }
+    }
+
+    /// Whether the labels of a pull request let it have one.
+    pub fn takes(&self, pull: &Pull) -> bool {
+        let Some(wanted) = &self.label else { return true };
+        let wanted = wanted.to_lowercase();
+        pull.labels.iter().flatten().any(|label| label.trim().to_lowercase() == wanted)
     }
 }
 
@@ -144,6 +201,15 @@ pub struct Details {
     pub author: Option<String>,
     pub from_repo: Option<String>,
     pub from_fork: bool,
+    /// Whether a person asked for it, so that it stays although the app wants none like it.
+    #[serde(default)]
+    pub asked: bool,
+    /// Only for an app that runs a finished image: the tag that this preview runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// When it is closed if nobody asks for it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
     /// Only for a fork: the commit a person said yes to.
     pub approved: Option<String>,
     /// When it was changed last, by the host's clock.
@@ -230,6 +296,13 @@ pub(crate) async fn open_copies(
     Ok(details.into_values().map(|one| one.copy_id).collect())
 }
 
+/// The services that run code from a fork.
+pub(crate) async fn all_forks(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(FORK));
+    let rows = rows.all(db).await?.into_iter();
+    Ok(rows.filter_map(|row| row.key.strip_prefix(FORK).map(str::to_owned)).collect())
+}
+
 /// Whether a service runs code from a fork. It gets no env vars of the team or the project.
 pub async fn is_fork(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     Ok(read(db, &format!("{FORK}{service_id}")).await?.is_some())
@@ -297,7 +370,20 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
         .await?
         .into_iter()
         .collect();
-    let of_services = [ON, BRANCHES, QUIET, FORK, data::FROM, data::COPIED];
+    let of_services = [
+        ON,
+        BRANCHES,
+        QUIET,
+        TOUCHED,
+        LABEL,
+        ANY_BASE,
+        FORK,
+        data::FROM,
+        data::COPIED,
+        files::FILES,
+        refused::REFUSED,
+        vars::VARS,
+    ];
     let known = of_services.map(|start| (start, &services)).into_iter();
     let known = known.chain([(DETAILS, &previews), (COMMENT, &previews)]);
     for (start, there) in known {

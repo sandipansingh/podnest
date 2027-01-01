@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "5.2.3",
-  "checked_at": "2026-12-30T23:43:51.352Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T08:32:51.154Z",
+  "seconds": 27,
+  "memory_mb": {
+    "phpmyadmin": 40
+  }
 }

@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.2.0",
-  "checked_at": "2026-12-31T09:01:49.537Z",
-  "seconds": 66
+  "checked_at": "2027-01-01T07:36:28.231Z",
+  "seconds": 61,
+  "memory_mb": {
+    "db": 43,
+    "redis": 8,
+    "wrenlore": 370
+  }
 }

@@ -54,8 +54,10 @@ export function PermissionPicker({ value, onChange, place, error }: PickerProps)
               {thing.title}
             </legend>
             <div className="flex flex-wrap gap-x-4 gap-y-2 max-md:clear-left">
-              {thing.verbs.map((verb) => box(`${thing.name}.${verb}`, verbInWords(verb)))}
-              {thing.verbs.length > 1 && box(`${thing.name}.*`, 'everything')}
+              {thing.verbs.map((verb) =>
+                box(`${thing.name}.${verb}`, verbInWords(verb, thing.name)),
+              )}
+              {thing.verbs.length > 1 && box(`${thing.name}.*`, verbInWords('*', thing.name))}
             </div>
           </fieldset>
         ))}
@@ -77,7 +79,7 @@ function Others({ value, onChange }: Pick<PickerProps, 'value' | 'onChange'>) {
   return (
     <TextArea
       label="Other permissions"
-      hint="One in each line, such as servers.mount. Most people leave this empty."
+      hint="For those without a box, one in each line. Most people leave this empty."
       rows={2}
       value={text}
       onChange={(event) => {

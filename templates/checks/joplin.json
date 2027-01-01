@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.7.5",
-  "checked_at": "2026-12-31T09:39:56.473Z",
-  "seconds": 56
+  "checked_at": "2027-01-01T07:58:16.619Z",
+  "seconds": 66,
+  "memory_mb": {
+    "joplin": 285,
+    "postgres": 33
+  }
 }

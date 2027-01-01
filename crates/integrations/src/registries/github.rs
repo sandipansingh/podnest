@@ -1,7 +1,10 @@
 //! GitHub's registry for images:
 //! <https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry>
 
-use super::{ImageRegistry, plain::Plain};
+use super::{
+    ImageRegistry,
+    plain::{ONLY_FOR, Plain},
+};
 use crate::{Field, Label, Provider};
 
 inventory::submit! {
@@ -17,6 +20,7 @@ inventory::submit! {
                 "Create one on GitHub under Settings, Developer settings, with only the scope \
                  read:packages. GitHub's newer fine-grained tokens do not work for images.",
             ),
+            ONLY_FOR,
         ],
         open: |settings| Ok(Box::new(Plain::new("ghcr.io".into(), &settings)?)),
     }

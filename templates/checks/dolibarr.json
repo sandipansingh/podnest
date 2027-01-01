@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "24.0.2",
-  "checked_at": "2026-12-30T23:47:24.635Z",
-  "seconds": 84
+  "checked_at": "2027-01-01T07:16:51.950Z",
+  "seconds": 69,
+  "memory_mb": {
+    "dolibarr": 94,
+    "mariadb": 189
+  }
 }

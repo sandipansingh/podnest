@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T00:04:02.306Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T07:50:24.058Z",
+  "seconds": 79,
+  "memory_mb": {
+    "kokoro-web": 20
+  }
 }

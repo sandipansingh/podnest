@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.13.0",
-  "checked_at": "2026-12-31T08:04:21.394Z",
-  "seconds": 42
+  "checked_at": "2027-01-01T07:01:36.650Z",
+  "seconds": 51,
+  "memory_mb": {
+    "pingvin-share": 244
+  }
 }

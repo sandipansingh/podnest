@@ -3,7 +3,7 @@ import { Rocket } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { ComposeService, Deploy, Project, Service } from '../../api/schema'
+import type { ComposeService, ComposeVolume, Deploy, Project, Service } from '../../api/schema'
 import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
@@ -229,16 +229,21 @@ const COLUMNS: Column<ComposeService>[] = [
   {
     title: 'Address',
     wideOnly: true,
-    cell: ({ url }) =>
+    cell: ({ url, more_urls = [] }) =>
       url ? (
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          className="font-mono wrap-anywhere hover:underline"
-        >
-          {url.replace(/^https?:\/\//, '')}
-        </a>
+        <span className="flex flex-col items-start gap-1">
+          {[url, ...more_urls].map((page) => (
+            <a
+              key={page}
+              href={page}
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono wrap-anywhere hover:underline"
+            >
+              {page.replace(/^https?:\/\//, '')}
+            </a>
+          ))}
+        </span>
       ) : (
         <span className="text-muted">Only inside the project</span>
       ),
@@ -279,7 +284,19 @@ function Overview(props: Props) {
           id={({ name }) => name}
           empty="They are known after the first deploy."
           columns={COLUMNS}
-          actions={logLinkOf(service.id)}
+          actions={(part) => (
+            <>
+              {/* A copy such as web.2 restarts with the service that it is a copy of. */}
+              {live_deploy_id && !stopped && !part.name.includes('.') && (
+                <RestartPart
+                  {...props}
+                  name={part.name}
+                  hasCopies={parts.some(({ name }) => name.startsWith(`${part.name}.`))}
+                />
+              )}
+              {logLinkOf(service.id)(part)}
+            </>
+          )}
         />
         {noPage && (
           <p className="text-muted">
@@ -290,7 +307,44 @@ function Overview(props: Props) {
           </p>
         )}
       </Section>
+      {live_deploy_id && <Volumes key={live_deploy_id} service={service} />}
     </>
+  )
+}
+
+const VOLUMES: Column<ComposeVolume>[] = [
+  { title: 'Volume', cell: ({ name }) => <span className="wrap-anywhere">{name}</span> },
+  { title: 'Service', cell: ({ service }) => service },
+  {
+    title: 'Folder in the service',
+    cell: ({ path, read_only }) => (
+      <span className="font-mono wrap-anywhere">
+        {path}
+        {read_only && <span className="font-sans text-muted"> (only reads)</span>}
+      </span>
+    ),
+  },
+]
+
+/** What keeps the data of the live version. Nothing stands here if it has no volumes. */
+function Volumes({ service }: { service: Service }) {
+  const params = { path: { id: service.id } }
+  const volumes = api.useQuery('get', '/compose/{id}/volumes', { params })
+  if (volumes.data?.items.length === 0) return null
+  return (
+    <Section title="Volumes" about="Their files stay when a service starts again or is deployed.">
+      <Load query={volumes}>
+        {({ items }) => (
+          <Table
+            label="Volumes"
+            rows={items}
+            id={(one) => `${one.name} ${one.service} ${one.path}`}
+            empty="It has no volumes."
+            columns={VOLUMES}
+          />
+        )}
+      </Load>
+    </Section>
   )
 }
 
@@ -328,7 +382,47 @@ function Newest({ deploy }: { deploy: Deploy }) {
   )
 }
 
-/** One log at a time, because each service writes its own. */
+/** Restarts one service of the project, while the others keep running. */
+function RestartPart(props: Props & { name: string; hasCopies: boolean }) {
+  const { service, name, hasCopies } = props
+  const [asking, setAsking] = useState(false)
+  const can = useCan()
+  const refresh = useRefresh()
+  const restart = api.useMutation('post', '/compose/{id}/services/{name}/restart', {
+    onSuccess: async () => {
+      setAsking(false)
+      await refresh()
+    },
+  })
+  if (!can('services.restart', placeOf(props))) return null
+  return (
+    <>
+      <Button look="warn-soft" aria-label={`Restart ${name}`} onClick={() => setAsking(true)}>
+        Restart
+      </Button>
+      {asking && (
+        <Confirm
+          look="warn"
+          title={`Restart ${name}?`}
+          action="Restart service"
+          pending={restart.isPending}
+          error={restart.error}
+          onConfirm={() => restart.mutate({ params: { path: { id: service.id, name } } })}
+          close={() => {
+            restart.reset()
+            setAsking(false)
+          }}
+        >
+          <p>
+            {hasCopies ? 'All its copies restart, so it' : 'It'} does not answer for a moment. The
+            other services keep running.
+          </p>
+        </Confirm>
+      )}
+    </>
+  )
+}
+
 /** Stop, start and restart without a new version. */
 function Power(props: Props) {
   const { service } = props

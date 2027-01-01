@@ -6,6 +6,7 @@
 //!
 //! What containers may reach is not decided here, and ports that Docker opens go past this firewall.
 
+mod daily;
 mod images;
 mod parse;
 mod script;
@@ -29,6 +30,7 @@ use russh::keys::{HashAlg, PrivateKey};
 use serde::Deserialize;
 use tokio::time::{Instant, sleep};
 
+pub use daily::{order_due, tell};
 pub use images::{Holes, SCANNER, Scanner, allow, allow_with, scan_with};
 pub(crate) use images::{leave, turn};
 pub use shell::Shell;
@@ -153,6 +155,10 @@ async fn look(engine: &Engine, safety: &Safety, server_id: &str) -> Result<()> {
     let report = safety.report(now).await?;
     let tx = cx.db.begin_write().await?;
     area::save(&tx, server_id, &report).await?;
+    if let Some(mut daily) = area::daily(&*tx, server_id).await? {
+        daily.take(&report);
+        area::save_daily(&tx, server_id, &daily).await?;
+    }
     // By then it was kept, or it took itself back. If that time is over and it still waits, the server
     // cannot do it, and each look would order the next one at once.
     if let Some(pending) = &report.pending
@@ -170,7 +176,7 @@ async fn look(engine: &Engine, safety: &Safety, server_id: &str) -> Result<()> {
         }
     }
     tx.commit().await?;
-    Ok(())
+    tell(engine, server_id, &report).await
 }
 
 async fn change(engine: &Engine, server_id: &str, id: &str, step: &Step) -> Result<()> {

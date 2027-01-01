@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.47.0",
-  "checked_at": "2026-12-30T23:52:33.569Z",
-  "seconds": 17
+  "checked_at": "2027-01-01T08:07:41.311Z",
+  "seconds": 19,
+  "memory_mb": {
+    "dufs": 2
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "28.4.0",
-  "checked_at": "2026-12-30T21:57:30.057Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T07:18:19.688Z",
+  "seconds": 34,
+  "memory_mb": {
+    "gitea": 80
+  }
 }

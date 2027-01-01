@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.8.4",
-  "checked_at": "2026-12-31T09:33:20.896Z",
-  "seconds": 37
+  "checked_at": "2027-01-01T07:43:14.927Z",
+  "seconds": 34,
+  "memory_mb": {
+    "heimdall": 144
+  }
 }

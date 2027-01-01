@@ -21,14 +21,14 @@ use podnest_actions::{
         },
         gate::SetLoginGate,
         services::{ChangeService, CreateService, SourceSpec},
-        volumes::{CreateVolume, DeleteVolume, RestoreVolume},
+        volumes::{ChangeVolume, CreateVolume, DeleteVolume, RestoreVolume},
     },
     set_instance_team,
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{deploys, domains, jobs, services, settings},
-    kinds::{DeployState, ServiceKind, SourceKind},
+    entities::{deploys, domains, jobs, servers, services, settings},
+    kinds::{DeployState, DeployTrigger, ServiceKind, SourceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -99,11 +99,29 @@ fn a_good_app_goes_live() {
 }
 
 #[test]
+fn an_older_commit_that_was_never_deployed_goes_live() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let older = app.push_text("version one");
+        app.push_text("version two");
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, "version two");
+
+        let chosen = app.deploy_commit(&older).await;
+        assert_eq!(chosen.state, DeployState::Ready, "{:?}", chosen.reason);
+        assert_eq!(chosen.commit_sha, Some(older));
+        assert_eq!(app.live().await, Some(chosen.id));
+        assert_eq!(app.visit("/").await.1, "version one");
+    });
+}
+
+#[test]
 fn an_app_and_its_build_know_their_address_commit_and_branch() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        let facts = "$PODNEST_URL $PODNEST_COMMIT $PODNEST_BRANCH";
+        let facts = "$PODNEST_URL $PODNEST_COMMIT $PODNEST_BRANCH $PODNEST_SERVER";
         let dockerfile = SITE.replace(
             "CMD",
             &format!(
@@ -118,7 +136,8 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
         let log = world.log(&deploy.id).await.join("\n");
         assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}", deploy.reason);
         let url = "https://shop.apps.test";
-        assert_eq!(app.visit("/run").await.1, format!("{url} {commit} main\n"));
+        let server = servers::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap().name;
+        assert_eq!(app.visit("/run").await.1, format!("{url} {commit} main {server}\n"));
         assert_eq!(app.visit("/build").await.1, format!("{url} {commit}\n"));
         // They are no secrets, so the log shows them.
         assert!(log.contains(&format!("{url} {commit}")), "{log}");
@@ -142,8 +161,49 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
         tx.commit().await.unwrap();
         app.env("PODNEST_BRANCH", "mine").await;
         assert_eq!(app.deploy().await.state, DeployState::Ready);
-        assert_eq!(app.visit("/run").await.1, format!("https://shop.test {commit} mine\n"));
+        assert_eq!(
+            app.visit("/run").await.1,
+            format!("https://shop.test {commit} mine {server}\n")
+        );
         assert_eq!(app.visit("/build").await.1, format!("https://shop.test {commit}\n"));
+        app.env("PODNEST_SERVER", "blue").await;
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/run").await.1, format!("https://shop.test {commit} mine blue\n"));
+    });
+}
+
+#[test]
+fn a_dockerfile_gets_its_arguments_from_env_vars_that_are_not_secret() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let open = "a=1, \"b\" $c\nand more";
+        // The last one reaches every step of a Dockerfile, also without an `ARG`.
+        for (name, value) in
+            [("OPEN", open), ("BUILDKIT_SYNTAX", "x"), ("HTTP_PROXY", "http://proxy.test")]
+        {
+            app.open_env(name, value).await;
+        }
+        app.env("HIDDEN", "sesame").await;
+        app.env("MOUNTED", "poppy").await;
+        let dockerfile = SITE.replace(
+            "CMD",
+            "ARG OPEN HIDDEN\nARG MOUNTED BUILDKIT_SYNTAX\n\
+             RUN printf '%s|' \"$OPEN\" \"$HIDDEN\" \"$HTTP_PROXY\" >/app/www/arguments\n\
+             RUN --mount=type=secret,id=MOUNTED true\nCMD",
+        );
+        app.push(&[("Dockerfile", &dockerfile), ("www/index.html", "one")]);
+        let deploy = app.deploy().await;
+        let log = world.log(&deploy.id).await.join("\n");
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}", deploy.reason);
+        assert_eq!(app.visit("/arguments").await.1, format!("{open}|||"));
+        assert!(log.contains("\"ARG HIDDEN\", but HIDDEN is a secret"), "{log}");
+        assert!(!log.contains("ARG MOUNTED\", but") && !log.contains("sesame"), "{log}");
+
+        // A new value is not taken from the cache.
+        app.change_env("OPEN", "two").await;
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/arguments").await.1, "two|||");
     });
 }
 
@@ -242,6 +302,27 @@ fn a_first_version_stopped_in_the_last_moment_has_no_address() {
     });
 }
 
+fn fact<'a>(told: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+    let all = told["facts"].as_array().unwrap();
+    all.iter().find(|fact| fact["name"] == name).and_then(|fact| fact["value"].as_str())
+}
+
+#[test]
+fn a_message_about_a_private_app_has_no_address() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.set("reach", json!("private")).await;
+        app.push_text("version one");
+        world.wants(json!(["deploy.live"])).await;
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+        let told = world.told_of("deploy.live").await;
+        assert_eq!((told.len(), fact(&told[0], "Address")), (1, None));
+        assert!(fact(&told[0], "Commit").is_some());
+    });
+}
+
 #[test]
 fn a_place_that_asks_for_it_hears_that_a_deploy_worked() {
     run(async {
@@ -265,6 +346,12 @@ fn a_place_that_asks_for_it_hears_that_a_deploy_worked() {
         assert_eq!(told[0]["text"], "The new version is live.");
         let number = json!({ "name": "Deploy", "value": format!("#{}", second.number) });
         assert!(told[0]["facts"].as_array().unwrap().contains(&number));
+        // It says which commit runs, and where.
+        let commit = &second.commit_sha.as_deref().unwrap()[..7];
+        assert!(told[0]["facts"].as_array().unwrap().contains(&json!({
+            "name": "Commit", "value": commit
+        })));
+        assert_eq!(fact(&told[0], "Address"), Some("https://shop.apps.test"));
 
         // A person who goes back knows it already.
         switch_to(&world.engine, &app.id, &first.id).await.unwrap();
@@ -424,6 +511,62 @@ fn the_newest_push_wins() {
         assert_eq!(app.live().await, Some(third));
         assert_eq!(world.deploy(&second).await.state, DeployState::Canceled);
         assert_eq!(app.visit("/").await.1, "third");
+    });
+}
+
+#[test]
+fn a_newer_push_stops_a_build_if_the_app_wants_that() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let slow = |text: &str, at: &str, seconds: u32| {
+            app.push(&[
+                ("Dockerfile", &SITE.replace("COPY", &format!("RUN sleep {seconds}\nCOPY"))),
+                ("www/index.html", text),
+                ("at", at),
+            ]);
+        };
+        let push = async || {
+            let mut push = CreateDeploy::new(&app.id, None);
+            push.trigger = DeployTrigger::Push;
+            world.act(push).await.id
+        };
+        let until = async |id: &str, state: DeployState| {
+            while world.deploy(id).await.state != state {
+                sleep(Duration::from_millis(50)).await;
+            }
+        };
+        app.set("newest_build_only", json!(true)).await;
+        slow("first", "1", 120);
+        let first = push().await;
+        world.work.look().await.unwrap();
+        until(&first, DeployState::Building).await;
+        // A deploy that a person starts stops nothing.
+        let by_hand = app.queue().await;
+        assert_eq!(world.deploy(&first).await.state, DeployState::Building);
+
+        app.set("before_live_command", json!("sleep 8")).await;
+        slow("second", "2", 1);
+        let start = Instant::now();
+        let second = push().await;
+        let old = world.deploy(&first).await;
+        assert_eq!(old.state, DeployState::Canceled);
+        assert_eq!(old.reason.as_deref(), Some("A newer deploy was started."));
+        assert_eq!(world.deploy(&by_hand).await.state, DeployState::Canceled);
+
+        // It has its image, so the next push lets it go on.
+        let third = async {
+            until(&second, DeployState::Starting).await;
+            let third = push().await;
+            assert_eq!(world.deploy(&second).await.state, DeployState::Starting);
+            third
+        };
+        let (third, ()) = tokio::join!(third, world.finish());
+        assert!(start.elapsed() < Duration::from_secs(100), "the old build went on");
+        assert_eq!(world.deploy(&second).await.state, DeployState::Ready);
+        world.finish().await;
+        assert_eq!(app.live().await, Some(third));
+        assert_eq!(app.visit("/").await.1, "second");
     });
 }
 
@@ -713,6 +856,16 @@ fn the_files_in_a_volume_stay() {
         let label = r#"{{index .Labels "dev.podnest.environment"}}"#;
         let label = docker(&["volume", "inspect", "-f", label, &volume]);
         assert_eq!(label.trim(), environment);
+
+        // Its files get an owner once a person chose one.
+        assert_eq!(inside(&one, "stat -c %u:%g /srv/uploads/picture").trim(), "0:0");
+        let owner = Some("1000:1001".to_owned());
+        let (service_id, id) = (app.id.clone(), volume.clone());
+        world.act(ChangeVolume { service_id, id, name: None, mount_path: None, owner }).await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        let owners = inside(&one, "stat -c %u:%g /srv/uploads /srv/uploads/picture");
+        assert_eq!(owners, "1000:1001\n1000:1001");
     }));
 }
 
@@ -1063,6 +1216,33 @@ fn a_patch_changes_the_code_before_the_build() {
 }
 
 #[test]
+fn a_dockerfile_gets_the_git_folder_only_if_its_app_wants_that() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let look = "COPY . /app\nRUN cat /app/.git/HEAD > /app/www/index.html || echo none > /app/www/index.html\n";
+        let site = SITE.replace("COPY . /app\n", look);
+        let first = app.push(&[("Dockerfile", &*site), ("www/index.html", "one")]);
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, "none\n");
+
+        app.set("keep_git", json!(true)).await;
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, format!("{first}\n"));
+
+        // Everyone could read the code there.
+        app.set("build", json!({ "method": "static", "dir": "." })).await;
+        let site = app.deploy().await;
+        assert_eq!(site.state, DeployState::Ready, "{:?}", site.reason);
+        assert_eq!(app.visit("/www/").await.0, 200);
+        assert_eq!(app.visit("/.git/HEAD").await.0, 404);
+        assert!(
+            world.log(&site.id).await.iter().any(|line| line.contains("Git folder is left out"))
+        );
+    });
+}
+
+#[test]
 fn settings_come_from_a_file_in_the_repository() {
     run(async {
         let world = World::new().await;
@@ -1074,6 +1254,7 @@ fn settings_come_from_a_file_in_the_repository() {
                 ("web.Dockerfile", &page),
                 ("www/index.html", "one"),
                 ("podnest.toml", file),
+                (".env.example", "API_KEY=hunter2\nPORT=3000\n"),
             ])
         };
         let good = "port = 4000\nhealth_path = \"/\"\nbefore_live_command = \"echo moved\"\n\
@@ -1083,6 +1264,8 @@ fn settings_come_from_a_file_in_the_repository() {
         assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
         assert_eq!(app.visit("/").await.1, "one");
         assert_eq!(one.settings.0["port"], 4000);
+        let expected = json!({ "file": ".env.example", "names": ["API_KEY", "PORT"] });
+        assert_eq!(one.expected_env.unwrap().0, expected);
         let log = world.log(&one.id).await.join("\n");
         assert!(log.contains("From podnest.toml: ") && log.contains("moved"), "{log}");
 
@@ -1310,6 +1493,39 @@ fn a_registry_that_is_busy_for_a_moment_is_asked_again() {
 }
 
 #[test]
+fn an_image_for_another_processor_is_not_called_missing() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let builder = &world.engine.builder;
+        let name = format!("podnest-app/{}:one", world.environment);
+        // It wakes the builder, whose network the second registry gets.
+        let hub = "docker.io/library/busybox:1.37";
+        take_with_builder(builder, &*host, hub, None, &name).await.unwrap();
+        let outside = Registry::private().await;
+        let image = outside.publish_for_nobody("acme/shop:1").await;
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let inside = outside.private_inside(world.buildkit(), free);
+        let there = format!("{}/acme/shop:1", inside.address);
+        let login = |registry: &Registry| Login {
+            registry: registry.address.clone(),
+            username: USERNAME.into(),
+            password: PASSWORD.into(),
+        };
+        let (here, there) = (login(&outside), (there, login(&inside)));
+        for failed in [
+            host.take_image(&image, Some(&here), &name).await,
+            take_with_builder(builder, &*host, &there.0, Some(&there.1), &name).await,
+        ] {
+            let why = failed.unwrap_err().public_message();
+            assert!(why.contains("no version for this server's processor"), "{why}");
+            assert!(why.contains("amd64") || why.contains("arm64"), "{why}");
+            assert!(!why.contains("not found") && !why.contains("connection"), "{why}");
+        }
+    });
+}
+
+#[test]
 fn a_private_image_needs_the_login_of_its_connection() {
     run(async {
         let world = World::new().await;
@@ -1337,8 +1553,12 @@ fn a_private_image_needs_the_login_of_its_connection() {
         assert!(!wrong.contains("wrong-password"), "{wrong}");
 
         connection(&registry.address, PASSWORD).await;
+        world.wants(json!(["deploy.live"])).await;
         let deploy = app.deploy().await;
         assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+        // There is no commit, so the message names the image.
+        let told = world.told_of("deploy.live").await;
+        assert_eq!((fact(&told[0], "Image"), fact(&told[0], "Commit")), (Some(&*image), None));
         assert!(app.visit("/").await.1.contains("private"));
         assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
 
@@ -1565,6 +1785,7 @@ fn no_other_name_of_docker_hub_gets_around_the_list() {
                 method: Method::Auto,
                 args: [].into(),
                 env: [].into(),
+                open: None,
                 facts: Default::default(),
                 no_cache: false,
                 login: None,

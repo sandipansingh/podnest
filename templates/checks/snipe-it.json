@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v8.8.3",
-  "checked_at": "2026-12-31T08:33:34.130Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T07:38:52.090Z",
+  "seconds": 56,
+  "memory_mb": {
+    "app": 98,
+    "mariadb": 122
+  }
 }

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "11-apache",
-  "checked_at": "2026-12-30T23:52:07.644Z",
-  "seconds": 55
+  "checked_at": "2027-01-01T08:07:42.283Z",
+  "seconds": 62,
+  "memory_mb": {
+    "drupal": 26,
+    "postgres": 25
+  }
 }

@@ -5,7 +5,10 @@ mod image;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use podnest_actions::{
     Actor,
@@ -127,6 +130,7 @@ pub(crate) async fn ask(
             newest(&url, None, source::reach(engine, found).await?).await?.branch
         }
     };
+    source::is_known(engine, found, source).await?;
     save_branch(engine, row, &branch).await?;
 
     let commit = row.commit_sha.clone().unwrap_or_default();
@@ -136,7 +140,14 @@ pub(crate) async fn ask(
     let image = crate::deploy::image_name(row);
     std::fs::write(
         folder.script(),
-        script(source, settings, facts, &commit, &image, &engine.builder.railpack_image)?,
+        script(
+            source,
+            settings,
+            (facts, &crate::deploy::facts::open(env)),
+            &commit,
+            &image,
+            &engine.builder.railpack_image,
+        )?,
     )?;
 
     let start = StartWorkflow {
@@ -213,7 +224,7 @@ fn quote(text: &str) -> String {
 fn script(
     source: &SourceSpec,
     settings: &AppSettings,
-    facts: &BTreeMap<String, String>,
+    (facts, open): (&BTreeMap<String, String>, &BTreeSet<String>),
     commit: &str,
     image: &str,
     railpack: &str,
@@ -250,6 +261,8 @@ fn script(
     }
     let facts = facts.iter().map(|(name, value)| quote(&format!("{name}={value}")));
     script += &format!("facts=({})\n", facts.collect::<Vec<_>>().join(" "));
+    let open = open.iter().map(|name| quote(name));
+    script += &format!("open=({})\n", open.collect::<Vec<_>>().join(" "));
     Ok(script + SCRIPT)
 }
 

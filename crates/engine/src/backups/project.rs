@@ -19,6 +19,7 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     values::Json,
 };
+use podnest_integrations::backup_stores::BackupStore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -31,7 +32,8 @@ use crate::{
     Engine, commands,
     compose::{self, COMPOSE},
     deploy::{self, DEPLOY, SERVICE},
-    host::{HELPER_IMAGE, Host},
+    host::{HELPER_IMAGE, Host, RESERVED_BYTES, SpaceOf},
+    templates::Copies,
 };
 
 /// Where the helper sees the volumes, each in a folder with its ID.
@@ -137,6 +139,30 @@ pub(super) fn helper(name: String, service: &services::Model) -> ContainerSpec {
     }
 }
 
+fn helper_of(service_id: &str) -> String {
+    format!("backup-{service_id}")
+}
+
+/// As Docker knows them.
+fn names(volumes: &[volumes::Model]) -> Vec<String> {
+    volumes.iter().map(|row| row.id.clone()).collect()
+}
+
+/// Whether this much can be written without taking the last space of the disk.
+fn fits(place: &str, size: u64, free: u64) -> Result<()> {
+    let free = free.saturating_sub(RESERVED_BYTES);
+    if size <= free {
+        return Ok(());
+    }
+    let gb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    Err(Error::conflict(format!(
+        "{place} has no room for these files. They need {:.1} GB, and {:.1} GB can be used. Free \
+         some space and try again.",
+        gb(size),
+        gb(free)
+    )))
+}
+
 /// An app or project whose containers are stopped. The lock keeps repair and deploys away until this is
 /// dropped.
 struct Resting {
@@ -164,7 +190,37 @@ impl Backups<'_> {
         service.ok_or_else(|| Error::not_found("service"))
     }
 
-    async fn rest(&self, service_id: &str) -> Result<Resting> {
+    /// Fails if the files of this backup would fill the server's disk. Those of now make room first, but
+    /// only in the volumes that it holds: a newer one stays as it is.
+    ///
+    /// Known limit: millions of tiny files take more on a disk than in an archive, because a disk gives
+    /// each at least one block. The reserve of `fits` covers about half a million.
+    pub(super) async fn check_volumes(
+        &self,
+        service: &services::Model,
+        backup: &backups::Model,
+    ) -> Result<()> {
+        let host = self.engine.host(&service.server_id).await?;
+        let volumes = volumes_of(self.engine.cx.db.read(), &service.id).await?;
+        let (contents, _) = Contents::read(self.read(&backup.id).await?).await?;
+        let volumes: Vec<String> =
+            contents.places(&volumes)?.into_values().map(str::to_owned).collect();
+        let (service_id, environment_id) = (&*service.id, &*service.environment_id);
+        let of = SpaceOf { service_id, environment_id, volumes: &volumes };
+        let used: u64 = match host.space(of).await {
+            Ok(used) => used.volumes.values().sum(),
+            // Too many files to count. That is no reason to refuse somebody their data.
+            Err(error) => {
+                tracing::warn!("nobody knows whether {} fits: {error}", backup.id);
+                return Ok(());
+            }
+        };
+        let size = backup.size_bytes.unwrap_or_default().try_into().unwrap_or_default();
+        fits("The server", size, host.disk().await?.free_bytes.saturating_add(used))
+    }
+
+    /// `place` is where its files will go, if they are read.
+    async fn rest(&self, service_id: &str, place: Option<&dyn BackupStore>) -> Result<Resting> {
         let lock = compose::lock(service_id).await;
         let service = self.service(service_id).await?;
         let volumes = volumes_of(self.engine.cx.db.read(), service_id).await?;
@@ -174,6 +230,15 @@ impl Backups<'_> {
         let host = self.engine.host(&service.server_id).await?;
         // Everything that can fail comes before it stops.
         host.pull_image(HELPER_IMAGE).await?;
+        if let Some(place) = place
+            && let Some(free) = place.free_bytes().await
+        {
+            // Only with the lock, because an update of a one-click service uses the same helper.
+            let environment_id = &service.environment_id;
+            let files = Copies { host: &*host, environment_id, service_id };
+            // A file with holes is as long in the backup as it says it is.
+            fits("The place for backups", files.size(&names(&volumes)).await?, free)?;
+        }
         if is_project(&service) {
             compose::stop(self.engine, service_id).await?;
         } else {
@@ -185,8 +250,12 @@ impl Backups<'_> {
     /// Stops a project, and returns its files. It rests until `Copying::end`, which must be called
     /// however the copy goes. After that, `wake` starts it again. If engine ends before that,
     /// repair does.
-    pub(super) async fn copy_project(&self, service_id: &str) -> Result<(Copying, BoxRead)> {
-        let project = self.rest(service_id).await?;
+    pub(super) async fn copy_project(
+        &self,
+        service_id: &str,
+        place: &dyn BackupStore,
+    ) -> Result<(Copying, BoxRead)> {
+        let project = self.rest(service_id, Some(place)).await?;
         let mounts = project.volumes.iter().map(|row| (&*row.id, &*row.id)).collect();
         let helper = project.helper(&mounts, true).await?;
         let volumes = project.volumes.iter();
@@ -210,12 +279,28 @@ impl Backups<'_> {
         }
     }
 
+    /// Lets a service run again whose copy was dropped halfway, without `Copying::end`.
+    pub(super) async fn end_rest(&self, row: &backups::Model) -> Result<()> {
+        let Some(id) = &row.service_id else { return Ok(()) };
+        let service = self.service(id).await?;
+        if !is_of_files(row, &service) {
+            return Ok(());
+        }
+        // Other work uses a helper with the same name, but only with the lock.
+        let lock = compose::lock_soon(id).await?;
+        let host = self.engine.host(&service.server_id).await?;
+        let removed = host.remove(&helper_of(id)).await;
+        drop(lock);
+        self.wake(id).await?;
+        removed
+    }
+
     /// Puts the files of a backup in place of those in the volumes. Call `wake` afterwards.
     pub(super) async fn load_project(&self, service_id: &str, data: BoxRead) -> Result<()> {
         let (contents, files) = Contents::read(data).await?;
         // Looked at once before anything stops, and again when nobody can change them any more.
         contents.places(&volumes_of(self.engine.cx.db.read(), service_id).await?)?;
-        let project = self.rest(service_id).await?;
+        let project = self.rest(service_id, None).await?;
         let mounts = contents.places(&project.volumes)?;
         let helper = project.helper(&mounts, false).await?;
         let mut command = ["sh", "-c", UNPACK, "sh"].map(String::from).to_vec();
@@ -320,7 +405,7 @@ impl Resting {
                 (SERVICE.to_owned(), id.clone()),
                 (COMPOSE.to_owned(), "backup".to_owned()),
             ]),
-            ..helper(format!("backup-{id}"), &self.service)
+            ..helper(helper_of(id), &self.service)
         };
         self.host.remove(&spec.name).await?;
         self.host.start(&spec).await

@@ -27,7 +27,20 @@ What TLS does depends on the [kind of database](/docs/databases/engines/).
   data.
 
 You can download the database's certificate on the same tab, so that a program can check that it
-talks to this database. In PostgreSQL that is `sslmode=verify-ca` with `sslrootcert`.
+talks to this database:
+
+| Program | Settings |
+|---|---|
+| PostgreSQL | `sslmode=verify-full` and `sslrootcert` with the file |
+| MySQL | `ssl-mode=VERIFY_IDENTITY` and `ssl-ca` with the file |
+| MongoDB | `tls=true` and `tlsCAFile` with the file |
+
+The certificate is good for the address that Podnest shows. If your programs use another one, such as
+a domain of your own, choose **New certificate** and type it. Do the same if the server gets another
+address. Programs that check the old certificate need the new one.
+
+A database that was opened with an older version of Podnest keeps its certificate, which does not name
+the address. Use `sslmode=verify-ca` or `ssl-mode=VERIFY_CA` with it, or make a new one.
 
 Apps in the same environment can always connect without TLS.
 

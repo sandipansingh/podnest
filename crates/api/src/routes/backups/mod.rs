@@ -16,7 +16,8 @@ use axum::{
 use podnest_actions::{
     Ref,
     areas::backups::{
-        self as area, CreateBackup, DeleteBackup, FROM_FILE_FOLDER, RestoreData, target_of,
+        self as area, CreateBackup, DeleteBackup, FROM_FILE_FOLDER, RestoreData, StopBackup,
+        target_of,
     },
 };
 use podnest_core::{Error, Result, created_at_ms};
@@ -45,6 +46,7 @@ pub fn routes() -> Routes {
         .read(routes!(read))
         .change::<CreateBackup>(routes!(create))
         .change::<RestoreData>(routes!(restore))
+        .change::<StopBackup>(routes!(stop))
         .change::<DeleteBackup>(routes!(delete));
     recovery::add(verify::add(plans::add(stores::add(download::add(import::add(routes))))))
 }
@@ -78,6 +80,9 @@ pub struct Backup {
     /// What was wrong with it. Empty if the check passed
     pub verify_result: Option<String>,
     pub expires_at: Option<i64>,
+    /// What else the database's server held that is not in this backup, each in words, such as `the
+    /// database reports`. An empty list means that nothing is missing. Empty if that is not known
+    pub left_out: Option<Vec<String>>,
     /// The newest check, also one that waits or runs
     pub check: Option<BackupTask>,
     /// The newest restore, also one that waits or runs
@@ -121,10 +126,15 @@ impl From<backups::Model> for Backup {
             verified_at: row.verified_at,
             verify_result: row.verify_result,
             expires_at: row.expires_at,
+            left_out: row.left_out.as_ref().and_then(left_out),
             check: None,
             restore: None,
         }
     }
+}
+
+fn left_out(saved: &podnest_db::values::Json) -> Option<Vec<String>> {
+    Vec::deserialize(&saved.0).ok()
 }
 
 /// Fills in what the jobs know: why a backup failed, its newest check and its newest restore.
@@ -295,6 +305,21 @@ async fn restore(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let without_copy = options.without_copy.unwrap_or(false);
     caller.change(&state, plan, RestoreData::new(id, without_copy).into_service(options.into)).await
+}
+
+/// Stop a backup that waits or runs
+///
+/// What is there of its file is removed. An app or project that is offline for it runs again after a
+/// few seconds. Its state is then `failed`.
+#[utoipa::path(post, path = "/backups/{id}/stop", operation_id = "stop_backup",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn stop(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, StopBackup { id }).await
 }
 
 /// Delete a backup for good

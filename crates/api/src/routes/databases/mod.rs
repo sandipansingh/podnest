@@ -12,8 +12,9 @@ use podnest_actions::{
     Access, ActorKind, LOCAL_SERVER, Ref, Target,
     areas::{
         databases::{
-            self, ChangeDatabase, ConnectApp, CreateDatabase, GoBackToVersion, Limits, NewDatabase,
-            OpenTunnel, SetPassword, SetPublicAccess, UpgradeDatabase,
+            self, ChangeDatabase, ConnectApp, CreateDatabase, EmptyDatabase, GoBackToVersion,
+            Limits, NewDatabase, OpenTunnel, RenewCertificate, SetPassword, SetPublicAccess,
+            UpgradeDatabase,
         },
         env_vars::{ConnectDatabase, DatabasePart, DisconnectDatabase},
         services::Found,
@@ -43,10 +44,12 @@ pub fn routes() -> Routes {
         .read(routes!(open_tunnel))
         .change::<SetPassword>(routes!(set_password))
         .change::<SetPublicAccess>(routes!(set_public_access))
+        .change::<RenewCertificate>(routes!(renew_certificate))
         .change::<ConnectApp>(routes!(connect_app))
         .read(routes!(versions))
         .change::<UpgradeDatabase>(routes!(update_version))
         .change::<GoBackToVersion>(routes!(go_back))
+        .change::<EmptyDatabase>(routes!(empty))
         .change::<ConnectDatabase>(routes!(connect_database))
         .change::<DisconnectDatabase>(routes!(disconnect_database))
 }
@@ -69,9 +72,12 @@ pub struct DatabaseConnection {
     /// or its connection is not encrypted
     pub tls_only: bool,
     /// With this file, a program can check that it talks to this database, such as with
-    /// `sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
+    /// `sslmode=verify-full` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
     /// TLS
     pub certificate: Option<String>,
+    /// The addresses that the certificate is good for. If a program uses another one, it can only
+    /// check who signed it, such as with `sslmode=verify-ca`
+    pub certificate_names: Vec<String>,
     /// Holds the word PASSWORD in place of the password
     pub url_without_password: String,
     /// Whether it is a file, such as SQLite. Apps then get its folder, and `host` and `port` are
@@ -183,6 +189,16 @@ pub struct DatabaseOverview {
     pub state: DatabaseState,
     /// Why the last change failed. After an update that failed, the version from before goes on
     pub problem: Option<String>,
+    /// Set if its data is not in its volume, so it would be lost with its container. Podnest then
+    /// refuses changes to it. Make a backup, and restore it into a new database
+    pub misplaced: Option<MisplacedData>,
+}
+
+/// An image that keeps the data in another folder than the version that is set
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct MisplacedData {
+    /// The main version that the new database needs. Empty if the image does not say it
+    pub version: Option<String>,
 }
 
 impl From<databases::Overview> for DatabaseOverview {
@@ -202,6 +218,7 @@ impl From<databases::Overview> for DatabaseOverview {
             version: found.version,
             state,
             problem: found.problem,
+            misplaced: found.misplaced.map(|found| MisplacedData { version: found.version }),
         }
     }
 }
@@ -259,6 +276,7 @@ async fn connection(
         tls: found.tls,
         tls_only: found.tls_only,
         certificate: found.certificate,
+        certificate_names: found.certificate_names,
         url_without_password: found.url_without_password,
     }))
 }
@@ -370,7 +388,32 @@ async fn set_public_access(
     Body(new): Body<PublicAccess>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let PublicAccess { enabled, port, tls } = new;
-    caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls }).await
+    let dashboard = state.config.dashboard_domain.clone();
+    caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls, dashboard }).await
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewDatabaseCertificate {
+    /// A domain or an IP address that programs use, in addition to the one that Podnest shows
+    pub address: Option<String>,
+}
+
+/// Make a new certificate for a database that is open to the internet
+///
+/// For one that is older than the address of the server, or if programs use another address. Programs
+/// that check the old one need the new one. The database restarts.
+#[utoipa::path(post, path = "/databases/{id}/certificate",
+    operation_id = "renew_database_certificate", params(("id" = String, Path)),
+    request_body = NewDatabaseCertificate, responses((status = 200, body = Changed<Id>)))]
+async fn renew_certificate(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(NewDatabaseCertificate { address }): Body<NewDatabaseCertificate>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let dashboard = state.config.dashboard_domain.clone();
+    caller.change(&state, plan, RenewCertificate { id, address, dashboard }).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -402,18 +445,18 @@ pub struct DatabaseVersions {
     pub version: String,
     /// The newer ones that you can update to, the recommended one first
     pub newer: Vec<String>,
-    /// What the database was before its last change of the version. Empty after 7 days
+    /// What the database was before its last update, or before it was emptied. Empty after 7 days
     pub way_back: Option<DatabaseWayBack>,
 }
 
-/// The version and the data from right before an update
+/// The version and the data from right before an update, or before the database was emptied
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct DatabaseWayBack {
     pub volume_id: String,
     pub version: String,
     /// Its own image, if it had one
     pub image: Option<String>,
-    /// When the version was changed. What was saved later is not in it
+    /// When that was. What was saved later is not in it
     pub since: i64,
     /// When it is gone
     pub until: i64,
@@ -477,7 +520,7 @@ pub struct DatabaseGoBack {
     pub volume_id: String,
 }
 
-/// Go back to the version and the data from before an update
+/// Go back to the version and the data from before an update, or from before it was emptied
 ///
 /// What was saved since then is not in it. Podnest keeps that for 7 days, so you can change your mind.
 #[utoipa::path(post, path = "/databases/{id}/go-back", operation_id = "go_back_to_database_version",
@@ -491,6 +534,21 @@ async fn go_back(
     Body(DatabaseGoBack { volume_id }): Body<DatabaseGoBack>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, GoBackToVersion { id, volume_id }).await
+}
+
+/// Empty a database
+///
+/// It starts again without any data. Its address, password, version and settings stay, and so do its
+/// backups. For 7 days you can go back to the data from before.
+#[utoipa::path(post, path = "/databases/{id}/empty", operation_id = "empty_database",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn empty(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, EmptyDatabase::new(id)).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   Bot,
   CircleCheck,
@@ -18,6 +18,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, focus, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { Table, Tools } from '../../ui/Table'
+import { AskAgain, useAgain } from '../account/again'
 import { readAll, useProjects, useRefresh } from '../projects/data'
 import { PermissionPicker } from '../teams/PermissionPicker'
 import { Face, Filter, FormWindow, IconButton, Named, OnlyOnce, Rights, When } from '../teams/parts'
@@ -60,7 +61,7 @@ export default function ApiKeys() {
   return (
     <Screen
       title="API keys"
-      about="For the command line, scripts and AI tools. A key can never do more than the person it belongs to."
+      about="For the command line, scripts and AI tools. A key can never do more than the person or team it belongs to."
       actions={<Button onClick={() => setAdding(true)}>New key</Button>}
     >
       {made && (
@@ -73,14 +74,16 @@ export default function ApiKeys() {
           <p>Save it now, for example in a password manager. It is not shown again.</p>
         </OnlyOnce>
       )}
-      {adding && (
-        <NewKey
-          done={(key) => {
-            setMade(key)
-            setAdding(false)
-          }}
-          close={() => setAdding(false)}
-        />
+      {adding && me.data && (
+        <AskAgain me={me.data} why="a key of the team works without you">
+          <NewKey
+            done={(key) => {
+              setMade(key)
+              setAdding(false)
+            }}
+            close={() => setAdding(false)}
+          />
+        </AskAgain>
       )}
       <Load query={me}>
         {({ id }) => <Load query={keys}>{(items) => <Keys keys={items} me={id} />}</Load>}
@@ -96,7 +99,9 @@ function useNames() {
   const projects = useProjects()
   return {
     ownerOf: ({ user_id }: ApiKey) =>
-      people.data?.find((person) => person.user_id === user_id)?.name ?? user_id,
+      !user_id
+        ? 'The team'
+        : (people.data?.find((person) => person.user_id === user_id)?.name ?? user_id),
     whereOf({ team_id, project_id }: ApiKey) {
       const team = teams.get(team_id) ?? team_id
       if (!project_id) return teams.size > 1 ? `All projects of ${team}` : 'All projects'
@@ -217,6 +222,17 @@ function Keys({ keys, me }: { keys: ApiKey[]; me: string }) {
   )
 }
 
+type NewBody = {
+  team_id: string
+  project_id: string | null
+  name: string
+  permissions: string[]
+  expires_at: number | null
+  for_ai: boolean
+  /** It belongs to the team and not to this person. */
+  of_team: boolean
+}
+
 function NewKey(props: {
   done: (key: { name: string; token: string }) => void
   close: () => void
@@ -224,14 +240,22 @@ function NewKey(props: {
   const teams = [...useTeamNames()]
   const projects = useProjects()
   const refresh = useRefresh()
+  const can = useCan()
+  const again = useAgain()
   const [team_id, setTeam] = useState(teams[0]?.[0] ?? '')
   const [project_id, setProject] = useState('')
   const [permissions, setPermissions] = useState<string[]>([])
   // `gcTime` forgets the token when this form is closed.
-  const create = api.useMutation('post', '/api-keys', {
+  const create = useMutation({
     gcTime: 0,
-    onSuccess: async (answer, sent) => {
-      if ('token' in answer) props.done({ name: sent.body.name, token: String(answer.token) })
+    mutationFn: async ({ of_team, ...body }: NewBody) => {
+      const made = of_team
+        ? await again(() => client.POST('/api-keys/for-team', { body }))
+        : await client.POST('/api-keys', { body })
+      return made.data!
+    },
+    onSuccess: async (answer, { name }) => {
+      if ('token' in answer) props.done({ name, token: String(answer.token) })
       await refresh()
     },
   })
@@ -246,14 +270,13 @@ function NewKey(props: {
       close={props.close}
       send={(form) =>
         create.mutate({
-          body: {
-            team_id,
-            project_id: project_id || null,
-            name: String(form.get('name')),
-            permissions,
-            expires_at: expiryOf(String(form.get('expires_at')), Date.now()),
-            for_ai: form.has('for_ai'),
-          },
+          team_id,
+          project_id: project_id || null,
+          name: String(form.get('name')),
+          permissions,
+          expires_at: expiryOf(String(form.get('expires_at')), Date.now()),
+          for_ai: form.has('for_ai'),
+          of_team: form.has('of_team'),
         })
       }
     >
@@ -311,6 +334,13 @@ function NewKey(props: {
         label="An AI uses this key"
         hint="Risky changes then wait until you approve them. This stays as it is for this key."
       />
+      {can('*', { team_id }) && (
+        <Check
+          name="of_team"
+          label="The key belongs to the team"
+          hint="For programs such as Terraform. It goes on working when you leave the team. Delete it if somebody who left may know it."
+        />
+      )}
       <PermissionPicker
         value={permissions}
         onChange={setPermissions}
@@ -386,7 +416,9 @@ function Actions({ apiKey, own, owner }: { apiKey: ApiKey; own: boolean; owner: 
           onConfirm={() => remove.mutate({ params })}
           close={close}
         >
-          {!own && <p className="wrap-anywhere">It belongs to {owner}.</p>}
+          {!own && (
+            <p className="wrap-anywhere">It belongs to {apiKey.user_id ? owner : 'the team'}.</p>
+          )}
           <p>Whatever uses it stops working at once. A deleted key never comes back.</p>
         </Confirm>
       )}

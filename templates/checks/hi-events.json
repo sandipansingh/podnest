@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v2.2.0",
-  "checked_at": "2026-12-31T09:35:35.022Z",
-  "seconds": 93
+  "checked_at": "2027-01-01T08:24:01.186Z",
+  "seconds": 92,
+  "memory_mb": {
+    "hi-events": 381,
+    "postgres": 36,
+    "redis": 5
+  }
 }

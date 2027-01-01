@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "1.0.2",
-  "checked_at": "2026-12-31T08:14:51.095Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T08:30:56.195Z",
+  "seconds": 52,
+  "memory_mb": {
+    "clickhouse": 210,
+    "postgres": 65,
+    "pulse-analytics": 111,
+    "pulse-runner": 14,
+    "pulse-runner-picture": 14,
+    "redis": 5
+  }
 }

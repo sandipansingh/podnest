@@ -2,13 +2,14 @@
 //! servers reached over SSH.
 
 mod apart;
-mod beside;
+pub(crate) mod beside;
 mod check;
 pub(crate) mod exec;
 mod local;
 pub(crate) mod logs;
 mod on_server;
 mod one_image;
+mod owner;
 pub mod registry;
 mod space;
 mod usage;
@@ -128,6 +129,10 @@ pub trait Host: Send + Sync {
     async fn run_beside(&self, _id: &str, _command: &[String]) -> Result<ExecOutput> {
         Err(Error::NotBuiltYet)
     }
+    /// The same with a `wget` that can speak every kind of HTTPS.
+    async fn run_beside_with_https(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.run_beside(id, command).await
+    }
     /// Runs a program in a container of its own, apart from all apps, and waits for it. It must end
     /// by itself.
     async fn run_apart(&self, _apart: &Apart) -> Result<ExecOutput> {
@@ -204,6 +209,10 @@ pub trait Host: Send + Sync {
     async fn image_id(&self, _name: &str) -> Result<Option<String>> {
         Err(Error::NotBuiltYet)
     }
+    /// Gives an image that is on the server a second name. Only for names that Podnest chose.
+    async fn name_image(&self, _image: &str, _name: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing
@@ -250,6 +259,11 @@ pub trait Host: Send + Sync {
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
+    /// The disk that Docker keeps images on. Deleting images makes room there and nowhere else, and
+    /// `disk` can be about another one.
+    async fn image_disk(&self) -> Result<DiskSpace> {
+        self.disk().await
+    }
     /// The disk space that the containers and volumes of a service take now. All files are counted,
     /// so it can take minutes, but never much longer than four.
     async fn space(&self, _of: SpaceOf<'_>) -> Result<SpaceUsed> {
@@ -276,6 +290,8 @@ pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;
 pub struct ContainerState {
     pub id: String,
     pub name: String,
+    /// When it was made, by the clock of its server.
+    pub made_ms: i64,
     pub running: bool,
     /// It crashed, and Docker will start it again soon.
     pub restarting: bool,
@@ -288,6 +304,8 @@ pub struct ContainerState {
     /// Empty while it does not run, or when it has no test.
     pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
+    /// How long it may take to stop, if it was made with a time of its own.
+    pub stop_seconds: Option<u32>,
 }
 
 /// Where a container or an image keeps files that do not go with its own disk.
@@ -350,6 +368,9 @@ pub struct ServerUsage {
     pub memory_total_bytes: u64,
     /// Without cached files.
     pub memory_used_bytes: u64,
+    /// The part of the disk that is used as memory. 0 without one.
+    pub swap_total_bytes: u64,
+    pub swap_used_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

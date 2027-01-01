@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.7.0",
-  "checked_at": "2026-12-31T08:47:39.175Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T07:39:16.504Z",
+  "seconds": 19,
+  "memory_mb": {
+    "transfer-sh": 13
+  }
 }

@@ -1,11 +1,11 @@
 use std::{
     io,
-    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
+    sync::{Arc, Mutex, OnceLock, PoisonError, atomic::AtomicU64},
     time::Duration,
 };
 
 use bytes::Bytes;
-use futures_util::TryStreamExt;
+use futures_util::{TryStreamExt, stream};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::backups::{self as area, OWN_FOLDER},
@@ -18,7 +18,7 @@ use podnest_db::{
 };
 use podnest_integrations::backup_stores::BackupStore;
 use sha2::{Digest, Sha256};
-use tokio::time::timeout;
+use tokio::{io::AsyncReadExt, sync::oneshot, time::timeout};
 use tokio_util::{
     io::{ReaderStream, StreamReader},
     sync::CancellationToken,
@@ -26,7 +26,7 @@ use tokio_util::{
 
 use super::{
     Backups, BoxRead, Source,
-    feed::{Overdue, counted},
+    feed::{Overdue, counted_to_end, held},
     inside::InProject,
     own,
     project::{has_files, kind_name},
@@ -86,6 +86,16 @@ fn watch(data: BoxRead, seen: Arc<Mutex<Seen>>) -> BoxRead {
     Box::pin(StreamReader::new(data))
 }
 
+/// Tells when all of the data was read without an error.
+fn tell_end(data: BoxRead) -> (BoxRead, oneshot::Receiver<()>) {
+    let (tell, told) = oneshot::channel();
+    let end = stream::once(async move {
+        tell.send(()).ok();
+        Ok::<_, io::Error>(Bytes::new())
+    });
+    (Box::pin(data.chain(StreamReader::new(Box::pin(end)))), told)
+}
+
 /// Backups on the server itself must not fill its last space.
 pub(super) async fn check_room(host: &dyn Host) -> Result<()> {
     if host.disk().await?.is_full() {
@@ -104,10 +114,11 @@ impl Backups<'_> {
         if row.state == BackupState::Done {
             return Ok(());
         }
+        let name = OnceLock::new();
         let work = async {
-            let made = self.try_make(&row).await;
-            let made = match made {
+            let made = match self.try_make(&row, &name).await {
                 Ok((size, checksum)) => {
+                    self.note_left_out(&row).await;
                     self.end(&row.id, BackupState::Done, Some((size, checksum))).await
                 }
                 Err(error) => {
@@ -121,19 +132,46 @@ impl Backups<'_> {
                     Err(error)
                 }
             };
+            if area::is_stopped(self.engine.cx.db.read(), &row.id).await? {
+                return Err(stopped());
+            }
             let failed = made.as_ref().err().map(Error::public_message);
             if let Err(error) = self.tell(&row, failed.as_deref()).await {
                 tracing::warn!("nobody was told how the backup {} ended: {error}", row.id);
+            }
+            if made.is_ok()
+                && let Err(error) = self.call_outside(&row).await
+            {
+                // The backup is good all the same. Whoever waits for the call hears of it.
+                tracing::warn!("the address of the plan of {} was not called: {error}", row.id);
             }
             if let Err(error) = self.tidy().await {
                 tracing::warn!("old backups could not be tidied: {error}");
             }
             made
         };
-        tokio::select! {
+        let made = tokio::select! {
             made = work => made,
             // The row is left alone. `tidy` ends it, unless somebody else works on it.
             () = stop.cancelled() => Err(Error::conflict("The backup was stopped.")),
+        };
+        if made.is_err() && area::is_stopped(self.engine.cx.db.read(), &row.id).await? {
+            self.clean_up(&row, name.get()).await;
+            return Err(stopped());
+        }
+        made
+    }
+
+    /// After a person stopped a backup. The app runs again first, because a store may take its time.
+    async fn clean_up(&self, row: &backups::Model, name: Option<&String>) {
+        // Without a name it ended before anything was touched.
+        let Some(name) = name else { return };
+        if let Err(error) = self.end_rest(row).await {
+            tracing::error!("what was offline for the backup {} waits for repair: {error}", row.id);
+        }
+        match self.store(&row.store_id).await {
+            Ok(store) => forget(&*store, name).await,
+            Err(error) => tracing::warn!("a part of the backup {} may stay: {error}", row.id),
         }
     }
 
@@ -160,7 +198,7 @@ impl Backups<'_> {
     ) -> Result<(u64, String)> {
         let moved = Arc::new(AtomicU64::new(0));
         let work = async {
-            let data = counted(dump.await?, moved.clone());
+            let data = counted_to_end(dump.await?, moved.clone());
             let saved = self.save_file(id, store, name, data).await;
             saved.map_err(|failed| failed.about("database", clean))
         };
@@ -178,7 +216,12 @@ impl Backups<'_> {
         }
     }
 
-    async fn try_make(&self, row: &backups::Model) -> Result<(u64, String)> {
+    /// `known` gets the name of the file before anything is changed.
+    async fn try_make(
+        &self,
+        row: &backups::Model,
+        known: &OnceLock<String>,
+    ) -> Result<(u64, String)> {
         let of = match &row.service_id {
             Some(id) => {
                 let service = self.service(id).await?;
@@ -215,8 +258,15 @@ impl Backups<'_> {
         };
         let name = format!("{folder}/{}.backup", file_name(&row.id));
         self.start(&row.id, &name).await?;
+        known.set(name.clone()).ok();
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
-        forget(&*store, &name).await;
+        let removed = timeout(PATIENCE, store.remove(&name)).await;
+        if matches!(of, Of::Files(_)) && !matches!(removed, Ok(Ok(()))) {
+            // A place that is away would only be noticed once the app is offline. One that only forbids
+            // to delete is still good.
+            let listed = timeout(PATIENCE, store.list()).await;
+            listed.map_err(|_| Error::conflict("The place for backups does not answer."))??;
+        }
 
         match &of {
             Of::Database(source) => {
@@ -239,13 +289,25 @@ impl Backups<'_> {
                 saved.map_err(|failed| failed.about("database", str::to_owned))
             }
             Of::Files(service) => {
-                let mut late = false;
+                // Before a restore it stays stopped: what it writes now would be lost.
+                let runs_again = row.reason != BackupReason::BeforeRestore;
+                let (mut late, mut woken) = (false, false);
                 let saved = async {
-                    let (copying, data) = self.copy_project(&service.id).await?;
-                    let saving = self.save_file(&row.id, &*store, &name, data);
-                    let saved = timeout(self.longest_rest, saving).await;
-                    copying.end().await?;
+                    let (copying, data) = self.copy_project(&service.id, &*store).await?;
+                    let (data, read) = tell_end(data);
+                    let mut saving = Box::pin(self.save_file(&row.id, &*store, &name, data));
+                    let reading = async {
+                        tokio::select! {
+                            biased;
+                            saved = &mut saving => Some(saved),
+                            Ok(()) = read, if runs_again => None,
+                        }
+                    };
+                    let saved = timeout(self.longest_rest, reading).await;
                     let Ok(saved) = saved else {
+                        // First, because Docker keeps a container whose output waits for a reader.
+                        drop(saving);
+                        copying.end().await?;
                         late = true;
                         let minutes = self.longest_rest.as_secs() / 60;
                         return Err(Error::conflict(format!(
@@ -254,11 +316,23 @@ impl Backups<'_> {
                             kind_name(service)
                         )));
                     };
+                    copying.end().await?;
+                    let saved = match saved {
+                        Some(saved) => saved,
+                        // All files are read. A store can need long to put a large one together.
+                        None => {
+                            woken = self.wake(&service.id).await.is_ok();
+                            let Ok(saved) = timeout(self.limits.longest, saving).await else {
+                                late = true;
+                                return Err(self.limits.too_long());
+                            };
+                            saved
+                        }
+                    };
                     saved.map_err(|failed| failed.about(kind_name(service), str::to_owned))
                 }
                 .await;
-                // Before a restore it stays stopped: what it writes now would be lost.
-                if row.reason != BackupReason::BeforeRestore {
+                if runs_again && !woken {
                     self.wake(&service.id).await?;
                 }
                 // Last, because the store may take its time for this too.
@@ -279,6 +353,7 @@ impl Backups<'_> {
         data: BoxRead,
     ) -> Result<(u64, String), NotSaved> {
         let (read, stored) = (Arc::default(), Arc::<Mutex<Seen>>::default());
+        let (data, _held) = held(data);
         let sealed = seal::seal(&self.engine.cx.secrets, backup_id, watch(data, Arc::clone(&read)));
         let saved = store.put(name, watch(sealed.map_err(NotSaved::Store)?, stored.clone())).await;
 
@@ -298,6 +373,9 @@ impl Backups<'_> {
 
     pub(super) async fn start(&self, id: &str, name: &str) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
+        if area::is_stopped(&*tx, id).await? {
+            return Err(stopped());
+        }
         let row = backups::ActiveModel {
             id: Set(id.to_owned()),
             state: Set(BackupState::Running),
@@ -315,6 +393,10 @@ impl Backups<'_> {
         file: Option<(u64, String)>,
     ) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
+        // Its row says so already.
+        if area::is_stopped(&*tx, id).await? {
+            return Err(stopped());
+        }
         let row = backups::Entity::find_by_id(id).one(&*tx).await?;
         let mut row = row.ok_or_else(|| Error::not_found("backup"))?.into_active_model();
         row.state = Set(state);
@@ -333,6 +415,10 @@ impl Source {
         let command = self.database.engine.dump(&self.database.spec);
         self.host.exec_stream_with(&self.database.spec.name, &command, None).await
     }
+}
+
+fn stopped() -> Error {
+    Error::conflict(area::STOPPED)
 }
 
 /// Removes what is left of a backup that failed. If the store does not answer, `tidy` and `remove`

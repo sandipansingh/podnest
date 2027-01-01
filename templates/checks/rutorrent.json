@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:24:31.191Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T08:17:50.125Z",
+  "seconds": 29,
+  "memory_mb": {
+    "rutorrent": 32
+  }
 }

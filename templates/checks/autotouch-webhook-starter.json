@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.1.0",
-  "checked_at": "2026-12-31T09:11:58.322Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T08:05:07.967Z",
+  "seconds": 30,
+  "memory_mb": {
+    "autotouch-webhook-starter": 17
+  }
 }

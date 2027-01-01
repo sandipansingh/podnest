@@ -6,7 +6,7 @@ use axum::{
 };
 use podnest_actions::{
     ActorKind, Outcome,
-    areas::backups::{DownloadBackup, file_name},
+    areas::backups::{DownloadBackup, FILE_ENDING, file_name, with_ending},
 };
 use podnest_core::Error;
 use podnest_db::{entities::backups, sea_orm::EntityTrait};
@@ -30,7 +30,8 @@ struct DownloadOptions {
 /// Download a backup
 ///
 /// The data as it was in the database, in the form of the database's own tools, or a tar archive with
-/// a folder for each volume. **It is not encrypted any more.** So this needs the permission to restore
+/// a folder for each volume. One database inside a Compose project is a file of its own tools, or a zip
+/// archive if the server holds several. **It is not encrypted any more.** So this needs the permission to restore
 /// backups and to change the database, or the files of volumes, and it is in the history. An AI cannot
 /// use it. If the connection breaks off, the file is not complete.
 #[utoipa::path(get, path = "/backups/{id}/download", operation_id = "download_backup",
@@ -65,6 +66,8 @@ async fn download(
     let name = file_name(db, &row.ok_or_else(|| Error::not_found("backup"))?).await?;
     let address = format!("/backups/{}/content", action.id);
     let answer = engine::open(&state.config.engine_socket, &address).await?;
+    let ending = answer.headers().get(FILE_ENDING).and_then(|ending| ending.to_str().ok());
+    let name = with_ending(&name, ending);
     // Written down before the first byte leaves.
     let written = podnest_actions::run(&state.cx, &caller.actor, action).await?;
     if !matches!(written, Outcome::Done { .. }) {

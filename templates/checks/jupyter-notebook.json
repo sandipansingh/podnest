@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "7.0.6",
-  "checked_at": "2026-12-30T23:57:53.151Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T08:13:38.320Z",
+  "seconds": 39,
+  "memory_mb": {
+    "jupyter-notebook": 68
+  }
 }

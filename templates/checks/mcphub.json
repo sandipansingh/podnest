@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.3.1",
-  "checked_at": "2026-12-31T07:36:21.805Z",
-  "seconds": 62
+  "checked_at": "2027-01-01T08:21:50.341Z",
+  "seconds": 53,
+  "memory_mb": {
+    "mcphub": 118,
+    "postgres": 34
+  }
 }

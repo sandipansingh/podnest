@@ -70,5 +70,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/tolgee"
-  }
+  },
+  "fixed": true
 }

@@ -2,6 +2,7 @@
 
 use std::{
     borrow::Cow,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     sync::{
         Arc, Mutex as SyncMutex,
         atomic::{AtomicBool, Ordering},
@@ -20,7 +21,7 @@ use russh::{
 };
 use tokio::{
     io::AsyncWriteExt,
-    net::UnixStream,
+    net::{UnixStream, lookup_host},
     sync::{Mutex, Semaphore, mpsc},
     time::timeout,
 };
@@ -67,7 +68,7 @@ pub async fn first_contact(host: &str, port: u16) -> Result<String> {
             key.set_comment("");
             Ok(key.to_openssh().internal()?.trim().to_owned())
         }
-        (None, Err(error)) => Err(silent(host, port, &error)),
+        (None, Err(error)) => Err(unreached(host, port, &error).await),
         (None, Ok(_)) => Err(anyhow!("the server showed no key").into()),
     }
 }
@@ -138,12 +139,43 @@ fn silent(host: &str, port: u16, error: &anyhow::Error) -> Error {
     ))
 }
 
+/// Why no connection came about. Without a way out over IPv6, the server itself may be fine.
+async fn unreached(host: &str, port: u16, error: &anyhow::Error) -> Error {
+    let found = timeout(ANSWER_TIMEOUT, lookup_host((host, port))).await;
+    let addresses: Vec<_> = found.ok().and_then(Result::ok).into_iter().flatten().collect();
+    if !needs_ipv6(&addresses, has_way) {
+        return silent(host, port, error);
+    }
+    tracing::debug!("SSH to {host}:{port}, without a way over IPv6: {error:#}");
+    Error::conflict(format!(
+        "The server {host} has only an IPv6 address, and Podnest cannot reach IPv6 addresses from \
+         here. Enter the server's IPv4 address instead, or run this on Podnest's own server: \
+         podnest-admin ipv6 on"
+    ))
+}
+
+/// Whether IPv6 is the only way to these addresses, and this machine or container has none.
+fn needs_ipv6(addresses: &[SocketAddr], has_way: impl Fn(SocketAddr) -> bool) -> bool {
+    !addresses.is_empty() && addresses.iter().all(|to| to.is_ipv6() && !has_way(*to))
+}
+
+/// Whether the system knows a way there. This sends nothing.
+fn has_way(to: SocketAddr) -> bool {
+    let from: SocketAddr = match to {
+        SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
+        SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
+    };
+    UdpSocket::bind(from).is_ok_and(|socket| socket.connect(to).is_ok())
+}
+
 /// One server. It connects when it is needed, and again after the connection was lost.
 pub struct Link {
     login: Login,
     key: Arc<PrivateKey>,
     host_key: PublicKey,
     shared: Mutex<Option<Shared>>,
+    /// How often the shared connection could not be made, and why it was the last time.
+    failed: SyncMutex<(u64, String)>,
     sign_ins: Semaphore,
 }
 
@@ -205,6 +237,7 @@ impl Link {
             key: Arc::new(key),
             host_key,
             shared: Mutex::new(None),
+            failed: SyncMutex::default(),
             sign_ins: Semaphore::new(SIGN_INS_AT_ONCE),
         })
     }
@@ -219,6 +252,8 @@ impl Link {
     }
 
     async fn shared(&self) -> Result<Arc<Connection>> {
+        let failed = || self.failed.lock().map_err(|_| anyhow!("a lock is broken"));
+        let before = failed()?.0;
         let mut shared = self.shared.lock().await;
         if let Some(now) = &mut *shared
             && !now.connection.is_closed()
@@ -233,44 +268,92 @@ impl Link {
             }
         }
         *shared = None;
-        let connection = Arc::new(self.connect(None).await?);
+        // A try failed while this one waited for its turn. Another would take as long again, and with
+        // many in line nobody would hear in time that the server is lost.
+        {
+            let failed = failed()?;
+            if failed.0 > before {
+                return Err(Error::conflict(failed.1.clone()));
+            }
+        }
+        let connection = self.connect(None).await.inspect_err(|error| {
+            if let (Error::Conflict { message }, Ok(mut failed)) = (error, failed()) {
+                *failed = (failed.0 + 1, message.clone());
+            }
+        })?;
+        let connection = Arc::new(connection);
         *shared = Some(Shared { connection: connection.clone(), used: Instant::now() });
         Ok(connection)
     }
 
     /// `visitors` is explained at `CheckKey`.
     async fn connect(&self, visitors: Option<mpsc::Sender<Channel<Msg>>>) -> Result<Connection> {
+        let Login { host, user, .. } = &self.login;
+        self.try_connect(visitors).await?.ok_or_else(|| {
+            Error::conflict(format!(
+                "The server {host} does not let {user} sign in with Podnest's key. Add the key to \
+                 the file .ssh/authorized_keys of {user}, and check that SSH allows this user."
+            ))
+        })
+    }
+
+    /// Whether the server takes this key. An error says that it could not be found out.
+    pub async fn signs_in(&self) -> Result<bool> {
+        let Some(connection) = self.try_connect(None).await? else { return Ok(false) };
+        let goodbye = connection.disconnect(Disconnect::ByApplication, "", "");
+        timeout(ANSWER_TIMEOUT, goodbye).await.ok();
+        Ok(true)
+    }
+
+    /// Whether the key may also run commands as the administrator. A line in `authorized_keys` can
+    /// let a key in and then do something else.
+    pub async fn works(&self) -> Result<bool> {
+        if !self.signs_in().await? {
+            return Ok(false);
+        }
+        // The answer is not in the command, so nobody gives it who only repeats that.
+        match self.run("echo podnest-$((6 * 7))", &[], ANSWER_TIMEOUT).await {
+            Ok(said) => Ok(said.exit_code == 0 && said.out == b"podnest-42\n"),
+            // Such as no right to use sudo.
+            Err(Error::Conflict { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `None` if the server does not take the key.
+    async fn try_connect(
+        &self,
+        visitors: Option<mpsc::Sender<Channel<Msg>>>,
+    ) -> Result<Option<Connection>> {
         let _turn = self.sign_ins.acquire().await.internal()?;
         let Login { host, port, user, .. } = &self.login;
         let seen = Arc::new(SyncMutex::new(None));
         let check =
             CheckKey { expected: Some(self.host_key.clone()), seen: seen.clone(), visitors };
         let dialed = dial(host, *port, check, preferring(&self.host_key)).await;
-        let mut connection = dialed.map_err(|error| {
-            if matches!(error.downcast_ref(), Some(russh::Error::UnknownKey)) {
+        let mut connection = match dialed {
+            Ok(connection) => connection,
+            Err(error) if matches!(error.downcast_ref(), Some(russh::Error::UnknownKey)) => {
                 let print = |key: &PublicKey| key.fingerprint(HashAlg::Sha256).to_string();
                 let new = seen.lock().ok().and_then(|seen| seen.as_ref().map(print));
-                return Error::conflict(format!(
+                return Err(Error::conflict(format!(
                     "The server at {host} now shows another key than before: {} instead of {}. \
                      Either it was installed again, or another machine pretends to be it. Podnest \
                      did not sign in.",
                     new.unwrap_or_default(),
                     print(&self.host_key),
-                ));
+                )));
             }
-            silent(host, *port, &error)
-        })?;
+            Err(error) => return Err(unreached(host, *port, &error).await),
+        };
         let sign_in = async {
             let hash = connection.best_supported_rsa_hash().await?.flatten();
             let key = PrivateKeyWithHashAlg::new(self.key.clone(), hash);
             connection.authenticate_publickey(user, key).await
         };
         match timeout(CONNECT_TIMEOUT, sign_in).await {
-            Ok(Ok(result)) if result.success() => Ok(connection),
-            Ok(Ok(_)) => Err(Error::conflict(format!(
-                "The server {host} does not let {user} sign in with Podnest's key. Add the key to \
-                 the file .ssh/authorized_keys of {user}, and check that SSH allows this user."
-            ))),
+            Ok(Ok(result)) if result.success() => Ok(Some(connection)),
+            Ok(Ok(_)) => Ok(None),
             Ok(Err(error)) => Err(silent(host, *port, &error.into())),
             Err(error) => Err(silent(host, *port, &error.into())),
         }
@@ -527,8 +610,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_missing_way_over_ipv6_is_called_that() {
+        let all = |list: &[&str]| -> Vec<SocketAddr> {
+            list.iter().map(|ip| SocketAddr::new(ip.parse().unwrap(), 22)).collect()
+        };
+        let (old, new) = ("192.0.2.1", "2001:db8::1");
+        assert!(needs_ipv6(&all(&[new, "2001:db8::2"]), |_| false));
+        // The server is silent for another reason.
+        assert!(!needs_ipv6(&all(&[new]), |_| true));
+        assert!(!needs_ipv6(&all(&[new, old]), |_| false));
+        assert!(!needs_ipv6(&all(&[old]), |_| false));
+        // An unknown name.
+        assert!(!needs_ipv6(&[], |_| false));
+    }
+
+    #[test]
+    fn the_system_knows_a_way_to_itself() {
+        assert!(has_way((Ipv4Addr::LOCALHOST, 22).into()));
+    }
+
+    #[tokio::test]
+    async fn a_server_without_a_way_over_ipv6_says_so() {
+        let to: SocketAddr = "[2001:db8::1]:22".parse().unwrap();
+        let said = unreached("2001:db8::1", 22, &anyhow!("no answer")).await.to_string();
+        // A developer's machine may have IPv6.
+        assert_eq!(said.contains("only an IPv6 address"), !has_way(to), "{said}");
+        let said = unreached("127.0.0.1", 22, &anyhow!("no answer")).await.to_string();
+        assert!(said.contains("does its firewall let Podnest in"), "{said}");
+    }
+
+    #[test]
     fn a_quoted_text_has_no_meaning() {
         assert_eq!(quote("a b"), "'a b'");
         assert_eq!(quote("it's $(x)"), r"'it'\''s $(x)'");
+    }
+
+    /// Otherwise each waits for all before it, and a server without power counts as online for
+    /// many minutes.
+    #[tokio::test(start_paused = true)]
+    async fn those_who_wait_for_a_silent_server_share_one_try() {
+        // It takes connections and says nothing.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let key =
+            PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[7; 32]));
+        let link = Link::new(Login {
+            host: "127.0.0.1".into(),
+            port: silent.local_addr().unwrap().port(),
+            user: "root".into(),
+            private_key: Secret::from(key.to_openssh(Default::default()).unwrap().to_string()),
+            host_key: key.public_key().to_openssh().unwrap(),
+        })
+        .unwrap();
+
+        let start = tokio::time::Instant::now();
+        let all = futures_util::future::join_all((0..6).map(|_| link.reach())).await;
+        for one in all {
+            assert!(matches!(one, Err(Error::Conflict { .. })), "{one:?}");
+        }
+        let took = start.elapsed();
+        assert!(took < CONNECT_TIMEOUT * 2, "{took:?}");
+
+        // Whoever comes later gets a try of their own.
+        let start = tokio::time::Instant::now();
+        assert!(link.reach().await.is_err());
+        assert!(start.elapsed() >= CONNECT_TIMEOUT);
     }
 }

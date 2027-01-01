@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v2.6.1",
-  "checked_at": "2026-12-31T08:38:18.239Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T08:37:57.769Z",
+  "seconds": 56,
+  "memory_mb": {
+    "spacetimedb": 31
+  }
 }

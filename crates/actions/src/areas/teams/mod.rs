@@ -3,6 +3,7 @@
 //! Whoever gives a role away needs everything that the role can do, in the same place. Each action
 //! here says so in `needs`, so undo and approved plans are held to it as well.
 
+pub mod app_defaults;
 pub mod invites;
 pub mod limits;
 pub mod members;
@@ -273,6 +274,7 @@ impl Action for DeleteTeam {
             .exec(&**tx)
             .await?;
         super::two_factor::team::forget(tx, &self.id).await?;
+        app_defaults::forget(tx, &self.id).await?;
         teams::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         let reason = "A deleted team cannot come back. Create a new one.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))

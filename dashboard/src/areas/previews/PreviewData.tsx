@@ -81,7 +81,7 @@ export function PreviewData({ app, project, mayChange }: Props) {
                       , with personal data hidden.
                     </>
                   ) : (
-                    'previews get the env vars of this app, with the login of its database.'
+                    'previews get the env vars of this app, with the login of its database, and its config files.'
                   )}
                 </p>
                 {data && (
@@ -105,6 +105,10 @@ export function PreviewData({ app, project, mayChange }: Props) {
                         <span className="font-mono">{data.hide?.join(', ')}</span>
                       </li>
                     )}
+                    <li>
+                      Such previews get no config files of the app, because a file can hold the
+                      login of the real database.
+                    </li>
                     <li>Pull requests from other repositories never get a copy.</li>
                   </ul>
                 )}

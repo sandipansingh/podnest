@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.70.3",
-  "checked_at": "2026-12-31T07:47:53.470Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T07:34:08.560Z",
+  "seconds": 39,
+  "memory_mb": {
+    "nitropage": 138,
+    "postgres": 28
+  }
 }

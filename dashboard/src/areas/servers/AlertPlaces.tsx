@@ -41,6 +41,7 @@ const signs: Record<string, LucideIcon> = {
   pushover: Smartphone,
   gotify: Smartphone,
   ntfy: Smartphone,
+  matrix: MessagesSquare,
   mattermost: MessagesSquare,
   teams: MessagesSquare,
   lark: MessagesSquare,

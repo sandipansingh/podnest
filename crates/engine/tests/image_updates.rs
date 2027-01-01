@@ -319,6 +319,19 @@ fn a_newer_tested_version_of_a_one_click_service_is_told_once() {
         let world = World::on(db).await;
         world.wants_messages().await;
         world.finish().await;
+        // The engine's own list replaces the whole table once, and would take this one out again.
+        let listed = || {
+            settings::Entity::find()
+                .filter(settings::Column::Key.eq("templates.catalog"))
+                .one(world.cx.db.read())
+        };
+        for _ in 0..600 {
+            if listed().await.unwrap().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(listed().await.unwrap().is_some(), "the list of one-click services is not there");
         let list = async |version: &str| {
             let tx = world.cx.db.begin_write().await.unwrap();
             templates::Entity::delete_many()

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:47:34.771Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T07:08:21.831Z",
+  "seconds": 43,
+  "memory_mb": {
+    "postgres": 37,
+    "tianji": 239
+  }
 }

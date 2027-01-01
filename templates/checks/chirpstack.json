@@ -1,6 +1,15 @@
 {
   "ok": true,
   "version": "4",
-  "checked_at": "2026-12-30T23:17:12.483Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T06:45:59.755Z",
+  "seconds": 33,
+  "memory_mb": {
+    "chirpstack": 223,
+    "chirpstack-gateway-bridge": 4,
+    "chirpstack-gateway-bridge-basicstation": 4,
+    "chirpstack-rest-api": 4,
+    "mosquitto": 3,
+    "postgres": 34,
+    "redis": 4
+  }
 }

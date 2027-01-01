@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.6.4",
-  "checked_at": "2026-12-31T07:32:12.253Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T07:45:57.581Z",
+  "seconds": 53,
+  "memory_mb": {
+    "lldap": 4
+  }
 }

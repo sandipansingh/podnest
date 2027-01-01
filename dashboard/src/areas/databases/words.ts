@@ -27,12 +27,16 @@ export function inOrder(engines: Engine[]) {
 export const versionsText = ([first = '', ...others]: string[]) =>
   others.length > 0 ? `${first} recommended, also ${others.join(', ')}` : `Version ${first}`
 
-/** The commands that open a database on a person's own computer. */
-export function ownComputer({ origin, protocol, hostname }: Location | URL) {
+/** The commands that open a database on a person's own computer. Names can be there twice. */
+export function ownComputer({ origin, protocol, hostname }: Location | URL, slug: string) {
   const here = ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
   // The program refuses an address without encryption, unless somebody says so.
   const open = protocol === 'http:' && !here ? ' --allow-http' : ''
-  return { signIn: `podnest login ${origin}${open}`, run: 'podnest dev' }
+  return {
+    signIn: `podnest login ${origin}${open}`,
+    open: `podnest db ${slug}`,
+    run: 'podnest dev',
+  }
 }
 
 /** Finds by what a row of the list shows. */
@@ -56,3 +60,10 @@ const optionExamples: Record<string, string> = {
 }
 
 export const optionExample = (engine: string) => optionExamples[engine] ?? 'maxclients = 500'
+
+/** What a database needs so that the data of one with a wrong image fits into it. */
+export function newDatabaseWith(version?: string | null) {
+  return version
+    ? `with version ${version} and the same image`
+    : 'with the version of its data, and an image that is made from the official one'
+}

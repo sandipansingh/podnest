@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "9.0.0",
-  "checked_at": "2027-01-01T06:11:30.844Z",
-  "seconds": 72
+  "checked_at": "2027-01-01T07:36:30.969Z",
+  "seconds": 71,
+  "memory_mb": {
+    "mongodb": 200,
+    "rocketchat": 587
+  }
 }

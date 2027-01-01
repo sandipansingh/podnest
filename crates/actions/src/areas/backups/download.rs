@@ -14,6 +14,10 @@ use serde_json::json;
 use super::{find_backup, is_own, target_of};
 use crate::{Action, Change, Cx, Risk, Target, Undo, areas::databases::engine, register_action};
 
+/// The header in which `engine` says what the name of a file ends with, if only the backup itself
+/// tells: one database inside a project is one file, and several are an archive.
+pub const FILE_ENDING: &str = "x-podnest-file-ending";
+
 /// Writes down that somebody downloaded a backup. It changes nothing.
 ///
 /// An AI must never get the data. Nobody can approve a download before it happens, so the route
@@ -59,12 +63,6 @@ impl Action for DownloadBackup {
                  a new server with podnest-admin restore-server.",
             ));
         }
-        if backup.part.is_some() {
-            return Err(Error::conflict(
-                "A backup of a database inside a project cannot be downloaded, because no other \
-                 program can read it.",
-            ));
-        }
         if backup.state != BackupState::Done {
             return Err(Error::conflict(
                 "This backup is not complete, so it cannot be downloaded.",
@@ -90,6 +88,18 @@ async fn service_of(
     })
 }
 
+/// Of a file whose kind nobody knows.
+const ANY_ENDING: &str = "backup";
+
+/// The same with what `engine` said about the file, if it said something.
+pub fn with_ending(name: &str, ending: Option<&str>) -> String {
+    let safe = |ending: &&str| ending.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+    match (name.strip_suffix(ANY_ENDING), ending.filter(safe)) {
+        (Some(start), Some(ending)) => format!("{start}{ending}"),
+        _ => name.to_owned(),
+    }
+}
+
 /// How the file is called on a person's computer, such as `shop-db-2027-01-01T03-00Z.dump`.
 pub async fn file_name(db: &impl ConnectionTrait, backup: &backups::Model) -> Result<String> {
     // `shop-db/2027-01-01T03-00Z-bak_….backup`
@@ -98,6 +108,7 @@ pub async fn file_name(db: &impl ConnectionTrait, backup: &backups::Model) -> Re
     let folder = folder.split('.').next().unwrap_or_default();
     let made = file.split("-bak_").next().unwrap_or_default().trim_end_matches(".backup");
     let ending = match service_of(db, backup).await? {
+        _ if backup.part.is_some() => None,
         Some(service) if service.kind == ServiceKind::Database => {
             let row = rows::Entity::find().filter(rows::Column::ServiceId.eq(&service.id));
             row.one(db).await?.and_then(|row| Some(engine(&row.engine).ok()?.dump_ending()))
@@ -105,7 +116,8 @@ pub async fn file_name(db: &impl ConnectionTrait, backup: &backups::Model) -> Re
         Some(_) => Some("tar"),
         None => None,
     };
-    let name = format!("{folder}-{made}.{}", ending.unwrap_or("backup"));
+    let part = backup.part.as_ref().map(|part| format!("-{part}")).unwrap_or_default();
+    let name = format!("{folder}{part}-{made}.{}", ending.unwrap_or(ANY_ENDING));
     // It goes into a header.
     let safe = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
     Ok(name.chars().map(|c| if safe(c) { c } else { '-' }).collect())

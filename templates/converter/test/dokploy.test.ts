@@ -81,6 +81,19 @@ test("maps domains to web routes", () => {
   assert.deepEqual(convert().web, [{ service: "app", port: 3000, domain: "main_domain", path: "/" }]);
 });
 
+test("keeps that a service does not get the path of its route", () => {
+  const api = `
+[[config.domains]]
+serviceName = "app"
+port = 3001
+host = "\${main_domain}"
+path = "/api"
+stripPath = true
+`;
+  const { web } = convertDokploy({ slug: "app", composeText: compose, tomlText: toml + api, meta: { name: "App", version: "1" }, commit: "abc" });
+  assert.deepEqual(web[1], { service: "app", port: 3001, domain: "main_domain", path: "/api", strip: true });
+});
+
 test("cleans the compose file", () => {
   const { compose } = convert();
   const app = compose.services.app;

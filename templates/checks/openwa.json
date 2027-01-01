@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.30.3",
-  "checked_at": "2026-12-31T08:00:31.206Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T07:36:49.128Z",
+  "seconds": 45,
+  "memory_mb": {
+    "openwa": 145
+  }
 }

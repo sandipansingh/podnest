@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "0.6.2",
-  "checked_at": "2026-12-31T07:55:22.404Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T07:29:25.054Z",
+  "seconds": 58,
+  "memory_mb": {
+    "meilisearch": 15,
+    "open-archiver": 799,
+    "postgres": 29,
+    "tika": 153,
+    "valkey": 5
+  }
 }

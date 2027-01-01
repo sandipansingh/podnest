@@ -102,5 +102,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/budibase"
-  }
+  },
+  "fixed": true
 }

@@ -13,9 +13,12 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 use url::Url;
 
+use super::LabelAnswer;
+use super::hooks;
+use super::no_hook_secret;
 use super::{
     Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment,
+    PullState, Push, PushTarget, Repo, Written, is_number, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -98,6 +101,7 @@ struct PushMessage {
 #[derive(Deserialize)]
 struct HookProject {
     path_with_namespace: String,
+    default_branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -135,11 +139,13 @@ struct MergeRequest {
     oldrev: Option<String>,
     source: Option<HookProject>,
     updated_at: Option<String>,
+    labels: Option<Vec<LabelAnswer>>,
 }
 
 #[derive(Default, Deserialize)]
 struct Changes {
     target_branch: Option<serde::de::IgnoredAny>,
+    labels: Option<serde::de::IgnoredAny>,
 }
 
 fn unclear() -> Error {
@@ -183,9 +189,11 @@ fn read_push(message: PushMessage) -> Result<Option<HookEvent>> {
 fn read_merge_request(message: MergeMessage) -> Result<Option<HookEvent>> {
     let request = message.object_attributes;
     let changed = request.oldrev.is_some() || message.changes.target_branch.is_some();
+    let mut relabeled = false;
     match request.action.as_deref() {
         Some("open" | "reopen" | "close" | "merge") => {}
         Some("update") if changed => {}
+        Some("update") if message.changes.labels.is_some() => relabeled = true,
         _ => return Ok(None),
     }
     Ok(Some(HookEvent::PullRequest(PullRequest {
@@ -202,6 +210,9 @@ fn read_merge_request(message: MergeMessage) -> Result<Option<HookEvent>> {
         author: None,
         from_repo: request.source.map(|source| source.path_with_namespace),
         changed_at: moment(request.updated_at.as_deref()),
+        labels: request.labels.map(|all| all.into_iter().map(|label| label.name).collect()),
+        relabeled,
+        main: message.project.default_branch,
     })))
 }
 
@@ -249,10 +260,15 @@ impl GitLab {
                 .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
             all.extend(items);
             pages += 1;
-            self.http.check_length(pages, all.len())?;
+            self.http.check_shown(pages, all.len())?;
         }
         Ok(all)
     }
+}
+
+#[derive(Deserialize)]
+struct RepoId {
+    id: u64,
 }
 
 #[async_trait]
@@ -280,10 +296,13 @@ impl GitHost for GitLab {
         Ok(Secret::from(String::from(url)))
     }
 
+    async fn repo_id(&self, repo: &str) -> Result<Option<String>> {
+        let request = self.api(Method::GET, repo, &[])?;
+        Ok(Some(self.http.json::<RepoId>(request).await?.id.to_string()))
+    }
+
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {
-        let secret = self.hook_secret.as_ref().ok_or_else(|| {
-            Error::invalid("hook_secret", "Set a hook secret first. Messages without are refused.")
-        })?;
+        let secret = self.hook_secret.as_ref().ok_or_else(no_hook_secret)?;
         let token = headers.get("x-gitlab-token").map(|value| value.as_bytes());
         // Comparing the signatures of both takes the same time for every wrong token.
         let expected = signature::sign(secret, secret.expose().as_bytes());
@@ -295,6 +314,28 @@ impl GitHost for GitLab {
             "merge_request" => read_merge_request(read(body)?),
             _ => Ok(None),
         }
+    }
+
+    async fn make_hook(&self, repo: &str, address: &str) -> Result<()> {
+        let secret = self.hook_secret.as_ref().ok_or_else(no_hook_secret)?;
+        let ask = |page: u32| {
+            let request = self.api(Method::GET, repo, &["hooks"])?;
+            Ok(request.query(&[("per_page", 100), ("page", page)]))
+        };
+        let hooks = hooks(&self.http, ask).await?;
+        let body = json!({
+            "url": address,
+            "token": secret.expose(),
+            "push_events": true,
+            "tag_push_events": true,
+            "merge_requests_events": true,
+            "enable_ssl_verification": true,
+        });
+        let request = match hooks.into_iter().find(|hook| hook.goes_to(address)) {
+            Some(hook) => self.api(Method::PUT, repo, &["hooks", &hook.id.to_string()])?,
+            None => self.api(Method::POST, repo, &["hooks"])?,
+        };
+        self.http.send(request.json(&body)).await.map(drop)
     }
 
     async fn report(&self, status: &CommitStatus) -> Result<()> {
@@ -318,6 +359,18 @@ impl GitHost for GitLab {
             Err(error) if error.public_message().contains("Cannot transition status") => Ok(()),
             answer => answer.map(drop),
         }
+    }
+
+    async fn current_name(&self, number: &str, _told: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Project {
+            path_with_namespace: String,
+        }
+        if !is_number(number) {
+            return Ok(None);
+        }
+        let request = self.api(Method::GET, number, &[])?;
+        Ok(Some(self.http.json::<Project>(request).await?.path_with_namespace))
     }
 
     async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
@@ -363,6 +416,14 @@ mod tests {
 
     fn gitlab(url: &str) -> Box<dyn GitHost> {
         open("gitlab", settings(url)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_name_that_a_project_has_now_is_asked_for() {
+        let server = MockServer::start().await;
+        let body = json!({ "id": 42, "path_with_namespace": "acme/store" });
+        let place = "/api/v4/projects/42";
+        crate::git::tests::current_name(&*gitlab(&server.uri()), &server, place, body).await;
     }
 
     fn status(state: CommitState) -> CommitStatus {
@@ -449,6 +510,47 @@ mod tests {
             .set_body_json(json!({"message": "Cannot transition status via :run from :running"}));
         Mock::given(any()).respond_with(answer).mount(&server).await;
         gitlab(&server.uri()).report(&status(CommitState::Pending)).await.unwrap();
+    }
+
+    fn hook_body(address: &str) -> serde_json::Value {
+        json!({
+            "url": address, "token": "s3cret", "push_events": true, "tag_push_events": true,
+            "merge_requests_events": true, "enable_ssl_verification": true,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_webhook_is_made_once_and_then_brought_in_order() {
+        const ADDRESS: &str = "https://podnest.test/api/v1/hooks/git/con_1";
+        const HOOKS: &str = "/api/v4/projects/acme%2Fweb%2Fshop/hooks";
+        let other = json!({ "id": 3, "url": "https://chat.test/" });
+        for (hooks, verb, at) in [
+            (json!([other]), "POST", HOOKS.to_owned()),
+            (json!([other, { "id": 4, "url": ADDRESS }]), "PUT", format!("{HOOKS}/4")),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path(HOOKS))
+                .and(query_param("page", "1"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(hooks))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path(HOOKS))
+                .and(query_param("page", "2"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+                .mount(&server)
+                .await;
+            Mock::given(method(verb))
+                .and(path(at))
+                .and(header("private-token", "hunter2"))
+                .and(body_json(hook_body(ADDRESS)))
+                .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": 4 })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            gitlab(&server.uri()).make_hook("acme/web/shop", ADDRESS).await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -567,7 +669,7 @@ mod tests {
     fn merge(action: &str, state: &str, source: u64) -> Value {
         json!({
             "object_kind": "merge_request",
-            "project": {"path_with_namespace": "acme/web/shop"},
+            "project": {"path_with_namespace": "acme/web/shop", "default_branch": "trunk"},
             "object_attributes": {
                 "iid": 7,
                 "title": "New cart",
@@ -599,6 +701,9 @@ mod tests {
             author: None,
             from_repo: Some("acme/web/shop".into()),
             changed_at: Some(1_798_675_201_000),
+            labels: None,
+            relabeled: false,
+            main: Some("trunk".into()),
         };
         assert_eq!(
             read(merge("open", "opened", 1)).await.unwrap(),
@@ -610,6 +715,18 @@ mod tests {
         }
         let fork = read(merge("reopen", "opened", 2)).await.unwrap();
         assert!(matches!(fork, Some(HookEvent::PullRequest(p)) if p.from_fork && p.open));
+    }
+
+    #[tokio::test]
+    async fn a_message_about_a_label_names_all_of_them() {
+        let mut body = merge("update", "opened", 1);
+        body["object_attributes"]["labels"] = json!([{ "id": 1, "title": "preview" }]);
+        body["changes"] =
+            json!({ "labels": { "previous": [], "current": [{ "title": "preview" }] } });
+        let Some(HookEvent::PullRequest(pull)) = read(body).await.unwrap() else {
+            panic!("not read")
+        };
+        assert!(pull.relabeled && pull.labels.unwrap() == ["preview"]);
     }
 
     #[tokio::test]

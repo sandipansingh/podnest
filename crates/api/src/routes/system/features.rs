@@ -49,10 +49,13 @@ fn routes_of(
         Feature::CrowdSec => {
             &[("change_server_safety", Some("here CrowdSec can only be switched off"))]
         }
-        Feature::SystemUpdates => &[(
-            "change_server_safety",
-            Some("here no updates are installed, and automatic ones can only be switched off"),
-        )],
+        Feature::SystemUpdates => &[
+            (
+                "change_server_safety",
+                Some("here no updates are installed, and automatic ones can only be switched off"),
+            ),
+            ("set_daily_server_look", Some("here it can only be switched off")),
+        ],
         Feature::RentServer => &[("rent_server", None), ("list_cloud_choices", None)],
     }
 }

@@ -8,16 +8,20 @@ import { Confirm } from '../../ui/changes'
 import { Check, TextArea } from '../../ui/fields'
 import { Steps } from '../../ui/Window'
 import { useChangeSettings } from '../settings/data'
+import { ByAddress } from './ByAddress'
 import { allowedIn, canConnect, choices, forApp } from './tools'
 
 export default function AiTools() {
   return (
     <Screen
       title="AI tools"
-      about="Let an AI app on your computer look at your projects, deploy and change things. It never gets more rights than you have."
+      about="Let an AI app look at your projects, deploy and change things. It never gets more rights than you have."
     >
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        <Connect />
+        <div className="flex min-w-0 flex-col gap-6">
+          <Connect />
+          <ByAddress />
+        </div>
         <Allowed />
       </div>
     </Screen>

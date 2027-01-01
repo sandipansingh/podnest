@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "5",
-  "checked_at": "2026-12-30T23:43:30.580Z",
-  "seconds": 59
+  "checked_at": "2027-01-01T08:19:56.336Z",
+  "seconds": 61,
+  "memory_mb": {
+    "invoice-ninja": 401,
+    "mariadb": 125,
+    "redis": 5
+  }
 }

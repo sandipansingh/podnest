@@ -40,6 +40,8 @@ const CONFIG: &str = "am9iLWNvbmZpZw==";
 #[derive(Default)]
 struct Hub {
     down: bool,
+    /// The ID of the repository.
+    number: u64,
     /// Each with its labels and the repository its code comes from.
     waiting: Vec<(Vec<&'static str>, &'static str)>,
     /// ID, name and whether it works.
@@ -53,6 +55,10 @@ type Shared = Arc<Mutex<Hub>>;
 struct Wanted {
     status: Option<String>,
     page: Option<u32>,
+}
+
+async fn repo(State(hub): State<Shared>) -> Json<Value> {
+    Json(json!({ "id": hub.lock().unwrap().number }))
 }
 
 async fn runs(
@@ -132,6 +138,7 @@ impl Bench {
         let hub = Shared::default();
         let actions = "/api/v3/repos/acme/shop/actions";
         let router = Router::new()
+            .route("/api/v3/repos/acme/shop", get(repo))
             .route("/api/v3/repos/acme/shop/installation", get(async || Json(json!({ "id": 7 }))))
             .route(
                 "/api/v3/app/installations/7/access_tokens",
@@ -243,6 +250,27 @@ async fn until(what: &str, is: impl Fn() -> bool) {
 fn has(container: &str, file: &str) -> bool {
     let test = Command::new("docker").args(["exec", container, "test", "-e", file]).output();
     test.unwrap().status.success()
+}
+
+#[test]
+fn another_repository_of_the_same_name_gets_no_runner() {
+    run(async {
+        let bench = Bench::new(1).await;
+        bench.hub.lock().unwrap().number = 1;
+        // The first look remembers it, also if there is no job yet.
+        bench.look().await;
+        bench.hub.lock().unwrap().number = 2;
+        bench.wait_for(&[(&["podnest"], REPO)]);
+        bench.look().await;
+        assert_eq!(bench.containers().len(), 0);
+        let problem = bench.found().await.unwrap().problem.unwrap();
+        assert!(problem.contains("another repository"), "{problem}");
+
+        bench.hub.lock().unwrap().number = 1;
+        bench.look().await;
+        assert_eq!(bench.containers().len(), 1);
+        assert_eq!(bench.found().await.unwrap().problem, None);
+    });
 }
 
 #[test]

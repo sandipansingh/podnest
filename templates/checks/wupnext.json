@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:03:58.667Z",
-  "seconds": 42
+  "checked_at": "2027-01-01T07:35:49.377Z",
+  "seconds": 34,
+  "memory_mb": {
+    "wupnext": 239,
+    "wupnext-worker": 82
+  }
 }

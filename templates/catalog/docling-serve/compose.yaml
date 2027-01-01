@@ -21,5 +21,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
+    mem_limit: 2g
 volumes:
   docling-data: {}

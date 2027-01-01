@@ -1,6 +1,15 @@
 {
   "ok": true,
   "version": "1.875.0",
-  "checked_at": "2026-12-31T09:00:59.597Z",
-  "seconds": 151
+  "checked_at": "2027-01-01T08:44:12.170Z",
+  "seconds": 217,
+  "memory_mb": {
+    "db": 186,
+    "lsp": 69,
+    "windmill-server": 289,
+    "windmill-worker-1": 34,
+    "windmill-worker-2": 33,
+    "windmill-worker-3": 33,
+    "windmill-worker-native": 43
+  }
 }

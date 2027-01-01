@@ -14,6 +14,9 @@ main=$(setting POSTGRES_DB)
 main=${main:-$PGUSER}
 export PGUSER PGPASSWORD
 unset PGHOST PGHOSTADDR PGDATABASE PGSERVICE
+# A project can choose another port. The running server writes it in this line of its file.
+port=$(sed -n 4p "${PGDATA:-/var/lib/postgresql/data}/postmaster.pid" 2> /dev/null || true)
+if [ -n "$port" ]; then export PGPORT="$port"; fi
 # Only what PostgreSQL itself brings is found by a short name. In old versions, every account can put
 # functions where the administrator would find them.
 export PGOPTIONS='-c search_path='
@@ -36,10 +39,20 @@ drop_all() {
     for name in $left; do drop "$name"; done
 }
 
+create() {
+    sql -v part="$PODNEST_PART" -v new="$1" > /dev/null <<'SQL'
+SELECT format('CREATE DATABASE %I TEMPLATE template0 %s', :'new', d->>'options')
+    FROM json_array_elements(:'about'::json->'databases') d WHERE d->>'name' = :'part' \gexec
+SQL
+}
+
 case $1 in
 ready)
     # While the image sets itself up, it answers on its socket only.
     exec pg_isready -q -h 127.0.0.1 -d template1
+    ;;
+main)
+    printf '%s\n%s\n' "$PGUSER" "$main"
     ;;
 look)
     # Every server has a database with this name. It only counts if somebody uses it.
@@ -109,6 +122,38 @@ SELECT json_build_object(
 );
 SQL
     ;;
+import)
+    drop "$PODNEST_PART"
+    create "$PODNEST_PART"
+    owner=$(sql -v part="$PODNEST_PART" <<'SQL'
+SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = :'part';
+SQL
+    )
+    # A file of plain SQL may use short names.
+    unset PGOPTIONS
+    sh -c "$PODNEST_IMPORT" import "$PODNEST_IMPORT" "$PGUSER" "$PODNEST_PART"
+    # Everything belongs to the administrator now. An app that has its own account, which the database
+    # belongs to, could not use its tables.
+    PGDATABASE=$PODNEST_PART psql -XAtq -v ON_ERROR_STOP=1 -v owner="$owner" > /dev/null <<'SQL'
+SELECT format('ALTER %s OWNER TO %I', what, :'owner') FROM (
+    SELECT 1 AS turn, 'pg_namespace'::regclass AS class, oid, format('SCHEMA %I', nspname) AS what
+        FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('information_schema', 'public')
+    UNION ALL SELECT 2, 'pg_class'::regclass, c.oid, format('%s %s', CASE relkind
+            WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE'
+            WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, c.oid::regclass)
+        FROM pg_class c WHERE relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND NOT EXISTS (
+            -- It follows its table.
+            SELECT FROM pg_depend WHERE classid = 'pg_class'::regclass AND objid = c.oid
+                AND deptype IN ('a', 'i') AND relkind = 'S')
+    UNION ALL SELECT 3, 'pg_proc'::regclass, oid, format('ROUTINE %s', oid::regprocedure) FROM pg_proc
+    UNION ALL SELECT 4, 'pg_type'::regclass, t.oid, format('TYPE %s', t.oid::regtype)
+        FROM pg_type t LEFT JOIN pg_class c ON c.oid = t.typrelid
+        WHERE typtype IN ('e', 'd', 'r') OR typtype = 'c' AND c.relkind = 'c'
+) all_of_it WHERE :'owner' <> current_user AND oid >= 16384 AND NOT EXISTS (
+    SELECT FROM pg_depend WHERE classid = class AND objid = all_of_it.oid AND deptype = 'e')
+ORDER BY turn, oid \gexec
+SQL
+    ;;
 dump)
     # Not as an argument, because a name with "=" would be read as an address.
     PGDATABASE=$PODNEST_PART exec pg_dump --format=custom
@@ -149,10 +194,7 @@ SELECT CASE WHEN s->>'role' IS NULL THEN format('ALTER DATABASE %I', :'new')
     FROM json_array_elements(:'about'::json->'settings') s WHERE s->>'database' = :'part' \gexec
 SQL
     }
-    sql -v part="$PODNEST_PART" -v new="$new" > /dev/null <<'SQL'
-SELECT format('CREATE DATABASE %I TEMPLATE template0 %s', :'new', d->>'options')
-    FROM json_array_elements(:'about'::json->'databases') d WHERE d->>'name' = :'part' \gexec
-SQL
+    create "$new"
     # It sets search_path by itself. Some extensions, such as those of PostGIS, add to the usual one.
     if ! PGOPTIONS= pg_restore -d "$new" --exit-on-error || ! finish; then
         drop "$new"

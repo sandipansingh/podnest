@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "main",
-  "checked_at": "2026-12-31T00:13:34.970Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T06:50:33.773Z",
+  "seconds": 66,
+  "memory_mb": {
+    "fizzy": 340
+  }
 }

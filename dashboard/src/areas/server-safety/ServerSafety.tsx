@@ -7,6 +7,7 @@ import { Button, Load, Problem, Screen, type Strong } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
+import { DailyLook } from './DailyLook'
 import { Images } from './Images'
 import { Part, time } from './Part'
 import { readPorts, writePorts } from './ports'
@@ -44,7 +45,7 @@ export default function ServerSafety() {
   return (
     <Screen title={server.data ? `Safety of ${server.data.name}` : 'Server safety'}>
       <Load query={safety}>
-        {({ report, working, problem }) => {
+        {({ report, working, problem, daily_look }) => {
           const busy = working || look.isPending
           return (
             <>
@@ -70,6 +71,13 @@ export default function ServerSafety() {
               <Planned />
               <Problem error={look.error ?? (problem ? new Error(problem) : undefined)} />
               {report && <Report report={report} busy={busy} ask={ask} />}
+              {report && (
+                <DailyLook
+                  serverId={serverId}
+                  on={daily_look}
+                  possible={report.can_change && report.can_update}
+                />
+              )}
             </>
           )
         }}

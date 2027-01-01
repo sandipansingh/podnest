@@ -265,6 +265,7 @@ fn app(row: &Row, git: &[Row], shared: &mut bool) -> FoundService {
         let dockerfile = written_dockerfile(row, kind).map(Secret::from);
         What::App { source, settings, dockerfile, auto_deploy }
     };
+    cut_paths(&settings, &domains, &mut notes);
     around(row, &settings, &mut notes);
 
     let mut found = FoundService::new(name(row), what);
@@ -366,6 +367,9 @@ fn app_settings(
             notes.push(format!("It opened several ports. Here visitors reach only port {first}."));
         }
     }
+    if let Some(command) = row.text("post_deployment_command").filter(|_| !only_files) {
+        found.insert("after_live_command".to_owned(), json!(command));
+    }
     if row.yes("health_check_enabled") {
         if row.text("health_check_type") == Some("cmd") {
             notes.push("The command that checked its health is not brought over.".into());
@@ -396,8 +400,9 @@ fn around(row: &Row, settings: &Row, notes: &mut Vec<String>) {
         (there("ports_mappings"), "Ports it opened on the server itself are not brought over."),
         (there("custom_docker_run_options"), "Its own Docker options are not brought over."),
         (
-            there("pre_deployment_command") || there("post_deployment_command"),
-            "The commands that ran before or after its deploys are not brought over.",
+            there("pre_deployment_command"),
+            "The command that ran before its deploys is not brought over. It ran in the old version. \
+             Podnest's Command before going live runs in the new one.",
         ),
         (
             matches!(row.text("redirect"), Some("www" | "non-www")),
@@ -599,6 +604,20 @@ fn domains(text: Option<&str>, service: Option<&str>, notes: &mut Vec<String>) -
         notes.push(format!("Only its first {MOST_ADDRESSES} addresses are looked at."));
     }
     found
+}
+
+/// Coolify takes the path of an address away before the app sees a request, unless that is switched
+/// off. Here the app gets the whole path. `row` is what holds the switch.
+fn cut_paths(row: &Row, domains: &[FoundDomain], notes: &mut Vec<String>) {
+    if row.flag("is_stripprefix_enabled") == Some(false) {
+        return;
+    }
+    for FoundDomain { host, path, .. } in domains.iter().filter(|domain| domain.path != "/") {
+        notes.push(format!(
+            "Coolify cut off the path of {host}{path} before the app saw it. Here the app gets the \
+             whole path, so check that it answers there."
+        ));
+    }
 }
 
 /// The parts of a stack with their addresses, from one text of JSON such as
@@ -983,7 +1002,9 @@ fn stack(row: &Row, shared: &mut bool) -> FoundService {
     let what = What::Compose { stack, source: None, auto_deploy: true };
     let mut found = FoundService::new(name(row), what);
     for part in &parts {
-        found.domains.extend(domains(part.text("fqdn"), part.text("name"), &mut notes));
+        let addresses = domains(part.text("fqdn"), part.text("name"), &mut notes);
+        cut_paths(part, &addresses, &mut notes);
+        found.domains.extend(addresses);
     }
     // Its containers are called `<part>-<uuid>`.
     found.old_address = row.owned("uuid");

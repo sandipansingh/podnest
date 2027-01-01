@@ -27,6 +27,20 @@ docker logs --tail 50 podnest-caddy
 
 Check the DNS record, that ports 80 and 443 are open, and see [your own domain](/docs/domains/own-domain/).
 
+If the browser says "too many redirects" and the domain is at Cloudflare, set **SSL/TLS** to **Full
+(strict)** there.
+
+## The dashboard says "No access"
+
+An Owner can let only some IP addresses open the dashboard, and yours is not one of them, or it
+changed. On the server, this lets everyone open it again:
+
+```sh
+sudo podnest-admin open-dashboard
+```
+
+Then choose the addresses again, see [who can open the dashboard](/docs/operate/dashboard-access/).
+
 ## A deploy fails
 
 Open the deploy and read its build log. Check that the app listens on `0.0.0.0` at `PORT`, and that

@@ -32,7 +32,7 @@ pub(super) struct Shop {
     pub project: String,
     pub environment: String,
     pub app: String,
-    vault: String,
+    pub vault: String,
 }
 
 impl Shop {
@@ -118,6 +118,16 @@ pub(super) fn done<T>(outcome: Result<Outcome<T>>) -> (T, String) {
     match outcome.unwrap() {
         Outcome::Done { value, audit_event_id } => (value, audit_event_id),
         Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+#[test]
+fn a_name_may_have_dots_and_dashes_but_not_at_the_start() {
+    for name in ["A", "_a", "discovery.type", "my-app.Some_2"] {
+        assert!(check_name(name).is_ok(), "{name}");
+    }
+    for name in ["", "2a", ".a", "-a", "a b", "a=b", "a$b", "a\nb", "ä", &"a".repeat(201)] {
+        assert!(check_name(name).is_err(), "{name}");
     }
 }
 

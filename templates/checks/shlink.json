@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "5.1.8",
-  "checked_at": "2026-12-31T08:29:26.199Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T08:26:03.759Z",
+  "seconds": 37,
+  "memory_mb": {
+    "shlink": 218,
+    "shlink-web": 6
+  }
 }

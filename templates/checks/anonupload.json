@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1",
-  "checked_at": "2026-12-31T09:10:07.974Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T06:43:25.007Z",
+  "seconds": 28,
+  "memory_mb": {
+    "anonupload": 11
+  }
 }

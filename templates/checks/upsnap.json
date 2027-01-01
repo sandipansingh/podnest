@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "5",
-  "checked_at": "2026-12-31T08:52:15.341Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:39:39.014Z",
+  "seconds": 31,
+  "memory_mb": {
+    "upsnap": 13
+  }
 }

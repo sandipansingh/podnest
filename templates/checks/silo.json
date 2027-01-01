@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "RELEASE.2026-08-06T00-00-00Z",
-  "checked_at": "2026-12-31T08:30:13.893Z",
-  "seconds": 21
+  "checked_at": "2027-01-01T07:03:22.130Z",
+  "seconds": 29,
+  "memory_mb": {
+    "silo": 73
+  }
 }

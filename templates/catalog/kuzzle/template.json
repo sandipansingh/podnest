@@ -77,5 +77,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/kuzzle"
-  }
+  },
+  "fixed": true
 }

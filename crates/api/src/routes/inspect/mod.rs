@@ -13,7 +13,9 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::areas::{
-    inspect::{DeleteFile, WriteFile, on_server::SetServerTerminal},
+    inspect::{
+        DeleteFile, MakeFolder, RenameFile, UploadFile, WriteFile, on_server::SetServerTerminal,
+    },
     services::Found,
 };
 use podnest_core::{Error, Result as CoreResult};
@@ -35,6 +37,9 @@ pub fn routes() -> Routes {
         .read(routes!(files::list))
         .read(routes!(files::content))
         .change::<WriteFile>(files::write_route())
+        .change::<UploadFile>(routes!(files::upload))
+        .change::<MakeFolder>(routes!(files::make_folder))
+        .change::<RenameFile>(routes!(files::rename))
         .change::<DeleteFile>(routes!(files::delete))
         .read(routes!(terminal::open))
         .read(routes!(on_server::read))

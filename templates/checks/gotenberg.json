@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "9.5.1",
-  "checked_at": "2026-12-31T07:17:29.894Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T08:12:15.029Z",
+  "seconds": 55,
+  "memory_mb": {
+    "gotenberg": 10
+  }
 }

@@ -13,14 +13,17 @@ use bollard::{
     query_parameters::{CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder},
 };
 use podnest_core::{Error, Result, new_id};
-use tokio::{io::AsyncWriteExt, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncWriteExt},
+    time::timeout,
+};
 
 use super::{docker_error, is_missing};
 use crate::host::{ENVIRONMENT, ExecOutput, HELPER_IMAGE, Host, MANAGED, exec::Running};
 
 const MB: i64 = 1024 * 1024;
 /// It ends by itself, also when `engine` crashed. A download may take this long.
-const LIVES: Duration = Duration::from_secs(60 * 60);
+pub const LIVES: Duration = Duration::from_secs(60 * 60);
 const WAIT: Duration = Duration::from_secs(60);
 
 /// The rest of a longer answer is dropped.
@@ -129,14 +132,29 @@ impl Helper {
         &self,
         script: &str,
         values: &[&str],
-        input: Option<&[u8]>,
+        mut input: Option<&[u8]>,
+    ) -> Result<(ExecOutput, bool)> {
+        let input = input.as_mut().map(|input| input as &mut (dyn AsyncRead + Send + Unpin));
+        self.run_with(script, values, input, WAIT).await
+    }
+
+    /// The same with an input that may still be on its way. If it breaks off, the script gets only a
+    /// part, so it has to check the size.
+    pub async fn run_with(
+        &self,
+        script: &str,
+        values: &[&str],
+        input: Option<&mut (dyn AsyncRead + Send + Unpin)>,
+        longest: Duration,
     ) -> Result<(ExecOutput, bool)> {
         let work = async {
             let mut running = self.start_script(script, values, input.is_some()).await?;
             let mut to = std::mem::replace(&mut running.input, Box::pin(tokio::io::sink()));
             let send = async {
                 // If the script ends early, its exit code says why.
-                to.write_all(input.unwrap_or_default()).await.ok();
+                if let Some(input) = input {
+                    tokio::io::copy(input, &mut to).await.ok();
+                }
                 to.shutdown().await.ok();
             };
             let receive = async {
@@ -156,7 +174,7 @@ impl Helper {
             tokio::join!(send, receive).1
         };
         let slow = |_| Error::conflict("The files did not answer in time. Try again.");
-        timeout(WAIT, work).await.map_err(slow)?
+        timeout(longest, work).await.map_err(slow)?
     }
 }
 

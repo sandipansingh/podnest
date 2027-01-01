@@ -25,4 +25,6 @@ pub struct Chat {
     pub url: Url,
     /// Goes along as `Authorization: Bearer`. A model on an own server often needs none.
     pub key: Option<Secret>,
+    /// More headers that the provider wants, each a name and a value.
+    pub headers: Vec<(String, Secret)>,
 }

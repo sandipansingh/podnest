@@ -16,13 +16,16 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 
-use crate::host::Host;
+use crate::host::{ContainerState, ENVIRONMENT, Host};
 
 /// All of Podnest's networks are in 10.211.0.0/16. Docker's own ranges run out after about 30
 /// networks; this one has room for 1,024 of 64 addresses each.
 const FIRST: u32 = u32::from_be_bytes([10, 211, 0, 0]);
 const SIZE: u32 = 64;
 const COUNT: u32 = 1024;
+/// How many containers fit: an address each for the network itself, for messages to all, for the
+/// server and for Caddy are taken.
+const ROOM: usize = SIZE as usize - 4;
 const BRIDGE_NAME: &str = "com.docker.network.bridge.name";
 /// The networks from this number on may use the server's private network.
 const PRIVATE_TOO: u32 = COUNT / 2;
@@ -41,6 +44,26 @@ pub enum Reach {
     /// Also other machines in the server's private network. Only for the team of the install, and not
     /// for its previews.
     PrivateNetwork,
+}
+
+/// How many more containers fit into an environment after `coming` have started and those in `going`
+/// have stopped. Fails if they do not all fit.
+pub(crate) fn room_after(
+    all: &[ContainerState],
+    environment_id: &str,
+    going: impl Fn(&ContainerState) -> bool,
+    coming: usize,
+) -> Result<usize> {
+    let stay = all.iter().filter(|state| {
+        let here = state.labels.get(ENVIRONMENT).is_some_and(|id| id == environment_id);
+        here && (state.running || state.restarting) && !going(state)
+    });
+    ROOM.checked_sub(stay.count() + coming).ok_or_else(|| {
+        Error::conflict(format!(
+            "This environment has room for {ROOM} containers. Put this project in an environment \
+             of its own, or use fewer services."
+        ))
+    })
 }
 
 /// Makes the network of the builder if it is missing.
@@ -191,7 +214,7 @@ pub fn next_subnet(taken: &[String], reach: Reach) -> Result<String> {
 }
 
 /// The first and last address of a range. IPv6 ranges never overlap ours, so they are empty.
-fn ends(range: &str) -> Result<(u32, u32)> {
+pub(crate) fn ends(range: &str) -> Result<(u32, u32)> {
     let wrong = || Error::invalid("subnet", format!("\"{range}\" is not an address range."));
     let (address, bits) = range.split_once('/').ok_or_else(wrong)?;
     let bits: u32 = bits.parse().map_err(|_| wrong())?;
@@ -212,6 +235,24 @@ mod tests {
     use podnest_core::new_id;
 
     use super::*;
+
+    #[test]
+    fn an_environment_has_room_for_sixty_containers() {
+        let state = |name: usize, environment: &str| ContainerState {
+            name: name.to_string(),
+            running: true,
+            labels: [(ENVIRONMENT.to_owned(), environment.to_owned())].into(),
+            ..ContainerState::default()
+        };
+        let mut all: Vec<_> = (0..20).map(|name| state(name, "one")).collect();
+        all.extend((0..50).map(|name| state(name, "two")));
+        all.push(ContainerState { running: false, ..state(99, "one") });
+        let room = |coming| room_after(&all, "one", |state| state.name == "0", coming);
+        assert_eq!(room(41).unwrap(), 0);
+        assert_eq!(room(1).unwrap(), 40);
+        let error = room(42).unwrap_err().public_message();
+        assert!(error.contains("room for 60 containers"), "{error}");
+    }
 
     #[test]
     fn each_environment_has_its_own_network_name() {

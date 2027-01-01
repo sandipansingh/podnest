@@ -4,13 +4,14 @@ use podnest_core::{Result, new_id};
 use podnest_db::{
     entities::{alerts, environments, projects, services},
     kinds::AlertState,
-    sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    },
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 use podnest_integrations::notifications::{Level, Notice};
 
-use crate::{Engine, monitoring::trouble::tell};
+use crate::{
+    Engine,
+    monitoring::trouble::{self, tell},
+};
 
 pub fn notice(engine: &Engine, event: &str, level: Level, title: String, text: String) -> Notice {
     let at_ms = engine.cx.clock.now_ms();
@@ -59,18 +60,6 @@ pub async fn open(
 
 /// Closes an alert. The team is told if there is something to say.
 pub async fn close(engine: &Engine, alert: alerts::Model, notice: Option<&Notice>) -> Result<()> {
-    let cx = &engine.cx;
-    let (team_id, service_id) = (alert.team_id.clone(), alert.service_id.clone());
-    let server_id = alert.server_id.clone();
-    let tx = cx.db.begin_write().await?;
-    let mut row = alert.into_active_model();
-    row.state = Set(AlertState::Closed);
-    row.closed_at = Set(Some(cx.clock.now_ms()));
-    row.update(&*tx).await?;
-    if let Some(notice) = notice {
-        let dashboard = engine.config.dashboard_domain.as_deref();
-        let about = (service_id.as_deref(), server_id.as_deref());
-        tell(&tx, &*cx.clock, dashboard, &team_id, about, notice).await?;
-    }
-    tx.commit().await
+    let (cx, dashboard) = (&engine.cx, engine.config.dashboard_domain.as_deref());
+    trouble::close(&cx.db, &*cx.clock, dashboard, &alert, notice).await
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.8.0-2-g585ea34",
-  "checked_at": "2026-12-31T08:28:43.449Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T08:17:42.848Z",
+  "seconds": 19,
+  "memory_mb": {
+    "shiori": 6
+  }
 }

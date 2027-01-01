@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2027-01-01T06:21:16.267Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:39:44.860Z",
+  "seconds": 29,
+  "memory_mb": {
+    "clickhouse": 138
+  }
 }

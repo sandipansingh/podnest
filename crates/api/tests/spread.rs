@@ -62,6 +62,11 @@ async fn the_servers_of_an_app_are_chosen_and_listed() {
         web.call(&stranger, &change, json!({ "server_ids": ["srv_b"] })).await.is(404);
         web.call(&stranger, &list, json!(null)).await.is(404);
         web.call(&owner, &change, json!({ "server_ids": ["srv_b"] })).await.is(200);
+        // So that the page of that server can list the app.
+        let service = web.call(&owner, &format!("GET /services/{app}"), json!(null)).await.is(200);
+        assert_eq!(service["copies_on"], json!(["srv_b"]), "{service}");
+        let all = web.call(&owner, "GET /services", json!(null)).await.is(200);
+        assert_eq!(all["items"][0]["copies_on"], json!(["srv_b"]), "{all}");
         let copy = &web.call(&owner, &list, json!(null)).await.is(200)["items"][1];
         assert_eq!(
             *copy,

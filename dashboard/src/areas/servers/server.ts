@@ -1,4 +1,11 @@
-import type { EditServer, NewServer, Server } from '../../api/schema'
+import type {
+  EditServer,
+  NewServer,
+  OtherKey,
+  Server,
+  Service,
+  ServiceUsageNow,
+} from '../../api/schema'
 import type { Look } from '../../ui/Status'
 
 /** The word for the state of a server, and its color. */
@@ -33,6 +40,12 @@ export function newServerOf(form: Form, team_id: string | null): NewServer {
   }
 }
 
+/** Podnest makes a key if the person has none. */
+export const otherKeyOf = (form: Form): OtherKey => ({
+  private_key: form.own && form.private_key ? `${form.private_key}\n` : null,
+  remove_old: Boolean(form.remove_old),
+})
+
 /** The request for what changed, or nothing. */
 export function editOf(server: Server, form: Form): EditServer | undefined {
   const edit: EditServer = {}
@@ -42,6 +55,11 @@ export function editOf(server: Server, form: Form): EditServer | undefined {
   if (form.port && Number(form.port) !== server.port) edit.port = Number(form.port)
   const builds = Number(form.builds_at_once)
   if (builds && builds !== server.builds_at_once) edit.builds_at_once = builds
+  for (const name of ['build_memory_mb', 'build_minutes'] as const) {
+    if (form[name] === undefined) continue
+    const limit = form[name] ? Number(form[name]) : null
+    if (limit !== (server[name] ?? null)) edit[name] = limit
+  }
   // A box without a tick is not in the form. So a form that has the boxes says so.
   if (form.has_roles) {
     const roles = ['run', 'build'].filter((role) => form[`role_${role}`])
@@ -75,4 +93,21 @@ export function commandFor(publicKey: string): string {
 export function finds(server: Server, text: string): boolean {
   const wanted = text.trim().toLowerCase()
   return [server.name, addressOf(server)].some((one) => one?.toLowerCase().includes(wanted))
+}
+
+/**
+ * What runs on a server: the services that belong to it, and copies of apps of other servers. Those
+ * that use the most come first, and those that are not measured last.
+ */
+export function runsOn(server_id: string, services: Service[], heaviest: ServiceUsageNow[] = []) {
+  const here = services.flatMap((service) => {
+    const copy = service.server_id !== server_id
+    if (copy && !service.copies_on?.includes(server_id)) return []
+    return [{ service, copy, usage: heaviest.find((one) => one.service_id === service.id) }]
+  })
+  const place = ({ service }: (typeof here)[number]) => {
+    const at = heaviest.findIndex((one) => one.service_id === service.id)
+    return at < 0 ? heaviest.length : at
+  }
+  return here.sort((one, other) => place(one) - place(other))
 }

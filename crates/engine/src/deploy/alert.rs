@@ -1,16 +1,22 @@
 //! Tells the team how a deploy went, once for each. A deploy that a person stopped is no news.
 
 use podnest_actions::areas::{
-    deploys::is_stopped, environments::Place, notifications, services::Found,
+    compose::StackSettings,
+    deploys::is_stopped,
+    environments::Place,
+    notifications,
+    services::{Found, Reach, SourceSpec},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
-    entities::deploys,
-    kinds::{DeployState, ServiceKind},
+    entities::{deploys, previews},
+    kinds::{DeployState, ServiceKind, SourceKind},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use podnest_integrations::notifications::{Fact, Level, Notice};
 
+use super::facts;
 use crate::Engine;
 
 /// Call this in the transaction that saves the failure. `row` is the deploy as it was before, so its
@@ -56,7 +62,27 @@ pub(super) async fn worked(
     let title = format!("{} was deployed", found.service.name);
     let text = "The new version is live.".to_owned();
     let what = (notifications::DEPLOY_LIVE, Level::Success, title, text);
-    say(engine, tx, row, &found.place, what).await
+    let address = address(engine, tx, row, found).await?;
+    let more = address.map(|host| fact("Address", format!("https://{host}")));
+    send(engine, tx, row, &found.place, what, more).await
+}
+
+/// Where visitors see this version. None if they cannot.
+async fn address(
+    engine: &Engine,
+    tx: &WriteTx,
+    row: &deploys::Model,
+    found: &Found,
+) -> Result<Option<String>> {
+    let has_page = match found.service.kind {
+        ServiceKind::App => Reach::lets_visitors_in(&found.service, row),
+        ServiceKind::Compose => !StackSettings::read(&row.settings.0)?.web.is_empty(),
+        _ => false,
+    };
+    if !has_page {
+        return Ok(None);
+    }
+    facts::address(engine, &**tx, found).await
 }
 
 /// A message about one deploy. It leaves the server, so nothing that an app printed belongs in it.
@@ -65,15 +91,48 @@ pub(super) async fn say(
     tx: &WriteTx,
     row: &deploys::Model,
     place: &Place,
-    (event, level, title, text): (&str, Level, String, String),
+    what: (&str, Level, String, String),
 ) -> Result<()> {
-    let fact = |name: &str, value: String| Fact { name: name.to_owned(), value };
+    send(engine, tx, row, place, what, None).await
+}
+
+fn fact(name: &str, value: String) -> Fact {
+    Fact { name: name.to_owned(), value }
+}
+
+/// `more` is one more detail, after those that every message about a deploy has.
+async fn send(
+    engine: &Engine,
+    tx: &WriteTx,
+    row: &deploys::Model,
+    place: &Place,
+    (event, level, title, text): (&str, Level, String, String),
+    more: Option<Fact>,
+) -> Result<()> {
     let mut facts = vec![
         fact("Project", place.project.name.clone()),
         fact("Environment", place.environment.name.clone()),
         fact("Deploy", format!("#{}", row.number)),
     ];
     facts.extend(row.branch.clone().map(|branch| fact("Branch", branch)));
+    match &row.commit_sha {
+        Some(commit) => {
+            facts.push(fact("Commit", commit.get(..7).unwrap_or(commit).to_owned()));
+        }
+        None => {
+            let source = SourceSpec::find(&**tx, &row.service_id).await?;
+            let image = source.filter(|source| source.kind == SourceKind::Image);
+            facts.extend(image.and_then(|source| source.repo).map(|name| fact("Image", name)));
+        }
+    }
+    // The preview of a pull request has an environment of its own. A branch has no number.
+    let pull = previews::Entity::find()
+        .filter(previews::Column::EnvironmentId.eq(&place.environment.id))
+        .filter(previews::Column::PullRequest.gt(0))
+        .one(&**tx)
+        .await?;
+    facts.extend(pull.map(|row| fact("Pull request", format!("#{}", row.pull_request))));
+    facts.extend(more);
     let cx = &engine.cx;
     let dashboard = engine.config.dashboard_domain.as_ref();
     let notice = Notice {

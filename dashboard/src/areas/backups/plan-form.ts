@@ -8,6 +8,8 @@ export type PlanForm = Keeps & {
   store_id: string
   schedule: string
   time_zone: string
+  /** What is typed, or nothing if the saved address stays. */
+  call_url?: string | undefined
 }
 
 /** The newest ones, or one from each of some days, weeks and months. */
@@ -38,6 +40,7 @@ export function planChanges(plan: BackupPlan, form: PlanForm): EditBackupPlan {
   if (form.store_id !== plan.store_id) changes.store_id = form.store_id
   if (form.schedule !== plan.schedule) changes.schedule = form.schedule
   if (form.time_zone !== plan.time_zone) changes.time_zone = form.time_zone
+  if (form.call_url !== undefined) changes.call_url = form.call_url
   for (const key of KEEPS) {
     if (form[key] !== (plan[key] ?? null)) changes[key] = form[key] ?? 0
   }

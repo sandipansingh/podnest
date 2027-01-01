@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.41.0",
-  "checked_at": "2026-12-31T08:36:03.874Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T08:07:24.834Z",
+  "seconds": 30,
+  "memory_mb": {
+    "solidping": 32
+  }
 }

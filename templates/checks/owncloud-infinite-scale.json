@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "8.0.3",
-  "checked_at": "2026-12-31T08:04:02.375Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T07:01:06.294Z",
+  "seconds": 30,
+  "memory_mb": {
+    "gateway": 5,
+    "owncloud-infinite-scale": 250
+  }
 }

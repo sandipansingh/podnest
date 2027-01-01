@@ -6,7 +6,10 @@ mod crashes;
 mod start;
 pub(crate) mod tell;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    time::Duration,
+};
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
@@ -26,6 +29,7 @@ use podnest_db::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
 };
+use tokio::time::timeout;
 
 use crate::{
     Engine,
@@ -44,6 +48,10 @@ use crate::{
 
 pub use crashes::look_for_crashes;
 pub use start::{Machine, after_start, may_build};
+
+/// How long repair waits for whoever holds an app. A copy of its files takes longer, and starts the app
+/// itself afterwards.
+const A_MOMENT: Duration = Duration::from_secs(2);
 
 /// What repair remembers while engine runs.
 #[derive(Default)]
@@ -176,8 +184,9 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
             }
             continue;
         }
-        // Its files are copied now, or somebody starts it.
-        let Some(held) = compose::try_lock(&service.id) else { continue };
+        // Its files are copied now, or somebody starts it. Other checks hold it only for a moment, and
+        // must not keep an app offline until the next repair.
+        let Ok(held) = timeout(A_MOMENT, compose::lock(&service.id)).await else { continue };
         // Engine ended in the middle of a restore, so the files may be half. It goes on by itself, and
         // then starts the app.
         if backups::is_restoring(db, &service.id).await? {
@@ -294,6 +303,9 @@ async fn ports_of(
 /// something was wrong: an app that was just deleted always stops this way.
 async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let group = podnest_actions::areas::deploys::switch_group(&row.service_id);
+    if deploy::ending::is_ending(engine.cx.db.read(), &row.id).await? {
+        return Ok(false);
+    }
     let tx = engine.cx.db.begin_write().await?;
     let decided = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(group))

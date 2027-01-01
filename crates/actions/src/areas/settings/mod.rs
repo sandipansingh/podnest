@@ -37,6 +37,8 @@ const KNOWN: &[(&str, Kind)] = &[
     // The risky actions an AI may do without approval. Each action says itself whether it can be
     // on this list. Whoever shows it should say that a deleted database is gone after 7 days.
     ("mcp.allowed_actions", Kind::AiActions),
+    // Whether AI apps that run elsewhere can sign in and use the address /mcp. Off when missing.
+    ("mcp.by_address", Kind::Switch),
     // Whether the /metrics page for Prometheus answers. Off when missing.
     ("metrics.enabled", Kind::Switch),
     // Whether usage of servers and services is measured. Off when missing.
@@ -45,6 +47,8 @@ const KNOWN: &[(&str, Kind)] = &[
     ("name", Kind::Name),
     // Whether Podnest updates itself once a day. Off when missing.
     ("updates.automatic", Kind::Switch),
+    // Whether Podnest asks once a day which version is the newest, and tells. Off when missing.
+    ("updates.look", Kind::Switch),
 ];
 
 /// The names from `dashboard/design/tokens.css` that can have an own color. The background and the
