@@ -209,9 +209,7 @@ test('a database whose image is still coming says so, and the page follows it', 
   await expect(page.getByText('Downloading', { exact: true })).toBeVisible()
   // Soon, and not only after the 15 seconds between two looks at a database that runs.
   state = 'running'
-  await expect(page.getByText('Running', { exact: true })).toBeVisible({
-    timeout: 6_000,
-  })
+  await expect(page.getByText('Running', { exact: true })).toBeVisible({ timeout: 6_000 })
 })
 
 test('a database is updated to a newer version, and goes back', async ({ page, podnest }) => {
@@ -258,19 +256,11 @@ test('a database is updated to a newer version, and goes back', async ({ page, p
       json: {
         version: '18',
         newer: [],
-        way_back: {
-          volume_id: 'vol_1',
-          version: '17',
-          image: null,
-          since,
-          until,
-        },
+        way_back: { volume_id: 'vol_1', version: '17', image: null, since, until },
       },
     }),
   )
-  await expect(page.getByText('PostgreSQL 18', { exact: true })).toBeVisible({
-    timeout: 6_000,
-  })
+  await expect(page.getByText('PostgreSQL 18', { exact: true })).toBeVisible({ timeout: 6_000 })
   await page.getByRole('button', { name: 'Go back' }).click()
   await expect(question).toContainText('Go back to version 17 of Shop DB?')
   const sent = page.waitForRequest(/\/go-back$/)
