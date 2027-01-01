@@ -390,10 +390,9 @@ impl World {
             "date -u +%T.%N; uptime; df -h /".to_owned(),
             format!("docker exec {caddy} sh -c '{targets}'"),
             format!("docker inspect $(docker ps -aq) --format '{inspect}'"),
-            format!(
-                "for id in $(docker ps -aq --filter label=dev.podnest.service); do \
-                 docker inspect $id --format '== {{{{.Name}}}}'; docker logs -t --tail 15 $id; done"
-            ),
+            "for id in $(docker ps -aq --filter label=dev.podnest.service); do \
+             docker inspect $id --format '== {{.Name}}'; docker logs -t --tail 15 $id; done"
+                .to_owned(),
             format!("docker logs --tail 60 {caddy}"),
         ] {
             let out = Command::new("sh").args(["-c", &command]).output().unwrap();
