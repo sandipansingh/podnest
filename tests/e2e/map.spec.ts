@@ -279,7 +279,12 @@ test('the canvas moves and zooms, and every card can be put anywhere', async ({
   }
 })
 
-test('two fingers zoom the canvas and one finger moves a card', async ({ browser, podnest }) => {
+test('two fingers zoom the canvas and one finger moves a card', async ({
+  browser,
+  browserName,
+  podnest,
+}) => {
+  test.skip(browserName !== 'chromium', 'only Chromium can play fingers')
   const context = await browser.newContext({
     hasTouch: true,
     viewport: { width: 1180, height: 820 },
