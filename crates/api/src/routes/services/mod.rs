@@ -2,6 +2,7 @@
 
 mod domains;
 mod logs;
+mod missing_env;
 mod usage;
 pub mod usage_history;
 mod volumes;
@@ -212,6 +213,7 @@ pub fn routes() -> Routes {
         .change::<StartDatabase>(routes!(start))
         .read(routes!(list_env_vars))
         .read(routes!(read_env_var))
+        .read(routes!(missing_env::read))
         .change::<CreateEnvVar>(routes!(create_env_var))
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))

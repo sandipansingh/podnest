@@ -15,6 +15,7 @@ import { canConnect, partName, useBeside } from '../databases/connecting'
 import { ConnectWindow } from '../databases/ConnectWindow'
 import { useRefresh } from './data'
 import { envLine, readEnvFile } from './env-file'
+import { MissingEnv } from './MissingEnv'
 import { nounOf } from './noun'
 import { changeOf, isReplaced } from './scopes'
 import { StoreFields, storeOf, useStores, WhereFrom } from './StoreFields'
@@ -140,6 +141,7 @@ export default function EnvVars(props: Props) {
         )
       }
     >
+      {app.kind === 'app' && <MissingEnv app={app} mayAdd={scopes.includes('service')} />}
       <Load query={vars}>
         {({ items }) => (
           <>

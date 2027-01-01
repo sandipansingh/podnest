@@ -18,6 +18,16 @@ Live logs hide the values of secrets.
 For a database that Podnest runs, you do not have to copy anything:
 [connect it](/docs/databases/connect/#connect-a-database-to-an-app) with **Connect a database**.
 
+## What the code expects
+
+Many repositories have a file `.env.example` that names the env vars an app needs. Podnest reads it
+at each deploy and shows above the list which of them are not set. **Add them** asks for the values.
+It is only a hint: the app may work without some of them.
+
+Podnest looks in the root folder of the app for `.env.example`, `.env.sample`, `.env.template` and
+`.env.dist`, and takes the first. It keeps only the names, never the values in that file. Compose
+projects do not have this yet.
+
 ## What Podnest gives by itself
 
 The app gets these when it runs, and so does its build:

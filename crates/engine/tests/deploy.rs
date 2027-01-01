@@ -1074,6 +1074,7 @@ fn settings_come_from_a_file_in_the_repository() {
                 ("web.Dockerfile", &page),
                 ("www/index.html", "one"),
                 ("podnest.toml", file),
+                (".env.example", "API_KEY=hunter2\nPORT=3000\n"),
             ])
         };
         let good = "port = 4000\nhealth_path = \"/\"\nbefore_live_command = \"echo moved\"\n\
@@ -1083,6 +1084,8 @@ fn settings_come_from_a_file_in_the_repository() {
         assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
         assert_eq!(app.visit("/").await.1, "one");
         assert_eq!(one.settings.0["port"], 4000);
+        let expected = json!({ "file": ".env.example", "names": ["API_KEY", "PORT"] });
+        assert_eq!(one.expected_env.unwrap().0, expected);
         let log = world.log(&one.id).await.join("\n");
         assert!(log.contains("From podnest.toml: ") && log.contains("moved"), "{log}");
 

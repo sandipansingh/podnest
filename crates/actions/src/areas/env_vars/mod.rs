@@ -27,6 +27,7 @@ use crate::{
 };
 
 mod connect;
+pub mod expected;
 #[cfg(test)]
 mod tests;
 
