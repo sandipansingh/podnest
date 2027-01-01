@@ -50,7 +50,7 @@ impl Shop {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(id.clone()),
             team_id: Set(self.team.id.clone()),
-            user_id: Set(self.team.owner.id.clone()),
+            user_id: Set(Some(self.team.owner.id.clone())),
             name: Set("small".into()),
             token_hash: Set(id.clone()),
             permissions: Set(podnest_db::values::Json(json!(permissions))),
