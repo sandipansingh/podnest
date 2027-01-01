@@ -112,6 +112,28 @@ fn a_version_that_loses_a_visited_page_does_not_go_live() {
         let log = world.log(&fine.id).await.join("\n");
         assert!(log.contains("1 of 1 pages work as before"), "{log}");
 
+        // The way back from a version with a page that only it had: to the commit from before.
+        let more = push(&app, &[("prices", &strict), ("new", &works)]).await;
+        assert_eq!(app.live().await.as_ref(), Some(&more.id), "{:?}", more.reason);
+        views(&world, &app, &[("/cgi-bin/new", 9)]).await;
+        let back = app.deploy_commit(fine.commit_sha.as_ref().unwrap()).await;
+        assert_eq!(app.live().await.as_ref(), Some(&back.id), "{:?}", back.reason);
+        let log = world.log(&back.id).await.join("\n");
+        assert!(log.contains("this commit was live before"), "{log}");
+
+        // And with a new commit that takes the bad one back: it is refused once, and a person who
+        // deploys it again means it.
+        let more = push(&app, &[("prices", &strict), ("new", &says("201 Yes"))]).await;
+        assert_eq!(app.live().await.as_ref(), Some(&more.id), "{:?}", more.reason);
+        let taken_back = push(&app, &[("prices", &strict), ("more", &works)]).await;
+        let reason = taken_back.reason.unwrap();
+        assert!(reason.contains("/cgi-bin/new (status 404)"), "{reason}");
+        assert!(reason.contains("deploy the same version once more"), "{reason}");
+        let again = app.deploy().await;
+        assert_eq!(app.live().await.as_ref(), Some(&again.id), "{:?}", again.reason);
+        let log = world.log(&again.id).await.join("\n");
+        assert!(log.contains("somebody deployed the same version again"), "{log}");
+
         // Taken away on purpose.
         switch(&app, &world, true, &["/cgi-bin/prices"]).await;
         let without = push(&app, &[]).await;

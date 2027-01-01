@@ -19,9 +19,10 @@ use podnest_actions::areas::{
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
     entities::{deploys, services},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    kinds::DeployTrigger,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use crate::{
     Engine,
@@ -33,12 +34,18 @@ use crate::{
 const SCRIPT: &str = include_str!("ask.sh");
 const AGENT: &str = concat!("Podnest/", env!("CARGO_PKG_VERSION"), " (check before going live)");
 
-/// For all pages of one version, and for the second look at those that seem broken. Together they
-/// stay below a minute. Each page has 5 seconds.
+/// For everything here. Whoever else needs the app waits meanwhile.
+const MOST: Duration = Duration::from_secs(60);
+/// For all pages of one version, and for the second look at those that seem broken. Each page has 5
+/// seconds.
 const FOR_ALL: Duration = Duration::from_secs(20);
 const FOR_AGAIN: Duration = Duration::from_secs(8);
 /// The start of the container that asks, and the last page.
 const AROUND: Duration = Duration::from_secs(20);
+/// Before the second look. Some apps say 503 for a moment after their start.
+const WARM_UP: Duration = Duration::from_secs(4);
+/// In the reason of a deploy that ended here, and so how the next one knows about it.
+const STAYS: &str = "So this version did not go live.";
 /// How many pages a text names.
 const MOST_NAMED: usize = 5;
 
@@ -86,10 +93,17 @@ pub(crate) async fn check(
     row: &deploys::Model,
     log: &log::Writer,
 ) -> Result<()> {
-    match compare(engine, host, found, row, log).await {
-        Ok(None) => Ok(()),
-        Ok(Some(broken)) => Err(Error::conflict(broken)),
-        Err(error) => {
+    let compared = timeout(MOST, compare(engine, host, found, row, log)).await;
+    match compared {
+        Ok(Ok(None)) => Ok(()),
+        Ok(Ok(Some(broken))) => Err(Error::conflict(broken)),
+        Err(_) => {
+            let seconds = MOST.as_secs();
+            log.say(&format!("Opening them took over {seconds} seconds, so this is not checked"))
+                .await;
+            Ok(())
+        }
+        Ok(Err(error)) => {
             tracing::warn!("the most visited pages of {} were not opened: {error}", row.id);
             log.say("The most visited pages could not be opened, so this is not checked").await;
             Ok(())
@@ -124,6 +138,9 @@ async fn compare(
     };
     let live = deploys::Entity::find().filter(deploys::Column::Id.eq(live)).one(db.read()).await?;
     let live = live.context("the live version is not in the database").internal()?;
+    if let Some(why) = wanted_anyway(engine, row, &live).await? {
+        return not(why).await;
+    }
     if !host.state(&live.id).await?.is_some_and(|state| state.running) {
         return not("the live version does not run now").await;
     }
@@ -144,6 +161,7 @@ async fn compare(
     let mut broken: Vec<&str> = with(&after, &work, is_broken);
     let mut statuses = after.clone();
     if !broken.is_empty() {
+        sleep(WARM_UP).await;
         // Once more in both, so that neither a slow start nor a page that was taken away just now
         // ends the deploy.
         let again = ask(host, &live, &site, &broken, FOR_AGAIN).await?;
@@ -158,6 +176,44 @@ async fn compare(
         log.say(&line).await;
     }
     Ok(None)
+}
+
+/// Why a person wants this version as it is. Above all, the way back from a bad version must be open:
+/// what only the bad one had is missing then.
+async fn wanted_anyway(
+    engine: &Engine,
+    row: &deploys::Model,
+    live: &deploys::Model,
+) -> Result<Option<&'static str>> {
+    let db = engine.cx.db.read();
+    let of_app = || deploys::Entity::find().filter(deploys::Column::ServiceId.eq(&row.service_id));
+    if let Some(commit) =
+        row.commit_sha.as_ref().filter(|sha| live.commit_sha.as_ref() != Some(*sha))
+    {
+        let before = of_app()
+            .filter(deploys::Column::CommitSha.eq(commit))
+            .filter(deploys::Column::LiveAt.is_not_null());
+        if before.one(db).await?.is_some() {
+            return Ok(Some("this commit was live before"));
+        }
+    }
+    let last = of_app()
+        .filter(deploys::Column::Number.lt(row.number))
+        .order_by_desc(deploys::Column::Number)
+        .one(db)
+        .await?;
+    // Without a commit, a program that deploys by itself could bring anything the second time.
+    let again = match row.trigger {
+        DeployTrigger::Manual => true,
+        DeployTrigger::Api => row.commit_sha.is_some(),
+        _ => false,
+    };
+    let refused = last.filter(|last| {
+        again
+            && last.commit_sha == row.commit_sha
+            && last.reason.as_ref().is_some_and(|reason| reason.contains(STAYS))
+    });
+    Ok(refused.map(|_| "somebody deployed the same version again"))
 }
 
 /// The status of each page that answered.
@@ -220,8 +276,9 @@ fn reason(broken: &[&str], statuses: &Statuses) -> String {
         count => format!("{count} pages that people visit work"),
     };
     format!(
-        "{what} in the live version but not in this one: {}{more}. So this version did not go live. \
-         If you took it away on purpose, name it under \"Page check\" of the app and deploy again.",
+        "{what} in the live version but not in this one: {}{more}. {STAYS} To let it go live anyway, \
+         deploy the same version once more. What you took away for good, you can name under \"Page \
+         check\" of the app.",
         named.join(", ")
     )
 }

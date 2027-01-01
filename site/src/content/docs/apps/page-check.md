@@ -29,8 +29,12 @@ page, so that Podnest leaves it out.
 
 ## What stops a new version
 
-Status 404, 410, or 500 and above, twice, while the live version still shows the page. If you took a
-page away on purpose, name it under **Page check** and deploy again.
+Status 404, 410, or 500 and above, twice, while the live version still shows the page.
+
+If you want the new version as it is, deploy it once more: after a deploy that was stopped this way,
+the same version goes live without this check. A page that you took away for good, you can also name
+under **Page check**. A commit that was live before is never stopped, so the way back from a bad
+version stays open.
 
 Everything else is only a note in the log of the deploy: a page that is slow, leads somewhere else or
 asks for a login now.

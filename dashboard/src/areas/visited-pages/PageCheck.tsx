@@ -165,7 +165,7 @@ const facts: [LucideIcon, string, string][] = [
   [
     CircleAlert,
     'What stops a new version',
-    'Status 404, 410, or 500 and above, twice in a row, while the live version still shows the page. A new redirect or login is only a note in the log of the deploy.',
+    'Status 404, 410, or 500 and above, twice in a row, while the live version still shows the page. A new redirect or login is only a note in the log of the deploy. To let a stopped version go live anyway, deploy it once more.',
   ],
   [
     Clock,
