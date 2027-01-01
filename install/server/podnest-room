@@ -4,7 +4,8 @@
 # is given up when the disk is full, and taken again once there is plenty.
 #
 #   podnest-room boot    before Docker starts: only the file
-#   podnest-room         each minute: the file, and starts what of Podnest could not run
+#   podnest-room         each minute: the file, and starts what of Podnest could not run. It also
+#                        finishes an update that was killed
 set -uo pipefail
 app=${PODNEST_ROOM_APP:-/opt/podnest}
 data=${PODNEST_ROOM_DATA:-/var/lib/podnest}
@@ -35,14 +36,18 @@ elif [ "$free" -ge 3072 ] && [ ! -e "$spare" ]; then
   if fallocate -l 256M "$spare.new" 2>/dev/null; then mv "$spare.new" "$spare"; else rm -f "$spare.new"; fi
 fi
 
+# An update was killed, or could not be put back. At once, before people do work that going back would undo.
+if [ "${1:-}" != boot ] && [ -e "$data/updates/in-progress" ] && [ "$free" -ge 100 ]; then
+  flock -n "$app/.lock" true || exit 0 # it still runs
+  "$app/podnest-admin" recover || exit 1
+fi
+
 [ "${1:-}" != boot ] && [ -e "$note" ] && [ "$free" -ge 100 ] || exit 0
 if ! running; then
   # Somebody is using podnest-admin, which may have stopped a part on purpose.
   flock -n "$app/.lock" true || exit 0
   echo "There is room again, but a part of Podnest does not run. Starting it."
-  how=start
-  [ ! -e "$data/updates/in-progress" ] || how=recover # the full disk broke an update
-  "$app/podnest-admin" $how || { echo "It did not start. If this stays so, restart Docker: systemctl restart docker"; exit 1; }
+  "$app/podnest-admin" start || { echo "It did not start. If this stays so, restart Docker: systemctl restart docker"; exit 1; }
 fi
 if [ "$free" -ge 1024 ]; then
   rm -f "$note"

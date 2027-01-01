@@ -666,11 +666,11 @@ stopped_sites() {
   remove_all
 }
 
-breaks() { # breaks "a command line that fails" command... Only the first time, or each time with ALWAYS=1
+breaks() { # breaks "a command line that fails" command... Only the first time, or each time with ALWAYS=1. KILL=1 kills who ran it
   local pattern=$1 program; shift
   mkdir -p "$work/breaks"; rm -f "$work/broke"
   for program in docker cp; do
-    printf '#!/bin/bash\nif [[ "%s $*" == %s ]] && { [ -n "${ALWAYS:-}" ] || [ ! -e %q ]; }; then : >%q; echo "%s: broken on purpose" >&2; exit 1; fi\nexec %q "$@"\n' \
+    printf '#!/bin/bash\nif [[ "%s $*" == %s ]] && { [ -n "${ALWAYS:-}" ] || [ ! -e %q ]; }; then : >%q; echo "%s: broken on purpose" >&2; [ -z "${KILL:-}" ] || kill -9 $PPID; exit 1; fi\nexec %q "$@"\n' \
       $program "$pattern" "$work/broke" "$work/broke" $program "$(command -v $program)" >"$work/breaks/$program"
   done
   chmod +x "$work"/breaks/*
@@ -717,7 +717,22 @@ broken_updates() {
   check "so that this repairs it later" admin recover
   check "really" all_is_well 0.1.0 '["first"]'
 
+  # It gives up at once, but Podnest comes up a moment later and people go on working.
+  check "an old version that starts too slowly" no env PODNEST_HEALTH_SECONDS=0 podnest-admin update
+  for _ in $(seq 60); do version >/dev/null 2>&1 && [ "$(status $domain /test/notes)" = 200 ] && break; sleep 0.5; done
+  check "keeps the note too" test -s /var/lib/podnest/updates/in-progress
+  site $domain "/test/add?note=later" >/dev/null
+  check "a repair after that" admin recover
+  check "never undoes what people did since" all_is_well 0.1.0 '["first", "later"]'
+  site $domain "/test/remove?note=later" >/dev/null
+
   newest 0.2.0
+  KILL=1 breaks "cp\\ -a\\ *files.next*" podnest-admin update >/dev/null 2>&1 </dev/null
+  check "an update that was killed" really_broke
+  : >/opt/podnest/compose.yml; sleep 1
+  check "is repaired within a minute, also with a damaged Compose file" /opt/podnest/files/podnest-room
+  check "really" all_is_well 0.1.0 '["first"]'
+
   podnest-admin update 2>&1 </dev/null | head -n 1 >/dev/null
   check "a terminal that is gone leaves nothing half done" is "$(notes)$(ls /var/lib/podnest/updates/in-progress 2>/dev/null)" '["first"]'
   admin update
@@ -743,7 +758,11 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   check "installs" install_podnest
   newest 0.2.0; ask_for_update latest 120 automatic
   check "update to a new version" said '"state":"done","version":"0\.2\.0","tried":"0\.2\.0"'
-  newest 0.3.0; ask_for_update latest 120 automatic
+  newest 0.3.0; mkdir -p "$work/full"
+  printf '#!/bin/bash\n[ -e /var/lib/podnest/updates/in-progress ] || exec %q "$@"\nprintf "disk\\nx 9 9 50 99%%%% /\\n"\n' "$(command -v df)" >"$work/full/df"; chmod +x "$work/full/df"
+  check "a version that does not start on a full disk" no env PATH="$work/full:$PATH" podnest-admin update
+  check "is not left out later" test ! -e /var/lib/podnest/updates/did-not-start
+  ask_for_update latest 120 automatic
   check "say when it does not start" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*update to 0\.3\.0 failed'
   before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine) copies=$(ls /var/lib/podnest/updates)
   ask_for_update latest 120 automatic

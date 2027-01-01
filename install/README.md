@@ -31,7 +31,9 @@
 
 A note in `updates/in-progress` says how far it got. If a step fails, such as the copy of the database, the
 script reads the note and goes back at once. If the server loses power, the service `podnest-recover` does so
-after the restart. If a full disk was the reason, `podnest-room` tries it again as soon as there is space.
+after the restart. If the script was killed, or going back failed, `podnest-room` does it within a minute, or as
+soon as the disk has space. Once the copy is back, the note only asks for a start, so that nothing puts the copy
+over newer work.
 
 `back` also returns Podnest's database, so deploys and settings made since the update are undone. It
 saves today's state first and prints the command that brings it back.
