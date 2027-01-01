@@ -3871,6 +3871,39 @@
         ],
         "type": "object"
       },
+      "DashboardAddresses": {
+        "properties": {
+          "allow": {
+            "description": "The IP addresses and ranges that can open the dashboard. Empty means everyone",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "yours": {
+            "description": "Yours now. Empty if Podnest cannot see it, for example because you come by IPv6",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "allow"
+        ],
+        "type": "object"
+      },
+      "DashboardAddressesChanged": {
+        "properties": {
+          "audit_event_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "audit_event_id"
+        ],
+        "type": "object"
+      },
       "DatabaseChoice": {
         "description": "What to run, for a new service of the kind `database`",
         "properties": {
@@ -9189,6 +9222,21 @@
           "name",
           "schedule",
           "command"
+        ],
+        "type": "object"
+      },
+      "NewDashboardAddresses": {
+        "properties": {
+          "allow": {
+            "description": "Such as `203.0.113.7`, or `203.0.113.0/24` for a range. Your own has to be among them. An\nempty list lets everyone in",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "allow"
         ],
         "type": "object"
       },
@@ -47894,6 +47942,106 @@
           }
         },
         "summary": "A badge that says how the apps of a status page are"
+      }
+    },
+    "/system/dashboard-addresses": {
+      "get": {
+        "operationId": "read_dashboard_addresses",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardAddresses"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Who can open the dashboard, by IP address"
+      },
+      "put": {
+        "description": "The API, API keys and AI tools then work only from there too. Webhooks, deploy hooks, public\nstatus pages and the login gate of apps stay open for everyone.",
+        "operationId": "set_dashboard_addresses",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDashboardAddresses"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardAddressesChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let only some IP addresses open the dashboard",
+        "x-podnest-action": "dashboard_addresses.set",
+        "x-podnest-permission": "settings.update"
       }
     },
     "/system/doctor": {
