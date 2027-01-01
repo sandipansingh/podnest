@@ -27,5 +27,6 @@ services:
       - TZ=Africa/Cairo
     volumes:
       - data:/palworld
+    mem_limit: 6g
 volumes:
   data: null

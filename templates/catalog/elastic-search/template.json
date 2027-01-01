@@ -47,5 +47,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/elastic-search"
-  }
+  },
+  "fixed": true
 }

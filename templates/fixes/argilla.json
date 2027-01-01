@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "argilla-elasticsearch": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "celery_worker": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

@@ -4,5 +4,12 @@
       "name": "server_name",
       "value": "Palworld"
     }
-  ]
+  ],
+  "compose": {
+    "services": {
+      "palworld": {
+        "mem_limit": "6g"
+      }
+    }
+  }
 }

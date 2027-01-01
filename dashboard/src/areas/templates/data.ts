@@ -2,7 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { allows } from '../../api/access'
 import { api, client } from '../../api/client'
-import type { Deploy } from '../../api/schema'
+import type { Deploy, TemplateDetails } from '../../api/schema'
 import { readAll } from '../projects/data'
 import { isOwn, stateOf } from './words'
 
@@ -28,6 +28,15 @@ export const useTemplate = (slug: string) =>
     '/templates/{slug}',
     { params: { path: { slug } } },
     { staleTime: isOwn(slug) ? 0 : staleTime },
+  )
+
+/** Whether the server has enough memory free right now. Without a measured need nobody asks. */
+export const useMemoryCheck = (template: TemplateDetails, server_id: string | undefined) =>
+  api.useQuery(
+    'get',
+    '/templates/{slug}/memory',
+    { params: { path: { slug: template.slug }, query: { server_id } } },
+    { enabled: Boolean(template.uses_mb && server_id), staleTime: 0 },
   )
 
 /** What the person's teams saved themselves. */

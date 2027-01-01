@@ -116,5 +116,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/weblate"
-  }
+  },
+  "fixed": true
 }

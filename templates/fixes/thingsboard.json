@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "thingsboard": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

@@ -6,6 +6,9 @@
           "MINIO_ROOT_USER": "minioadmin",
           "MINIO_ROOT_PASSWORD": "${SECRETKEY}"
         }
+      },
+      "elastic": {
+        "mem_limit": "6g"
       }
     }
   }

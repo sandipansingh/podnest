@@ -59,6 +59,7 @@ services:
       postgresql:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: 6g
   postgresql:
     image: elestio/postgres:16
     environment:

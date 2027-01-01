@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "wazuh.indexer": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

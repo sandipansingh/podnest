@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "weblate": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

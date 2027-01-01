@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "mindsdb": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

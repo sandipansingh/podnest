@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "pretix": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

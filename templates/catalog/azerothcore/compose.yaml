@@ -15,6 +15,7 @@ services:
       timeout: 10s
       retries: 40
       start_period: 20s
+    mem_limit: 6g
   azerothcore-db-import:
     image: acore/ac-wotlk-db-import:17.0.0-dev
     restart: no
@@ -90,6 +91,7 @@ services:
         condition: service_completed_successfully
       azerothcore-client-data:
         condition: service_completed_successfully
+    mem_limit: 6g
 volumes:
   azerothcore-database: null
   azerothcore-client-data: null

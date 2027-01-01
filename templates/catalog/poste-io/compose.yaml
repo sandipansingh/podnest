@@ -20,5 +20,6 @@ services:
     volumes:
       - /etc/localtime:/etc/localtime:ro
       - poste-data:/data
+    mem_limit: 6g
 volumes:
   poste-data: {}

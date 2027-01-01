@@ -4,12 +4,12 @@ use axum::{
     Json,
     extract::{Path, State},
 };
+use podnest_actions::{LOCAL_SERVER, areas::templates::Definition};
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{servers, templates as rows, usage_samples},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
-use podnest_actions::areas::{servers::LOCAL_SERVER, templates::Definition};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 

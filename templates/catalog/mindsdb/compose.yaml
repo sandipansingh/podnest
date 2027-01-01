@@ -7,5 +7,6 @@ services:
       - "47334"
     volumes:
       - mindsdb-data:/root/mdb_storage
+    mem_limit: 6g
 volumes:
   mindsdb-data: {}

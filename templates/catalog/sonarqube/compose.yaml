@@ -19,6 +19,7 @@ services:
       nofile:
         soft: 131072
         hard: 131072
+    mem_limit: 6g
   db:
     image: postgres:15-alpine
     restart: unless-stopped

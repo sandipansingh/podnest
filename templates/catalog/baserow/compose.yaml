@@ -7,5 +7,6 @@ services:
     volumes:
       - baserow_data:/baserow/data
     restart: unless-stopped
+    mem_limit: 6g
 volumes:
   baserow_data: null

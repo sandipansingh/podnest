@@ -206,6 +206,11 @@ export const registriesOf = (service: Service) => settingsOf(service).registries
 /** What a person chose. Without it, the template says how much. */
 export const memoryOf = (service: Service) => settingsOf(service).memory_mb
 
+/** Such as `1.5 GB`. A test measured it, so it is never exact. */
+export function memoryText(mb: number): string {
+  return mb < 1000 ? `${mb} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`
+}
+
 /** Its env vars can stand in the names of its images. */
 export const WHO_USES_THEM = 'update this service or change its env vars'
 

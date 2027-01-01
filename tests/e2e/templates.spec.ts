@@ -192,6 +192,43 @@ test("an installation shows its passwords once", async ({ page, podnest }) => {
   await expect(page.getByText("made-1")).toHaveCount(0);
 });
 
+test("an install says how much memory it needs, and warns if the server has less", async ({
+  page,
+  podnest,
+}) => {
+  await start(page, podnest);
+  let uses_mb: number | null = 1552;
+  let too_little = true;
+  const asked: string[] = [];
+  await page.route(/\/api\/v1\/templates\/blog$/, (route) =>
+    route.fulfill({ json: { ...details, uses_mb } }),
+  );
+  await page.route(/\/api\/v1\/templates\/blog\/memory/, (route) => {
+    asked.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: { uses_mb, too_little } });
+  });
+  const warning = page.getByText(/this server has less than that free/);
+  await page.goto(`${podnest.url}/templates/blog`);
+  await expect(page.getByText("About 1.5 GB")).toBeVisible();
+  await expect(warning).toBeVisible();
+  expect(asked[0]).toMatch(/^\?server_id=./);
+  // It is only a warning.
+  await expect(page.getByRole("button", { name: "Install" })).toBeEnabled();
+
+  too_little = false;
+  await page.reload();
+  await expect(page.getByText("About 1.5 GB")).toBeVisible();
+  await expect.poll(() => asked.length).toBeGreaterThan(1);
+  await expect(warning).toHaveCount(0);
+
+  const before = asked.length;
+  uses_mb = null;
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Install" })).toBeVisible();
+  await expect(page.getByText("Memory after its start")).toHaveCount(0);
+  expect(asked).toHaveLength(before);
+});
+
 test("an install has daily backups, unless there is no place or nobody wants them", async ({
   page,
   podnest,

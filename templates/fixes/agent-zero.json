@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "agent-zero": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

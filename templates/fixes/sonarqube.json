@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "sonarqube": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

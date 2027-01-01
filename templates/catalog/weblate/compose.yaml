@@ -37,6 +37,7 @@ services:
       timeout: 10s
       retries: 30
     restart: unless-stopped
+    mem_limit: 6g
   postgresql:
     image: postgres:18-alpine
     volumes:

@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "elasticsearch": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

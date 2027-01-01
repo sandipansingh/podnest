@@ -208,5 +208,6 @@ services:
       - SEED_PLATFORM_OAUTH_CLIENT_SECRET
       - SEED_OAUTH2_CLIENT_ID
       - SEED_OAUTH2_CLIENT_SECRET_HASHED
+    mem_limit: 6g
 volumes:
   calcom-data: null

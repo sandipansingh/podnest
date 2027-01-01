@@ -37,6 +37,11 @@ removes the containers and their data. It does not run a template that asks for 
 server (see `needs`). `--timeout` changes the 300 seconds it waits. `--prune-images` deletes unused
 images after each template, **all of them on this machine**, to save disk.
 
+Each service gets 1024 MB in the test, as in Podnest, unless its Compose file sets a limit. `--memory`
+changes that number. The result holds `memory_mb`, the most that each service used. Podnest shows the
+sum before an install. `out_of_memory` names the services that hit their limit. If one does, or comes
+close to it, set `mem_limit` in its fix to about twice what it uses with `--memory 6144`.
+
 ## Testing and fixing
 
 [TESTING.md](TESTING.md) says how to test a template and record the result.
