@@ -28,6 +28,19 @@ test('a new owner sets up, signs in and creates a project', async ({ page, podne
   await expect(page.getByRole('listitem').filter({ hasText: 'My Shop' })).toBeVisible()
 })
 
+test('the first team gets its name at the setup', async ({ page, podnest }) => {
+  await page.goto(`${podnest.url}/setup?token=${podnest.token}`)
+  await page.getByLabel('Your name').fill('Ada')
+  await page.getByLabel('Email').fill('ada@example.com')
+  await page.getByLabel('Password').fill('correct horse battery')
+  await page.getByLabel('Team name').fill('Acme')
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+  const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
+  expect(me.name).toBe('Ada')
+  expect(me.teams[0].name).toBe('Acme')
+})
+
 test('a screen whose route is not built says so', async ({ page, podnest }) => {
   await setUp(page, podnest)
   // Answered here, because sooner or later every real route is built.
