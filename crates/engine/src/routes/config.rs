@@ -6,6 +6,7 @@ use hyper::{
     StatusCode,
     header::{HeaderName, HeaderValue},
 };
+use podnest_actions::areas::spread::Key;
 use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
@@ -13,7 +14,12 @@ use super::{
     Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
-use crate::{app_sleep, network::network_name, request_logs, site_rules, spread::Shares};
+use crate::{
+    app_sleep,
+    network::network_name,
+    request_logs, site_rules,
+    spread::{Shares, add_certificate, front},
+};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -38,6 +44,8 @@ pub(super) struct Places<'a> {
     pub cloudflare: Option<&'a Cloudflare>,
     /// The apps that run on several servers.
     pub shares: &'a Shares,
+    /// Set if the visitors come through another server.
+    pub front: Option<&'a Key>,
     /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
     /// Offers HTTP/3 next to the others.
@@ -63,6 +71,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut first = vec![close_if_asked(), leads_here(places.here)];
     if let (Some(cloudflare), Tls::Public { .. } | Tls::Internal) = (places.cloudflare, tls) {
         first.push(believe(cloudflare));
+    }
+    if let Some(front) = places.front {
+        first.push(front::believe(front));
     }
     let has_https = matches!(tls, Tls::Public { .. } | Tls::Internal);
     if has_https && !places.http3 {
@@ -94,6 +105,10 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             if matches!(tls, Tls::Public { .. }) && !stars.is_empty() {
                 automatic["skip_certificates"] = json!(stars);
             }
+            if places.front.is_some() {
+                // Their names lead to the front, so this one could not get any.
+                automatic["disable_certificates"] = json!(true);
+            }
             servers["main"] =
                 json!({ "listen": [":443"], "automatic_https": automatic, "routes": routes });
             let mut plain =
@@ -103,6 +118,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             }
             servers["plain"] = json!({ "listen": [":80"], "routes": plain });
         }
+    }
+    if places.front.is_some() && has_https {
+        servers["main"]["tls_connection_policies"] = json!([{}]);
     }
     if has_https && !places.http3 {
         servers["main"]["protocols"] = json!(["h1", "h2"]);
@@ -141,6 +159,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
     places.shares.add_to(&mut config);
+    if let (Some(front), true) = (places.front, has_https) {
+        add_certificate(&mut config, front);
+    }
     Ok(config)
 }
 
@@ -346,6 +367,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             })?;
             maintenance.unwrap_or_else(|| static_page(page))
         }
+        SiteTarget::Elsewhere(way) => front::pass_on(way, places.unknown),
     });
     let mut matching = json!({ "host": [site.host] });
     if let Some(path) = &site.path {
@@ -591,6 +613,7 @@ mod tests {
             cloudflare: None,
             certificates: &[],
             shares: &shares,
+            front: None,
             http3: false,
         };
         super::config(sites, tls, &places)

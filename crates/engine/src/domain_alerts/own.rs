@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use podnest_actions::{LOCAL_SERVER, instance_team};
+use podnest_actions::{LOCAL_SERVER, areas::fronts, instance_team};
 use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     entities::{alerts, servers, settings},
@@ -151,6 +151,10 @@ pub async fn check(engine: &Engine) -> Result<()> {
 /// needs no certificates.
 async fn look(engine: &Engine, server_id: &str) -> Result<Option<Vec<(&'static str, String)>>> {
     if !matches!(engine.tls(server_id).await?, Tls::Public { .. } | Tls::Internal) {
+        return Ok(None);
+    }
+    // Its front has them.
+    if fronts::all(engine.cx.db.read()).await?.contains_key(server_id) {
         return Ok(None);
     }
     let sites = sites::of(engine, server_id).await?;

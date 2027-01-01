@@ -34,7 +34,7 @@ pub(super) const CHECK: &str = "X-Podnest-Check";
 const AWAY: &str = "X-Podnest-Copy";
 /// Holds the word of the other server. Caddy keeps this header out of its logs and does not pass it
 /// on to an app.
-const WORD: &str = "Proxy-Authorization";
+pub(super) const WORD: &str = "Proxy-Authorization";
 
 /// While a file with the name of a container is here, it gets no new visitors. Next to the targets, see
 /// `routes/targets.rs`.
@@ -140,15 +140,7 @@ impl Shares {
             if let Some(routes) = servers["main"]["routes"].as_array_mut() {
                 routes.insert(0, route);
             }
-            // Others may have put theirs there. They count them from the start.
-            let pem = json!({
-                "certificate": key.certificate, "key": key.private_key.expose()
-            });
-            let all = &mut config["apps"]["tls"]["certificates"]["load_pem"];
-            match all.as_array_mut() {
-                Some(all) => all.push(pem),
-                None => *all = json!([pem]),
-            }
+            add_certificate(config, key);
         }
     }
 
@@ -223,6 +215,17 @@ impl Shares {
     }
 }
 
+/// Lets other servers of Podnest recognize this one.
+pub(crate) fn add_certificate(config: &mut Value, key: &Key) {
+    // Others may have put theirs there. They count them from the start.
+    let pem = json!({ "certificate": key.certificate, "key": key.private_key.expose() });
+    let all = &mut config["apps"]["tls"]["certificates"]["load_pem"];
+    match all.as_array_mut() {
+        Some(all) => all.push(pem),
+        None => *all = json!([pem]),
+    }
+}
+
 /// Makes the name of the first copy's container that of another one, see `deploy/copies.rs`.
 fn for_copy(copy: u16, handler: &Value) -> Value {
     let container = format!("{{http.regexp.to.1}}-{copy}");
@@ -260,7 +263,7 @@ fn first() -> Value {
     })
 }
 
-fn word(key: &Key) -> String {
+pub(super) fn word(key: &Key) -> String {
     format!("Podnest {}", key.word.expose())
 }
 
@@ -284,11 +287,16 @@ fn nobody() -> Value {
     json!([{ "expression": "{http.error.message}.startsWith('dial ')" }])
 }
 
-/// Passes a request on to the Caddy of another server.
-fn send(way: &Way) -> Value {
+/// Believes only this server.
+pub(super) fn trust(key: &Key) -> Value {
     // What is between the first and the last line of a PEM file is what Caddy wants here.
     let certificate: String =
-        way.key.certificate.lines().filter(|line| !line.starts_with('-')).collect();
+        key.certificate.lines().filter(|line| !line.starts_with('-')).collect();
+    json!({ "provider": "inline", "trusted_ca_certs": [certificate] })
+}
+
+/// Passes a request on to the Caddy of another server.
+fn send(way: &Way) -> Value {
     let mut set = about_the_visitor();
     set[WORD] = json!([word(&way.key)]);
     set["Host"] = json!(["{http.request.host}"]);
@@ -308,7 +316,7 @@ fn send(way: &Way) -> Value {
             "dial_timeout": CONNECT,
             "tls": {
                 "server_name": NAME,
-                "ca": { "provider": "inline", "trusted_ca_certs": [certificate] }
+                "ca": trust(&way.key)
             }
         }
     });

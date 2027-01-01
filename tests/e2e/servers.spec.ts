@@ -136,6 +136,38 @@ test('a new key is only trusted after a clear question', async ({ page, podnest 
   await expect.poll(() => checks).toBe(1)
 })
 
+test('the visitors of a server can come through another one', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await addServer(page)
+  // Only a server that was checked can be chosen, and `engine`, which checks, does not run here.
+  const home = { id: 'srv_home', name: 'Home' }
+  let through: string | null = null
+  await page.route('**/api/v1/servers/*/front', async (route) => {
+    if (route.request().method() === 'PUT') {
+      through = route.request().postDataJSON().through
+      return route.fulfill({ json: { change_id: 'chg_1', undoable: false, result: {} } })
+    }
+    const json = { through: through ? home : null, behind: [], possible: [home] }
+    await route.fulfill({ json })
+  })
+  await openTab(page, 'Settings')
+  const visitors = page.getByRole('region', { name: 'Visitors' })
+  await expect(visitors.getByText('They come to this server itself')).toBeVisible()
+  await visitors.getByRole('button', { name: 'Change' }).click()
+  const window = page.getByRole('dialog', { name: 'How do visitors reach Berlin?' })
+  await expect(window.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await window.getByLabel('Visitors come').selectOption('through Home')
+  await expect(window.getByText('must reach port 443 of Berlin (203.0.113.7)')).toBeVisible()
+  await window.getByRole('button', { name: 'Save' }).click()
+  await expect(visitors.getByText('They come through Home')).toBeVisible()
+  expect(through).toBe('srv_home')
+
+  await visitors.getByRole('button', { name: 'Change' }).click()
+  await window.getByLabel('Visitors come').selectOption('to this server itself')
+  await window.getByRole('button', { name: 'Save' }).click()
+  await expect(visitors.getByText('They come to this server itself')).toBeVisible()
+})
+
 test('someone who may only look sees no buttons that change something', async ({
   page,
   podnest,

@@ -22,6 +22,7 @@ use podnest_actions::{
         databases::{CreateDatabase, NewDatabase},
         deploy_times::{DeployTimes, QuietTime, SetDeployTimes, StartNow},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
+        fronts::SetFront,
         gate::SetLoginGate,
         moves::{MoveService, is_moving, left},
         ports::{SetPorts, WantedPort},
@@ -75,7 +76,10 @@ impl Web {
         let known = service.clone();
         let check = async move |headers: HeaderMap| {
             let is = |name: &str, value: &str| headers.get(name).is_some_and(|it| it == value);
-            assert!(is("host", "shop.example.com") && is("x-forwarded-uri", "/"), "{headers:?}");
+            let host = headers.get("host").and_then(|host| host.to_str().ok()).unwrap_or_default();
+            // With a port where the test does not ask at port 443.
+            assert_eq!(host.split(':').next(), Some("shop.example.com"), "{headers:?}");
+            assert!(is("x-forwarded-uri", "/"), "{headers:?}");
             assert!(headers.contains_key("x-forwarded-for"));
             let own = is("x-podnest-service", &known.lock().unwrap());
             if own && is("cookie", PASS) {
@@ -128,6 +132,8 @@ impl Second {
     ) -> Self {
         let web = Web::start().await;
         places.web.clone_from(&web.address);
+        // Both share one Docker here. See `reach`.
+        places.fronts.insert("127.0.0.1".into(), format!("{}:443", places.caddy));
         world.restart_with(places.clone());
         let key: Secret = machine.login(user).await.private_key;
         let port = machine.port.into();
@@ -190,6 +196,66 @@ impl Drop for Second {
         there(&["network", "rm", &format!("podnest-{}", self.environment)]).ok();
         there(&["network", "rm", &self.places.network]).ok();
     }
+}
+
+#[test]
+fn visitors_of_a_second_server_come_through_the_first() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app_on(&second.id, "shop").await;
+        app.domain("shop.example.com").await;
+        app.push_text("version one");
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        docker(&["network", "connect", &second.places.network, &world.caddy()]);
+        let through = async |through: Option<&str>| {
+            let through = through.map(str::to_owned);
+            world.act(SetFront { server_id: second.id.clone(), through }).await;
+            world.finish().await;
+        };
+        // Caddy makes the certificate just after it has the site.
+        let visit = async || {
+            for _ in 0..50 {
+                if let Ok(answer) = world.visit("shop.example.com", "/").await {
+                    return answer;
+                }
+                sleep(Duration::from_millis(200)).await;
+            }
+            panic!("no connection");
+        };
+
+        through(Some(LOCAL_SERVER)).await;
+        assert_eq!(visit().await, (200, "version one".into()));
+        // Its free address too.
+        let free = world.visit("shop.apps.test", "/").await;
+        assert!(free.is_ok_and(|answer| answer == (200, "version one".into())));
+
+        app.push_text("version two");
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(visit().await, (200, "version two".into()));
+        // A new site is known at once.
+        let blog = world.app_on(&second.id, "blog").await;
+        blog.push_text("a blog");
+        assert_eq!(blog.deploy().await.state, DeployState::Ready);
+        world.visit("blog.apps.test", "/").await.ok();
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(blog.visit("/").await, (200, "a blog".into()));
+
+        // The login gate still stands before it.
+        second.web.answer_for(&app.id);
+        world.act(SetLoginGate { service_id: app.id.clone(), on: true }).await;
+        world.finish().await;
+        assert_eq!(visit().await.0, 401);
+        let with = world.ask("GET", "shop.example.com", "/").header("Cookie", PASS);
+        assert_eq!(with.send().await.unwrap().text().await.unwrap(), "version two");
+        world.act(SetLoginGate { service_id: app.id.clone(), on: false }).await;
+        world.finish().await;
+
+        through(None).await;
+        assert!(world.visit("shop.example.com", "/").await.map_or(true, |(code, _)| code != 200));
+        assert_eq!(second.visit("shop.example.com"), "version two");
+        docker(&["network", "disconnect", "-f", &second.places.network, &world.caddy()]);
+    }));
 }
 
 #[test]

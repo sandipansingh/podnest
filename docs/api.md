@@ -64,6 +64,7 @@ saved and deleted with `?path=`.
 | A team's own templates | `GET POST /team-templates` · `GET PUT DELETE /team-templates/{id}`. `GET /templates/{slug}` and its `install` take their ID too |
 | Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /services/{id}/github-workflow` · `GET /git/build-place` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
 | Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/usage/history` · `/containers` · `/images` · `/terminal` (WebSocket) · `GET` and `PUT /servers/{id}/terminal-access` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
+| The server that receives the visitors of another one | `GET, PUT /servers/{id}/front` |
 | Sandboxes | `GET` and `POST /sandboxes` · `GET` and `DELETE /sandboxes/{id}` · `POST /sandboxes/{id}/commands`, `/files` and `/files/read` · `GET /sandboxes/{id}/runs` · `GET /sandboxes/{id}/runs/{run}?wait=20` · `GET` and `PUT /sandbox-settings` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Status pages | CRUD `/status-pages` · `POST /status-pages/{id}/notes` · `PUT` and `DELETE /status-pages/{id}/notes/{note}` · `GET /status/{id}`, which everyone can read without signing in while the page is on |

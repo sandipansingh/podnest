@@ -8,6 +8,7 @@ import { Copy } from '../../ui/Copy'
 import { Section } from '../../ui/Card'
 import { Check } from '../../ui/fields'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { Front } from '../fronts/Front'
 import { formOf } from '../projects/settings'
 import { useCheck, useRefreshServers } from './data'
 
@@ -23,6 +24,7 @@ export default function ServerSettings({ server }: { server: ServerDetails }) {
       {change && (
         <Edit key={JSON.stringify([name, host, port, username, roles, builds])} server={server} />
       )}
+      {change && <Front server={server} />}
       {change && server.fingerprint && <NewKey server={server} />}
       {mayRemove(can, server) && (
         <Section title="Remove">
