@@ -28,6 +28,7 @@ use crate::{
     areas::{
         backups::refuse_while_going_back,
         deploys::switch_group,
+        host_network,
         moves::is_moving,
         ports,
         servers::{ONLINE, check_place},
@@ -299,6 +300,10 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
              have other data. Move the data to a database or to S3 storage first.",
         ));
     }
+    if copies > 0 {
+        let message = "This app uses the network of its server, so it can only run there.";
+        host_network::refuse(&**tx, &service.id, message).await?;
+    }
     if is_moving(&**tx, &service.id).await? {
         return Err(Error::conflict(
             "This app is moving to another server. Wait until it is there.",
@@ -360,7 +365,9 @@ pub(super) async fn refuse_grpc(tx: &WriteTx, service_id: &str) -> Result<()> {
 
 /// Whether only one copy of an app may run on a server, whatever its settings say.
 pub async fn is_single(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
-    Ok(has_volumes(db, service_id).await? || !ports::of(db, service_id).await?.is_empty())
+    Ok(has_volumes(db, service_id).await?
+        || !ports::of(db, service_id).await?.is_empty()
+        || host_network::may_be_there(db, service_id).await?)
 }
 
 /// Those in the bin do not count. They cannot come back while the app has copies.

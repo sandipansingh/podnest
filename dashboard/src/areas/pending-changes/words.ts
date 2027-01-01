@@ -27,6 +27,7 @@ const SETTINGS: Record<string, string> = {
   save_database: 'Save the database before each new version',
   only_jobs: 'Only scheduled jobs',
   gpus: 'Graphics cards',
+  host_network: "The server's own network",
   'docker.user': 'User',
   'docker.working_dir': 'Working folder',
   'docker.stop_signal': 'Stop signal',

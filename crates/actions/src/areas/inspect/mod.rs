@@ -167,7 +167,7 @@ impl Action for WriteFile {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+        compose::needs_inside(&**tx, &found.service).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -226,7 +226,7 @@ impl Action for DeleteFile {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+        compose::needs_inside(&**tx, &found.service).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

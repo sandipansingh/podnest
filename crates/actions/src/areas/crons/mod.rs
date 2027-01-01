@@ -303,7 +303,7 @@ impl Owner {
         if found.service.kind == ServiceKind::Database {
             return Ok(self.needs_to_stop(cron_id));
         }
-        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+        compose::needs_inside(&**tx, &found.service).await
     }
 
     /// To delete a job, switch it off or stop a run. That gives nobody a folder.

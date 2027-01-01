@@ -30,7 +30,7 @@ use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
         environments::Place,
-        gate, git_polls, ports,
+        gate, git_polls, host_network, ports,
         previews::open_copies,
         projects::move_services,
         servers::check_place,
@@ -356,6 +356,9 @@ impl Action for ChangeService {
         }
         if !self.settings.is_empty() {
             let settings = AppSettings::read(&merged)?;
+            if host_network::is_on(&**tx, &self.id).await? {
+                host_network::check_settings(&merged)?;
+            }
             if self.settings.contains_key("base_images") {
                 let team_id = &found.place.project.team_id;
                 BaseImage::check_connections(&settings.base_images, tx, team_id).await?;

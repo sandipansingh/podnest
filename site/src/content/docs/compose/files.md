@@ -61,7 +61,7 @@ as they listen, also while they still warm up.
 
 ## Refused
 
-- `privileged`, `network_mode` (other than `bridge`), `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`,
+- `privileged`, `network_mode` (other than `bridge`; an [app](/docs/apps/host-network/) can have `host`), `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`,
   `cgroup_parent`, `devices` and `device_cgroup_rules`.
 - `cap_add` with a right beyond those every container already has.
 - `security_opt`, other than `no-new-privileges`.

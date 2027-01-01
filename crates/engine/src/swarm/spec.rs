@@ -70,9 +70,10 @@ pub(super) fn service(wanted: &Wanted<'_>) -> Result<ServiceSpec> {
         return Err(Error::conflict("A project on a Docker Swarm cannot open ports."));
     }
     // A Swarm takes no such thing, and it must not get lost quietly.
-    if spec.offline || !spec.extras.gpus.is_empty() {
+    if spec.offline || spec.host_network.is_some() || !spec.extras.gpus.is_empty() {
         return Err(Error::conflict(
-            "A project on a Docker Swarm cannot use a graphics card or be without a network.",
+            "A project on a Docker Swarm cannot use a graphics card, be without a network or use the \
+             server's own.",
         ));
     }
     let _ = every_field;
@@ -216,6 +217,7 @@ fn every_field(spec: ContainerSpec, extras: Extras) {
         command: _,
         environment_id: _,
         offline: _,
+        host_network: _,
         // Names for the whole environment. A project on a Swarm has a network of its own.
         aliases: _,
         mounts: _,
