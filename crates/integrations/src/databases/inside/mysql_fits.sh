@@ -37,9 +37,8 @@ fits() {
         [ "$name" != SwapFree: ] || free=$((value * 1024))
     done < /proc/meminfo
     if [ "$swap" = max ] || [ "$swap" -gt "$free" ]; then swap=$free; fi
-    # Measured with MySQL 8.4 and MariaDB 11.8: the server takes 6 times the command and its
-    # client 2 times. The rest is for what apps do meanwhile. Without that much, Linux ends the server
-    # in the middle.
+    # Measured with MySQL 8.4 and MariaDB 11.8: the server takes 6 times the command, its client and
+    # `sed` 2 times each. Without that much, Linux ends the server in the middle.
     if [ $((used + 10 * longest)) -gt $((limit + swap)) ]; then
         echo "A row of the copy has $size MB, and this database has too little memory to take it back." \
             "Give it at least $(((used + 10 * longest) / mb + 1)) MB, and try again. $end" >&2
