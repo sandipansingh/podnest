@@ -1471,6 +1471,16 @@ fn a_private_image_gets_the_login_of_its_own_registry() {
         let two = reason().await;
         assert!(two.contains("Two connections are for"), "{two}");
 
+        // The one that says which images it is for comes first, also if its login is the wrong one.
+        let wrong = world.connect_for(&registry.address, "not it", "acme/shop").await;
+        app.change(|change| change.registries = Some(vec![right.clone(), wrong])).await;
+        assert!(reason().await.contains(&image));
+        let wide = world.connect(&registry.address, "not it").await;
+        let exact = world.connect_for(&registry.address, PASSWORD, "acme").await;
+        app.change(|change| change.registries = Some(vec![wide, exact])).await;
+        app.works().await;
+        docker(&["rmi", "-f", &image]);
+
         app.change(|change| change.registries = Some(vec![other, right])).await;
         let deploy = app.works().await;
         assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
