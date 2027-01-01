@@ -106,7 +106,9 @@ impl Contents {
         let wrong = || Error::conflict("This backup does not hold the files of volumes.");
         let mut data = BufReader::new(data);
         let mut line = Vec::new();
-        (&mut data).take(LONGEST_LINE).read_until(b'\n', &mut line).await?;
+        let read = (&mut data).take(LONGEST_LINE).read_until(b'\n', &mut line).await;
+        // In words, because a small backup that is damaged already breaks off here.
+        read.map_err(|error| Error::conflict(format!("The backup could not be read: {error}")))?;
         let contents: Self = serde_json::from_slice(&line).map_err(|_| wrong())?;
         let data: BoxRead = match contents.podnest_volumes {
             1 => Box::pin(data),

@@ -823,6 +823,22 @@ fn a_backup_from_before_they_were_smaller_comes_back() {
             bring_back(&world, id).await;
             assert_eq!(inside(&deploy, LIST), before, "{id}");
         }
+
+        // A change near the start, where a small backup has its first line, and one later.
+        let place = places.path().join(new.location.as_ref().unwrap());
+        let whole = std::fs::read(&place).unwrap();
+        for at in [200, whole.len() / 2] {
+            let mut damaged = whole.clone();
+            damaged[at] ^= 1;
+            std::fs::write(&place, damaged).unwrap();
+            world.act(RestoreData::new(&new.id, false)).await;
+            world.finish().await;
+            let job = jobs::Entity::find().filter(jobs::Column::Kind.eq(JobKind::Restore));
+            let job = job.order_by_desc(jobs::Column::Id).one(world.cx.db.read()).await;
+            let error = job.unwrap().unwrap().error.expect("it is refused");
+            assert!(error.contains("This backup is damaged"), "{at}: {error}");
+            assert_eq!(inside(&deploy, LIST), before, "{at}");
+        }
     }));
 }
 
