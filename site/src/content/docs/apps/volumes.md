@@ -33,6 +33,8 @@ app after the first one was deleted.
 ## Know this first
 
 - Nothing is backed up until you make a backup or a plan.
+- Only volumes are backed up. A folder of the server that an app or project uses is not, and Podnest
+  names it before you back up. Copy it yourself.
 - The old and the new version use a volume together for some seconds during a deploy.
   If your app locks its files, as Prometheus and Gitea do, switch on **Stop the old version first** in
   its settings. The app is then offline until the new version works. If that one fails, the old

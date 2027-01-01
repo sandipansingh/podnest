@@ -279,7 +279,8 @@ impl CreatePlan {
         if let Some(url) = &self.call_url {
             calls::check(&**tx, url, thing.team_id()).await?;
         }
-        Ok((row, thing.warnings(&store)))
+        let warnings = thing.warnings(&**tx, &store).await?;
+        Ok((row, warnings))
     }
 
     /// For a service with files that is made together with this plan, so that it is not there yet.
@@ -450,7 +451,7 @@ impl ChangePlan {
             calls::check(&**tx, url, thing.team_id()).await?;
         }
         let moved = old.store_id != new.store_id;
-        let warnings = if moved { thing.warnings(&store) } else { Vec::new() };
+        let warnings = if moved { thing.warnings(&**tx, &store).await? } else { Vec::new() };
         Ok(((old, had), (new, keeps.any()), warnings))
     }
 }

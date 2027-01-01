@@ -125,3 +125,60 @@ fn every_kind_of_database_says_how_its_file_is_read() {
     }
     assert!(count > 9);
 }
+
+/// Otherwise a green backup hides that most files of an app are in none.
+#[tokio::test]
+async fn folders_of_the_server_are_named_because_they_are_not_copied() {
+    for of in [ServiceKind::App, ServiceKind::Compose] {
+        both(|db| async move {
+            let shop = Shop::new(db).await;
+            let warnings = async || {
+                let (admin, plan) = (&shop.team.admin, shop.new_plan("0 3 * * *", None));
+                let made = CreateBackup::new(&shop.service, &shop.store).offline(true);
+                let made = crate::preview(&shop.cx, admin, made).await.unwrap().warnings.join(" ");
+                let plan = crate::preview(&shop.cx, admin, plan.offline(true)).await.unwrap();
+                assert_eq!(made, plan.warnings.join(" "));
+                made
+            };
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+            let mut row = row.into_active_model();
+            row.kind = Set(of);
+            row.settings = Set(Json(json!({})));
+            row.update(&*tx).await.unwrap();
+            let volume = |kind, folder: Option<&str>, deleted_at| {
+                let id = new_id("vol");
+                volumes::ActiveModel {
+                    id: Set(id.clone()),
+                    service_id: Set(shop.service.clone()),
+                    name: Set(id.clone()),
+                    mount_path: Set(format!("/{id}")),
+                    kind: Set(kind),
+                    marker_id: Set(folder.map(str::to_owned)),
+                    deleted_at: Set(deleted_at),
+                }
+            };
+            volume(VolumeKind::Volume, None, None).insert(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            assert!(!warnings().await.contains("folders of the server"));
+
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            if of == ServiceKind::App {
+                let folder = |path, deleted_at| volume(VolumeKind::Folder, Some(path), deleted_at);
+                folder("/mnt/films:ro", None).insert(&*tx).await.unwrap();
+                folder("/mnt/data", None).insert(&*tx).await.unwrap();
+                folder("/mnt/gone", Some(1)).insert(&*tx).await.unwrap();
+            } else {
+                let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap();
+                let mut row = row.unwrap().into_active_model();
+                row.settings =
+                    Set(Json(json!({ "server_folders": ["/mnt/films:ro", "/mnt/data"] })));
+                row.update(&*tx).await.unwrap();
+            }
+            tx.commit().await.unwrap();
+            let warnings = warnings().await;
+            assert!(warnings.ends_with("copy them yourself: /mnt/data, /mnt/films"), "{warnings}");
+        })
+        .await;
+    }
+}
