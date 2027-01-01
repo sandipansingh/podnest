@@ -206,13 +206,19 @@ impl Action for CreateDeploy {
                 return Err(Error::conflict(message));
             }
         }
-        let after = json!({
+        let mut after = json!({
             "service": service.name,
             "repo": source.repo,
             "branch": source.branch,
             "commit_sha": self.commit_sha,
             "no_cache": self.no_cache,
         });
+        // A push brings its commit, which says more.
+        if let (Some(message), DeployTrigger::Manual | DeployTrigger::Api) =
+            (&self.commit_message, self.trigger)
+        {
+            after["message"] = json!(message);
+        }
         let warnings = power::stays_stopped(tx, &self.service_id).await?;
         Ok(Change { after, warnings, ..Default::default() })
     }
@@ -289,6 +295,30 @@ pub const LARGEST_UPLOAD: u64 = 500 * 1024 * 1024;
 /// What the server's disk keeps free: uploads and builds end before it. Then Podnest and the sites
 /// go on.
 pub const KEEP_FREE: u64 = 2 * 1024 * 1024 * 1024;
+
+/// How many characters the message of a deploy may have.
+pub const LONGEST_MESSAGE: usize = 1000;
+
+/// The message that somebody gave a deploy. It is shown in place of the commit's. Without text
+/// there is none.
+pub fn message(text: Option<String>) -> Result<Option<String>> {
+    let Some(text) = text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    if text.chars().count() > LONGEST_MESSAGE {
+        let why = format!("The message can have up to {LONGEST_MESSAGE} characters.");
+        return Err(Error::invalid("message", why));
+    }
+    // PostgreSQL cannot hold one of them, and nobody can see the others.
+    if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+        return Err(Error::invalid("message", "The message has characters that nobody can see."));
+    }
+    // By it `engine` knows a deploy of files.
+    if text == UPLOADED {
+        return Err(Error::invalid("message", "Podnest uses this message itself. Choose another."));
+    }
+    Ok(Some(text))
+}
 
 /// What a deploy of files shows in place of a commit's message.
 pub const UPLOADED: &str = "Files from a computer";

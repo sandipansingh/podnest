@@ -17,7 +17,7 @@ use podnest_actions::{
         backups::GoBackWithDatabase,
         deploys::{
             Addresses, CancelDeploy, CreateDeploy, DeployAll, RUNNING, ResumeDeploys, Rollback,
-            UploadDeploy,
+            UploadDeploy, message,
         },
         services::Found,
     },
@@ -77,6 +77,10 @@ pub struct NewDeploy {
     pub commit_sha: Option<String>,
     /// Build everything again, instead of using what earlier builds left
     pub no_cache: Option<bool>,
+    /// What the list of deploys shows for it, in place of the commit's message. Up to 1000
+    /// characters
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -256,6 +260,7 @@ async fn create(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = CreateDeploy::new(id, new.commit_sha);
     action.no_cache = new.no_cache.unwrap_or_default();
+    action.commit_message = message(new.message)?;
     action.actor_id = Some(caller.actor.id.clone());
     if caller.actor.kind != ActorKind::Person {
         action.trigger = DeployTrigger::Api;

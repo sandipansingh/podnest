@@ -8732,6 +8732,13 @@
               "null"
             ]
           },
+          "message": {
+            "description": "What the list of deploys shows for it, in place of the commit's message. Up to 1000\ncharacters",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "no_cache": {
             "description": "Build everything again, instead of using what earlier builds left",
             "type": [

@@ -78,3 +78,14 @@ curl -X POST https://deploy.example.com/api/v1/hooks/deploy/YOUR-TOKEN
 ```
 
 Anyone who has the address can deploy the app, so keep it private.
+
+## From the API, with a message
+
+A program with an [API key](/docs/teams/api-keys/) can start a deploy and say what it is. The list of
+deploys then shows that message in place of the commit's. It can have up to 1000 characters.
+
+```sh
+curl -X POST https://deploy.example.com/api/v1/services/SERVICE-ID/deploys \
+  -H "Authorization: Bearer YOUR-API-KEY" -H "Content-Type: application/json" \
+  -d '{ "message": "Release 4.2, built by our CI" }'
+```
