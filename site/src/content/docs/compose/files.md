@@ -27,6 +27,10 @@ A value in `.env` or another `env_file` can use those before it and the project'
 `URL=postgres://${DB_USER}@db`. Write `$$` for a plain `$`, or put the value in single quotes. A
 version from before Podnest did this keeps its values until the next deploy.
 
+A service without `restart` that ends without an error is a task: it runs once with each version.
+Podnest learns this at the first deploy, where it runs a few times. Write `restart: "no"` to avoid
+that, or `restart: always` for one that should always run.
+
 When a container has to end, it gets 10 seconds, or its `stop_grace_period` of up to 10 minutes.
 
 A service in a profile is left out, unless the environment variable `COMPOSE_PROFILES` names the

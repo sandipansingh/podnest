@@ -137,7 +137,9 @@ fn planned(
         restart: service.restart != Restart::Never,
         extras: Extras { links: links(found, version, name), parts, ..extras(service) },
     };
-    if settings.web.first().is_some_and(|web| web.service == name) {
+    // Also if it is no website: then its container was made before that was known.
+    let mut pages = settings.web.iter().chain(&settings.not_a_website);
+    if pages.clone().next().is_some_and(|web| web.service == name) {
         spec.aliases.push(found.service.slug.clone());
     }
     // The same image has another name in each version.
@@ -148,7 +150,7 @@ fn planned(
     if let Some(door) = settings.doors.get(name) {
         open_door(&mut spec, door);
     }
-    let is_page = settings.web.iter().any(|web| web.service == name);
+    let is_page = pages.any(|web| web.service == name);
     let keeps_nothing = service.mounts.iter().all(|mount| match &mount.from {
         From::Project(path) => mount.read_only || version.files.contains_key(path),
         From::Volume(_) | From::Server(_) => false,

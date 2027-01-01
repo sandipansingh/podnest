@@ -133,6 +133,8 @@ pub struct Service {
     /// Names this service alone uses for others: `(service, name)`.
     pub links: Vec<(String, String)>,
     pub restart: Restart,
+    /// The file says so itself.
+    pub names_restart: bool,
     /// How many containers the file asks for. Only Docker Swarm runs more than one.
     pub copies: Option<u32>,
     pub memory_mb: Option<u64>,
@@ -593,6 +595,29 @@ impl Project {
         Ok(())
     }
 
+    /// Whether this service may be one that runs once, such as a migration: its file does not say
+    /// that it starts again, and nobody can connect to it. Docker Compose runs it once.
+    pub fn may_run_once(&self, name: &str) -> bool {
+        self.services.get(name).is_some_and(|service| {
+            service.restart == Restart::Always
+                && !service.names_restart
+                && service.ports.is_empty()
+                && service.expose.is_empty()
+                && service.health.is_none()
+        })
+    }
+
+    /// Starts services again only after an error, so that one that ended well stays so.
+    pub fn run_once<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
+        for name in names {
+            if self.may_run_once(name)
+                && let Some(service) = self.services.get_mut(name)
+            {
+                service.restart = Restart::OnFailure;
+            }
+        }
+    }
+
     /// A service whose end somebody waits for must not be started again after it.
     fn mark_tasks(&mut self) {
         let done = |service: &Service| {
@@ -770,6 +795,7 @@ impl Reader<'_> {
                     }
                 }
                 "restart" => {
+                    service.names_restart = true;
                     service.restart = match &*self.text(key, value)? {
                         "no" | "false" => Restart::Never,
                         text if text.starts_with("on-failure") => Restart::OnFailure,
@@ -1260,6 +1286,7 @@ impl Reader<'_> {
                     }
                 }
                 "restart_policy" => {
+                    service.names_restart = true;
                     service.restart = match value.get("condition").and_then(Value::as_str) {
                         Some("none") => Restart::Never,
                         Some("on-failure") => Restart::OnFailure,

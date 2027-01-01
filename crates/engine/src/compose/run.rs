@@ -15,6 +15,7 @@ use tokio::time::{Instant, sleep};
 
 use super::{
     COMPOSE, files,
+    learn::{self, Guess},
     missing::explain,
     plan::{
         DOOR, FILES, MADE_FROM, Planned, container_name, last_name, next_name, open_door, plan,
@@ -36,7 +37,7 @@ use crate::{
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Many apps crash until their database is ready. Docker waits longer after each crash, so this is
 /// about a minute and a half.
-const CRASHES_ALLOWED: u32 = 10;
+pub(super) const CRASHES_ALLOWED: u32 = 10;
 /// How long everything must work without a crash.
 const STEADY: Duration = Duration::from_secs(2);
 /// For a container without a `stop_grace_period`.
@@ -373,7 +374,8 @@ async fn look(host: &dyn Host, version: &Version, name: &str, container: &str) -
     let for_good = ended && service.restart == Restart::Never;
     if state.out_of_memory || for_good || state.restarts >= CRASHES_ALLOWED {
         let memory_mb = service.memory_mb.unwrap_or(version.settings.memory_mb);
-        return Err(about(name, explain_crash(host, &state, memory_mb).await));
+        let error = about(name, explain_crash(host, &state, memory_mb).await);
+        return Err(learn::hint(service, state.exit_code, error));
     }
     Ok(match (state.running, state.health) {
         (false, _) => Now::Waits(Waits::Crashed),
@@ -387,38 +389,73 @@ async fn look(host: &dyn Host, version: &Version, name: &str, container: &str) -
 pub(super) async fn check(
     engine: &Engine,
     found: &Found,
-    version: &Version,
+    version: &mut Version,
     beside: &Beside,
     end: Instant,
+    log: Option<&log::Writer>,
 ) -> Result<()> {
-    let works = works(engine, found, version, beside, end).await;
-    works.map_err(|error| explain(version, error))
+    let before = version.settings.clone();
+    let works = works(engine, found, version, beside, end, log).await;
+    works.map_err(|error| explain(version, error))?;
+    version.settings.guessed_page = false;
+    if version.settings == before { Ok(()) } else { super::save_settings(engine, version).await }
 }
 
 async fn works(
     engine: &Engine,
     found: &Found,
-    version: &Version,
+    version: &mut Version,
     beside: &Beside,
     end: Instant,
+    log: Option<&log::Writer>,
 ) -> Result<()> {
+    let mut is_website = true;
     if version.settings.swarm {
-        return swarm::check(engine, found, version, end).await;
+        is_website = swarm::check(engine, found, version, end).await?;
+    } else {
+        let host = engine.host(&found.service.server_id).await?;
+        let known = learn::known(engine, found).await;
+        while let Some(name) = settle(&*host, (found, beside), version, &known, end).await? {
+            say(log, learn::ran_once(&name)).await;
+            version.project.run_once([&name]);
+            version.settings.run_once.insert(name.clone());
+            make_again(engine, &*host, found, version, &name).await?;
+        }
+        for web in &version.settings.web {
+            is_website = page(&*host, (found, beside), version, web, end).await?;
+        }
     }
-    let host = engine.host(&found.service.server_id).await?;
-    settle(&*host, (found, beside), version, end).await?;
-    for web in &version.settings.web {
-        page(&*host, (found, beside), version, web, end).await?;
+    if !is_website {
+        version.settings.not_a_website = version.settings.web.pop();
+        say(log, learn::NOT_A_WEBSITE).await;
     }
     Ok(())
 }
 
+/// Makes the container of one service again, after the version learned more about it.
+async fn make_again(
+    engine: &Engine,
+    host: &dyn Host,
+    found: &Found,
+    version: &Version,
+    name: &str,
+) -> Result<()> {
+    let volumes = files::ensure_volumes(engine, found, version).await?;
+    let planned = plan(found, version, &volumes)?;
+    let Some(plan) = planned.iter().find(|plan| plan.name == name) else { return Ok(()) };
+    remove(host, vec![(plan.spec.name.clone(), Vec::new())], None).await?;
+    host.start(&plan.spec).await.map_err(|error| about(name, error))?;
+    Ok(())
+}
+
+/// Waits until every container works, or gives the name of one that should run only once.
 async fn settle(
     host: &dyn Host,
     (found, beside): (&Found, &Beside),
     version: &Version,
+    known: &BTreeSet<String>,
     end: Instant,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let mut good_since: Option<Instant> = None;
     let mut before: BTreeMap<&String, u32> = BTreeMap::new();
     // One that crashes again and again may be running just when the time is over.
@@ -428,8 +465,12 @@ async fn settle(
         let mut steady = !before.is_empty();
         for name in version.project.services.keys() {
             let container = now_at(found, beside, name);
-            let now = look(host, version, name, &container).await?;
             let state = host.state(&container).await?;
+            let runs_once = |state| learn::runs_once(version, name, known.contains(name), state);
+            if state.as_ref().is_some_and(runs_once) {
+                return Ok(Some(name.clone()));
+            }
+            let now = look(host, version, name, &container).await?;
             let restarts = state.map(|state| state.restarts).unwrap_or_default();
             let again = before.insert(name, restarts).is_some_and(|last| last != restarts);
             if again || now == Now::Waits(Waits::Crashed) {
@@ -445,7 +486,7 @@ async fn settle(
         }
         let since = *good_since.get_or_insert_with(Instant::now);
         if steady && since.elapsed() >= STEADY {
-            return Ok(());
+            return Ok(None);
         }
         if Instant::now() >= end {
             break Err(match (crashed, unhealthy) {
@@ -460,34 +501,40 @@ async fn settle(
                     Error::conflict(format!("{name} was not healthy within {seconds} seconds."))
                 }
                 // Everything works, but there was no time left to be sure.
-                (None, None) => return Ok(()),
+                (None, None) => return Ok(None),
             });
         }
         sleep(LOOK_EVERY).await;
     }
 }
 
-/// Asks for a page the way Caddy does.
+/// Asks for a page the way Caddy does. `false` means that the port works, but is no website. Only a
+/// page that nobody named may be so.
 async fn page(
     host: &dyn Host,
     (found, beside): (&Found, &Beside),
     version: &Version,
     web: &Web,
     end: Instant,
-) -> Result<()> {
+) -> Result<bool> {
     let Web { service: name, port, path, .. } = web;
     let container = now_at(found, beside, name);
     let seconds = version.settings.timeout_seconds;
+    let mut guess = Guess::of(version);
     loop {
         let left = end.saturating_duration_since(Instant::now()).as_secs();
-        // Short, so that a crash in between is noticed.
-        let command = ["sh", "-c", SCRIPT, "sh", &port.to_string(), path, &left.min(5).to_string()];
+        let (wait, how) = guess.how(left);
+        let command = ["sh", "-c", SCRIPT, "sh", &port.to_string(), path, &wait, how];
+        let asked_at = Instant::now();
         let asked = host.run_beside(&container, &command.map(str::to_owned)).await;
         let seen = asked.map(|output| Seen::read(&String::from_utf8_lossy(&output.out)));
         if seen.as_ref().is_ok_and(|seen| seen.status.is_some_and(|status| status < 500)) {
-            return Ok(());
+            return Ok(true);
         }
         look(host, version, name, &container).await?;
+        if seen.as_ref().is_ok_and(|seen| guess.is_wrong(seen, *port, asked_at.elapsed(), left)) {
+            return Ok(false);
+        }
         if left > 0 {
             sleep(LOOK_EVERY).await;
             continue;

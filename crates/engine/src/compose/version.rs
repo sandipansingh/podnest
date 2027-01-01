@@ -94,7 +94,8 @@ impl Version {
         let mut env = env.unwrap_or_default();
         env.extend(own);
         let get = |name: &str| env.get(name).map(|value| value.expose().to_owned());
-        let project = Project::read(content.compose.expose(), &get)?;
+        let mut project = Project::read(content.compose.expose(), &get)?;
+        project.run_once(&settings.run_once);
         for (path, text) in &project.files {
             files.insert(path.clone(), text.expose().as_bytes().to_vec());
         }
