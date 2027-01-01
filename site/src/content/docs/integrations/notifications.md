@@ -61,6 +61,10 @@ With **Only what I choose**, tick what the place gets:
 it. A message about a failed deploy gives no reason, because logs can hold secrets. The deploy's page
 has it.
 
+A message about a deploy names the commit, or the image. For a preview it names the pull request too.
+When a deploy worked, it says the app's address if visitors can open it. This is not in a released
+version yet.
+
 From version 0.1.5-preview.6, `server.*` and `app.*` also tell you when
 [memory or processor time runs out](/docs/servers/monitoring/#memory-and-processor-alerts). From
 version 0.1.5-preview.5, `server.*` also tells you when Podnest had to
