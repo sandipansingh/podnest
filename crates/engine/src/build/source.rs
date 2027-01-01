@@ -57,10 +57,7 @@ pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<
         Some(branch) => format!("refs/heads/{branch}"),
     };
     let args = ["ls-remote", "--symref", "--", &remote.address, &wanted];
-    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
-        .await
-        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
-    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let (listed, whole) = git.list(&args).await?;
     let mut found = Commit { branch: branch.unwrap_or_default().to_owned(), ..Default::default() };
     for line in listed.lines() {
         match line.split_once('\t') {
@@ -73,6 +70,9 @@ pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<
     }
     if !found.id.is_empty() {
         return Ok(found);
+    }
+    if !whole {
+        return Err(too_long("branches"));
     }
     Err(Error::invalid(
         "branch",
@@ -92,8 +92,12 @@ pub struct Heads {
     pub whole: bool,
 }
 
-/// About 40,000 branches.
-const LONGEST_HEADS: usize = 4 << 20;
+/// About 40,000 branches or tags.
+const MOST_LISTED: usize = 4 << 20;
+
+fn too_long(what: &str) -> Error {
+    Error::invalid("source", format!("The repository has too many {what} for Podnest."))
+}
 
 /// Every branch with its newest commit.
 pub async fn heads(url: &Secret, reach: Reach) -> Result<Heads> {
@@ -101,10 +105,7 @@ pub async fn heads(url: &Secret, reach: Reach) -> Result<Heads> {
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let args = ["ls-remote", "--symref", "--", &remote.address, "HEAD", "refs/heads/*"];
-    let listed = tokio::time::timeout(LONGEST_LIST, git.run_up_to(&args, LONGEST_HEADS))
-        .await
-        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
-    let (listed, whole) = listed.map_err(|failure| failure.explain(None))?;
+    let (listed, whole) = git.list(&args).await?;
     let mut heads = Heads { main: None, branches: Vec::new(), whole };
     for line in listed.lines() {
         let Some((id, name)) = line.split_once('\t') else { continue };
@@ -125,10 +126,11 @@ pub async fn tags(url: &Secret, reach: Reach) -> Result<Vec<Commit>> {
     let git = Git::new(&remote, folder.path(), reach).await?;
     let args = ["-c", "versionsort.suffix=-", "ls-remote", "--tags", "--sort=-version:refname"];
     let args = [&args[..], &["--", &remote.address]].concat();
-    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
-        .await
-        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
-    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let (listed, whole) = git.list(&args).await?;
+    // The lines left out could be the commits inside the highest ones.
+    if !whole {
+        return Err(too_long("tags"));
+    }
     let (mut tags, mut inner) = (Vec::new(), HashMap::new());
     for line in listed.lines() {
         let Some((id, name)) = line.split_once('\t') else { continue };
@@ -596,6 +598,14 @@ impl<'a> Git<'a> {
             return Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned());
         }
         Err(self.refused(&out.stderr))
+    }
+
+    /// What `ls-remote` prints, and whether that was all.
+    async fn list(&self, args: &[&str]) -> Result<(String, bool)> {
+        let late = |_| Error::invalid("source", "The Git server did not answer within a minute.");
+        let listed = self.run_up_to(args, MOST_LISTED);
+        let listed = tokio::time::timeout(LONGEST_LIST, listed).await.map_err(late)?;
+        listed.map_err(|failure| failure.explain(None))
     }
 
     /// Like `run`, for an answer that the server can make as long as it wants. Reads only whole lines

@@ -29,7 +29,7 @@ use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
         environments::Place,
-        gate, ports,
+        gate, git_polls, ports,
         previews::open_copies,
         projects::move_services,
         servers::check_place,
@@ -291,6 +291,7 @@ impl Action for ChangeService {
             let now = SourceSpec::find(&**tx, &self.id).await?;
             needs.extend(source.needs(now.as_ref(), team_id));
             other_code = !now.is_some_and(|now| source.is_same_code(&now));
+            needs.extend(git_polls::needs_for_code(&**tx, &found).await?);
         }
         if other_code || self.settings.contains_key("submodules") {
             let new = AppSettings::read(&merge(saved, &self.settings))?.submodules;

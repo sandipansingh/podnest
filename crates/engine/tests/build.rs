@@ -19,7 +19,7 @@ use flate2::{Compression, write::GzEncoder};
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result, Secret, new_id};
 use podnest_engine::{
-    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, is_on, newest, unpack},
+    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, is_on, newest, tags, unpack},
     host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
 use podnest_integrations::network::{Reach, allow_this_machine};
@@ -1743,5 +1743,32 @@ fn other_teams_do_not_see_what_the_server_said() {
         assert!(all.contains("418"), "{all}");
         let (_, all) = refused(newest(&url, None, Reach::new(false)).await);
         assert!(!all.contains("418") && all.contains("Could not get"), "{all}");
+    });
+}
+
+/// Whoever runs a Git server chooses how long its answer is.
+#[test]
+fn a_list_without_end_is_not_read_to_its_end() {
+    run(async {
+        let listed = async |count: usize| {
+            // The list of a Git server that only gives out files.
+            let id = "1".repeat(40);
+            let lines = (0..count).map(|n| format!("{id}\trefs/tags/v1.{n}\n"));
+            let body: String = lines.collect();
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let url = Secret::from(format!("http://{}/repo.git", answer_all(answer).await));
+            (tags(&url, Reach::new(true)).await, newest(&url, Some("main"), Reach::new(true)).await)
+        };
+        let (all, main) = listed(1000).await;
+        // The highest version, and not the one that is listed last.
+        assert_eq!(all.unwrap()[0].branch, "v1.999");
+        assert!(main.unwrap_err().public_message().contains("no branch"));
+        // A part of the list could end before the newest version, so there is no answer then.
+        let error = listed(100_000).await.0.unwrap_err();
+        assert!(error.public_message().contains("too many tags"), "{error}");
     });
 }

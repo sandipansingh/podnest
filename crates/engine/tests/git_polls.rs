@@ -21,20 +21,21 @@ use axum::{
 use git_host::{Shop, backend};
 use podnest_actions::areas::{
     compose::{CreateCompose, Stack},
+    deploy_times::{DeployTimes, QuietTime, SetDeployTimes},
     deploy_waits::{SetDeployWait, held},
     deploys::{CreateDeploy, Rollback},
     git_polls::{Looked, SetGitPoll, last},
     services::{ChangeService, DeleteService, SourceSpec},
 };
 use podnest_db::{
-    entities::{deploys, jobs},
-    kinds::{DeployState, DeployTrigger, JobState, SourceKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    entities::{connections, deploys, jobs},
+    kinds::{ConnectionKind, DeployState, DeployTrigger, JobState, SourceKind},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
 };
 use podnest_engine::work::Every;
 use serde_json::json;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, time::sleep};
 use world::{App, World, git, run};
 
 async fn check(world: &World, name: &str) {
@@ -72,18 +73,28 @@ struct Open {
     address: String,
     asked: Arc<AtomicUsize>,
     down: Arc<AtomicBool>,
+    /// It answers only after this is over.
+    slow: Arc<AtomicBool>,
 }
 
 impl Open {
     async fn start(root: PathBuf) -> Self {
+        Self::start_at(root, "127.0.0.1").await
+    }
+
+    async fn start_at(root: PathBuf, host: &str) -> Self {
         podnest_integrations::network::allow_this_machine();
         let (asked, down) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
-        let state = (asked.clone(), down.clone());
+        let slow = Arc::new(AtomicBool::new(false));
+        let state = (asked.clone(), down.clone(), slow.clone());
         let answer = move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
-            let ((asked, down), root) = (state.clone(), root.clone());
+            let ((asked, down, slow), root) = (state.clone(), root.clone());
             async move {
                 if uri.path().ends_with("/info/refs") {
                     asked.fetch_add(1, Ordering::Relaxed);
+                }
+                while slow.load(Ordering::Relaxed) {
+                    sleep(Duration::from_millis(20)).await;
                 }
                 if down.load(Ordering::Relaxed) {
                     return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -92,11 +103,11 @@ impl Open {
                 backend(&root, &path, method, &uri, &headers, &body).await as Response
             }
         };
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind((host, 0)).await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let router = Router::new().fallback(answer);
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Self { address, asked, down }
+        Self { address, asked, down, slow }
     }
 
     /// The questions since the last call.
@@ -442,5 +453,87 @@ fn a_new_tag_is_found() {
         shop.wait().await;
         assert_eq!(commits_of(&world, &shop.app.id).await, [one, two]);
         assert_eq!(shop.deploys().await[1].branch.as_deref(), Some("v1.10"));
+    });
+}
+
+/// Quiet times hold every new version back until they are over.
+#[test]
+fn a_commit_that_is_found_in_a_quiet_time_waits_and_deploys_once() {
+    run(async {
+        let world = World::new().await;
+        let (app, _host) = open_shop(&world).await;
+        let one = app.push_text("one");
+        app.deploy().await;
+        look_every(&world, &app.id, Some(5)).await;
+        after(&world, 1).await;
+        // At 10:00 of a day that is quiet from 09:00 until 17:00.
+        let minutes = world.cx.clock.now_ms() / 60_000;
+        after(&world, (34 * 60 - minutes % 1440) as u64 % 1440).await;
+        let (from, until) = ("09:00".to_owned(), "17:00".to_owned());
+        let quiet = vec![QuietTime { days: (1..=7).collect(), from, until }];
+        let times = Some(DeployTimes { time_zone: "UTC".to_owned(), quiet });
+        world.act(SetDeployTimes { service_id: app.id.clone(), times }).await;
+
+        let two = app.push_text("two");
+        for _ in 0..3 {
+            after(&world, 5).await;
+        }
+        let all = deploys_of(&world, &app.id).await;
+        assert_eq!((all.len(), all[1].state), (2, DeployState::Queued));
+        assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "one");
+        after(&world, 7 * 60).await;
+        after(&world, 5).await;
+        assert_eq!(commits_of(&world, &app.id).await, [one, two]);
+        assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "two");
+    });
+}
+
+/// Many teams have a GitLab of their own. A slow one holds up only itself.
+#[test]
+fn two_hosts_with_the_same_kind_of_connection_are_asked_side_by_side() {
+    run(async {
+        let world = World::new().await;
+        let mut hosts = Vec::new();
+        for (name, ip) in [("one", "127.0.0.1"), ("two", "127.0.0.2")] {
+            let app = world.app(name).await;
+            app.push_text(name);
+            let host = Open::start_at(app.folder.parent().unwrap().to_owned(), ip).await;
+            // Not with the action, because that refuses the address of this machine.
+            let id = format!("con_{name}");
+            let plain = json!({ "url": host.address, "token": "abc" }).to_string();
+            let sealed = world.cx.secrets.seal(plain.as_bytes(), &format!("connections:{id}"));
+            let row = connections::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(world.team.id.clone()),
+                kind: Set(ConnectionKind::Git),
+                provider: Set("gitlab".into()),
+                name: Set(name.into()),
+                settings_sealed: Set(sealed.unwrap().into()),
+                status: Set("unchecked".into()),
+            };
+            let tx = world.cx.db.begin_write().await.unwrap();
+            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let mut source = SourceSpec::of(SourceKind::Git);
+            (source.connection_id, source.repo) = (Some(id), Some(name.into()));
+            let mut change = ChangeService::new(&app.id);
+            change.source = Some(source);
+            world.act(change).await;
+            look_every(&world, &app.id, Some(5)).await;
+            host.slow.store(true, Ordering::Relaxed);
+            hosts.push((app.id.clone(), host));
+        }
+        // Each answers only after both were asked. One after the other, the first gives up.
+        let both_asked = async {
+            while hosts.iter().any(|(_, host)| host.asked.load(Ordering::Relaxed) == 0) {
+                sleep(Duration::from_millis(20)).await;
+            }
+            hosts.iter().for_each(|(_, host)| host.slow.store(false, Ordering::Relaxed));
+        };
+        tokio::join!(check(&world, "git_polls"), both_asked);
+        for (id, _) in &hosts {
+            let state = looked(&world, id).await;
+            assert_eq!((state.fails, state.problem), (0, None));
+        }
     });
 }

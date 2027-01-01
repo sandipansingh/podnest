@@ -1,6 +1,6 @@
 use podnest_db::{
     Db,
-    entities::environments,
+    entities::{environments, members},
     kinds::ServiceKind,
     sea_orm::{EntityTrait, sea_query::Expr},
     testing::both,
@@ -10,8 +10,10 @@ use super::*;
 use crate::{
     Outcome,
     areas::{
+        compose::{ChangeCompose, CreateCompose, Stack},
         projects::CreateProject,
         services::{ChangeService, CreateService},
+        teams::{members::ChangeMember, roles::CreateRole},
     },
     run,
     testing::Team,
@@ -134,6 +136,53 @@ async fn switching_it_on_needs_the_right_to_deploy_and_a_person() {
         assert!(set(&id, None).needs(&tx).await.unwrap().is_empty());
         assert_eq!(set(&id, Some(5)).risk(), Risk::Risky);
         assert_eq!(set(&id, None).risk(), Risk::Safe);
+    })
+    .await;
+}
+
+/// While Podnest looks, other code goes live without another step.
+#[tokio::test]
+async fn other_code_needs_the_right_to_deploy_while_podnest_looks() {
+    both(|db| async move {
+        let (cx, team, id) = app(db.clone()).await;
+        let source = |repo: &str| {
+            let repo = Some(format!("https://git.example/{repo}.git"));
+            SourceSpec { repo, ..SourceSpec::of(SourceKind::Git) }
+        };
+        let environment = environments::Entity::find().one(db.read()).await.unwrap().unwrap();
+        let mut stack = Stack::new("");
+        stack.path = Some("compose.yaml".into());
+        let mut new = CreateCompose::new(&environment.id, "Stack", stack);
+        new.source = Some(source("stack"));
+        let stack = done(run(&cx, &team.owner, new).await.unwrap()).0.id;
+
+        let member = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        let member = member.one(db.read()).await.unwrap().unwrap();
+        let give = async |rights: &[&str]| {
+            let rights = rights.iter().map(ToString::to_string).collect();
+            let role = CreateRole::new(&team.id, new_id("name"), rights);
+            let role_id = Some(done(run(&cx, &team.owner, role).await.unwrap()).0.id);
+            let change = ChangeMember { role_id, ..ChangeMember::new(&member.id) };
+            done(run(&cx, &team.owner, change).await.unwrap());
+        };
+        let change = async |repo: &str| {
+            let mut app = ChangeService::new(&id);
+            app.source = Some(source(repo));
+            let mut compose = ChangeCompose::new(&stack);
+            compose.source = Some(source(repo));
+            let app = run(&cx, &team.member, app).await.map(drop);
+            let compose = run(&cx, &team.member, compose).await.map(drop);
+            [app, compose].map(|done| done.err().map(|error| error.code().to_owned()))
+        };
+        give(&["*.read", "services.*"]).await;
+        assert_eq!(change("one").await, [None, None]);
+        for id in [&id, &stack] {
+            done(run(&cx, &team.owner, set(id, Some(5))).await.unwrap());
+        }
+        let refused = || Some("forbidden".to_owned());
+        assert_eq!(change("two").await, [refused(), refused()]);
+        give(&["*.read", "services.*", "deploys.create"]).await;
+        assert_eq!(change("two").await, [None, None]);
     })
     .await;
 }

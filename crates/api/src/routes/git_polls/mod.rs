@@ -57,7 +57,7 @@ async fn read(
     let source = SourceSpec::find(db, &id).await?;
     let looked = last(db, &id).await?;
     Ok(Json(GitPoll {
-        cannot: why_not(&found, source.as_ref()).map(str::to_owned),
+        cannot: why_not(&found.place, source.as_ref()).map(str::to_owned),
         every_minutes: rule(db, &id).await?,
         looked_at: looked.as_ref().map(|looked| looked.at),
         problem: looked.and_then(|looked| looked.problem),

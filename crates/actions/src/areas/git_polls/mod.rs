@@ -10,9 +10,11 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::settings,
+    entities::{services, settings},
     kinds::{EnvironmentKind, SourceKind},
-    sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
+    },
     values::Json,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -20,7 +22,10 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Risk, Target, Undo,
-    areas::services::{Found, SourceSpec},
+    areas::{
+        environments::Place,
+        services::{Found, SourceSpec},
+    },
     register_action,
 };
 
@@ -131,8 +136,8 @@ async fn save<T: Serialize>(
 }
 
 /// Why Podnest cannot look for new commits of this service, if it cannot.
-pub fn why_not(found: &Found, source: Option<&SourceSpec>) -> Option<&'static str> {
-    if found.place.environment.kind == EnvironmentKind::Preview {
+pub fn why_not(place: &Place, source: Option<&SourceSpec>) -> Option<&'static str> {
+    if place.environment.kind == EnvironmentKind::Preview {
         return Some("A preview gets its new versions from its pull request or branch.");
     }
     let from_git = source.is_some_and(|source| {
@@ -142,6 +147,44 @@ pub fn why_not(found: &Found, source: Option<&SourceSpec>) -> Option<&'static st
             && !source.branch.as_ref().is_some_and(|branch| branch.starts_with("refs/"))
     });
     (!from_git).then_some("Podnest can only look for new commits on a branch of a Git repository.")
+}
+
+/// What a look has to know about a service. Its settings can be megabytes, and a round is every
+/// minute, so they are left out.
+pub struct Follower {
+    pub server_id: String,
+    pub team_id: String,
+    pub source: SourceSpec,
+}
+
+impl Follower {
+    /// `None` if Podnest cannot look for it, or if it is in the bin.
+    pub async fn find(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<Self>> {
+        let row = services::Entity::find_by_id(service_id)
+            .filter(services::Column::DeletedAt.is_null())
+            .select_only()
+            .columns([services::Column::EnvironmentId, services::Column::ServerId])
+            .into_tuple::<(String, String)>();
+        let Some((environment_id, server_id)) = row.one(db).await? else { return Ok(None) };
+        // It can be deleted for good right now, and that must not stop the looks of others.
+        let Ok(place) = Place::find(db, &environment_id).await else { return Ok(None) };
+        let source = SourceSpec::find(db, service_id).await?;
+        if !place.is_active() || why_not(&place, source.as_ref()).is_some() {
+            return Ok(None);
+        }
+        let team_id = place.project.team_id;
+        Ok(source.map(|source| Self { server_id, team_id, source }))
+    }
+}
+
+/// What else somebody needs to give a service other code. While Podnest looks for new commits, that
+/// code goes live without another step.
+pub(crate) async fn needs_for_code(
+    db: &impl ConnectionTrait,
+    found: &Found,
+) -> Result<Option<(String, Target)>> {
+    let looks = rule(db, &found.service.id).await?.is_some();
+    Ok(looks.then(|| ("deploys.create".to_owned(), found.target())))
 }
 
 #[derive(Debug, Serialize)]
@@ -194,7 +237,7 @@ impl Action for SetGitPoll {
                 return Err(Error::invalid("every_minutes", message));
             }
             let source = SourceSpec::find(&**tx, &self.service_id).await?;
-            if let Some(why) = why_not(&found, source.as_ref()) {
+            if let Some(why) = why_not(&found.place, source.as_ref()) {
                 return Err(Error::conflict(why));
             }
         }

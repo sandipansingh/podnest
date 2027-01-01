@@ -11,19 +11,20 @@ mod due;
 use std::{collections::BTreeMap, time::Duration};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use futures_util::{StreamExt, stream};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use podnest_actions::areas::{
+    connections::{find_in_team, read_settings},
     deploy_waits::held,
     git::{PushJob, TAGS, enqueue, fits},
-    git_polls::{Looked, Poll, all, last, rule, save_looked, why_not},
+    git_polls::{Follower, Looked, Poll, all, last, rule, save_looked},
     services::{Found, SourceSpec},
 };
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
     WriteTx,
-    entities::{connections, deploys},
+    entities::deploys,
     kinds::SourceKind,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
 use sha2::{Digest, Sha256};
 use tokio::time::{Instant, timeout};
@@ -34,7 +35,7 @@ use crate::{
     deploy::source::{address, reach},
     work::Every,
 };
-use due::{Question, is_due, round};
+use due::{Question, host_in, is_due, next, round};
 
 inventory::submit! {
     Every {
@@ -48,14 +49,8 @@ inventory::submit! {
 const LONGEST: Duration = Duration::from_secs(20);
 /// After this, a round asks nothing new. The rest comes first in the next one.
 const ROUND: Duration = Duration::from_secs(50);
-/// Each host gets its questions one after the other.
-const HOSTS_AT_ONCE: usize = 4;
-
-/// A service whose time has come.
-struct Due {
-    found: Found,
-    source: SourceSpec,
-}
+/// Questions, each to another host.
+const AT_ONCE: usize = 4;
 
 /// What a host answered.
 struct Answer {
@@ -71,38 +66,36 @@ async fn look(engine: &Engine) -> Result<()> {
     if polls.is_empty() {
         return Ok(());
     }
-    let (due, questions) = collect(engine, polls).await?;
+    let mut waiting = round(collect(engine, polls).await?);
     let end = Instant::now() + ROUND;
-    stream::iter(round(questions))
-        .for_each_concurrent(HOSTS_AT_ONCE, async |questions| {
-            for question in questions {
-                if Instant::now() >= end {
-                    return;
-                }
-                if let Err(error) = ask(engine, &due, &question).await {
-                    tracing::error!("could not look for new commits: {error}");
-                }
-            }
-        })
-        .await;
-    Ok(())
+    let (mut asking, mut answers) = (Vec::<Question>::new(), FuturesUnordered::new());
+    loop {
+        while asking.len() < AT_ONCE
+            && Instant::now() < end
+            && let Some(number) = next(&waiting, &asking)
+        {
+            let question = waiting.remove(number);
+            asking.push(question.clone());
+            answers.push(async move {
+                let asked = ask(engine, &question).await;
+                (question.host, asked)
+            });
+        }
+        let Some((host, asked)) = answers.next().await else { return Ok(()) };
+        asking.retain(|question| question.host != host);
+        if let Err(error) = asked {
+            tracing::error!("could not look for new commits: {error}");
+        }
+    }
 }
 
-/// The services whose time has come, and one question for all that have the same code.
-async fn collect(
-    engine: &Engine,
-    polls: BTreeMap<String, Poll>,
-) -> Result<(BTreeMap<String, Due>, Vec<Question>)> {
+/// One question for all services that have the same code and whose time has come.
+async fn collect(engine: &Engine, polls: BTreeMap<String, Poll>) -> Result<Vec<Question>> {
     let (db, now) = (engine.cx.db.read(), engine.cx.clock.now_ms());
-    let (mut due, mut questions) = (BTreeMap::new(), BTreeMap::<String, Question>::new());
+    let mut questions = BTreeMap::<String, Question>::new();
     for (id, Poll { every_minutes, looked }) in polls {
-        // It may be in the bin.
-        let Ok(found) = Found::find_active(db, &id).await else { continue };
-        let Some(source) = SourceSpec::find(db, &id).await? else { continue };
-        if why_not(&found, Some(&source)).is_some() {
-            continue;
-        }
-        let place = place_of(&found, &source)?;
+        let Some(follower) = Follower::find(db, &id).await? else { continue };
+        let place = place_of(&follower)?;
         // It says nothing about another branch.
         let looked = looked.filter(|looked| looked.place == place);
         let at = looked.map(|looked| (looked.at, looked.fails));
@@ -112,65 +105,66 @@ async fn collect(
         let at = at.map(|(at, _)| at);
         if let Some(question) = questions.get_mut(&place) {
             question.last = question.last.min(at);
-            question.services.push(id.clone());
+            question.services.push(id);
         } else {
-            let host = host_of(engine, &source).await?;
-            let team_id = found.place.project.team_id.clone();
-            let question = Question { host, team_id, last: at, services: vec![id.clone()] };
+            let host = host_of(engine, &follower).await?;
+            let Follower { team_id, .. } = follower;
+            let question =
+                Question { host, team_id, place: place.clone(), last: at, services: vec![id] };
             questions.insert(place, question);
         }
-        due.insert(id, Due { found, source });
     }
-    Ok((due, questions.into_values().collect()))
+    Ok(questions.into_values().collect())
 }
 
 /// The code that a service follows. It holds the team, because not every team may reach the same
 /// addresses, and none may learn what another one can reach.
-fn place_of(found: &Found, source: &SourceSpec) -> Result<String> {
+fn place_of(follower: &Follower) -> Result<String> {
+    let Follower { team_id, source, .. } = follower;
     let SourceSpec { connection_id, repo, branch, tag_pattern, .. } = source;
-    let team = &found.place.project.team_id;
-    serde_json::to_string(&(team, source.kind, connection_id, repo, branch, tag_pattern)).internal()
+    serde_json::to_string(&(team_id, source.kind, connection_id, repo, branch, tag_pattern))
+        .internal()
 }
 
 /// A name for the host, so that it does not get too many questions at once.
-async fn host_of(engine: &Engine, source: &SourceSpec) -> Result<String> {
-    if let Some(id) = &source.connection_id {
-        let row = connections::Entity::find_by_id(id).one(engine.cx.db.read()).await?;
-        return Ok(row.map_or_else(String::new, |row| row.provider));
-    }
-    if source.kind == SourceKind::Github {
-        return Ok("github".into());
-    }
-    let repo = source.repo.as_deref().unwrap_or_default();
-    let host = match url::Url::parse(repo) {
-        Ok(url) => url.host_str().unwrap_or_default().to_lowercase(),
-        // user@host:path
-        Err(_) => {
-            let name = repo.split(':').next().unwrap_or_default();
-            name.rsplit('@').next().unwrap_or_default().to_lowercase()
+async fn host_of(engine: &Engine, Follower { team_id, source, .. }: &Follower) -> Result<String> {
+    let Some(id) = &source.connection_id else {
+        if source.kind == SourceKind::Github {
+            return Ok("github".into());
         }
+        return Ok(host_in(source.repo.as_deref().unwrap_or_default()));
     };
-    Ok(match &*host {
-        "github.com" => "github".into(),
-        "gitlab.com" => "gitlab".into(),
-        "bitbucket.org" => "bitbucket".into(),
-        _ => host,
-    })
+    // Without it, the question ends before it reaches a host.
+    let Ok(row) = find_in_team(engine.cx.db.read(), team_id, id).await else {
+        return Ok(id.clone());
+    };
+    // Every team can have a GitLab of its own, and a slow one must not hold up the others.
+    let settings = read_settings(&engine.cx.secrets, &row).unwrap_or_default();
+    Ok(settings.get("url").map_or(row.provider, |url| host_in(url.expose())))
 }
 
 /// Asks the host once, and saves what it means for each of the services.
-async fn ask(engine: &Engine, due: &BTreeMap<String, Due>, question: &Question) -> Result<()> {
-    let services: Vec<&Due> = question.services.iter().filter_map(|id| due.get(id)).collect();
-    let Some(Due { found, source }) = services.first() else { return Ok(()) };
+async fn ask(engine: &Engine, question: &Question) -> Result<()> {
+    let db = engine.cx.db.read();
+    let mut first = None;
+    for id in &question.services {
+        // It may have changed since the round began.
+        if let Some(follower) = Follower::find(db, id).await?
+            && place_of(&follower)? == question.place
+        {
+            first = Some((Found::find(db, id).await?, follower.source));
+            break;
+        }
+    }
+    let Some((found, source)) = first else { return Ok(()) };
     let late = |_| Err(Error::conflict("The Git server did not answer within 20 seconds."));
-    let answer = timeout(LONGEST, answer_of(engine, found, source)).await.unwrap_or_else(late);
+    let answer = timeout(LONGEST, answer_of(engine, &found, &source)).await.unwrap_or_else(late);
     if let Err(error @ Error::Internal(_)) = &answer {
         tracing::warn!("could not ask a Git host for new commits: {error}");
     }
-    let place = place_of(found, source)?;
-    for Due { found, .. } in services {
+    for id in &question.services {
         let tx = engine.cx.db.begin_write().await?;
-        take(engine, &tx, found, &place, &answer).await?;
+        take(engine, &tx, id, &question.place, &answer).await?;
         tx.commit().await?;
     }
     Ok(())
@@ -199,18 +193,16 @@ async fn answer_of(engine: &Engine, found: &Found, source: &SourceSpec) -> Resul
 async fn take(
     engine: &Engine,
     tx: &WriteTx,
-    found: &Found,
+    id: &str,
     place: &str,
     answer: &Result<Answer>,
 ) -> Result<()> {
-    let id = &found.service.id;
     // Somebody may have switched it off, deleted the app or chosen another branch meanwhile.
     if rule(&**tx, id).await?.is_none() {
         return Ok(());
     }
-    let Ok(found) = Found::find_active(&**tx, id).await else { return Ok(()) };
-    let source = SourceSpec::find(&**tx, id).await?;
-    if source.is_none_or(|source| place_of(&found, &source).ok().as_deref() != Some(place)) {
+    let Some(follower) = Follower::find(&**tx, id).await? else { return Ok(()) };
+    if place_of(&follower)? != place {
         return Ok(());
     }
     let before = last(&**tx, id).await?.filter(|looked| looked.place == place);
@@ -223,12 +215,12 @@ async fn take(
                 && is_news(tx, id, seen.is_none(), &answer.commit).await?
             {
                 let push = PushJob {
-                    service_id: id.clone(),
+                    service_id: id.to_owned(),
                     branch: Some(answer.branch.clone()).filter(|branch| !branch.is_empty()),
                     commit: Some(answer.commit.clone()),
                     ..Default::default()
                 };
-                enqueue(tx, &found.service.server_id, &push, now).await?;
+                enqueue(tx, &follower.server_id, &push, now).await?;
             }
             let (place, seen) = (place.to_owned(), Some(answer.mark.clone()));
             Looked { at: now, place, seen, fails: 0, problem: None }
@@ -250,15 +242,19 @@ async fn is_news(tx: &WriteTx, service_id: &str, is_first: bool, commit: &str) -
     if held(&**tx, service_id).await?.is_some_and(|held| held.commit == commit) {
         return Ok(false);
     }
-    let of_service = deploys::Entity::find()
+    // Only the commits: a deploy also holds all env vars and files that its version had.
+    let commits = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(service_id))
-        .filter(deploys::Column::CommitSha.is_not_null());
+        .filter(deploys::Column::CommitSha.is_not_null())
+        .select_only()
+        .column(deploys::Column::CommitSha);
     if is_first {
         // Nothing says that it was pushed just now. So it does not start with an app by itself, and
         // changes nothing about an older version that a person chose.
-        let known = of_service.clone().filter(deploys::Column::CommitSha.eq(commit));
-        return Ok(of_service.one(&**tx).await?.is_some() && known.one(&**tx).await?.is_none());
+        let known = commits.clone().filter(deploys::Column::CommitSha.eq(commit));
+        let any = commits.into_tuple::<String>().one(&**tx).await?;
+        return Ok(any.is_some() && known.into_tuple::<String>().one(&**tx).await?.is_none());
     }
-    let newest = of_service.order_by_desc(deploys::Column::Number).one(&**tx).await?;
-    Ok(newest.is_none_or(|deploy| deploy.commit_sha.as_deref() != Some(commit)))
+    let newest = commits.order_by_desc(deploys::Column::Number).into_tuple::<String>();
+    Ok(newest.one(&**tx).await?.as_deref() != Some(commit))
 }
