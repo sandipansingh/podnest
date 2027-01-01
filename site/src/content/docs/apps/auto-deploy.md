@@ -44,6 +44,18 @@ set **Look for new commits** to every 5 or 15 minutes, or every hour. It is off 
   switch it on.
 - A copy of an app does not look by itself, and neither does a preview. Switch it on for the copy.
 
+## One app after another
+
+If a new version of one app needs the new version of another, such as a website and its API, choose the
+API in the website's **Settings**, under **Order of deploys**. It is off by default.
+
+- It counts when both are deployed at the same time: by one push, with **Deploy all**, or because you
+  started both. An app that is deployed alone does not wait.
+- If the other app fails, this one is not deployed and keeps its old version. Its deploy says why.
+- Podnest waits for 2 hours at most, also if the other app waits for its tests or for a quiet time.
+- Both must be in the same environment. Two apps cannot wait for each other.
+- A copy of an app or a project starts without this choice, and a preview never waits.
+
 ## Only after the tests passed
 
 For apps from a GitHub connection. In the app's **Settings**, under **Tests**, switch on **Deploy a

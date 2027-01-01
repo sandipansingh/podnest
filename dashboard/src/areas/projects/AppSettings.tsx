@@ -7,6 +7,7 @@ import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { DeployHooks } from '../deploys/DeployHooks'
+import { DeployAfter } from '../deploy-waits/DeployAfter'
 import { DeployWait } from '../deploy-waits/DeployWait'
 import { GitPoll } from '../git-polls/GitPoll'
 import { AppCopies } from '../copies/AppCopies'
@@ -52,6 +53,7 @@ export default function AppSettings({ app, project }: Props) {
       <GraphicsCards app={app} project={project} />
       <GitPoll service={app} project={project} />
       <DeployWait app={app} project={project} />
+      <DeployAfter app={app} project={project} />
       <DeployHooks app={app} project={project} />
       <NoteAndIcon app={app} team_id={project.team_id} tile={{ of: marksOf(app) }} />
       <AppTags app={app} project={project} />
