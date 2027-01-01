@@ -14,8 +14,8 @@ use podnest_db::{
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    Access, Actor, ActorKind, Change, Registry, Target, Undo, audit::record_at, plan,
-    registry::AnyAction,
+    Access, Actor, ActorKind, Change, Feature, Features, Registry, Target, Undo, audit::record_at,
+    plan, registry::AnyAction,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +63,12 @@ pub trait Action: Serialize + DeserializeOwned + Send + Sync + 'static {
         Ok(Vec::new())
     }
 
+    /// The features it cannot do without, for what it was given. One of them has to be on. Empty if
+    /// it works in every version, which goes for every way out: stopping, taking back, removing.
+    async fn needs_feature(&self, _tx: &WriteTx) -> Result<Vec<Feature>> {
+        Ok(Vec::new())
+    }
+
     /// What would happen, without doing it. Also the place to refuse wrong input. The same state
     /// must give the same answer, because a plan is only carried out if nothing has changed.
     async fn preview(&self, tx: &WriteTx) -> Result<Change>;
@@ -98,6 +104,7 @@ pub struct Cx {
     pub secrets: Arc<SecretBox>,
     pub clock: Arc<dyn Clock>,
     pub registry: Arc<Registry>,
+    pub features: Features,
 }
 
 /// Makes a change: checks the permission, does it, and writes the record and the undo step, all in
@@ -170,6 +177,7 @@ pub(crate) async fn check(
     for (permission, target) in action.find_needs(tx).await? {
         require(&access, &permission, entry.name, &target)?;
     }
+    cx.features.check(&action.find_features(tx).await?)?;
     let change = action.show(tx).await?;
     Ok((target, change))
 }

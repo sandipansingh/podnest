@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, instance_team, register_action};
+use crate::{
+    Action, Change, Cx, Feature, LOCAL_SERVER, Risk, Target, Undo, instance_team, register_action,
+};
 
 pub use images::{
     BLOCK_DEPLOYS, Hole, ImageReport, MOST_LISTED, ScanImages, ScannedApp, Severity,
@@ -173,6 +175,17 @@ impl Action for LookAtServer {
         Ok(more_on_own_server(&self.server_id, self.target(tx).await?))
     }
 
+    /// Without any of these there is nothing to look for, unless a server is protected already. Its
+    /// owner has to see that, and can only switch it off after a look.
+    async fn needs_feature(&self, tx: &WriteTx) -> Result<Vec<Feature>> {
+        let report = read(&**tx, &self.server_id).await?;
+        Ok(if report.is_some_and(|report| report.is_protected()) {
+            Vec::new()
+        } else {
+            vec![Feature::ServerProtection, Feature::CrowdSec, Feature::SystemUpdates]
+        })
+    }
+
     async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
         let own = self.server_id == LOCAL_SERVER;
         let warnings = own.then(|| OWN_SERVER.to_owned()).into_iter().collect();
@@ -239,6 +252,31 @@ pub struct ChangeServerSafety {
 register_action!(ChangeServerSafety);
 
 impl Step {
+    /// What this needs in this version of Podnest. Taking a protection away, or changing one that is
+    /// there, always works.
+    pub fn needs_feature(&self, report: &Report) -> Vec<Feature> {
+        match self {
+            Self::Firewall { on: true, .. } if !report.firewall.on => {
+                vec![Feature::ServerProtection]
+            }
+            Self::Passwords { on: false } => vec![Feature::ServerProtection],
+            Self::Guard { on: true } if !report.guard.on => vec![Feature::ServerProtection],
+            Self::CrowdSec { on: true } if !report.crowdsec.on => vec![Feature::CrowdSec],
+            Self::AutomaticUpdates { on: true } if !report.updates.automatic => {
+                vec![Feature::SystemUpdates]
+            }
+            Self::InstallUpdates { .. } => vec![Feature::SystemUpdates],
+            Self::Firewall { .. }
+            | Self::Passwords { .. }
+            | Self::Guard { .. }
+            | Self::CrowdSec { .. }
+            | Self::AutomaticUpdates { .. }
+            | Self::Unblock { .. }
+            | Self::Keep
+            | Self::TakeBack => Vec::new(),
+        }
+    }
+
     /// How the part that this changes is now.
     fn before(&self, report: &Report) -> Value {
         match self {
@@ -458,6 +496,11 @@ impl Action for ChangeServerSafety {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         Ok(more_on_own_server(&self.server_id, self.target(tx).await?))
+    }
+
+    async fn needs_feature(&self, tx: &WriteTx) -> Result<Vec<Feature>> {
+        let report = read(&**tx, &self.server_id).await?;
+        Ok(self.step.needs_feature(&report.unwrap_or_default()))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

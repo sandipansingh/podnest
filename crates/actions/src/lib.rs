@@ -13,6 +13,7 @@ pub mod areas {
     include!(concat!(env!("OUT_DIR"), "/areas.rs"));
 }
 mod audit;
+pub mod features;
 mod permission;
 mod plan;
 mod registry;
@@ -22,6 +23,7 @@ mod undo;
 
 pub use actor::{Actor, ActorKind};
 pub use audit::{Change, Target, first_broken_record, mark, record};
+pub use features::{Feature, Features};
 pub use permission::{
     Access, BUILT_IN_ROLES, LOCAL_SERVER, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, instance_team, seed,
     set_instance_team,

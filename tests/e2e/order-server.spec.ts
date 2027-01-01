@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, setUp, test } from './podnest.ts'
+import { expect, needsOneOf, setUp, test } from './podnest.ts'
 
 const choices = {
   locations: [
@@ -54,6 +54,7 @@ function orders(page: Page) {
 
 test('a server is ordered once, after its price was shown', async ({ page, podnest }) => {
   await setUp(page, podnest)
+  await needsOneOf(page, podnest, ['rent_server'])
   const sent = orders(page)
   await startOrder(page)
 
@@ -98,6 +99,7 @@ test('if the answer gets lost, trying again never orders a second server', async
   podnest,
 }) => {
   await setUp(page, podnest)
+  await needsOneOf(page, podnest, ['rent_server'])
   const sent = orders(page)
   await startOrder(page)
   await page.getByRole('radio').first().check()
@@ -126,6 +128,7 @@ test('if the answer gets lost, trying again never orders a second server', async
 
 test('a price that is not known is said clearly', async ({ page, podnest }) => {
   await setUp(page, podnest)
+  await needsOneOf(page, podnest, ['rent_server'])
   await startOrder(page)
   await page.getByLabel('Place').selectOption('Ashburn')
   await expect(page.getByRole('radio')).toHaveCount(1)

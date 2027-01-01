@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 use monitoring_common::Install;
 use podnest_actions::{
-    Actor, Cx, Registry,
+    Actor, Cx, Features, Registry,
     areas::{
         deploys::{StartApp, is_stopped},
         disk::{self, MB, Measured, WatchDisk, Watched},
@@ -41,6 +41,7 @@ impl World {
             secrets: Arc::new(SecretBox::load_or_create(&folder.path().join("key")).unwrap()),
             clock: cx_clock.clone(),
             registry: Arc::new(Registry::collect()),
+            features: Features::all_on(),
         };
         Self { install, cx, cx_clock }
     }

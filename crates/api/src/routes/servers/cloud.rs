@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::{
-    ActorKind,
+    ActorKind, Feature,
     areas::{
         connections::{open, target_of},
         servers::{
@@ -137,6 +137,7 @@ async fn options(
     caller: Caller,
     Path(id): Path<String>,
 ) -> Answer<CloudChoices> {
+    state.cx.features.check(&[Feature::RentServer])?;
     let row = connections::Entity::find_by_id(id)
         .one(state.cx.db.read())
         .await?

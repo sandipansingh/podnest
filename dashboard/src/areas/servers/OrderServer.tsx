@@ -2,6 +2,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useRef, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, codeOf } from '../../api/client'
+import { PLANNED, useFeatures } from '../../api/features'
 import type { CloudChoices, Connection, NewCloudServer } from '../../api/schema'
 import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Section } from '../../ui/Card'
@@ -16,6 +17,19 @@ import { useRefreshServers } from './data'
 import { describeSize, memoryOf, newOrderKey, offersAt, priceOf } from './order'
 
 export default function OrderServer() {
+  const { planned } = useFeatures()
+  if (!planned('rent_server')) return <OrderPage />
+  return (
+    <>
+      <Trail steps={[{ to: '/servers', title: 'Servers' }]} />
+      <Screen title="Order a server">
+        <Empty>Ordering a server from a cloud host {PLANNED}</Empty>
+      </Screen>
+    </>
+  )
+}
+
+function OrderPage() {
   const accounts = useConnections()
   const navigate = useNavigate()
   const can = useCan()

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
+import { useFeatures } from '../../api/features'
 import type { Server, Service } from '../../api/schema'
 import { Button, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
@@ -19,6 +20,7 @@ type Props = { service: Service; team_id: string }
 /** Moves a service to another server, on its settings. The server says first what that means. */
 export function MoveServer({ service, team_id }: Props) {
   const can = useCan()
+  const { has } = useFeatures()
   const servers = useServers()
   const place = {
     team_id,
@@ -41,6 +43,9 @@ export function MoveServer({ service, team_id }: Props) {
   const targets = targetsFor(all, service.server_id, team_id)
   const rights = ['services.update', ...(service.kind === 'database' ? ['databases.update'] : [])]
   if (!rights.every((right) => can(right, place)) || targets.length === 0) return null
+  // Only the server knows whether an app keeps data. It says so before a move starts.
+  const offered = has('move_data') || (service.kind === 'app' && has('move_app'))
+  if (!offered && !move?.state) return null
   const from = all.find(({ id }) => id === service.server_id)
   const to = all.find(({ id }) => id === move?.server_id)
   return (
@@ -51,7 +56,7 @@ export function MoveServer({ service, team_id }: Props) {
         ) : (
           <>
             {move?.state === 'failed' && <Failed from={from} to={to} error={move.error} />}
-            <Choose service={service} from={from} targets={targets} moved={refresh} />
+            {offered && <Choose service={service} from={from} targets={targets} moved={refresh} />}
           </>
         )}
       </Panel>

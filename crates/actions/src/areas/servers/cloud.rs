@@ -24,7 +24,7 @@ use super::{
     find_remote, target, target_of,
 };
 use crate::{
-    Action, Change, Cx, Risk, Target, Undo,
+    Action, Change, Cx, Feature, Risk, Target, Undo,
     areas::connections::{self, find_in_team},
     instance_team, register_action,
 };
@@ -141,6 +141,10 @@ impl Action for RentServer {
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let connection = connections::target_of(&self.payer(tx).await?, &self.what.connection_id);
         Ok(vec![("connections.read".to_owned(), connection)])
+    }
+
+    async fn needs_feature(&self, _tx: &WriteTx) -> Result<Vec<Feature>> {
+        Ok(vec![Feature::RentServer])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

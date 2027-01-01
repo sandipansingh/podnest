@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, setUp, test } from './podnest.ts'
+import { expect, needsOneOf, setUp, test } from './podnest.ts'
 
 const report = {
   at: 1_798_678_000_000,
@@ -134,6 +134,7 @@ test('a scan of images is ordered and its result is shown', async ({ page, podne
 
 test("Podnest's own server can be looked at too", async ({ page, podnest }) => {
   await setUp(page, podnest)
+  await needsOneOf(page, podnest, ['server_protection', 'crowdsec', 'system_updates'])
   await page.goto(`${podnest.url}/server-safety`)
   await page.getByRole('main').getByRole('link').first().click()
   await expect(page.getByText('Nobody has looked at this server yet.')).toBeVisible()

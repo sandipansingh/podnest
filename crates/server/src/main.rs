@@ -7,7 +7,7 @@ mod web;
 use std::{io::IsTerminal, process::ExitCode, sync::Arc};
 
 use clap::{Parser, Subcommand};
-use podnest_actions::{Cx, Registry};
+use podnest_actions::{Cx, Features, Registry};
 use podnest_core::{Config, Error, Result, SecretBox, SystemClock};
 use podnest_db::Db;
 use tokio::signal::unix::{SignalKind, signal};
@@ -99,6 +99,7 @@ fn cx(config: &Config, db: Db) -> Result<Cx> {
         secrets: Arc::new(SecretBox::load_or_create(&config.key_file())?),
         clock: Arc::new(SystemClock),
         registry: Arc::new(Registry::collect()),
+        features: Features::released(),
     })
 }
 
