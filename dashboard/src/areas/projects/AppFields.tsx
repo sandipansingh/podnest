@@ -326,6 +326,14 @@ function Build({ settings, error }: { settings: Partial<AppSettings>; error: unk
           />
         </>
       )}
+      {['auto', 'dockerfile'].includes(method) && (
+        <Check
+          name="keep_git"
+          defaultChecked={settings.keep_git ?? false}
+          label="Keep the Git folder for the build"
+          hint="Only with a Dockerfile, such as for git rev-parse HEAD. It holds one commit and no history. Do not copy it into a folder that visitors can see."
+        />
+      )}
       {method === 'static' && (
         <>
           <Field

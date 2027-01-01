@@ -96,6 +96,18 @@ not with **Build on GitHub**.
 **Patch** takes the text of a `git diff`, which changes the code before each build. Do not put
 secrets in it.
 
+## The Git folder
+
+A build does not see the folder `.git`. If your Dockerfile runs something like `git rev-parse HEAD`,
+switch on **Keep the Git folder for the build** in the app's settings.
+
+- It holds only the commit that is deployed: no earlier commits, no branches, no tags, and no address or
+  sign-in.
+- It is kept only for a Dockerfile, and only if the app is not in a folder of the repository.
+- `.dockerignore` must not name `.git`. If you copy all files into a folder that visitors can see, leave
+  `.git` out there, or everyone can read your code.
+- If you only need the ID of the commit, [use the env var](/docs/apps/env-vars/) instead.
+
 ## Limits
 
 - A Dockerfile may only name `docker/dockerfile` in its `# syntax` line.

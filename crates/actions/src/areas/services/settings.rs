@@ -71,6 +71,10 @@ pub struct AppSettings {
     /// goes live first. A deploy whose image is finished always goes on.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub newest_build_only: bool,
+    /// Leaves the folder `.git` in the code for a build from a Dockerfile, such as for `git rev-parse
+    /// HEAD`. It holds only the commit that is deployed, and no sign-in.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_git: bool,
     /// The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.
     pub port: Option<u16>,
     /// A deploy goes live when this address answers with anything below 500.
@@ -253,6 +257,7 @@ impl Default for AppSettings {
             before_live_minutes: None,
             after_live_command: None,
             newest_build_only: false,
+            keep_git: false,
             port: None,
             health_path: "/".to_owned(),
             health_timeout_seconds: 60,

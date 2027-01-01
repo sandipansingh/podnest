@@ -79,6 +79,7 @@ export function settingsOf(form: Form) {
     memory_mb: number(form.memory_mb),
     save_database: form.save_database ? true : null,
     newest_build_only: form.newest_build_only ? true : null,
+    keep_git: form.keep_git ? true : null,
     stop_first: form.stop_first ? true : null,
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.

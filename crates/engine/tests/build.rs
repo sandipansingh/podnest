@@ -19,7 +19,9 @@ use flate2::{Compression, write::GzEncoder};
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result, Secret, new_id};
 use podnest_engine::{
-    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, is_on, newest, tags, unpack},
+    build::{
+        BuildRequest, Builder, Built, IDLE, Method, fetch, fetch_with, is_on, newest, tags, unpack,
+    },
     host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
 use podnest_integrations::network::{Reach, allow_this_machine};
@@ -1662,6 +1664,37 @@ fn a_named_private_submodule_is_fetched_however_its_address_is_written() {
             // It would hold the address and the history.
             assert!(!dir.path().join("libs/a/.git").exists(), "{url}");
             assert_eq!(server.signed_in(), set(&["repo.git", "lib.git"]), "{url}");
+        }
+    });
+}
+
+#[test]
+fn a_kept_git_folder_has_one_commit_and_no_address() {
+    run(async {
+        let server = GitServer::start().await;
+        let named = [server.url_of("lib", TOKEN)];
+        let modules =
+            [("libs/a", "../lib.git", &*server.first), ("b", "../public.git", &*server.first)];
+        let commit = server.with_submodules("repo", &modules);
+        let dir = tempfile::tempdir().unwrap();
+        let (url, reach) = (server.url(TOKEN), Reach::new(true));
+        fetch_with(&url, &commit, dir.path(), reach, &named, true).await.unwrap();
+
+        assert_eq!(git_in(dir.path(), &["rev-parse", "HEAD"]), commit);
+        assert_eq!(git_in(dir.path(), &["rev-list", "--count", "HEAD"]), "1");
+        assert_eq!(git_in(dir.path(), &["status", "--porcelain"]), "");
+        let mut left: Vec<_> = fs::read_dir(dir.path().join(".git"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["HEAD", "config", "index", "objects", "refs", "shallow"]);
+        let config = fs::read_to_string(dir.path().join(".git/config")).unwrap();
+        assert!(!config.contains("http") && !config.contains(TOKEN), "{config}");
+        for path in ["libs/a", "b"] {
+            assert!(dir.path().join(path).join("version").exists(), "{path}");
+            assert!(!dir.path().join(path).join(".git").exists(), "{path}");
         }
     });
 }

@@ -1119,6 +1119,33 @@ fn a_patch_changes_the_code_before_the_build() {
 }
 
 #[test]
+fn a_dockerfile_gets_the_git_folder_only_if_its_app_wants_that() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let look = "COPY . /app\nRUN cat /app/.git/HEAD > /app/www/index.html || echo none > /app/www/index.html\n";
+        let site = SITE.replace("COPY . /app\n", look);
+        let first = app.push(&[("Dockerfile", &*site), ("www/index.html", "one")]);
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, "none\n");
+
+        app.set("keep_git", json!(true)).await;
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, format!("{first}\n"));
+
+        // Everyone could read the code there.
+        app.set("build", json!({ "method": "static", "dir": "." })).await;
+        let site = app.deploy().await;
+        assert_eq!(site.state, DeployState::Ready, "{:?}", site.reason);
+        assert_eq!(app.visit("/www/").await.0, 200);
+        assert_eq!(app.visit("/.git/HEAD").await.0, 404);
+        assert!(
+            world.log(&site.id).await.iter().any(|line| line.contains("Git folder is left out"))
+        );
+    });
+}
+
+#[test]
 fn settings_come_from_a_file_in_the_repository() {
     run(async {
         let world = World::new().await;

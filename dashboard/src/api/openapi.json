@@ -378,6 +378,11 @@
               "null"
             ]
           },
+          "keep_git": {
+            "default": false,
+            "description": "Leaves the folder `.git` in the code for a build from a Dockerfile, such as for `git rev-parse\nHEAD`. It holds only the commit that is deployed, and no sign-in.",
+            "type": "boolean"
+          },
           "memory_mb": {
             "default": 512,
             "format": "int64",

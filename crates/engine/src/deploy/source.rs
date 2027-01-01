@@ -24,8 +24,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     build::{
-        Access, BuildRequest, Builder, Commit, LIMIT, Method, Repository, SshKey, commits, fetch,
-        host_key, is_on, newest, tags,
+        Access, BuildRequest, Builder, Commit, LIMIT, Method, Repository, SshKey, commits,
+        fetch_with, host_key, is_on, newest, tags,
     },
     git,
     host::{
@@ -226,6 +226,17 @@ pub async fn submodules(
     Ok(addresses)
 }
 
+/// How the code is fetched.
+#[derive(Default)]
+pub struct Fetching<'a> {
+    /// This commit was deployed before, so nobody has to check that it is on the branch.
+    pub trusted: bool,
+    /// The submodules that a person allowed, with their sign-in.
+    pub private: &'a [Secret],
+    /// Leaves the folder `.git`.
+    pub keep_git: bool,
+}
+
 /// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not
 /// `trusted` must be on the service's branch, or have a tag that it follows. `private` are the
 /// addresses of `submodules`.
@@ -234,10 +245,10 @@ pub async fn get(
     found: &Found,
     source: &SourceSpec,
     commit: Option<&str>,
-    trusted: bool,
-    private: &[Secret],
+    way: Fetching<'_>,
     into: &Path,
 ) -> Result<Commit> {
+    let Fetching { trusted, private, keep_git } = way;
     // Git servers only give out whole ones.
     if commit.is_some_and(|commit| !matches!(commit.len(), 40 | 64)) {
         return Err(Error::invalid("commit_sha", "Please give the full ID of the commit."));
@@ -270,7 +281,7 @@ pub async fn get(
             None => wanted = newest(&url, source.branch.as_deref(), reach).await?,
         },
     }
-    let got = fetch(&url, &wanted.id, into, reach, private).await?;
+    let got = fetch_with(&url, &wanted.id, into, reach, private, keep_git).await?;
     Ok(Commit { branch: wanted.branch, ..got })
 }
 
