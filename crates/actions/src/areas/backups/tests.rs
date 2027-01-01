@@ -20,6 +20,7 @@ use crate::{
     undo,
 };
 
+mod calls;
 mod files;
 mod stop;
 mod with_deploy;

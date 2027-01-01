@@ -200,6 +200,18 @@ async fn a_plan_says_when_it_runs_next() {
         let list = web.call(&owner, "GET /backup-plans", Value::Null).await.is(200);
         assert_eq!(list["items"], json!([shown]));
 
+        // The address it calls is never shown.
+        assert_eq!(shown["calls"], false);
+        for (url, calls) in [("https://hc-ping.com/token", true), ("", false)] {
+            let edit = json!({ "call_url": url });
+            web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
+            let shown = read().await;
+            assert_eq!(shown["calls"], calls);
+            assert!(!shown.to_string().contains("token"));
+        }
+        let wrong = json!({ "call_url": "http://127.0.0.1/" });
+        web.call(&owner, &format!("PATCH {one}"), wrong).await.fails(400, "invalid");
+
         // What its newest finished backup leaves out.
         assert_eq!(shown["left_out"], json!([]));
         let names = json!(["the database reports"]);

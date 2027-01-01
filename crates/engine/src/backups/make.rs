@@ -139,6 +139,12 @@ impl Backups<'_> {
             if let Err(error) = self.tell(&row, failed.as_deref()).await {
                 tracing::warn!("nobody was told how the backup {} ended: {error}", row.id);
             }
+            if made.is_ok()
+                && let Err(error) = self.call_outside(&row).await
+            {
+                // The backup is good all the same. Whoever waits for the call hears of it.
+                tracing::warn!("the address of the plan of {} was not called: {error}", row.id);
+            }
             if let Err(error) = self.tidy().await {
                 tracing::warn!("old backups could not be tidied: {error}");
             }

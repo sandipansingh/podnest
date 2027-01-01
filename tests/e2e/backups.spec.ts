@@ -354,6 +354,30 @@ test('a plan is made, changed, switched off and deleted', async ({ page, podnest
   ])
 })
 
+test('a plan gets an address to call, which is not shown again', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const calling = { ...plan, id: 'pln_2', service_id: 'svc_2', calls: true }
+  const changes = await standIn(page, { plans: [plan, calling], services: [service, spare] })
+  await page.goto(`${podnest.url}/backups/plans`)
+  const change = (name: string) =>
+    page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: /^Change/ }).click()
+  const address = page.getByLabel('Address to call after each good backup')
+  await change('shop-db (Shop)')
+  await address.fill('https://hc-ping.com/token')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(address).toHaveCount(0)
+  await change('spare-db (Shop)')
+  await expect(address).toHaveValue('')
+  await expect(address).toHaveAttribute('placeholder', 'An address is saved')
+  await page.getByLabel('Call no address any more').check()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByLabel('Call no address any more')).toHaveCount(0)
+  expect(changes).toEqual([
+    { request: 'PATCH /backup-plans/pln_1', body: { call_url: 'https://hc-ping.com/token' } },
+    { request: 'PATCH /backup-plans/pln_2', body: { call_url: '' } },
+  ])
+})
+
 test('a plan keeps some by day, week and month, and shows first what goes', async ({
   page,
   podnest,

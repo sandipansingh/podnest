@@ -784,6 +784,10 @@
       },
       "BackupPlan": {
         "properties": {
+          "calls": {
+            "description": "Whether it calls an address after each good backup. The address itself is never shown",
+            "type": "boolean"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -4397,6 +4401,13 @@
       },
       "EditBackupPlan": {
         "properties": {
+          "call_url": {
+            "description": "Called with GET after each good backup, such as the address of a check at healthchecks.io. It\nis kept like a password. An empty text takes it away",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "enabled": {
             "type": [
               "boolean",
@@ -8021,6 +8032,13 @@
       },
       "NewBackupPlan": {
         "properties": {
+          "call_url": {
+            "description": "Called with GET after each good backup, such as the address of a check at healthchecks.io. It\nis kept like a password",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keep_count": {
             "format": "int64",
             "type": [
@@ -10049,6 +10067,10 @@
           "items": {
             "items": {
               "properties": {
+                "calls": {
+                  "description": "Whether it calls an address after each good backup. The address itself is never shown",
+                  "type": "boolean"
+                },
                 "enabled": {
                   "type": "boolean"
                 },
