@@ -7,7 +7,7 @@
 use std::{
     io,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use async_trait::async_trait;
@@ -15,9 +15,9 @@ use bytes::{Bytes, BytesMut};
 use chrono::{DateTime, Utc};
 use futures_util::stream;
 use podnest_core::{Error, Result};
-use reqwest::{Method, RequestBuilder, Response};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
-use tokio::io::AsyncReadExt;
+use tokio::{io::AsyncReadExt, time::sleep};
 use tokio_util::io::StreamReader;
 use url::Url;
 
@@ -82,6 +82,11 @@ const MAX_PARTS: usize = 10_000;
 const PIECE_SIZE: u64 = 8 * MIB as u64;
 /// How often a request is sent before giving up.
 const TRIES: u32 = 5;
+/// How long the server may need to put a large file together. Some took 27 minutes for 20 GB.
+/// `engine` waits a little longer than this before it ends a backup in which nothing moves.
+const FINISH_TIME: Duration = Duration::from_secs(30 * 60);
+/// The longest wait between two looks at a file that is being put together.
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 
 struct S3(Arc<Bucket>);
 
@@ -97,6 +102,20 @@ struct Bucket {
     piece_size: u64,
     /// The wait before the second try. It doubles each time.
     pause: Duration,
+    finish_time: Duration,
+}
+
+/// What the server says about a file.
+struct Found {
+    size: u64,
+    tag: Option<String>,
+}
+
+/// Why a large file could not be put together.
+struct NotFinished {
+    error: Error,
+    /// The server said no, so asking again changes nothing.
+    refused: bool,
 }
 
 #[derive(Deserialize)]
@@ -197,6 +216,7 @@ impl Bucket {
             part_size,
             piece_size: PIECE_SIZE,
             pause: Duration::from_secs(1),
+            finish_time: FINISH_TIME,
         })
     }
 
@@ -252,7 +272,8 @@ impl Bucket {
         .await
     }
 
-    /// Tries again after a problem that can pass. Every request here can be sent twice.
+    /// Tries again after a problem that can pass. Only for requests that can be sent twice, so not
+    /// for the end of a large upload.
     async fn retry<T, F>(&self, action: impl Fn() -> F) -> Result<T>
     where
         F: Future<Output = Result<T>>,
@@ -261,7 +282,7 @@ impl Bucket {
         for _ in 1..TRIES {
             match action().await {
                 // `Http` gives this for a lost connection and an overloaded server.
-                Err(Error::Conflict { .. }) => tokio::time::sleep(pause).await,
+                Err(Error::Conflict { .. }) => sleep(pause).await,
                 result => return result,
             }
             pause *= 2;
@@ -319,12 +340,75 @@ impl Bucket {
             }
         }
         let body = format!("<CompleteMultipartUpload>{parts}</CompleteMultipartUpload>");
-        let answer = self.ask_xml(Method::POST, key, &[("uploadId", id)], body.into()).await?;
-        // S3 can fail here after it has already sent the status 200.
-        if !answer.contains("<CompleteMultipartUploadResult") {
-            return Err(self.http.error("could not put the parts of the backup together."));
-        }
+        self.finish(key, id, body.into(), size).await?;
         Ok(size)
+    }
+
+    /// Has the server put the parts together. If its answer is lost, it may still have done so, or
+    /// go on with it. Then the upload is gone or busy when it is asked again, so the file itself
+    /// shows how it went.
+    async fn finish(&self, key: &str, id: &str, parts: Bytes, size: u64) -> Result<()> {
+        let before = self.look(key).await;
+        let start = Instant::now();
+        let mut pause = self.pause;
+        loop {
+            let Err(problem) = self.complete(key, id, parts.clone()).await else { return Ok(()) };
+            if let (Ok(before), Ok(Some(now))) = (&before, self.look(key).await) {
+                // An older file with this name must not pass for the new one.
+                let is_new = before.as_ref().is_none_or(|before| before.tag != now.tag);
+                if is_new && now.size == size {
+                    return Ok(());
+                }
+            }
+            if problem.refused || start.elapsed() + pause >= self.finish_time {
+                return Err(problem.error);
+            }
+            sleep(pause).await;
+            pause = (pause * 2).min(LONGEST_PAUSE);
+        }
+    }
+
+    /// Asks once to put the parts together.
+    async fn complete(&self, key: &str, id: &str, parts: Bytes) -> Result<(), NotFinished> {
+        let unsure = |error| NotFinished { error, refused: false };
+        let refused = |error| NotFinished { error, refused: true };
+        let request =
+            self.request(Method::POST, key, &[("uploadId", id)], parts).map_err(refused)?;
+        // The server may put a very large file together before it answers.
+        let request = request.timeout(Duration::from_secs(600)).build();
+        let request = request.map_err(|error| refused(self.http.failed(error)))?;
+        let answer = self.http.ask(request).await.map_err(|error| NotFinished {
+            // Anything else is an address that Podnest does not connect to.
+            refused: !matches!(error, Error::Conflict { .. }),
+            error,
+        })?;
+        let status = answer.status();
+        let can_pass =
+            [StatusCode::REQUEST_TIMEOUT, StatusCode::CONFLICT, StatusCode::TOO_MANY_REQUESTS];
+        let answer = self.http.checked(answer).await.map_err(|error| NotFinished {
+            error,
+            refused: !status.is_server_error() && !can_pass.contains(&status),
+        })?;
+        let text = self.http.text(answer).await.map_err(unsure)?;
+        // S3 can fail here after it has already sent the status 200.
+        if !text.contains("<CompleteMultipartUploadResult") {
+            let error = self.http.error("could not put the parts of the backup together.");
+            return Err(unsure(error));
+        }
+        Ok(())
+    }
+
+    /// `None` if there is no such file.
+    async fn look(&self, key: &str) -> Result<Option<Found>> {
+        let about = match self.ask(Method::HEAD, key, &[], Bytes::new()).await {
+            Ok(about) => about,
+            Err(Error::NotFound { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let header = |name| about.headers().get(name)?.to_str().ok();
+        let size = header("content-length").and_then(|size| size.parse().ok());
+        let size = size.ok_or_else(|| self.strange())?;
+        Ok(Some(Found { size, tag: header("etag").map(str::to_owned) }))
     }
 
     async fn abort(&self, key: &str, id: &str) -> Result<()> {
@@ -409,15 +493,8 @@ impl BackupStore for S3 {
 
     async fn get(&self, name: &str) -> Result<BoxRead> {
         let key = self.0.key(name)?;
-        let about = self.0.ask(Method::HEAD, &key, &[], Bytes::new()).await;
-        let about = about.map_err(|error| match error {
-            Error::NotFound { .. } => Error::not_found("backup"),
-            error => error,
-        })?;
-        let header = |name| Some(about.headers().get(name)?.to_str().ok()?.to_owned());
-        let size = header("content-length").and_then(|size| size.parse::<u64>().ok());
-        let size = size.ok_or_else(|| self.0.strange())?;
-        let tag = header("etag");
+        let found = self.0.look(&key).await?;
+        let Found { size, tag } = found.ok_or_else(|| Error::not_found("backup"))?;
 
         // In pieces, so that a short problem does not end the restore of a large backup.
         let bucket = self.0.clone();
@@ -519,6 +596,7 @@ mod tests {
         bucket.part_size = part_size;
         bucket.piece_size = part_size as u64;
         bucket.pause = Duration::ZERO;
+        bucket.finish_time = Duration::ZERO;
         S3(Arc::new(bucket))
     }
 
@@ -731,6 +809,101 @@ mod tests {
             let server = taking_parts(answer).await;
             let error = store(&server.uri(), 4).put("1.dump", data("abcdef")).await.unwrap_err();
             assert!(error.public_message().contains("S3 storage"), "{error}");
+            assert_eq!(asked(&server, "DELETE").await.len(), 1);
+        }
+    }
+
+    /// Like `store`, and waits while the server puts a file together.
+    fn patient(server: &MockServer) -> S3 {
+        let mut store = store(&server.uri(), 4);
+        Arc::get_mut(&mut store.0).unwrap().finish_time = Duration::from_secs(20);
+        store
+    }
+
+    fn problem(status: u16, code: &str, message: &str) -> ResponseTemplate {
+        ResponseTemplate::new(status).set_body_string(format!(
+            "<?xml version=\"1.0\"?><Error><Code>{code}</Code><Message>{message}</Message></Error>"
+        ))
+    }
+
+    fn no_upload() -> ResponseTemplate {
+        problem(404, "NoSuchUpload", "The specified upload does not exist.")
+    }
+
+    /// Answers the next `times` requests to put the parts together with `answer`.
+    async fn finishing(server: &MockServer, times: u64, answer: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(query_param("uploadId", "up&1"))
+            .respond_with(answer)
+            .up_to_n_times(times)
+            .mount(server)
+            .await;
+    }
+
+    /// Says for the next `times` requests that there is a file of this size.
+    async fn saved(server: &MockServer, times: u64, tag: &str, size: usize) {
+        let about =
+            ResponseTemplate::new(200).insert_header("etag", tag).set_body_bytes(vec![7; size]);
+        Mock::given(method("HEAD")).respond_with(about).up_to_n_times(times).mount(server).await;
+    }
+
+    async fn missing(server: &MockServer, times: u64) {
+        let answer = ResponseTemplate::new(404);
+        Mock::given(method("HEAD")).respond_with(answer).up_to_n_times(times).mount(server).await;
+    }
+
+    #[tokio::test]
+    async fn a_finished_file_is_kept_when_the_answer_was_lost() {
+        let server = taking_parts(FINISHED).await;
+        finishing(&server, 1, ResponseTemplate::new(503)).await;
+        finishing(&server, 9, no_upload()).await;
+        // Before, after the lost answer, and then it is there.
+        missing(&server, 2).await;
+        saved(&server, 9, "\"new\"", 6).await;
+        assert_eq!(patient(&server).put("1.dump", data("abcdef")).await.unwrap(), 6);
+        assert!(asked(&server, "DELETE").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_file_that_takes_long_to_put_together_is_waited_for() {
+        let busy = "This multipart completion is already in progress";
+        for status in [500, 409, 200] {
+            let server = taking_parts(FINISHED).await;
+            finishing(&server, 12, problem(status, "InternalError", busy)).await;
+            finishing(&server, 9, no_upload()).await;
+            missing(&server, 1 + 12).await;
+            saved(&server, 9, "\"new\"", 6).await;
+            assert_eq!(patient(&server).put("1.dump", data("abcdef")).await.unwrap(), 6);
+            assert!(asked(&server, "DELETE").await.is_empty(), "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn another_file_with_the_same_name_is_not_taken_for_the_new_one() {
+        // Each time the upload is gone. First the file has another size, then it is the one from
+        // before, and then nobody could say what was there before.
+        for (before, size) in [(Some(404), 5), (None, 6), (Some(403), 6)] {
+            let server = taking_parts(FINISHED).await;
+            finishing(&server, 9, no_upload()).await;
+            if let Some(status) = before {
+                let answer = ResponseTemplate::new(status);
+                let first = Mock::given(method("HEAD")).respond_with(answer).up_to_n_times(1);
+                first.mount(&server).await;
+            }
+            saved(&server, 9, "\"old\"", size).await;
+            assert!(patient(&server).put("1.dump", data("abcdef")).await.is_err(), "{before:?}");
+            assert_eq!(asked(&server, "DELETE").await.len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_refuses_to_finish_is_not_asked_again() {
+        for answer in [no_upload(), problem(400, "InvalidPart", "no"), problem(403, "No", "no")] {
+            let server = taking_parts(FINISHED).await;
+            finishing(&server, 9, answer).await;
+            assert!(patient(&server).put("1.dump", data("abcdef")).await.is_err());
+            // One to begin, one to finish.
+            assert_eq!(asked(&server, "POST").await.len(), 2);
             assert_eq!(asked(&server, "DELETE").await.len(), 1);
         }
     }
