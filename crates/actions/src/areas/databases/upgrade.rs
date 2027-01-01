@@ -237,8 +237,9 @@ async fn check_free(tx: &WriteTx, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Starts it with the volume of now, also if nothing else about it is different.
-async fn start_again(cx: &Cx, tx: &WriteTx, id: &str) -> Result<()> {
+/// Starts it again with what is saved now, also if `engine` would see no difference, such as another
+/// volume or certificate.
+pub(super) async fn start_again(cx: &Cx, tx: &WriteTx, id: &str) -> Result<()> {
     let service = find_active(&**tx, id).await?.service;
     let mut settings = Settings::read(&service)?;
     // `engine` only sees that it must restart if this is another time than before.

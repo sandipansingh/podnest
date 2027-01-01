@@ -80,20 +80,7 @@ export function Access({ database, place }: { database: Database; place: Place |
                   ]}
                 />
               </Panel>
-              {found.certificate && (
-                <Line
-                  action={
-                    <Button look="plain" onClick={() => save(found.certificate ?? '', found.host)}>
-                      Download the certificate
-                    </Button>
-                  }
-                >
-                  <p>With its certificate, a program can check that it talks to this database.</p>
-                  <p className="text-muted">
-                    In PostgreSQL that is sslmode=verify-ca with sslrootcert.
-                  </p>
-                </Line>
-              )}
+              {found.certificate && <Certificate {...{ database, found, mayUpdate }} />}
             </>
           ) : (
             <Line
@@ -172,5 +159,86 @@ export function Access({ database, place }: { database: Database; place: Place |
         </Confirm>
       )}
     </Section>
+  )
+}
+
+/** The file that programs check the database with, and a new one for another address. */
+function Certificate(props: {
+  database: Database
+  found: NonNullable<ReturnType<typeof useConnection>['data']>
+  mayUpdate: boolean
+}) {
+  const { database, found, mayUpdate } = props
+  const { id, name } = database
+  const [asks, setAsks] = useState(false)
+  const changed = useChanged()
+  const renew = api.useMutation('post', '/databases/{id}/certificate', {
+    onSuccess: async (answer) => {
+      await changed(`${name} has a new certificate.`, answer)
+      setAsks(false)
+    },
+  })
+  const names = found.certificate_names.filter((one) => one !== found.host)
+  return (
+    <>
+      <Line
+        action={
+          <Button look="plain" onClick={() => save(found.certificate ?? '', found.host)}>
+            Download the certificate
+          </Button>
+        }
+      >
+        <p>With its certificate, a program can check that it talks to this database.</p>
+        <p className="text-muted">
+          {names.length > 0
+            ? `It is good for ${names.join(' and ')}. In PostgreSQL that is sslmode=verify-full with sslrootcert.`
+            : 'It does not name the address of the server. In PostgreSQL, use sslmode=verify-ca with sslrootcert, or make a new one for verify-full.'}
+        </p>
+      </Line>
+      {mayUpdate && (
+        <Line
+          action={
+            <Button
+              look="plain"
+              onClick={() => {
+                renew.reset()
+                setAsks(true)
+              }}
+            >
+              New certificate
+            </Button>
+          }
+        >
+          <p>Make a new one if the server or your programs use another address.</p>
+        </Line>
+      )}
+      {renew.data && !('id' in renew.data) && <Waits />}
+      {asks && (
+        <Ask
+          look="warn"
+          title={`Make a new certificate for ${name}?`}
+          action="New certificate"
+          pending={renew.isPending}
+          error={renew.error}
+          fields={['address']}
+          submit={(form) => {
+            const address = String(form.get('address') ?? '').trim()
+            renew.mutate({ params: { path: { id } }, body: { address: address || null } })
+          }}
+          close={() => setAsks(false)}
+        >
+          <p>
+            Programs that check the old one cannot connect until they get the new one. The database
+            restarts, so apps lose it for a moment.
+          </p>
+          <Field
+            label="Another address"
+            name="address"
+            hint={`A domain or IP address that programs use${found.public_host ? `, if it is not ${found.public_host}` : ''}.`}
+            error={renew.error}
+          />
+        </Ask>
+      )}
+    </>
   )
 }

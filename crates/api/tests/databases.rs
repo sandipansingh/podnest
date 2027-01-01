@@ -75,7 +75,7 @@ async fn the_connection_shows_everything_but_the_password() {
                 "public_port": null,
                 "tls": false,
                 "tls_only": false,
-                "certificate": null,
+                "certificate": null, "certificate_names": [],
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
                 "is_file": false,
                 "folders": [],

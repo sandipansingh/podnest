@@ -353,6 +353,27 @@ test('an app gets the file of a SQLite database', async ({ page, podnest }) => {
   await expect(page.getByText('No app has this file yet.')).toBeVisible()
 })
 
+test('the certificate names the address, and a new one names another', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await create(page)
+  await page.getByRole('link', { name: 'Open the database' }).click()
+  await parts(page).getByRole('link', { name: 'Internet access' }).click()
+  await page.getByRole('button', { name: 'Open to the internet' }).click()
+  const question = page.getByRole('dialog')
+  await question.getByRole('button', { name: 'Open to the internet' }).click()
+  await expect(question).toHaveCount(0)
+  // This server has no address of its own yet.
+  await expect(page.getByText('It does not name the address of the server.')).toBeVisible()
+  await page.getByRole('button', { name: 'New certificate' }).click()
+  await question.getByLabel('Another address').fill('not a domain')
+  await question.getByRole('button', { name: 'New certificate' }).click()
+  await expect(question).toContainText('This is not a domain.')
+  await question.getByLabel('Another address').fill('db.shop.com')
+  await question.getByRole('button', { name: 'New certificate' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('It is good for db.shop.com.')).toBeVisible()
+})
+
 test('a database is emptied, and its data comes back', async ({ page, podnest }) => {
   await start(page, podnest)
   await create(page)
