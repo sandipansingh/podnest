@@ -4,7 +4,7 @@ import { Check, ChevronRight, GitBranch, KeyRound, Rocket } from 'lucide-react'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { ApiError, api, client } from '../../api/client'
-import type { Connection, Environment, Project, SourceSpec } from '../../api/schema'
+import type { AppDefaults, Connection, Environment, Project, SourceSpec } from '../../api/schema'
 import { Button, buttonLook, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
@@ -31,6 +31,12 @@ export default function NewApp() {
   const project = api.useQuery('get', '/projects/{id}', { params: { path: { id: projectId } } })
   const environments = useEnvironments(projectId)
   const { environment } = useSearch({ strict: false }) as { environment?: string }
+  const defaults = api.useQuery(
+    'get',
+    '/teams/{id}/app-defaults',
+    { params: { path: { id: project.data?.team_id ?? '' } } },
+    { enabled: project.data !== undefined },
+  )
   const can = useCan()
   return (
     <Load query={project}>
@@ -70,7 +76,16 @@ export default function NewApp() {
                 return allowed.length === 0 ? (
                   <Empty>Your role does not allow new apps in this project.</Empty>
                 ) : (
-                  <NewAppForm project={inside} environments={allowed} chosen={environment} />
+                  <Load query={defaults}>
+                    {(found) => (
+                      <NewAppForm
+                        project={inside}
+                        environments={allowed}
+                        chosen={environment}
+                        defaults={found}
+                      />
+                    )}
+                  </Load>
                 )
               }}
             </Load>
@@ -103,9 +118,10 @@ type FormProps = {
   environments: Environment[]
   /** The ID of the environment that the person came from. */
   chosen: string | undefined
+  defaults: AppDefaults
 }
 
-function NewAppForm({ project, environments, chosen }: FormProps) {
+function NewAppForm({ project, environments, chosen, defaults }: FormProps) {
   const [kind, setKind] = useState<'git' | 'image' | 'inline' | 'upload'>('git')
   const [ready, setReady] = useState<Ready>()
   const [part, setPart] = useState<number>()
@@ -179,7 +195,10 @@ function NewAppForm({ project, environments, chosen }: FormProps) {
     const deploy = (event.nativeEvent as unknown as { submitter?: HTMLElement }).submitter
     const environment_id = form.environment_id ?? environments[0]!.id
     const settings = Object.fromEntries(
-      Object.entries(settingsOf(form)).filter(([, value]) => value !== null),
+      // An empty field that has a default in this team says that the app has no limit.
+      Object.entries(settingsOf(form)).filter(
+        ([name, value]) => value !== null || (name === 'cpu_milli' && defaults.cpu_milli),
+      ),
     ) as unknown as Plan['app']['settings']
     const plan: Plan = {
       app: {
@@ -387,6 +406,7 @@ function NewAppForm({ project, environments, chosen }: FormProps) {
               error={create.error}
               builds={kind !== 'image'}
               pasted={kind === 'inline'}
+              settings={{ ...defaults, memory_mb: defaults.memory_mb ?? 512 }}
             />
           </div>
         </details>
