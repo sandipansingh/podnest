@@ -81,7 +81,8 @@ impl Action for CreateBackup {
         thing.check_told(self.offline)?;
         let store = store_of_team(&**tx, &self.store_id, thing.team_id()).await?;
         let after = json!({ "of": thing.name(), "saved_in": store.name });
-        Ok(Change { after, warnings: thing.warnings(&store), ..Default::default() })
+        let warnings = thing.warnings(&**tx, &store).await?;
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {

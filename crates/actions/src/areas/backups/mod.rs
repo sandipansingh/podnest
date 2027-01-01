@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Cx, LOCAL_SERVER, Target,
-    areas::{compose, databases, environments::Place},
+    areas::{compose, databases, environments::Place, volumes::server_folder_of},
     instance_team,
 };
 
@@ -141,6 +141,26 @@ impl Subject {
     /// An app, a Compose project or a one-click service. Its backup holds all its volumes.
     pub fn has_files(&self) -> bool {
         self.service.kind != ServiceKind::Database && self.part.is_none()
+    }
+
+    /// The folders of the server that it uses. Only its volumes are copied.
+    async fn server_folders(&self, db: &impl ConnectionTrait) -> Result<Vec<String>> {
+        if !self.has_files() {
+            return Ok(Vec::new());
+        }
+        let folders = if self.is_project() {
+            let all = compose::StackSettings::read(&self.service.settings.0)?.server_folders;
+            all.iter().filter_map(|text| compose::server_folder(text)).collect::<Vec<_>>()
+        } else {
+            let all = volumes::Entity::find()
+                .filter(volumes::Column::ServiceId.eq(&self.service.id))
+                .filter(volumes::Column::DeletedAt.is_null());
+            all.all(db).await?.iter().filter_map(server_folder_of).collect()
+        };
+        let mut paths: Vec<_> = folders.into_iter().map(|(path, _)| path).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        Ok(paths)
     }
 
     pub fn target(&self, kind: &'static str, id: &str) -> Target {
@@ -270,8 +290,19 @@ impl Thing {
     }
 
     /// What a person should know before it is saved in this place.
-    fn warnings(&self, store: &backup_stores::Model) -> Vec<String> {
-        warnings_of(store, matches!(self, Self::Podnest { .. }), self.has_files())
+    async fn warnings(
+        &self,
+        db: &impl ConnectionTrait,
+        store: &backup_stores::Model,
+    ) -> Result<Vec<String>> {
+        let own = matches!(self, Self::Podnest { .. });
+        let mut warnings = warnings_of(store, own, self.has_files());
+        let Self::Service(subject) = self else { return Ok(warnings) };
+        let left_out = subject.server_folders(db).await?;
+        if !left_out.is_empty() {
+            warnings.push(format!("{NOT_COPIED} {}", left_out.join(", ")));
+        }
+        Ok(warnings)
     }
 }
 
@@ -286,6 +317,8 @@ fn warnings_of(store: &backup_stores::Model, own: bool, has_files: bool) -> Vec<
 
 const ON_THIS_SERVER: &str = "This place is on the server itself. If the server is lost, the backups \
                               are lost with it.";
+const NOT_COPIED: &str =
+    "These folders of the server are not in the backup, so copy them yourself:";
 const STOPS: &str = "It is offline while its volumes are copied, so that no file changes halfway. It \
                      starts again by itself. With many files this can take minutes, so choose an hour \
                      with few visitors.";
