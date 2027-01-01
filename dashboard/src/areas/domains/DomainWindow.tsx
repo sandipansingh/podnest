@@ -22,7 +22,7 @@ export function DomainWindow({ app, domain, what, mayChange, close }: Props) {
   if (what === 'set-up') {
     return <SetUpDomain app={app} domain={domain} mayChange={mayChange} close={close} />
   }
-  if (what === 'change') return <ChangeDomain serviceId={app.id} domain={domain} close={close} />
+  if (what === 'change') return <ChangeDomain app={app} domain={domain} close={close} />
   return <RemoveDomain app={app} domain={domain} close={close} />
 }
 

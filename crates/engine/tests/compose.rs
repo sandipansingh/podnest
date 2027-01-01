@@ -346,6 +346,14 @@ fn two_pages_of_one_service_have_an_address_each() {
         ];
         let shop = Shop::new(&world, "pages", stack).await;
         domain(&world, &shop.id, "own.test").await;
+        // Somebody chose this one under Domains. It needs no settings of the project.
+        domain(&world, &shop.id, "chosen.test").await;
+        let row = domains::Entity::find().filter(domains::Column::Host.eq("chosen.test"));
+        let mut row = row.one(world.cx.db.read()).await.unwrap().unwrap().into_active_model();
+        (row.service, row.port) = (Set(Some("web".into())), Set(Some(82)));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         shop.works().await;
         assert_eq!(shop.visit("/passwd").await.0, 200);
         let page = async |host: &str| {
@@ -361,6 +369,7 @@ fn two_pages_of_one_service_have_an_address_each() {
         assert_eq!(page("pages--web.apps.test").await, "a");
         assert_eq!(page("pages--web-82.apps.test").await, "b");
         assert_eq!(page("own.test").await, "b");
+        assert_eq!(page("chosen.test").await, "b");
     });
 }
 

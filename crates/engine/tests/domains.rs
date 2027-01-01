@@ -583,6 +583,9 @@ fn a_domain_of_a_project_says_which_page_is_missing() {
         either.port = Some(80);
         let problem = added(either).await.problem.unwrap();
         assert!(problem.contains("web, api") && problem.contains("shows web"), "{problem}");
+        let mut chosen = CreateDomain::new(&two, "chosen.test");
+        (chosen.service, chosen.port) = (Some("api".into()), Some(80));
+        assert_eq!(added(chosen).await.problem, None);
     });
 }
 

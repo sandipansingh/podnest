@@ -57,6 +57,8 @@ Open an added domain to change:
 
 - **Path:** the part of the domain that this app answers. `/` means the whole domain.
 - **Port of the app:** if this domain needs another port than the app's setting.
+- **Page:** for a Compose project or a one-click service with several pages, the one that visitors
+  of this domain see.
 - **Headers:** added to every answer, one on each line, such as `X-Frame-Options: DENY`.
 
 ## Behind Cloudflare's proxy

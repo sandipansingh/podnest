@@ -110,6 +110,9 @@ pub struct ComposeService {
     /// The same for its other pages, if it has several
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub more_urls: Vec<String>,
+    /// The ports of its pages that visitors can open. A domain can lead to each
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<u16>,
 }
 
 /// A database that a project brings itself.
@@ -180,6 +183,10 @@ async fn services(
         let own = own.filter(|(web, _)| ports.insert(web.port));
         own.filter_map(|(_, host)| Some(format!("https://{}", host.as_ref()?))).collect::<Vec<_>>()
     };
+    let ports = |name: &str| {
+        let own = settings.web.iter().filter(|web| web.service == name);
+        own.map(|web| web.port).collect::<BTreeSet<_>>().into_iter().collect()
+    };
     let show = |name: String| {
         let mut urls = urls(&name).into_iter();
         let part = now.as_ref().map(|now| now.iter().find(|part| part.name == name));
@@ -187,6 +194,7 @@ async fn services(
         ComposeService {
             url: urls.next(),
             more_urls: urls.collect(),
+            ports: ports(&name),
             state: part
                 .map_or_else(|state| state, |part| part.map_or(PartState::Stopped, |p| p.state)),
             exit_code: part.ok().flatten().and_then(|part| part.exit_code),
