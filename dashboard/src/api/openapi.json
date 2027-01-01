@@ -206,7 +206,8 @@
         "enum": [
           "up",
           "down",
-          "not_measured"
+          "not_measured",
+          "stopped"
         ],
         "type": "string"
       },
@@ -16161,6 +16162,8 @@
           "s3",
           "sftp",
           "webdav",
+          "azure_blob",
+          "google_drive",
           "local"
         ],
         "type": "string"

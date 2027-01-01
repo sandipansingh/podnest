@@ -16,6 +16,10 @@ test('the sentence on top says no more than what was measured', () => {
   expect(says('partly_down', shop, admin, app('Blog', 'down'))).toBe('2 parts are down')
   expect(says('down', admin)).toBe('Down: Admin')
   expect(says('down', admin, app('Blog', 'down'))).toBe('Everything is down')
+  expect(says('up', shop, app('Worker', 'not_measured'), app('Old', 'stopped'))).toBe(
+    'Everything that is measured works',
+  )
+  expect(says('not_measured', app('Old', 'stopped'))).toBe('Nothing is running right now')
   expect(says('not_measured')).toBe('Not measured right now')
   expect(says('not_measured', shop, app('Blog', 'not_measured'))).toBe(
     'Some parts are not measured',

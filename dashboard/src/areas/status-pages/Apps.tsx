@@ -191,7 +191,7 @@ function NewApp({ services, place, send, ...props }: NewAppProps) {
         ref={focus}
         label="App"
         name="service"
-        hint="Podnest measures what has an address. Everything else shows as not measured."
+        hint="Podnest measures what visitors can open. Everything else says “Not measured”."
       >
         {services.map((service) => (
           <option key={service.id} value={service.id}>
