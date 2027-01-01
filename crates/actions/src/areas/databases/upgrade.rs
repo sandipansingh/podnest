@@ -221,13 +221,18 @@ async fn check_free(tx: &WriteTx, id: &str) -> Result<()> {
     if is_moving(&**tx, id).await? {
         return Err(Error::conflict(MOVING));
     }
-    // Otherwise the backup would go into the other volume.
-    let restore = jobs::Entity::find()
+    // Otherwise a backup would go into the other volume, or hold other data than people believe.
+    let others = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(id))
-        .filter(jobs::Column::Kind.eq(JobKind::Restore))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
-    if restore.one(&**tx).await?.is_some() {
+        .filter(jobs::Column::Kind.is_in([JobKind::Restore, JobKind::Backup]))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .all(&**tx)
+        .await?;
+    if others.iter().any(|job| job.kind == JobKind::Restore) {
         return Err(Error::conflict("Wait until its backup is restored."));
+    }
+    if others.iter().any(|job| job.payload.0["handler"] == backups::MAKE) {
+        return Err(Error::conflict("Wait until its backup is made."));
     }
     Ok(())
 }

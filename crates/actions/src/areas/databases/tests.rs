@@ -1126,6 +1126,15 @@ async fn a_database_is_emptied_and_gets_its_data_back() {
         let member = run(&shop.cx, &shop.team.member, empty()).await;
         assert_eq!(member.unwrap_err().code(), "forbidden");
 
+        // A backup that waits would hold the empty database.
+        let backup = crate::areas::backups::CreateBackup::new(&*id, &*shop.store().await);
+        shop.run(backup).await;
+        assert!(refused().await.public_message().contains("backup is made"));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let made = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(JobKind::Backup));
+        made.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
         let (first, before, row) = (used().await, service().await, shop.rows().await.1);
         let event = shop.run(empty()).await.1;
         let second = used().await;
@@ -1147,6 +1156,13 @@ async fn a_database_is_emptied_and_gets_its_data_back() {
         started().await;
         let back = way_back(shop.cx.db.read(), &after).await.unwrap().unwrap();
         assert_eq!((&back.volume_id, &back.version), (&first.id, &row.version));
+        shop.run(crate::areas::backups::CreateBackup::new(&*id, "sto_1")).await;
+        let waits = shop.undo(&event).await.unwrap_err();
+        assert!(waits.public_message().contains("backup is made"), "{waits}");
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let made = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(JobKind::Backup));
+        made.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         done(shop.undo(&event).await);
         assert_eq!(used().await.id, first.id);
         let back = way_back(shop.cx.db.read(), &service().await).await.unwrap().unwrap();
