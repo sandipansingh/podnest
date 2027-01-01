@@ -66,12 +66,14 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         add(site);
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
-    // dashboard's pass the check of an own domain too.
+    // dashboard's pass the check of an own domain too. Not on another server: there, the address is
+    // only a name that somebody led to it by hand, and may have added as a domain with settings.
+    let mut free = Vec::new();
     if let Some(domain) = &engine.config.apps_domain {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
             let to = app(service, deploy, None);
-            add(guards.free_site(&service.id, host, to));
+            free.push(guards.free_site(&service.id, host, to));
         }
     }
     let addresses =
@@ -90,8 +92,11 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             rules: Rules::default(),
         });
     }
-    for site in compose::addresses(engine, server_id, &guards).await? {
-        add(site);
+    free.extend(compose::addresses(engine, server_id, &guards).await?);
+    for site in free {
+        if server_id == LOCAL_SERVER || !sites.contains_key(&site.host) {
+            sites.insert(site.host.clone(), site);
+        }
     }
     // Whatever the database says. Browsers may still send their sign-ins to these.
     for host in dashboard_names(engine.cx.db.read()).await? {

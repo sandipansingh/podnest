@@ -13,7 +13,7 @@ use podnest_actions::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
             StackSettings, Web, databases_in, page_addresses,
         },
-        services::{BaseImage, Found, SourceSpec},
+        services::{BaseImage, Found, SourceSpec, free_domain},
         swarm,
     },
 };
@@ -172,7 +172,8 @@ async fn services(
         names.sort();
         names.dedup();
     }
-    let addresses = match state.config.apps_domain.as_ref().filter(|_| is_live) {
+    let domain = free_domain(state.config.apps_domain.as_deref(), &service.server_id);
+    let addresses = match domain.filter(|_| is_live) {
         Some(domain) => page_addresses(&service.slug, domain, &settings.web),
         None => Vec::new(),
     };

@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Every app already has an address under your apps domain. You can add domains of your own too.
+Every app on Podnest's own server already has an address under your apps domain. You can add domains of your own too.
 
 ## Add a domain
 
@@ -69,6 +69,9 @@ it leads to the service, but the service still uses the address it began with. T
 1. Open the service and choose **Domains**.
 2. When your domain is live, choose **Use shop.example.org as the main address**.
 3. Confirm. The service is offline while its data is copied and it starts again.
+
+A service on [another server](/docs/servers/add-a-server/) has no address that works before you do
+this, so sign-ins and links in it may fail until then.
 
 Later updates keep it, and the old address still leads to the service. What the service itself saved
 with the old address, such as links in old posts, stays as it is. Before you remove the domain, choose

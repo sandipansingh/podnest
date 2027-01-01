@@ -12837,7 +12837,7 @@
                   "type": "boolean"
                 },
                 "url": {
-                  "description": "The address that always shows the live deploy. Empty if visitors may not open it",
+                  "description": "The address that always shows the live deploy. Empty if visitors may not open\nit, and on another server, where it needs a domain of its own",
                   "type": [
                     "string",
                     "null"
@@ -16115,7 +16115,7 @@
             "type": "boolean"
           },
           "url": {
-            "description": "The address that always shows the live deploy. Empty if visitors may not open it",
+            "description": "The address that always shows the live deploy. Empty if visitors may not open\nit, and on another server, where it needs a domain of its own",
             "type": [
               "string",
               "null"

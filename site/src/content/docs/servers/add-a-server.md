@@ -26,8 +26,11 @@ With more than one server, you choose the **Server** when you make a new app, da
 project or one-click service. Podnest's own server is chosen at first. A server that is offline or
 not checked cannot be chosen. This choice is there from version 0.1.5-preview.3.
 
-Apps and databases reach each other by name only on the same server. Point the domains of a website
-to the server it runs on.
+Apps and databases reach each other by name only on the same server.
+
+A website on another server needs [a domain of its own](/docs/domains/own-domain/). Point it to the
+server the website runs on. The address below your apps domain works only on Podnest's own server.
+If you led that one name to the other server with a DNS record of its own, add it under **Domains**.
 
 ## Rent a server
 

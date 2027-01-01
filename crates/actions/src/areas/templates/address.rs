@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{compose::page_addresses, domains::ACTIVE, services::Found},
+    areas::{compose::page_addresses, domains::ACTIVE, services::{Found, free_domain}},
     register_action,
 };
 
@@ -57,8 +57,9 @@ impl ChangeTemplateAddress {
             return Ok(back.clone());
         }
         let pages = pages(template);
-        let apps_domain = self.apps_domain.as_deref().unwrap_or_default();
-        let ours = page_addresses(&found.service.slug, apps_domain, &pages);
+        let ours = free_domain(self.apps_domain.as_deref(), &found.service.server_id)
+            .map(|domain| page_addresses(&found.service.slug, domain, &pages))
+            .unwrap_or_default();
         let ours = ours.iter().position(|own| own.as_ref() == Some(&self.host));
         let page = match ours {
             Some(n) => pages.get(n),

@@ -14,7 +14,7 @@ use podnest_actions::{
             OF_BRANCH, PreviewsState, RetryPreviewData, SetPreviewData, SetPreviews, Wanted,
             all_copied, all_details, hidden_data, pages,
         },
-        services::Found,
+        services::{Found, free_domain},
     },
 };
 use podnest_core::created_at_ms;
@@ -227,7 +227,7 @@ async fn list(
         let Some(copy) = copies.get(&details.copy_id) else { continue };
         let data = copied.remove(&copy.id).map(Into::into);
         let live = live.get(&copy.id).filter(|_| copy.deleted_at.is_none());
-        let pages = match live.zip(domain) {
+        let pages = match live.zip(free_domain(domain, &copy.server_id)) {
             Some((live, domain)) => pages(copy, Some(live), domain)?,
             None => Vec::new(),
         };

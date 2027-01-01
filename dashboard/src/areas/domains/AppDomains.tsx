@@ -15,7 +15,7 @@ import { otherWww } from './host'
 import { LoginGate } from './LoginGate'
 import { MainAddress } from './MainAddress'
 import { Address, Certificate, RowButtons, State } from './parts'
-import { useTunnel } from './tunnel'
+import { LOCAL_SERVER, useTunnel } from './tunnel'
 import { nounOf } from '../projects/noun'
 import { NoAddress, reachOf } from '../projects/Reach'
 
@@ -85,7 +85,9 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
               about={
                 app.url
                   ? `It always leads to this ${nounOf(app)}, also without a domain of your own.`
-                  : 'This install has no domain for apps.'
+                  : app.server_id === LOCAL_SERVER
+                    ? 'This install has no domain for apps.'
+                    : 'It runs on another server. Add a domain of your own that leads to that server.'
               }
             >
               {app.url && (
