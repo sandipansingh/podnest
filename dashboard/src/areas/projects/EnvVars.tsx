@@ -8,6 +8,7 @@ import { Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { type Column, Table, Tools } from '../../ui/Table'
+import { AskBeforeLeaving } from '../../ui/unsaved'
 import { Window } from '../../ui/Window'
 import { canConnect, partName, useBeside } from '../databases/connecting'
 import { ConnectWindow } from '../databases/ConnectWindow'
@@ -159,14 +160,16 @@ export default function EnvVars(props: Props) {
           </>
         )}
       </Load>
-      {open?.what === 'add' && vars.data && (
-        <Add app={app} project={project} items={vars.data.items} scopes={scopes} close={close} />
-      )}
-      {open?.what === 'connect' && <ConnectWindow from={app} close={close} />}
-      {open?.what === 'change' && (
-        <Change app={app} project={project} item={open.item} close={close} />
-      )}
-      {open?.what === 'delete' && <Delete app={app} item={open.item} close={close} />}
+      <AskBeforeLeaving>
+        {open?.what === 'add' && vars.data && (
+          <Add app={app} project={project} items={vars.data.items} scopes={scopes} close={close} />
+        )}
+        {open?.what === 'connect' && <ConnectWindow from={app} close={close} />}
+        {open?.what === 'change' && (
+          <Change app={app} project={project} item={open.item} close={close} />
+        )}
+        {open?.what === 'delete' && <Delete app={app} item={open.item} close={close} />}
+      </AskBeforeLeaving>
     </Section>
   )
 }

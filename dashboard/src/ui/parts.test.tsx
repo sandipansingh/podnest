@@ -49,8 +49,10 @@ test('a status is never only a color', () => {
 
 test('a bar stays inside its line, also without a number', () => {
   const width = (part: number) =>
-    /width:([\d.]+)%/.exec(renderToStaticMarkup(<Meter label="Disk" part={part} text="?" />))?.[1]
-  expect([-1, 0.25, 7, Number.NaN].map(width)).toEqual(['0', '25', '100', '0'])
+    /scaleX\(([\d.]+)\)/.exec(
+      renderToStaticMarkup(<Meter label="Disk" part={part} text="?" />),
+    )?.[1]
+  expect([-1, 0.25, 7, Number.NaN].map(width)).toEqual(['0', '0.25', '1', '0'])
 })
 
 test('facts and steps keep their order', () => {
