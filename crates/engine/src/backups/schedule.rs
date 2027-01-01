@@ -78,7 +78,8 @@ impl Backups<'_> {
         Ok(last.is_some_and(|job| after_loss(&job) && job.state != JobState::Done))
     }
 
-    /// Whether a time of the schedule has passed since the last backup, or since the plan was made.
+    /// Whether a time of the schedule has passed since the last backup, or since the plan was made or
+    /// changed.
     async fn is_due(&self, db: &impl ConnectionTrait, plan: &backup_plans::Model) -> Result<bool> {
         let last = backups::Entity::find()
             .filter(backups::Column::PlanId.eq(&plan.id))
@@ -90,7 +91,9 @@ impl Backups<'_> {
             return Ok(false);
         }
         let since = created_at_ms(last.as_ref().map_or(&plan.id, |last| &last.id));
-        let since = since.unwrap_or_default();
+        // A time that was over when somebody chose it is not one that was missed.
+        let changed = area::changed_at(db, &plan.id).await?;
+        let since = since.max(changed).unwrap_or_default();
         let next = Schedule::parse(&plan.schedule, &plan.time_zone)?.after(since);
         Ok(next.is_some_and(|next| next <= self.engine.cx.clock.now_ms()))
     }

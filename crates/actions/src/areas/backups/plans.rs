@@ -6,16 +6,18 @@ use chrono_tz::Tz;
 use podnest_core::{Clock, Error, OrInternal, Result, SystemClock, created_at_ms, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{backup_plans, backup_stores, backups},
+    entities::{backup_plans, backup_stores, backups, settings},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, ModelTrait,
-        QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, ModelTrait, QueryFilter,
     },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ByTime, DAY_MS, Kept, PODNEST, Schedule, Thing, store_of_team, warnings_of};
+use super::{
+    ByTime, DAY_MS, Kept, PODNEST, Schedule, Thing, recovery::save, store_of_team, warnings_of,
+};
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
 const MOST_KEPT: i64 = 10_000;
@@ -45,6 +47,34 @@ fn describe(plan: &backup_plans::Model, by_time: Option<ByTime>) -> Value {
         all["keep_monthly"] = monthly.into();
     }
     all
+}
+
+fn changed_key(plan_id: &str) -> String {
+    format!("backups.plan_changed:{plan_id}")
+}
+
+/// When somebody last changed when a plan runs, or brought it back. Times before that are over.
+pub async fn changed_at(db: &impl ConnectionTrait, plan_id: &str) -> Result<Option<i64>> {
+    let key = settings::Column::Key.eq(changed_key(plan_id));
+    let saved = settings::Entity::find().filter(key).one(db).await?;
+    Ok(saved.and_then(|row| row.value?.0.as_i64()))
+}
+
+async fn save_changed(cx: &Cx, tx: &WriteTx, plan_id: &str) -> Result<()> {
+    save(tx, &changed_key(plan_id), json!(cx.clock.now_ms())).await
+}
+
+/// What `settings` holds about plans that are removed.
+pub(super) async fn forget<'a>(
+    tx: &WriteTx,
+    plan_ids: impl IntoIterator<Item = &'a str> + Clone,
+) -> Result<()> {
+    ByTime::forget(tx, plan_ids.clone()).await?;
+    settings::Entity::delete_many()
+        .filter(settings::Column::Key.is_in(plan_ids.into_iter().map(changed_key)))
+        .exec(&**tx)
+        .await?;
+    Ok(())
 }
 
 /// A plan and what it protects. A plan of a service in the bin counts as missing.
@@ -253,6 +283,8 @@ impl Action for CreatePlan {
         let expects = describe(&row, by_time);
         backup_plans::Entity::insert(row.into_active_model()).exec_without_returning(&**tx).await?;
         ByTime::save(tx, &self.row.id, by_time).await?;
+        // Its ID may be much older: it waited for an approval, or comes back after it was deleted.
+        save_changed(cx, tx, &self.row.id).await?;
         let args = json!({ "id": self.row.id });
         Ok((Ref { id: self.row.id.clone() }, Undo::Run { action: DeletePlan::NAME, args, expects }))
     }
@@ -373,7 +405,7 @@ impl Action for ChangePlan {
         Ok(Change { before: describe(&old, had), after: describe(&new, keeps), warnings })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let ((old, had), (new, keeps), _) = self.rows(tx).await?;
         if old.keep_days != new.keep_days {
             let made = backups::Entity::find().filter(backups::Column::PlanId.eq(&self.id));
@@ -385,6 +417,12 @@ impl Action for ChangePlan {
             }
         }
         ByTime::save(tx, &self.id, keeps).await?;
+        let runs = |plan: &backup_plans::Model| {
+            (plan.schedule.clone(), plan.time_zone.clone(), plan.enabled)
+        };
+        if runs(&old) != runs(&new) {
+            save_changed(cx, tx, &self.id).await?;
+        }
         let expects = describe(&new, keeps);
         let row = new.into_active_model().reset_all();
         row.update(&**tx).await?;
@@ -453,7 +491,7 @@ impl Action for DeletePlan {
         // It may have volumes by the time the plan comes back.
         let again = PutBackPlan(CreatePlan { row, offline: true });
         plan.delete(&**tx).await?;
-        ByTime::forget(tx, [&*self.id]).await?;
+        forget(tx, [&*self.id]).await?;
         let undo = Undo::Run {
             action: PutBackPlan::NAME,
             args: serde_json::to_value(again).internal()?,
