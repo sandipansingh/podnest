@@ -67,7 +67,7 @@ Ready: https://deploy.example.com/setup?token=...
 ```
 
 The link works once. Open it and fill in your name, email and a password of at least 10 characters.
-This account owns the install.
+This account owns the install. If you like, give your first team a name. Without one, it gets yours.
 
 ![The first screen asks for your name, email and password](../../../assets/docs/setup.png)
 
