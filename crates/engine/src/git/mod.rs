@@ -5,6 +5,7 @@
 //! or in the wrong order does no harm, and a commit that the service does not follow is never deployed.
 
 mod report;
+mod shown;
 mod waits;
 
 use podnest_actions::{
@@ -35,6 +36,7 @@ use crate::{
 };
 
 pub use report::tell;
+pub(crate) use shown::show_soon;
 
 /// The waits before looking again, if the host does not show the pushed commit yet or does not
 /// answer.

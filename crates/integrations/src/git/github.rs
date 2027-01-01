@@ -31,8 +31,8 @@ use url::Url;
 
 use super::{
     Branch, Comment, CommitState, CommitStatus, CommitTest, GitHost, HookEvent, JobHost,
-    PullAnswer, PullRequest, PullState, Push, PushTarget, Repo, StartWorkflow, Workflow,
-    WorkflowEnd, Written, moment,
+    PullAnswer, PullRequest, PullState, Push, PushTarget, Repo, ShownPreview, StartWorkflow,
+    Workflow, WorkflowEnd, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -618,6 +618,10 @@ impl GitHost for GitHub {
         self.http.send(self.request(Method::POST, &path, &token)?.json(&body)).await.map(drop)
     }
 
+    async fn show_preview(&self, preview: &ShownPreview) -> Result<()> {
+        self.show(preview).await
+    }
+
     async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
         let (owner, name) = split(repo)?;
         let token = self.token_for(owner, name, json!({ "pull_requests": "read" })).await?;
@@ -652,7 +656,7 @@ impl GitHost for GitHub {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::LazyLock;
 
     use aws_lc_rs::{
@@ -667,7 +671,7 @@ mod tests {
     use crate::git::tests::{comments, pulls};
     use crate::{git::Runner, open, signature::sign};
 
-    pub(super) const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
+    pub(in crate::git) const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
     const NEXT: &str = "d049f6c27a2244e12041955e262a404c7faba355";
 
     static KEY: LazyLock<RsaKeyPair> =
@@ -701,7 +705,7 @@ mod tests {
         settings
     }
 
-    pub(super) fn github(address: Option<&str>) -> Box<dyn GitHost> {
+    pub(in crate::git) fn github(address: Option<&str>) -> Box<dyn GitHost> {
         open("github", settings(address)).unwrap()
     }
 
@@ -727,7 +731,7 @@ mod tests {
     }
 
     /// A GitHub where the app is installed on `acme`, which has the repository `acme/shop`.
-    pub(super) async fn stand_in(wanted: serde_json::Value) -> MockServer {
+    pub(in crate::git) async fn stand_in(wanted: serde_json::Value) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/v3/repos/acme/shop/installation"))

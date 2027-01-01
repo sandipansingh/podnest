@@ -206,6 +206,34 @@ async fn follows_its_pull_request(provider: &'static str) {
 }
 
 #[test]
+fn github_has_a_button_that_opens_the_preview() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let own = shop.repo.clone();
+        let url = format!("https://{ADDRESS}");
+        let is = |commit: &str, state: &str, url: &str| (commit.into(), state.into(), url.into());
+        let one = change(&shop, "blue one");
+        tell(&shop, &one, &own, true).await;
+        assert_eq!(shop.host.deployments.all(), [is(&one, "success", &url)]);
+        assert!(shop.host.deployments.was_asked());
+
+        // While the next one is built, and if that fails, the button opens what is there.
+        let bad = shop.app.push(&[("Dockerfile", "FROM busybox:1.37\nRUN false\n")]);
+        tell(&shop, &bad, &own, true).await;
+        assert_eq!(shop.host.deployments.all(), [is(&one, "success", &url)]);
+        let two = change(&shop, "blue two");
+        tell(&shop, &two, &own, true).await;
+        let after = [is(&one, "inactive", ""), is(&two, "success", &url)];
+        assert_eq!(shop.host.deployments.all(), after);
+
+        tell(&shop, &two, &own, false).await;
+        let after = [is(&one, "inactive", ""), is(&two, "inactive", "")];
+        assert_eq!(shop.host.deployments.all(), after);
+    });
+}
+
+#[test]
 fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
     run(async {
         let world = World::new().await;
@@ -307,6 +335,7 @@ async fn asks_before_it_runs_a_fork(provider: &'static str) {
 
     tell(&shop, &two, "stranger/shop", false).await;
     assert_eq!(left(&shop).await, ["", "", ""]);
+    assert!(!shop.host.deployments.was_asked(), "a fork got the button");
 }
 
 const OF_BRANCH: &str = "shop-git-blue.apps.test";

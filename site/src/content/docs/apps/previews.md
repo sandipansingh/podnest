@@ -16,6 +16,18 @@ settings at GitHub, and then accept that where it is installed. Gitea and Forgej
 issues. Without it, previews work and only the comment is missing. Take away the tick on the
 **Previews** tab if you want no comments.
 
+### The button "View deployment" at GitHub
+
+GitHub can also show its own button **View deployment** in the pull request. It is off until you allow it:
+
+1. At GitHub, open the settings of Podnest's app, then **Permissions & events**.
+2. Under **Repository permissions**, set **Deployments** to **Read and write**, and save.
+3. Accept the change where the app is installed: **Settings**, **Applications**, **Installed GitHub
+   Apps**, **Review request**.
+
+The next deploy of a preview then adds the button. Pull requests from forks do not get it. Closing the pull request takes it away. GitHub lists
+all previews of an app under one environment, **Preview of &lt;project&gt;/&lt;app&gt;**.
+
 ## Merge only if the preview works
 
 Podnest shows the state of each preview next to its commit at your Git host. The name is the same for
