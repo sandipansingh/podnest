@@ -32,7 +32,9 @@ The first version in each row is the one Podnest recommends.
   database. Prisma needs it, for example. MongoDB is then a replica set of one server, and the
   address ends with `replicaSet=podnest&directConnection=true`. Keep both, also from outside. Its log
   takes up to 1 GB of the disk. For a database that is there already, add the line
-  `replication.replSetName = podnest` under **Settings of MongoDB**, and give your apps the new
-  address.
+  `replication.replSetName = podnest` under **Settings of MongoDB**. This changes the address, and so
+  does taking the line away. Apps that still run with the old address can't connect, so deploy each
+  app that uses it again right after. Before you go back to an older Podnest that does not have this
+  choice, take the line away, or this MongoDB does not start.
 - **libSQL** uses a token in place of a password. Restoring it needs memory of about twice the size
   of the copy.

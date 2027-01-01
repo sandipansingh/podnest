@@ -1,5 +1,14 @@
 import { expect, test } from 'vitest'
-import { editFrom, isStopped, limitsOf, newFrom, openFrom, optionsText, versionFrom } from './form'
+import {
+  changesAddress,
+  editFrom,
+  isStopped,
+  limitsOf,
+  newFrom,
+  openFrom,
+  optionsText,
+  versionFrom,
+} from './form'
 
 const form = (values: Record<string, string>) => {
   const data = new FormData()
@@ -121,4 +130,18 @@ test('a MongoDB with transactions is a replica set, beside its other settings', 
       'replication.replSetName': 'podnest',
     },
   })
+})
+
+test('only a save that makes or ends a replica set changes the address', () => {
+  const set = { options: { 'replication.replSetName': 'podnest' } }
+  const edit = (settings: object) => ({ settings }) as Parameters<typeof changesAddress>[1]
+  expect(changesAddress(null, edit(set))).toBe(true)
+  expect(changesAddress(null, edit({ options: { 'Replication.ReplSetName': 'podnest' } }))).toBe(
+    true,
+  )
+  expect(changesAddress(set, edit({ options: null }))).toBe(true)
+  expect(changesAddress(set, edit({ options: { ...set.options, a: '1' } }))).toBe(false)
+  expect(changesAddress(set, edit({ memory_mb: 1024 }))).toBe(false)
+  expect(changesAddress(null, edit({ options: { a: '1' } }))).toBe(false)
+  expect(changesAddress(set, { name: 'Shop' })).toBe(false)
 })

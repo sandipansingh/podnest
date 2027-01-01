@@ -329,4 +329,7 @@ test('a MongoDB gets transactions with one choice', async ({ page, podnest }) =>
   await expect(page.getByLabel('Settings of MongoDB')).toHaveValue(
     'replication.replSetName = podnest',
   )
+  await page.getByLabel('Settings of MongoDB').fill('')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('deploy each app that uses it again')
 })

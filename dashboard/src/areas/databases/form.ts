@@ -66,6 +66,21 @@ export const isStopped = (settings: unknown) =>
 /** What makes a MongoDB a replica set of one server. The server takes no other name. */
 const replicaSet = { 'replication.replSetName': 'podnest' }
 
+const isReplicaSet = (settings: unknown) =>
+  // MongoDB's settings are the same in capitals.
+  Object.keys(limitsOf(settings).options ?? {}).some(
+    (name) => name.toLowerCase() === 'replication.replsetname',
+  )
+
+/** If a save makes a MongoDB a replica set or ends that, so its address changes. */
+export const changesAddress = (before: unknown, edit: EditService) => {
+  const wanted = edit.settings as { options?: unknown } | null | undefined
+  return (
+    wanted?.options !== undefined &&
+    isReplicaSet(before) !== isReplicaSet({ options: wanted.options })
+  )
+}
+
 export function newFrom(form: FormData): NewService {
   const wanted = limitsFrom(form)
   if (form.has('replica_set')) wanted.options = { ...wanted.options, ...replicaSet }
