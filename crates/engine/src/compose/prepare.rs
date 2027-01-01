@@ -129,12 +129,17 @@ pub(super) async fn prepare(
     {
         log.say(&closed).await;
     }
+    learn::from_live(engine, found, &version.project, &mut settings).await;
     if !settings.swarm {
-        settings.copies = version.project.copies(settings.open_ports).0;
+        // What is known as a task must not run next to itself.
+        let (copies, notes) = version.project.copies(settings.open_ports, &settings.run_once);
+        settings.copies = copies;
+        for note in notes {
+            log.say(&note).await;
+        }
     }
     settings.count(Some(&version.project));
     count(engine, service_id, &settings).await?;
-    learn::from_live(engine, found, &version.project, &mut settings).await;
     if from.is_some() {
         // Over those from Git, so a Dockerfile sees them too.
         for path in content.files.keys() {

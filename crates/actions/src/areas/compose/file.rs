@@ -507,7 +507,11 @@ impl Project {
 
     /// The services that run more than once on one server, and how often. The second part says for a
     /// person what becomes of `replicas`.
-    pub fn copies(&self, open_ports: bool) -> (BTreeMap<String, u32>, Vec<String>) {
+    pub fn copies(
+        &self,
+        open_ports: bool,
+        tasks: &BTreeSet<String>,
+    ) -> (BTreeMap<String, u32>, Vec<String>) {
         let (mut all, mut notes) = (BTreeMap::new(), Vec::new());
         for (name, service) in &self.services {
             let Some(wanted) = service.copies.filter(|copies| *copies > 1) else { continue };
@@ -517,7 +521,7 @@ impl Project {
                 "it keeps data"
             } else if opens {
                 "it opens a port of the server"
-            } else if service.restart == Restart::Never {
+            } else if service.restart == Restart::Never || tasks.contains(name) {
                 "it is a task"
             } else if (2..=copies).any(|copy| self.services.contains_key(&long_copy(name, copy))) {
                 "another service has the name of a copy"
@@ -764,8 +768,6 @@ impl Project {
     }
 }
 
-/// Names become part of container names. Caddy finds an app as `<container>.<network>`, so a dot
-/// could lead another project's visitors here.
 /// The service in the file that this one is a copy of, or the service itself.
 pub fn original(name: &str) -> &str {
     name.split_once('.').map_or(name, |(name, _)| name)
@@ -776,6 +778,8 @@ pub fn long_copy(name: &str, copy: impl std::fmt::Display) -> String {
     format!("{name}-copy-{copy}")
 }
 
+/// Names become part of container names. Caddy finds an app as `<container>.<network>`, so a dot
+/// could lead another project's visitors here.
 fn check_name(name: &str) -> Result<()> {
     if name.contains('.') {
         return Err(wrong(format!("The name \"{name}\" has a dot, which is not allowed.")));

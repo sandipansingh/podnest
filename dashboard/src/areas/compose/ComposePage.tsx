@@ -281,7 +281,14 @@ function Overview(props: Props) {
           columns={COLUMNS}
           actions={(part) => (
             <>
-              {live_deploy_id && !stopped && <RestartPart {...props} name={part.name} />}
+              {/* A copy such as web.2 restarts with the service that it is a copy of. */}
+              {live_deploy_id && !stopped && !part.name.includes('.') && (
+                <RestartPart
+                  {...props}
+                  name={part.name}
+                  hasCopies={parts.some(({ name }) => name.startsWith(`${part.name}.`))}
+                />
+              )}
               {logLinkOf(service.id)(part)}
             </>
           )}
@@ -371,8 +378,8 @@ function Newest({ deploy }: { deploy: Deploy }) {
 }
 
 /** Restarts one service of the project, while the others keep running. */
-function RestartPart(props: Props & { name: string }) {
-  const { service, name } = props
+function RestartPart(props: Props & { name: string; hasCopies: boolean }) {
+  const { service, name, hasCopies } = props
   const [asking, setAsking] = useState(false)
   const can = useCan()
   const refresh = useRefresh()
@@ -401,7 +408,10 @@ function RestartPart(props: Props & { name: string }) {
             setAsking(false)
           }}
         >
-          <p>It does not answer for a moment. The other services keep running.</p>
+          <p>
+            {hasCopies ? 'All its copies restart, so it' : 'It'} does not answer for a moment. The
+            other services keep running.
+          </p>
         </Confirm>
       )}
     </>

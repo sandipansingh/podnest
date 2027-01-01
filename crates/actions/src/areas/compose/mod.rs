@@ -516,6 +516,9 @@ impl Action for ChangeCompose {
                 check_file(text.expose(), web, folders, settings.open_ports, 0, &|_| None)?;
             after["images"] = json!(checked.images);
             after["source"] = json!(SourceSpec::of(SourceKind::Inline));
+            if !settings.swarm {
+                warnings.extend(checked.copies);
+            }
             // Its env vars are sealed, so it is not known here which are missing.
             warnings.extend(checked.warnings.into_iter().filter(|w| !w.contains("needs a value")));
         } else if self.server_folders.is_some() {

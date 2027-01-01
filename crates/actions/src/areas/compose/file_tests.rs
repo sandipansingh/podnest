@@ -794,10 +794,17 @@ fn copies_without_a_swarm_need_a_service_that_can_have_them() {
                 many: { image: d, mem_limit: 10m, deploy: { replicas: 50 } }\n  \
                 one: { image: e, deploy: { replicas: 1 } }\n";
     let mut project = Project::read(file, &|_| None).unwrap();
-    let copies = |open_ports: bool| project.copies(open_ports).0.into_iter().collect::<Vec<_>>();
+    let copies = |open_ports: bool| {
+        project.copies(open_ports, &BTreeSet::new()).0.into_iter().collect::<Vec<_>>()
+    };
     assert_eq!(copies(false), [("many".to_owned(), 10), ("web".to_owned(), 3)]);
     assert_eq!(copies(true), [("many".to_owned(), 10)]);
-    let (copies, notes) = project.copies(true);
+    let tasks = ["many".to_owned()].into();
+    let (none, notes) = project.copies(true, &tasks);
+    assert!(
+        none.is_empty() && notes.iter().any(|note| note == "many runs once, because it is a task.")
+    );
+    let (copies, notes) = project.copies(true, &BTreeSet::new());
     assert!(notes.contains(&"web runs once, because it opens a port of the server.".to_owned()));
     assert_eq!(notes.len(), 4, "{notes:?}");
     assert_eq!(project.totals(100, false, &copies).0, 4 * 100 + 10 * 10);

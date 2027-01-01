@@ -926,6 +926,30 @@ fn a_service_that_ends_well_runs_once() {
 }
 
 #[test]
+fn a_known_task_has_no_copies() {
+    run(async {
+        let world = World::new().await;
+        let text = site("one");
+        let file = format!(
+            "{text}  once:\n    image: busybox:1.37\n    command: echo done\n    \
+             deploy: {{ replicas: 3 }}\n"
+        );
+        let shop = Shop::new(&world, "shop", Stack::new(file)).await;
+        shop.works().await;
+        // It may have been a server, so the first version runs all three.
+        assert_eq!(shop.states().await.len(), 4);
+
+        let second = shop.works().await;
+        let names: Vec<_> = shop.states().await.into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["once", "web"]);
+        let log = world.log(&second.id).await.join("\n");
+        assert!(log.contains("once runs once, because it is a task."), "{log}");
+        assert!(!log.contains("once runs 3 times"), "{log}");
+        assert_eq!(second.settings.0["total_memory_mb"], json!(2 * 1024));
+    });
+}
+
+#[test]
 fn a_file_that_the_compose_file_mounts_and_nobody_added_is_named() {
     run(async {
         let world = World::new().await;

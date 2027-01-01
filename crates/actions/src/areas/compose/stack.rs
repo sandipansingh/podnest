@@ -128,6 +128,7 @@ impl Stack {
         let comes_with = |path: &String| {
             path.strip_prefix("./").is_some_and(|path| self.files.contains_key(path))
         };
+        checked.warnings.append(&mut checked.copies);
         checked.data.retain(|path| !comes_with(path));
         // Like in Docker Compose, the file .env next to it has values too.
         let beside = self.files.get(".env");
@@ -177,6 +178,9 @@ pub struct Checked {
     /// What holds its data: its volumes, and the folders of the project that it can write.
     pub data: BTreeSet<String>,
     pub warnings: Vec<String>,
+    /// Which services run several times, and which do not although the file asks for it. Only for a
+    /// project without Docker Swarm.
+    pub copies: Vec<String>,
     /// The variables without a value.
     pub missing: BTreeSet<String>,
 }
@@ -237,7 +241,7 @@ pub fn check_file(
                 .to_owned(),
         );
     }
-    warnings.extend(project.copies(open_ports).1);
+    let copies = project.copies(open_ports, &BTreeSet::new()).1;
     warnings.extend(project.notes);
     let images = project
         .services
@@ -253,7 +257,7 @@ pub fn check_file(
         Source::Project(path) => Some(shown_path(path)),
         Source::Server(_) => None,
     });
-    Ok(Checked { images, data: data.collect(), warnings, missing: project.missing })
+    Ok(Checked { images, data: data.collect(), warnings, copies, missing: project.missing })
 }
 
 /// Fails if a folder has a wrong path, or lies in another one that the app can write.
