@@ -92,6 +92,7 @@ pub(super) async fn run(
                 log.say(&text).await;
             }
         }
+        crate::rehearsal::before(engine, found, &row.id, log, stop).await?;
         network::ensure(&engine.cx.db, host, &found.service.environment_id).await?;
         // Not before the copy of the database: that is a job, and could wait behind a backup of this
         // app that waits for the lock.

@@ -709,6 +709,8 @@ pub(super) fn name(backup_id: &str) -> String {
 }
 
 pub(super) async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
+    // It uses the network of the copy, so it goes first.
+    host.remove(&crate::rehearsal::name(backup_id)).await?;
     host.remove(&name(backup_id)).await?;
     // If the check was cut off while the container started, Docker can need a moment to let go.
     let start = Instant::now();
