@@ -406,14 +406,6 @@ mod tests {
     }
 
     #[test]
-    fn it_shares_a_quarter_of_its_memory() {
-        for (memory_mb, shared_mb) in [(128, 64), (256, 64), (512, 128), (2048, 512)] {
-            let spec = Postgres.container(&DbSpec { memory_mb, ..sample("17") }).unwrap();
-            assert_eq!(spec.extras.shm_bytes, Some(shared_mb * 1024 * 1024), "{memory_mb}");
-        }
-    }
-
-    #[test]
     fn the_address_keeps_odd_characters() {
         assert_eq!(
             Postgres.url(&sample("17")).expose(),
@@ -636,6 +628,14 @@ mod tests {
         }
         // This ends the app's connections, and so its locks.
         container.ok(&Postgres.restore(&db), &copy);
+    }
+
+    #[test]
+    fn it_shares_a_quarter_of_its_memory() {
+        for (memory_mb, shared_mb) in [(128, 64), (256, 64), (512, 128), (2048, 512)] {
+            let spec = Postgres.container(&DbSpec { memory_mb, ..sample("17") }).unwrap();
+            assert_eq!(spec.extras.shm_bytes, Some(shared_mb * 1024 * 1024), "{memory_mb}");
+        }
     }
 
     #[test]
