@@ -42,7 +42,8 @@ pub struct NewCompose {
     pub source: Option<SourceSpec>,
     /// Where the file is in the repository. Empty means one of the usual names
     pub path: Option<String>,
-    /// Files next to a pasted Compose file, by path. `${NAME}` in them is filled in
+    /// Files next to the Compose file, by path. `${NAME}` in them is filled in. With Git they are used
+    /// together with those of the repository, in place of one with the same path
     #[serde(default)]
     #[schema(value_type = BTreeMap<String, String>)]
     pub files: BTreeMap<String, Secret>,

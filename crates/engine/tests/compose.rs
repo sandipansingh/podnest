@@ -652,6 +652,70 @@ services:
     });
 }
 
+#[test]
+fn a_project_from_git_has_files_of_its_own_over_those_from_there() {
+    run(async {
+        let world = World::new().await;
+        let repo = world.app("code").await;
+        let file = r#"
+services:
+  web:
+    build: ./app
+    init: true
+    expose: [80]
+    volumes: [ "./secret.conf:/secret.conf:ro" ]
+  other:
+    image: busybox:1.37
+    command: sleep 1000
+    volumes: [ "./conf:/conf:ro" ]
+"#;
+        repo.push(&[
+            ("deploy/compose.yaml", file),
+            ("deploy/app/Dockerfile", "FROM busybox:1.37\nCOPY . /www\nCMD httpd -f -h /www\n"),
+            ("deploy/app/index.html", "from Git"),
+            ("deploy/conf/a", "a"),
+            ("deploy/conf/b", "b"),
+        ]);
+        let mut stack = Stack::new("");
+        stack.path = Some("deploy/compose.yaml".into());
+        stack.env.insert("WORD".into(), "swordfish".into());
+        let own = |secret: &str| {
+            let all = [("secret.conf", secret), ("app/index.html", "own"), ("conf/b", "own")];
+            all.map(|(path, text)| (path.to_owned(), Secret::from(text))).into()
+        };
+        stack.files = own("${WORD}");
+        let mut new = CreateCompose::new(&world.environment, "shop", stack);
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(repo.repo());
+        new.source = Some(source);
+        let shop = Shop::from(&world, new).await;
+        let first = shop.works().await;
+        assert!(
+            !world.log(&first.id).await.join("\n").contains("secret.conf"),
+            "nothing is missing"
+        );
+        assert_eq!(shop.visit("/").await, ok("own"));
+        assert_eq!(shop.sh("web", "cat /secret.conf"), "swordfish");
+        assert_eq!(shop.sh("other", "cat /conf/a /conf/b"), "aown");
+
+        // Only the service that uses it starts again.
+        let other = shop.docker_id("other");
+        shop.change(|change| change.files = Some(own("new ${WORD}"))).await;
+        shop.works().await;
+        assert_eq!(shop.sh("web", "cat /secret.conf"), "new swordfish");
+        assert_eq!(shop.docker_id("other"), other);
+
+        world.act(Rollback { deploy_id: first.id }).await;
+        world.finish().await;
+        assert_eq!(shop.sh("web", "cat /secret.conf"), "swordfish");
+
+        let files = [("compose.yaml".to_owned(), Secret::from("x"))].into();
+        shop.change(|change| change.files = Some(files)).await;
+        let why = shop.deploy().await.reason.unwrap();
+        assert!(why.contains("the name of the Compose file"), "{why}");
+    });
+}
+
 /// Another container asks the server at its address in Docker's network, so it is a stranger there.
 fn from_outside(port: u16) -> String {
     let gateway = "ip route | awk '/default/ { print $3 }'";

@@ -353,7 +353,7 @@ pub struct Content {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StackSettings {
-    /// `Content`. Empty in a service whose file comes from Git.
+    /// `Content`. In a service whose file comes from Git, only the files that it has next to those.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sealed: Option<String>,
     pub path: Option<String>,
@@ -597,6 +597,27 @@ impl StackSettings {
         let bytes = serde_json::to_vec(content).internal()?;
         self.sealed = Some(cx.secrets.seal(&bytes, &place(service_id))?);
         Ok(())
+    }
+
+    /// Saves the files that a project from Git has next to those from there.
+    pub fn seal_own_files(
+        &mut self,
+        cx: &Cx,
+        service_id: &str,
+        files: &BTreeMap<String, Secret>,
+    ) -> Result<()> {
+        self.sealed = None;
+        if files.is_empty() {
+            return Ok(());
+        }
+        self.seal(cx, service_id, &Content { files: files.clone(), ..Default::default() })
+    }
+
+    /// Only for a service whose file comes from Git. One that was pasted in before may have left its
+    /// files behind, which are not meant.
+    pub fn own_files(&self, cx: &Cx, service_id: &str) -> Result<BTreeMap<String, Secret>> {
+        let content = self.open(cx, service_id)?;
+        Ok(if content.compose.expose().is_empty() { content.files } else { BTreeMap::new() })
     }
 
     /// The values in an env file of this version. Those in `own` are the project's env vars.

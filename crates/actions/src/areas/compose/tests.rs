@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::{self, *},
@@ -786,6 +788,33 @@ async fn a_project_moves_from_a_pasted_file_to_git_and_back() {
         assert!(shop.stack(&id).await.files.is_empty());
         undo(cx, admin, &event).await.unwrap();
         assert_eq!(from().await.0, SourceKind::Github);
+
+        // Files of its own, next to those from Git. None came over from the pasted one.
+        let shown = async || {
+            let show = ShowCompose { id: id.clone() };
+            let Outcome::Done { value: Shown { compose, files }, .. } =
+                run(cx, admin, show).await.unwrap()
+            else {
+                panic!("it was not shown")
+            };
+            assert_eq!(compose, "");
+            files
+        };
+        assert_eq!(shown().await, BTreeMap::new());
+        let mut change = ChangeCompose::new(&id);
+        change.files = Some([("conf/a".to_owned(), "swordfish".into())].into());
+        done(run(cx, admin, change).await);
+        let own = BTreeMap::from([("conf/a".to_owned(), "swordfish".to_owned())]);
+        assert_eq!(shown().await, own);
+        let mut source = SourceSpec::of(SourceKind::Github);
+        source.repo = Some("acme/other".into());
+        let mut change = ChangeCompose::new(&id);
+        change.source = Some(source);
+        done(run(cx, admin, change).await);
+        assert_eq!(shown().await, own, "another repository keeps them");
+        let mut change = ChangeCompose::new(&id);
+        change.files = Some([("../a".to_owned(), "x".into())].into());
+        assert!(run(cx, admin, change).await.is_err());
     })
     .await;
 }

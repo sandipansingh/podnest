@@ -19,6 +19,11 @@ safe values.
 In a repository, a path may lead above the folder of the Compose file, as in `../conf`, but not out of
 the repository or out of the folder that you chose in it.
 
+A project from Git can have files of its own, such as a `./secret.conf` that must not be in the
+repository. Write them in the form for a new project, or later under **Settings**, **Open its files**.
+`${NAME}` in them is filled in. They take the place of a file with the same path in the repository, in
+builds too. Previews of pull requests do not get them.
+
 A service without `build` whose `image` another service builds runs that same image. It is never
 downloaded then. A build gets only the environment variables that **The build sees it too** is on for,
 and what `args` names.

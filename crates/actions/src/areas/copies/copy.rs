@@ -370,7 +370,9 @@ async fn copy_stack(
     let mut content = settings.open(cx, &old.id)?;
     if settings.sealed.is_some() {
         settings.seal(cx, id, &content)?;
-    } else if let Some(live) = &old.live_deploy_id
+    }
+    if content.compose.expose().is_empty()
+        && let Some(live) = &old.live_deploy_id
         && let Some(live) = deploys::Entity::find_by_id(live).one(&**tx).await?
     {
         // The file is in Git, and here only in the versions that were deployed.

@@ -219,6 +219,7 @@ impl Action for CreateCompose {
         settings.web = read_pages(&self.stack.web)?;
         if self.source.is_some() {
             settings.sealed = None;
+            settings.seal_own_files(cx, &self.id, &self.stack.files)?;
         }
         services::Entity::insert(services::ActiveModel {
             id: Set(self.id.clone()),
@@ -296,7 +297,7 @@ async fn check_origin(
     if !matches!(source.kind, SourceKind::Git | SourceKind::Github) {
         return Err(Error::invalid("source", "A Compose file comes from Git or is pasted in."));
     }
-    if !stack.compose.expose().is_empty() || !stack.files.is_empty() {
+    if !stack.compose.expose().is_empty() {
         return Err(Error::invalid("compose", "The file comes from Git, so leave this empty."));
     }
     source.check(tx, team_id).await?;
@@ -575,7 +576,18 @@ impl Action for ChangeCompose {
             args["source"] = Value::Null;
         }
         let mut settings = self.settings(&found.service)?;
-        if self.back_to.is_none() && (self.compose.is_some() || self.files.is_some()) {
+        let is_git = |source: &SourceSpec| source.kind != SourceKind::Inline;
+        let was_git = old.as_ref().is_some_and(is_git);
+        if self.back_to.is_some() {
+            // It has its files again as they were.
+        } else if self.compose.is_none() && (self.source.is_some() || was_git) {
+            // What is left of a file that was pasted in before counts no more.
+            if let Some(files) = &self.files {
+                settings.seal_own_files(cx, &self.id, files)?;
+            } else if !was_git {
+                settings.sealed = None;
+            }
+        } else if self.compose.is_some() || self.files.is_some() {
             let mut content = settings.open(cx, &self.id)?;
             if let Some(text) = &self.compose {
                 content.compose = text.clone();
@@ -624,9 +636,9 @@ pub struct ShowCompose {
     pub id: String,
 }
 
-/// Empty if the project comes from Git.
 #[derive(Serialize, ToSchema)]
 pub struct Shown {
+    /// Empty if the project comes from Git. The files are then its own, next to those from there.
     pub compose: String,
     pub files: std::collections::BTreeMap<String, String>,
 }
@@ -652,7 +664,13 @@ impl Action for ShowCompose {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Shown, Undo)> {
         let service = compose(tx, &self.id, false).await?.service;
-        let content = StackSettings::read(&service.settings.0)?.open(cx, &self.id)?;
+        let settings = StackSettings::read(&service.settings.0)?;
+        let source = SourceSpec::find(&**tx, &self.id).await?;
+        let content = if source.is_some_and(|source| source.kind != SourceKind::Inline) {
+            Content { files: settings.own_files(cx, &self.id)?, ..Default::default() }
+        } else {
+            settings.open(cx, &self.id)?
+        };
         let files = content.files.iter();
         let shown = Shown {
             compose: content.compose.expose().to_owned(),

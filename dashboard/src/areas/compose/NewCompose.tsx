@@ -137,8 +137,8 @@ function NewForm({ project, environments, chosen }: FormProps) {
     const form = formOf(event.currentTarget)
     const env = readEnvFile(form.env ?? '')
     const next = filesOf(files)
-    const wrong = env.problem ? `Values: ${env.problem}` : kind === 'paste' && next.problem
-    setProblem(wrong || undefined)
+    const wrong = env.problem ? `Values: ${env.problem}` : next.problem
+    setProblem(wrong)
     if (wrong) return
     const submitter = (event.nativeEvent as unknown as { submitter?: HTMLElement }).submitter
     const body: New = {
@@ -146,10 +146,11 @@ function NewForm({ project, environments, chosen }: FormProps) {
       name: form.name ?? '',
       ...(form.server_id && { server_id: form.server_id }),
       env: Object.fromEntries(env.vars.map(({ name, value }) => [name, value])),
+      files: next.files,
       ...choicesOf(form, pages, registries),
     }
     if (kind === 'paste') {
-      Object.assign(body, { compose: textOf(event.currentTarget, 'compose'), files: next.files })
+      body.compose = textOf(event.currentTarget, 'compose')
     } else {
       body.path = form.path || null
       body.source = sourceOf(form, git.connection)
@@ -235,6 +236,7 @@ function NewForm({ project, environments, chosen }: FormProps) {
               error={error}
             />
             {overSsh && <KeyComesNext />}
+            <Files git rows={files} change={setFiles} />
           </>
         )}
       </Card>

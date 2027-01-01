@@ -231,6 +231,9 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await page.getByLabel('Name', { exact: true }).fill('Stack')
   await page.getByLabel('Git repository').check()
   await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/shop')
+  await page.getByRole('button', { name: 'Add file' }).click()
+  await page.getByLabel('Path', { exact: true }).fill('secret.conf')
+  await page.getByLabel('Content').fill('token=swordfish')
   await page.getByRole('button', { name: 'Create without deploying' }).click()
   await expect(page.getByText(/acme\/shop/)).toBeVisible()
   await expect(page.getByText('They are known after the first deploy.')).toBeVisible()
@@ -246,6 +249,16 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await expect(page.getByLabel('Only if one of these changed')).toHaveValue('deploy')
   await tab(page, 'Overview').click()
   await expect(page.getByText(/acme\/shop · next/)).toBeVisible()
+
+  await tab(page, 'Settings').click()
+  const open = page.getByRole('button', { name: 'Open its files' })
+  await open.click()
+  const file = page.getByRole('group', { name: 'File 1' })
+  await expect(file.getByLabel('Content')).toHaveValue('token=swordfish')
+  await file.getByLabel('Content').fill('token=sesame')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await open.click()
+  await expect(file.getByLabel('Content')).toHaveValue('token=sesame')
 })
 
 test('a project moves from a pasted file to Git and back', async ({ page, podnest }) => {

@@ -98,7 +98,14 @@ pub(super) async fn prepare(
         let root = folder(code.path(), &from.root_dir)?;
         let (path, text) = compose_file(&root, settings.path.as_deref())?;
         base = Base { root, folder: path.rsplit_once('/').map_or("", |(at, _)| at).to_owned() };
-        content = Content { compose: text.into(), ..Default::default() };
+        let files = settings.own_files(&engine.cx, service_id)?;
+        if files.contains_key(path.rsplit('/').next().unwrap_or(&path)) {
+            return Err(Error::conflict(
+                "One of the project's own files has the name of the Compose file, which comes from \
+                 Git. Give it another name, or paste the Compose file in instead.",
+            ));
+        }
+        content = Content { compose: text.into(), files, ..Default::default() };
         base.collect(".env", &mut content.raw)?;
     } else {
         base = Base { root: code.path().to_owned(), folder: String::new() };
@@ -126,6 +133,10 @@ pub(super) async fn prepare(
     count(engine, service_id, &settings).await?;
     learn::from_live(engine, found, &version.project, &mut settings).await;
     if from.is_some() {
+        // Over those from Git, so a Dockerfile sees them too.
+        for path in content.files.keys() {
+            base.write(path, version.files.get(path).map_or(&[], |bytes| bytes))?;
+        }
         for service in version.project.services.values() {
             for file in &service.env_files {
                 base.collect(&file.path, &mut content.raw)?;
@@ -387,6 +398,32 @@ impl Base {
         Ok(parts.join("/"))
     }
 
+    /// Puts a file into the code, which may be from a stranger. So it follows no link, because that
+    /// could lead to any place on this server.
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
+        let taken = |at: &str| {
+            Error::conflict(format!(
+                "The project's own file \"{path}\" cannot be used, because \"{at}\" is something \
+                 else in the repository."
+            ))
+        };
+        let at = self.at(path)?;
+        let mut to = self.root.clone();
+        let mut parts = at.split('/').peekable();
+        while let Some(part) = parts.next() {
+            to.push(part);
+            let there = to.symlink_metadata().ok();
+            match (there, parts.peek()) {
+                (Some(there), Some(_)) if !there.is_dir() => return Err(taken(part)),
+                (Some(there), None) if there.is_dir() => return Err(taken(part)),
+                (Some(_), None) => std::fs::remove_file(&to)?,
+                (None, Some(_)) => std::fs::create_dir(&to)?,
+                _ => {}
+            }
+        }
+        Ok(std::fs::write(to, bytes)?)
+    }
+
     fn collect(&self, path: &str, into: &mut BTreeMap<String, Secret>) -> Result<()> {
         collect(&self.root, &self.at(path)?, path, into)
     }
@@ -471,6 +508,30 @@ mod tests {
         assert_eq!(at("deploy/prod", ".podnest/above/3/conf"), None);
         assert_eq!(at("", ".podnest/above/1"), None);
         assert_eq!((base("").levels(), base("deploy/prod").levels()), (0, 2));
+    }
+
+    #[test]
+    fn an_own_file_never_leaves_the_code() {
+        let (code, away) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let secret = away.path().join("secret");
+        std::fs::write(&secret, "x").unwrap();
+        let root = code.path().to_owned();
+        std::fs::create_dir(root.join("deploy")).unwrap();
+        let link = |to: &Path, path: &str| {
+            std::os::unix::fs::symlink(to, root.join("deploy").join(path)).unwrap();
+        };
+        link(away.path(), "folder");
+        link(&secret, "file");
+        let base = Base { root: root.clone(), folder: "deploy".to_owned() };
+        assert!(base.write("folder/secret", b"own").is_err());
+        assert!(base.write("folder", b"own").is_ok(), "in place of the link");
+        for path in ["file", "new/deep/a", "new/deep/a"] {
+            base.write(path, b"own").unwrap();
+            assert_eq!(std::fs::read(root.join("deploy").join(path)).unwrap(), b"own");
+        }
+        assert_eq!(std::fs::read(secret).unwrap(), b"x");
+        assert!(base.write("new", b"own").is_err(), "a folder");
+        assert!(base.write("file/a", b"own").is_err());
     }
 
     #[test]
