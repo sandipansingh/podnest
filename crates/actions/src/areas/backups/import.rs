@@ -42,11 +42,12 @@ const OF_THE_SERVER: &[&str] = &[
     "local",
     "mysql",
     "performance_schema",
-    "podnest_restore",
     "sys",
     "template0",
     "template1",
 ];
+/// A restore makes databases with such names, and removes what an older one left behind.
+const SPARE: &str = "podnest_restore";
 /// How long the backup is kept. The person still has the file.
 const KEEP_MS: i64 = 7 * DAY_MS;
 
@@ -113,7 +114,8 @@ impl BackupFromFile {
             if self.part.is_none() || database.is_empty() || database.len() > LONGEST_NAME {
                 return Err(Error::invalid("database", "This needs the name of one database."));
             }
-            if database.chars().any(odd) || OF_THE_SERVER.contains(&&**database) {
+            let taken = OF_THE_SERVER.contains(&&**database) || database.starts_with(SPARE);
+            if database.chars().any(odd) || taken {
                 return Err(Error::invalid("database", "A database cannot have this name."));
             }
         }

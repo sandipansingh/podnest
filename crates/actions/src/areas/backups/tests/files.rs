@@ -146,7 +146,8 @@ async fn a_file_for_a_project_needs_one_of_its_databases() {
         tx.commit().await.unwrap();
         let error = shop.fails(new(None, None)).await.public_message();
         assert!(error.contains("Say which one"), "{error}");
-        for name in ["", "mysql", "admin", "a/b", "a\nb", &"a".repeat(65)] {
+        for name in ["", "mysql", "admin", "podnest_restore_new_1", "a/b", "a\nb", &"a".repeat(65)]
+        {
             assert_eq!(shop.fails(new(Some("db"), Some(name))).await.code(), "invalid", "{name}");
         }
         // It is asked what it holds, so it must run.
