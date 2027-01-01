@@ -3,11 +3,11 @@
 //! A person types the name of an image, and it may name any registry. Docker connects to it from
 //! inside the server, past its firewall.
 
-use std::net::IpAddr;
+use std::{net::IpAddr, time::Duration};
 
 use podnest_core::{Error, Result};
 use podnest_integrations::network::{Place, Reach, Unreachable, place};
-use tokio::net::lookup_host;
+use tokio::{net::lookup_host, time::Instant};
 
 /// Registries that many people use. Whoever publishes an image there cannot choose where Docker is
 /// sent to sign in. The image itself can still name other addresses for its layers. Docker may ask
@@ -107,6 +107,77 @@ pub fn without_answer(error: Error, image: &str) -> Error {
         )),
         error => error,
     }
+}
+
+/// The pauses before a registry that is only busy is asked again.
+const PAUSES: [Duration; 3] =
+    [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(6)];
+/// A registry that names a longer time is not only busy.
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+/// How long after the first refusal one that names no time is still asked. It can be a limit for
+/// hours, and Docker itself already waits 10 seconds each time.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Counts how often one download was tried.
+#[derive(Default)]
+pub struct Tries {
+    done: usize,
+    refused_at: Option<Instant>,
+}
+
+impl Tries {
+    /// After a download failed: waits and returns true if it is worth another try. `image` is
+    /// `None` if the builder did not name it.
+    pub async fn again(&mut self, image: Option<&str>, reason: &str) -> bool {
+        let waited = self.refused_at.get_or_insert_with(Instant::now).elapsed();
+        let Some(pause) = pause(self.done, waited, image, reason) else { return false };
+        self.done += 1;
+        tracing::info!("{} is busy, next try in {pause:?}", image.map_or("a registry", host_in));
+        tokio::time::sleep(pause).await;
+        true
+    }
+}
+
+fn pause(done: usize, waited: Duration, image: Option<&str>, reason: &str) -> Option<Duration> {
+    let usual = *PAUSES.get(done)?;
+    if !is_limit(reason) {
+        return None;
+    }
+    if let Some(named) = named_pause(reason) {
+        return (named <= LONGEST_PAUSE).then_some(usual.max(named));
+    }
+    // Docker Hub counts hours and names no time. Others may pass its words on.
+    let hub = image.is_none_or(|image| registry_of(image).is_none());
+    (!hub && !reason.contains("pull rate limit") && waited < PATIENCE).then_some(usual)
+}
+
+/// The time in "retry-after: 797.354µs, allowed: 44000/minute", which is how GitHub says it. A
+/// number alone is in seconds.
+fn named_pause(reason: &str) -> Option<Duration> {
+    let reason = reason.to_ascii_lowercase();
+    let (_, rest) = reason.split_once("retry-after:")?;
+    let mut rest = rest.trim_start().split([',', ' ', '\n', '"', ';']).next()?;
+    if let Ok(seconds) = rest.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let mut all = 0.0;
+    while !rest.is_empty() {
+        let (number, unit) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit() && c != '.')?);
+        let (unit, next) = unit
+            .split_at(unit.find(|c: char| c.is_ascii_digit() || c == '.').unwrap_or(unit.len()));
+        let seconds = match unit {
+            "ns" => 1e-9,
+            "us" | "µs" | "μs" => 1e-6,
+            "ms" => 1e-3,
+            "s" => 1.0,
+            "m" => 60.0,
+            "h" => 3600.0,
+            _ => return None,
+        };
+        all += number.parse::<f64>().ok()? * seconds;
+        rest = next;
+    }
+    Some(Duration::try_from_secs_f64(all).unwrap_or(Duration::MAX))
 }
 
 /// Whether a registry allows no more downloads, in what Docker or the builder says.
@@ -276,6 +347,44 @@ mod tests {
         ] {
             assert!(!is_limit(reason), "{reason}");
         }
+    }
+
+    #[test]
+    fn only_a_short_limit_is_worth_another_try() {
+        let pause = |done, image, reason: &str| pause(done, Duration::ZERO, image, reason);
+        let seconds = |seconds| Some(Duration::from_secs(seconds));
+        let ours = Some("ghcr.io/a/b:1");
+        let busy = "error from registry: retry-after: 797.354µs, allowed: 44000/minute, \
+                    toomanyrequests";
+        for (tries, wait) in [(0, seconds(1)), (1, seconds(3)), (2, seconds(6)), (3, None)] {
+            assert_eq!(pause(tries, ours, busy), wait);
+            // The builder does not always name the image.
+            assert_eq!(pause(tries, None, busy), wait);
+        }
+        for (named, wait) in [
+            ("20", seconds(20)),
+            ("20s", seconds(20)),
+            ("0m7.5s", Some(Duration::from_millis(7500))),
+            ("30", seconds(30)),
+            ("31", None),
+            ("1h2m", None),
+            ("99999999999999999999999h", None),
+        ] {
+            let reason = format!("toomanyrequests: retry-after: {named}, allowed: 1/minute");
+            assert_eq!(pause(0, ours, &reason), wait, "{named}");
+        }
+        let plain = "unexpected status from HEAD request: 429 Too Many Requests";
+        assert_eq!(pause(0, ours, plain), seconds(1));
+        assert_eq!(pause(0, ours, "toomanyrequests, retry-after: soon"), seconds(1));
+        assert_eq!(super::pause(1, PATIENCE, ours, plain), None);
+        assert_eq!(super::pause(1, PATIENCE, ours, busy), seconds(3));
+        // Docker Hub's is for hours, and a person should know at once.
+        for image in [Some("nginx:1"), Some("docker.io/library/nginx:1"), None] {
+            assert_eq!(pause(0, image, plain), None, "{image:?}");
+        }
+        let hub = "toomanyrequests: You have reached your unauthenticated pull rate limit.";
+        assert_eq!(pause(0, Some("mirror.example/nginx"), hub), None);
+        assert_eq!(pause(0, ours, "manifest unknown"), None);
     }
 
     #[test]
