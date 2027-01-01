@@ -37,8 +37,9 @@ it to push and pull request events. Set its webhook address to
 
 ## If you rename a repository
 
-Podnest knows a repository by its name. After you renamed or moved it at GitHub, choose it again in the
-app's settings. Until then, pushes do not deploy, and a deploy by hand says what is wrong.
+The next push brings the new name, and the app goes on deploying. Podnest must have seen a push of the
+repository before the change. If it did not, or if you deploy by hand before the next push, choose the
+repository again in the app's settings.
 
 ## Let Podnest see your tests
 

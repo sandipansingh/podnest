@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, NamedRepo, PullAnswer,
+    PullRequest, PullState, Push, PushTarget, Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -384,6 +384,19 @@ impl GitHost for Bitbucket {
         self.http.send(self.request(Method::POST, address).json(&body)).await.map(drop)
     }
 
+    /// Bitbucket's "number" is a UUID in braces, and its address takes one in place of the name.
+    async fn current_name(&self, number: &str, told: &str) -> Result<Option<String>> {
+        let inside = number.strip_prefix('{').and_then(|rest| rest.strip_suffix('}'));
+        let is_id = |id: &str| id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if !inside.is_some_and(|id| id.len() == 36 && is_id(id)) {
+            return Ok(None);
+        }
+        let (workspace, _) = parts(told)?;
+        let url = self.repo_url(&format!("{workspace}/{number}"), &[])?;
+        let request = self.request(Method::GET, url);
+        Ok(Some(self.http.json::<NamedRepo>(request).await?.full_name))
+    }
+
     async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
         let url = self.repo_url(repo, &["pullrequests", &number.to_string()])?;
         let request = self.request(Method::GET, url);
@@ -430,6 +443,24 @@ mod tests {
         Mock::given(method("GET"))
             .and(path(at.to_owned()))
             .and(basic_auth("ada@acme.test", "hunter2"))
+    }
+
+    #[tokio::test]
+    async fn the_name_that_a_repository_has_now_is_asked_for() {
+        let server = MockServer::start().await;
+        let id = "{5ab0ee25-d1ce-4f4f-9a5b-ee5f1d2d6a0b}";
+        get("/2.0/repositories/acme/%7B5ab0ee25-d1ce-4f4f-9a5b-ee5f1d2d6a0b%7D")
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "full_name": "acme/store" })),
+            )
+            .mount(&server)
+            .await;
+        let git = bitbucket(&server);
+        let name = git.current_name(id, "acme/store").await.unwrap();
+        assert_eq!(name.as_deref(), Some("acme/store"));
+        for odd in ["", "shop", "{shop}", "42"] {
+            assert_eq!(git.current_name(odd, "acme/store").await.unwrap(), None, "{odd}");
+        }
     }
 
     fn page(values: Value, next: Option<String>) -> ResponseTemplate {

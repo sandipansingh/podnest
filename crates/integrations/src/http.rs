@@ -24,6 +24,9 @@ use crate::{
 /// The longest answer that is read, in bytes, unless a caller sets another limit.
 const MOST: usize = 16 * 1024 * 1024;
 
+/// What an error says if there were too many requests.
+pub(crate) const LIMITED: &str = "wants fewer requests";
+
 /// The longest list, in pages and in items.
 const MOST_PAGES: usize = 5_000;
 const MOST_ITEMS: usize = 500_000;
@@ -123,7 +126,7 @@ impl Http {
                     Some(minutes) => format!("in {minutes} minutes"),
                     None => "later".to_owned(),
                 };
-                self.error(&format!("wants fewer requests. Try again {when}."))
+                self.error(&format!("{LIMITED}. Try again {when}."))
             }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::invalid(
                 "connection",

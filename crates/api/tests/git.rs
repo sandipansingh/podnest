@@ -14,7 +14,7 @@ use axum::{body::Body, http::Request};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use common::{Reply, Web};
 use hmac::{Hmac, KeyInit, Mac};
-use podnest_actions::testing::Team;
+use podnest_actions::{Actor, areas::git::renames, testing::Team};
 use podnest_core::new_id;
 use podnest_db::{
     entities::{audit_events, connections, environments, jobs, sources},
@@ -69,6 +69,10 @@ async fn github(web: &Web, team: &Team, app: &str, secret: &str) -> String {
 
 /// An app that follows `main` of `acme/shop`.
 async fn follow(web: &Web, team: &Team, connection: Option<&str>) -> String {
+    follow_as(web, team, "github", connection).await
+}
+
+async fn follow_as(web: &Web, team: &Team, kind: &str, connection: Option<&str>) -> String {
     let owner = web.session(&team.owner).await;
     let project = web.new_project(&owner, team, "Shop").await;
     let environment = environments::Entity::find()
@@ -79,7 +83,7 @@ async fn follow(web: &Web, team: &Team, connection: Option<&str>) -> String {
         .unwrap()
         .id;
     let source = json!({
-        "kind": "github", "connection_id": connection, "repo": "acme/shop", "branch": "main",
+        "kind": kind, "connection_id": connection, "repo": "acme/shop", "branch": "main",
     });
     let new = json!({
         "environment_id": environment, "kind": "app", "name": "Shop", "source": source,
@@ -150,6 +154,113 @@ async fn a_signed_push_waits_for_engine_once() {
             let answer = deliver(&web, "4711", "s3cret", push(repo, branch)).await;
             assert_eq!(answer.is(200), json!({ "accepted": false }), "{repo} {branch}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_renamed_repository_goes_on_deploying() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let settings = json!({ "url": host.uri(), "token": "x", "hook_secret": "s3cret" });
+        let connection = connect(&web, &team, "gitea", settings).await;
+        let app = follow_as(&web, &team, "git", Some(&connection)).await;
+        let named = async |id: u64, name: &str| {
+            let answer = ResponseTemplate::new(200).set_body_json(json!({ "full_name": name }));
+            let at = path(format!("/api/v1/repositories/{id}"));
+            Mock::given(at).respond_with(answer).mount(&host).await;
+        };
+        let send = async |id: u64, name: &str| {
+            let mut body: Value = serde_json::from_str(&push(name, "main")).unwrap();
+            body["repository"]["id"] = json!(id);
+            let body = body.to_string();
+            let request = Request::post(format!("/api/v1/hooks/git/{connection}"))
+                .header("x-gitea-event", "push")
+                .header("x-gitea-signature", &sign("s3cret", body.as_bytes())[7..]);
+            let answer = web.send(request.body(Body::from(body)).unwrap()).await.is(200);
+            answer["accepted"] == true
+        };
+        let repo = async || {
+            let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(&app));
+            source.one(web.cx.db.read()).await.unwrap().unwrap().repo.unwrap()
+        };
+        named(42, "acme/shop").await;
+        assert!(send(42, "acme/shop").await);
+        // The host does not say so.
+        assert!(!send(42, "evil/shop").await);
+        host.reset().await;
+        assert!(!send(42, "evil/shop").await);
+        assert_eq!(repo().await, "acme/shop");
+
+        named(42, "acme/store").await;
+        assert!(!send(42, "evil/shop").await);
+        assert_eq!(repo().await, "acme/shop");
+        assert!(send(42, "acme/store").await);
+        assert_eq!(repo().await, "acme/store");
+
+        // Neither can a message prepare a later one for a repository of somebody else.
+        named(7, "evil/shop").await;
+        assert!(send(7, "acme/store").await);
+        assert!(!send(7, "evil/shop").await);
+        assert_eq!(repo().await, "acme/store");
+        // And no name that would be refused in the settings of an app.
+        host.reset().await;
+        named(42, "-x/shop").await;
+        assert!(!send(42, "-x/shop").await);
+        assert_eq!(repo().await, "acme/store");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_name_reaches_every_app_of_the_team_and_can_be_undone() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let connection = github(&web, &team, "4711", "s3cret").await;
+        let private = follow(&web, &team, Some(&connection)).await;
+        // A public one, which needs no connection, and one of another team.
+        let public = follow(&web, &team, None).await;
+        let others = Team::add(&web.cx, "Others").await;
+        let foreign = follow(&web, &others, None).await;
+        let row = connections::Entity::find_by_id(&connection).one(web.cx.db.read()).await;
+        let row = row.unwrap().unwrap();
+        let seen = async |number: &str, name: &str| {
+            let ask = async || Some(name.to_owned());
+            renames::seen(&web.cx, &Actor::system("git"), &row, number, name, ask).await.unwrap();
+        };
+        let repo = async |service: &str| {
+            let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(service));
+            source.one(web.cx.db.read()).await.unwrap().unwrap().repo.unwrap()
+        };
+        // Nothing is known about it yet, so this could be any other repository.
+        seen("42", "acme/store").await;
+        seen("42", "acme/shop").await;
+        assert_eq!(repo(&private).await, "acme/shop");
+
+        seen("42", "acme/store").await;
+        for service in [&private, &public] {
+            assert_eq!(repo(service).await, "acme/store");
+        }
+        assert_eq!(repo(&foreign).await, "acme/shop");
+        let event = audit_events::Entity::find()
+            .filter(audit_events::Column::Action.eq("git.follow_rename"))
+            .one(web.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.team_id.as_deref(), Some(&*team.id));
+
+        // Another repository that now has the old name is none of theirs, and neither is a stranger.
+        seen("43", "acme/shop").await;
+        seen("44", "acme/other").await;
+        assert_eq!(repo(&private).await, "acme/store");
+
+        let owner = web.session(&team.owner).await;
+        let path = format!("POST /audit-events/{}/undo", event.id);
+        web.call(&owner, &path, json!({})).await.is(200);
+        assert_eq!(repo(&private).await, "acme/shop");
     })
     .await;
 }
