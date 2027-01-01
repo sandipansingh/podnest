@@ -149,4 +149,13 @@ mod tests {
         assert!(file.contains("\n  database:\n    internal: true\n"));
         assert_eq!(Places::default().web, format!("podnest-web.{project}_database:3000"));
     }
+
+    /// Otherwise Ubuntu restarts every program whose library was replaced, such as a database.
+    #[test]
+    fn docker_is_installed_without_restarting_other_programs() {
+        for script in [SCRIPT, include_str!("../../../../install/install.sh")] {
+            assert!(script.contains(" NEEDRESTART_SUSPEND=1"));
+            assert!(!script.contains("NEEDRESTART_MODE"));
+        }
+    }
 }

@@ -12705,6 +12705,13 @@
                     }
                   ]
                 },
+                "copies_on": {
+                  "description": "The other servers that run a copy of an app",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "created_at": {
                   "format": "int64",
                   "type": "integer"
@@ -15982,6 +15989,13 @@
                 "type": "null"
               }
             ]
+          },
+          "copies_on": {
+            "description": "The other servers that run a copy of an app",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "created_at": {
             "format": "int64",

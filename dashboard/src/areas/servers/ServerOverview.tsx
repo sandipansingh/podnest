@@ -18,7 +18,7 @@ import type { Hours } from '../usage/usage'
 import { useUsage } from './data'
 import { orderWord, priceOf } from './order'
 import { Box, Details } from './parts'
-import { commandFor, workOf } from './server'
+import { commandFor, runsOn, workOf } from './server'
 import { mayChange, mayMeasure } from './tabs'
 import { amountOf, isFresh, isFull, type Kind, KINDS, percent, sizeOf } from './usage'
 
@@ -257,7 +257,7 @@ function Apps({ server }: { server: ServerDetails }) {
   return (
     <Load query={services}>
       {(all) => {
-        const here = all.filter(({ server_id }) => server_id === server.id)
+        const here = runsOn(server.id, all)
         return (
           <Box title="Runs here" icon={Boxes} about={here.length || undefined}>
             {here.length === 0 ? (
@@ -266,7 +266,7 @@ function Apps({ server }: { server: ServerDetails }) {
               </p>
             ) : (
               <ul className="-m-2 flex max-h-128 flex-col overflow-y-auto">
-                {here.map((service) => (
+                {here.map(({ service, copy }) => (
                   <li
                     key={service.id}
                     className="relative flex items-center gap-3 rounded-md p-2 transition-colors hover:bg-selected"
@@ -283,7 +283,7 @@ function Apps({ server }: { server: ServerDetails }) {
                         {service.name}
                       </Link>
                       <p className="text-[13px] text-muted">
-                        {kinds[service.kind] ?? service.kind}
+                        {copy ? 'Copy' : (kinds[service.kind] ?? service.kind)}
                       </p>
                     </div>
                   </li>
