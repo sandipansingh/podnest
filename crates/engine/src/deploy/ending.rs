@@ -7,7 +7,11 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use podnest_actions::areas::deploys::is_stopped;
+use futures_util::future::join_all;
+use podnest_actions::areas::{
+    deploys::{ENDING, is_stopped},
+    teams::limits,
+};
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, jobs, services},
@@ -24,9 +28,9 @@ use super::{
 };
 use crate::{Engine, host::Host, make_room, work::Handler};
 
-const ENDING: &str = "ending";
 const LOOK_EVERY_MS: i64 = 5_000;
-/// Each uses the whole memory of the app once more. Of one more, the time is a minute.
+/// Each uses the whole memory of the app once more, so it also has to fit in the limits of the team.
+/// Of one more, the time is a minute.
 const MOST: u64 = 3;
 /// Docker has the order long before.
 const TO_SAY: Duration = Duration::from_secs(3);
@@ -95,14 +99,18 @@ pub(super) async fn begin(
         run_at_ms: now + LOOK_EVERY_MS,
     };
     let tx = engine.cx.db.begin_write().await?;
+    if !limits::fits_beside(&tx, service, row).await? {
+        return Ok(false);
+    }
     queue::enqueue(&tx, job).await?;
     tx.commit().await?;
-    for id in &ids {
+    let stops = ids.iter().map(async |id| {
         // Docker goes on with it although nobody waits for the answer.
         if let Ok(Err(error)) = timeout(TO_SAY, host.stop(id, time)).await {
             tracing::warn!("an old version did not get its signal: {error}");
         }
-    }
+    });
+    join_all(stops).await;
     Ok(true)
 }
 
