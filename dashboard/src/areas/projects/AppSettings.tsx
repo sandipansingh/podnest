@@ -200,7 +200,11 @@ function Delete({ app }: { app: Service }) {
     onSuccess: async (answer) => {
       offerUndo(`${app.name} was deleted.`, answer)
       // First away from here, because this page is gone when it is read again.
-      await navigate({ to: `/projects/${app.project_id}`, ignoreBlocker: true })
+      await navigate({
+        to: `/projects/${app.project_id}`,
+        search: { environment: app.environment_id },
+        ignoreBlocker: true,
+      })
       await refresh()
     },
   })
