@@ -38,7 +38,9 @@ If the firewall under **Server safety** is on, add the app's port there.
 
 ## What is different
 
-- The app has no address and no domain of Podnest.
+- The app has no address and no domain of Podnest, so it gets no HTTPS from it. A domain for
+  [another program](/docs/domains/other-programs/) does not help: it never leads to a server of
+  Podnest, because the apps of all teams run there.
 - It and the other apps of its environment do not find each other by name. Use an address and a port.
 - A new version goes live when it keeps running for 10 seconds. Podnest does not ask its page.
 - Each new version makes a short pause, because two versions cannot have the same port. If the new one
