@@ -419,8 +419,16 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             }
             let mut outside = proxy(&format!("{address}:{port}"), tls);
             if *https {
-                outside["transport"] =
-                    json!({ "protocol": "http", "tls": { "insecure_skip_verify": true } });
+                // With HTTPS, Caddy would ask for the name of the address. The links and the sign-in
+                // of the program are for the name that the visitor asked for.
+                outside["transport"] = json!({
+                    "protocol": "http",
+                    "tls": {
+                        "insecure_skip_verify": true,
+                        "server_name": "{http.request.host}"
+                    }
+                });
+                outside["headers"]["request"]["set"]["Host"] = json!(["{http.request.hostport}"]);
             }
             outside
         }
