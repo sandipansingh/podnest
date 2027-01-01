@@ -3,7 +3,7 @@
 //! Emails go out from here and not through the job queue, because they hold a secret link or code.
 //! If one gets lost in a restart, the person asks again.
 
-mod mail;
+pub mod mail;
 
 use axum::{
     Json,
@@ -494,7 +494,7 @@ pub struct AccountMailId {
 
 /// Choose which email connection writes to people about their account
 ///
-/// It switches on "Forgot password" and changing one's own email. It needs every right in the first
+/// It switches on "Forgot password", changing one's own email and invites by email. It needs every right in the first
 /// team. If the connection is changed later, choose it again.
 #[utoipa::path(put, path = "/account-mail", operation_id = "set_account_mail",
     request_body = SetAccountMailTo, responses((status = 200, body = Changed<AccountMailId>)))]

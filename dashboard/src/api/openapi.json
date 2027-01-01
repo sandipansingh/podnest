@@ -9114,6 +9114,10 @@
           "role_id": {
             "type": "string"
           },
+          "send_email": {
+            "description": "Podnest also sends the link to the person, if an Owner has switched on emails to people. Not\nif the change waits for an approval first.",
+            "type": "boolean"
+          },
           "team_id": {
             "type": "string"
           }
@@ -19790,7 +19794,7 @@
         "summary": "Which email connection writes to people about their account"
       },
       "put": {
-        "description": "It switches on \"Forgot password\" and changing one's own email. It needs every right in the first\nteam. If the connection is changed later, choose it again.",
+        "description": "It switches on \"Forgot password\", changing one's own email and invites by email. It needs every right in the first\nteam. If the connection is changed later, choose it again.",
         "operationId": "set_account_mail",
         "parameters": [
           {
@@ -26201,6 +26205,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Also those whose link is too old",
+            "in": "query",
+            "name": "expired",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

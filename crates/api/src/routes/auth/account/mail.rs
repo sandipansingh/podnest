@@ -120,6 +120,14 @@ pub fn company_account() -> Notice {
     notice("Your company manages your account", format!("{text}\n\n{NOT_YOU}"))
 }
 
+pub fn invite(team: &str, days: i64, url: String) -> Notice {
+    let text = format!(
+        "You are invited to the team \"{team}\" in Podnest. Open this link to join. It works once, \
+         for {days} days.\n\nIf you did not expect this, you can ignore this email."
+    );
+    Notice { url: Some(url), ..notice("You are invited to Podnest", text) }
+}
+
 pub fn password_changed() -> Notice {
     let text = "The password of your Podnest account was changed with a link from an email, and \
                 you were signed out everywhere.\n\nIf that was not you, tell the owner of this \
