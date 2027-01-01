@@ -8,7 +8,7 @@ sidebar:
 One page tells how a project did in the last 30 days: uptime, outages, new versions, backups and
 visitors. It is made for people who look after apps for somebody else.
 
-It comes with version 0.1.5-preview.11, and is **experimental**.
+It comes with version 0.1.5-preview.12, and is **experimental**.
 
 Choose **Settings**, then **Month on one page**, then the project. **Print** opens the print window of
 your browser, where you can also save the page as a PDF.

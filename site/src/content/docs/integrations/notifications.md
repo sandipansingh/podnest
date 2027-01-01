@@ -51,7 +51,7 @@ With **Only what I choose**, tick what the place gets:
 | An app keeps crashing, hangs, takes too much disk space or has a new security hole, or is fine again | `app.*` | Crashes are always watched. [Self-repair](/docs/apps/self-repair/), [disk space](/docs/apps/disk-space/) and [security holes](/docs/servers/security-holes/) need to be switched on |
 | A backup failed, leaves something out or cannot be restored, or works again | `backup.*` | |
 | A [scheduled job](/docs/apps/scheduled-jobs/) failed, or works again | `cron.*` | From version 0.1.5-preview.5 |
-| A domain's certificate or DNS needs a look, or it must be renewed | `domain.*` | From version 0.1.5-preview.6. [Renewing](/docs/domains/registrations/) needs to be switched on |
+| A domain's certificate or DNS needs a look, or it must be renewed | `domain.*` | From version 0.1.5-preview.6. [Renewing](/docs/domains/registrations/) comes with 0.1.5-preview.12 and needs to be switched on |
 | A deploy failed or went back, or an image has a newer version | `deploy.*` | [Newer versions](/docs/apps/image-updates/) need to be switched on |
 | A server does not answer, is back, or was restarted | `server.*` | |
 | A disk is almost full, has space again, or Podnest [made room](/docs/servers/full-disks/) | `disk.*` | |

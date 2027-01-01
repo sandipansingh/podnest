@@ -160,6 +160,14 @@ async fn an_address_that_many_share_counts_only_for_the_account() {
             from_there("POST /sign-in", wrong).await.fails(401, "signed_out");
         }
         from_there("POST /sign-in", right).await.fails(429, "too_many");
+        // All of them together have a limit too.
+        let made_up = || json!({ "challenge_id": "x", "credential": {} });
+        for _ in 0..1000 {
+            from_there("POST /sign-in/passkey", made_up()).await;
+        }
+        from_there("POST /sign-in/passkey", made_up()).await.fails(429, "too_many");
+        let other = sign_in("bob@example.com", "wrong");
+        web.call("", "POST /sign-in", other).await.fails(401, "signed_out");
     })
     .await;
 }

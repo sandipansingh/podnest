@@ -612,7 +612,7 @@ test('a star gets its certificate only after a click, and can stop using the acc
   // A single name only needs this if nobody from outside reaches the server.
   Object.assign(star, { expires_at: null })
   const home = { ...one, host: 'home.shop.example', status: 'waiting_for_dns' }
-  await standIn(page, app.id, [{ path: '/', headers: {}, access_rules: {}, ...home }])
+  await standIn(page, app.id, [{ path: '/', headers: {}, access_rules: {}, parts: [], ...home }])
   await page.reload()
   await page.getByRole('button', { name: /What to do for home\.shop\.example/ }).click()
   const offer = page.getByRole('dialog', { name: 'home.shop.example' })

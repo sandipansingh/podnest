@@ -24,7 +24,7 @@ than an hour is stopped.
 
 If the backup goes to a place elsewhere, and the server's disk clearly has room, the encrypted copy
 first waits on the server. The app runs again once the copy is made, and the upload goes on without it.
-This is new in version 0.1.5-preview.13. Without that room, the app is offline until all of it is sent.
+This is new in version 0.1.5-preview.12. Without that room, the app is offline until all of it is sent.
 The disk has clear room if it stays less than 75% full with the copy. If you set a limit below 80% for
 [making room](/docs/servers/full-disks/), it must stay 5% below that limit.
 
