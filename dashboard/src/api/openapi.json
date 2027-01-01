@@ -14908,6 +14908,10 @@
           "on_its_way": {
             "description": "Whether a deploy that is not over yet has all of these changes",
             "type": "boolean"
+          },
+          "without_build": {
+            "description": "Whether `POST /services/{id}/apply-env` can bring them to visitors without a new build",
+            "type": "boolean"
           }
         },
         "required": [
@@ -14915,7 +14919,8 @@
           "hidden",
           "not_compared",
           "complete",
-          "on_its_way"
+          "on_its_way",
+          "without_build"
         ],
         "type": "object"
       },
@@ -36870,6 +36875,89 @@
         "summary": "Change a service. The next deploy uses it",
         "x-podnest-action": "services.change",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/apply-env": {
+      "post": {
+        "description": "It is a deploy of the same commit and image. Refused if the build uses one of the env vars that\nhave changed, or if anything else has changed",
+        "operationId": "apply_env",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Give the live version of an app the env vars that are saved now, without a new build",
+        "x-podnest-action": "deploys.apply_env",
+        "x-podnest-permission": "deploys.create"
       }
     },
     "/services/{id}/change-environment": {

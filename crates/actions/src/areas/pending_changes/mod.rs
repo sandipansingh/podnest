@@ -94,6 +94,9 @@ pub struct AllPending {
     pub complete: bool,
     /// Whether a deploy that is not over has all of these changes.
     pub on_its_way: bool,
+    /// Why only a new build brings all of them to visitors. Empty if the live version can have them
+    /// without one, see `ApplyEnv`.
+    pub needs_build: Option<&'static str>,
 }
 
 /// What is saved for a service now.
@@ -123,6 +126,9 @@ pub async fn find(cx: &Cx, db: &impl ConnectionTrait, found: &Found) -> Result<A
     if let Some(storage) = &storage {
         changes.extend(storage.compare(&now.storage));
     }
+    // A project has no volumes of its own here.
+    let complete = asked.is_some() && (storage.is_some() || service.kind != ServiceKind::App);
+    let needs_build = needs_build(cx, &live, complete, &changes, &now)?;
     let on_its_way = !changes.is_empty() && has_all(cx, db, &service.id, &now).await?;
     who::add(db, found, &now, asked.as_ref(), storage.as_ref(), &mut changes).await?;
     let from_store = |value: &&EnvValue| value.store.is_some();
@@ -136,11 +142,40 @@ pub async fn find(cx: &Cx, db: &impl ConnectionTrait, found: &Found) -> Result<A
             .cloned()
             .collect(),
         live_deploy_id: Some(live.id),
-        // A project has no volumes of its own here.
-        complete: asked.is_some() && (storage.is_some() || service.kind != ServiceKind::App),
+        complete,
         changes,
         on_its_way,
+        needs_build,
     })
+}
+
+fn needs_build(
+    cx: &Cx,
+    live: &deploys::Model,
+    complete: bool,
+    changes: &[Pending],
+    now: &Now,
+) -> Result<Option<&'static str>> {
+    if changes.is_empty() {
+        return Ok(Some("No env var has changed since the live version."));
+    }
+    if changes.iter().any(|change| change.kind != PendingKind::EnvVar) {
+        return Ok(Some("Not only env vars have changed. Deploy the app instead."));
+    }
+    if !complete || live.image.is_none() {
+        return Ok(Some("The live version is too old for this. Deploy the app instead."));
+    }
+    // Nobody kept which port the image names, and it counts again without this one.
+    if changes.iter().any(|change| change.name == "PORT") {
+        return Ok(Some("The port of the app has changed. Deploy the app instead."));
+    }
+    let had = open_env(cx, live)?;
+    let in_build = |env: &DeployEnv, name: &str| env.get(name).is_some_and(|one| one.build_time);
+    let built_in = |one: &Pending| in_build(&had, &one.name) || in_build(&now.env, &one.name);
+    Ok(changes
+        .iter()
+        .any(built_in)
+        .then_some("The build uses an env var that has changed. Deploy the app instead."))
 }
 
 /// Whether the newest deploy is not over and began with everything that is saved now. It takes the

@@ -209,6 +209,10 @@ pub trait Host: Send + Sync {
     async fn image_id(&self, _name: &str) -> Result<Option<String>> {
         Err(Error::NotBuiltYet)
     }
+    /// Gives an image that is on the server a second name. Only for names that Podnest chose.
+    async fn name_image(&self, _image: &str, _name: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing

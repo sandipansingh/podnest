@@ -35,7 +35,9 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         databases,
-        deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
+        deploys::{
+            DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env, same_image_as,
+        },
         pending_changes,
         previews::{NUMBER, is_fork},
         services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec, start_line},
@@ -187,7 +189,13 @@ async fn steps(
     let image = image_name(&row);
     let host = engine.host(&found.service.server_id).await?;
     let mut settings = AppSettings::read(&row.settings.0)?;
+    let same = same_image_as(engine.cx.db.read(), &row).await?;
     let port = match asked {
+        _ if let Some(same) = same => {
+            log.say("Using the image of the live version, because only env vars changed").await;
+            until(stop, use_image_of(engine, &*host, &same, &row, &image)).await?;
+            settings.port
+        }
         Progress::New => {
             match make(engine, &*host, found, &row, &mut settings, env, on, log, stop).await? {
                 Built::Image { port } => port,
@@ -350,6 +358,26 @@ enum Built {
     /// GitHub builds it, and the deploy goes on when the image is here. Or it waits for its turn on
     /// a build server.
     Later,
+}
+
+/// Gives the image of an older deploy the name of a new one. So each has its own, and cleaning up
+/// after one never takes the image of the other.
+async fn use_image_of(
+    engine: &Engine,
+    host: &dyn Host,
+    older: &str,
+    row: &deploys::Model,
+    name: &str,
+) -> Result<()> {
+    let image = find(engine, older).await?.image.unwrap_or_default();
+    host.name_image(&image, name).await.map_err(|error| match error {
+        Error::NotFound { .. } => Error::conflict(
+            "The image of the live version is not on the server any more. Deploy the app instead.",
+        ),
+        error => error,
+    })?;
+    image_updates::remember_same(engine, &row.service_id, older, &row.id).await;
+    Ok(())
 }
 
 /// Downloads the image of a deploy or makes it from its source code, here or at GitHub.

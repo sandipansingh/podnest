@@ -5,6 +5,7 @@
 
 mod address;
 mod all;
+mod apply_env;
 mod from_hook;
 mod hide;
 mod paused;
@@ -49,6 +50,7 @@ use crate::{
 
 pub use address::{Addresses, WAKE, Waking, can_open, may_wake, must_sleep, wake};
 pub use all::{DeployAll, DeployedAll};
+pub use apply_env::{ApplyEnv, same_image_as};
 pub use from_hook::{LetHookChoose, choosers, tag_of};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use paused::{holds, went_back};
@@ -661,6 +663,10 @@ const NO_CACHE: &str = "no_cache";
 /// Whether a deploy was asked for without the build cache. Its first job says it, also when a later
 /// one goes on with it.
 pub async fn is_without_cache(db: &impl ConnectionTrait, deploy: &deploys::Model) -> Result<bool> {
+    Ok(jobs_of(db, deploy).await?.iter().any(|job| job.payload.0[NO_CACHE] == true))
+}
+
+async fn jobs_of(db: &impl ConnectionTrait, deploy: &deploys::Model) -> Result<Vec<jobs::Model>> {
     // IDs begin with their time, and the job is made after the deploy got its own.
     let since = deploy.id.split_once('_').map_or("", |(_, time)| time);
     let jobs = jobs::Entity::find()
@@ -668,9 +674,7 @@ pub async fn is_without_cache(db: &impl ConnectionTrait, deploy: &deploys::Model
         .filter(jobs::Column::Id.gte(format!("job_{since}")))
         .all(db)
         .await?;
-    Ok(jobs
-        .iter()
-        .any(|job| job.payload.0["deploy_id"] == *deploy.id && job.payload.0[NO_CACHE] == true))
+    Ok(jobs.into_iter().filter(|job| job.payload.0["deploy_id"] == *deploy.id).collect())
 }
 
 async fn enqueue(

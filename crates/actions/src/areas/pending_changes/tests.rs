@@ -16,7 +16,7 @@ use crate::{
         compose::{ChangeCompose, CreateCompose, Stack},
         connections::CreateConnection,
         databases::{CreateDatabase, NewDatabase},
-        deploys::{CreateDeploy, seal_env},
+        deploys::{ApplyEnv, CreateDeploy, seal_env},
         env_vars::{
             ChangeEnvVar, ConnectDatabase, CreateEnvVar, DatabasePart, DeleteEnvVar,
             DisconnectDatabase, FromStore,
@@ -205,6 +205,55 @@ async fn a_setting_waits_until_a_deploy_with_it_is_live() {
         // Going back shows what this version does not have.
         shop.make_live(&first).await;
         assert_eq!(shop.seen().await.len(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_env_vars_that_no_build_uses_need_no_build() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let refused = async |text: &str| {
+            let answer = run(&shop.cx, &shop.team.owner, ApplyEnv::new(&shop.app)).await;
+            let Err(error) = answer else { panic!("it was not refused: {text}") };
+            assert!(error.public_message().contains(text), "{error}");
+        };
+        refused("No env var has changed").await;
+        let live = shop.found().await.service.live_deploy_id.unwrap();
+        let tx = shop.db.begin_write().await.unwrap();
+        let image = Set(Some("podnest-app/site:1".to_owned()));
+        let row = deploys::ActiveModel { id: Set(live.clone()), image, ..Default::default() };
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let mut color = shop.var("COLOR", "blue", true);
+        color.build_time = false;
+        let first = shop.go(color).await.0.id;
+        assert_eq!(shop.pending().await.needs_build, None);
+        for (name, build_time, why) in
+            [("API", true, "The build uses an env var"), ("PORT", false, "The port of the app")]
+        {
+            let mut var = shop.var(name, "x", false);
+            var.build_time = build_time;
+            let id = shop.go(var).await.0.id;
+            refused(why).await;
+            shop.go(DeleteEnvVar { id }).await;
+        }
+        let event = shop.set("memory_mb", json!(1024)).await;
+        refused("Not only env vars").await;
+        undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
+
+        let id = shop.go(ApplyEnv::new(&shop.app)).await.0.id;
+        let row = deploys::Entity::find_by_id(&id).one(shop.db.read()).await.unwrap().unwrap();
+        assert_eq!(row.settings.0["health_path"], "/from-podnest-toml");
+        assert_eq!(open_env(&shop.cx, &row).unwrap()["COLOR"].value.expose(), "blue");
+        assert!(shop.pending().await.on_its_way);
+        // It would take the place of the one that waits, which can have new code.
+        refused("not over yet").await;
+        shop.finish(&id).await;
+        assert_eq!(shop.seen().await, NOTHING);
+        shop.go(DeleteEnvVar { id: first }).await;
+        assert_eq!(shop.seen().await.len(), 1);
     })
     .await;
 }
