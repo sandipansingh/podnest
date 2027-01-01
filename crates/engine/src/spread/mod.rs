@@ -183,6 +183,12 @@ pub(crate) async fn start(
     if copies.is_empty() {
         return Ok(());
     }
+    if area::only_jobs(&row.settings.0) {
+        return Err(Error::conflict(
+            "An app that only has scheduled jobs runs on one server. Take it back to one server \
+             first.",
+        ));
+    }
     if has_volumes(engine.cx.db.read(), &found.service.id).await? {
         return Err(Error::conflict(
             "This app keeps data in a volume, so it cannot run on several servers. Take it back \

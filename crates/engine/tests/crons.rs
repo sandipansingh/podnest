@@ -11,6 +11,7 @@ use podnest_actions::{
             ChangeCron, CreateCron, CreateServerCron, CronSpec, DeleteCron, DeleteServerCron,
             RunCron, RunServerCron, STOPPED, StopCron, StopServerCron,
         },
+        deploys::{StartApp, StopApp},
         services::DeleteService,
     },
     testing::Team,
@@ -622,6 +623,24 @@ fn an_app_that_only_has_jobs_runs_nothing_in_between() {
         world.finish().await;
         let run = world.last(&cron).await;
         assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("begin\nend")));
+
+        // It ends with its app when a person stops that, and runs again once the app is back.
+        let cron = world.cron(&service, hourly("echo on; sleep 300")).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+        world.act(StopApp { id: service.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&id), None, "it goes on without its app");
+        let run = world.last(&cron).await;
+        let why = "It was stopped, because its app was stopped.";
+        assert_eq!((run.state, run.message.as_deref()), (CronState::Failed, Some(why)));
+        assert_eq!(run.output.as_deref(), Some("on"));
+        world.act(StartApp { id: service.clone() }).await;
+        world.finish().await;
+        let cron = world.cron(&service, hourly("echo back")).await;
+        assert_eq!(world.run_now(&cron).await.output.as_deref(), Some("back"));
 
         // A deleted job takes its command with it, and so does a deleted app.
         for whole in [false, true] {
