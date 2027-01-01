@@ -11,6 +11,7 @@ use std::{
 
 use podnest_core::{Error, Result, Secret};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use super::{
     fill::{add_missing, fill},
@@ -107,6 +108,10 @@ pub struct Project {
     pub notes: Vec<String>,
     /// The variables that have no value, and are empty now.
     pub missing: BTreeSet<String>,
+    /// The volumes without a name: the service and the folder each is for.
+    unnamed: BTreeMap<String, (String, String)>,
+    /// Volumes without a name whose usual name was taken, with that name.
+    once_shared: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default)]
@@ -401,6 +406,7 @@ impl Project {
             return Err(wrong("The file has no services that start by themselves."));
         }
         project.forget_optional();
+        project.note_networks(raw);
         project.check_order(services)?;
         project.mark_tasks();
         for kind in ["secrets", "configs"] {
@@ -410,6 +416,62 @@ impl Project {
         }
         project.missing = missing.into_inner();
         Ok(project)
+    }
+
+    /// All services share the network of their environment. Says so where the file counts on
+    /// something else, such as a database without a way to the internet.
+    fn note_networks(&mut self, raw: &Map<String, Value>) {
+        const ONE: &str = "All services of a project share the network of its environment";
+        let is_on = |value: Option<&Value>| {
+            value.is_some_and(|value| value == true || value == "true" || value.is_object())
+        };
+        let mut of_service: Vec<BTreeSet<&str>> = Vec::new();
+        for (name, service) in raw.get("services").and_then(Value::as_object).into_iter().flatten()
+        {
+            if !self.services.contains_key(name) {
+                continue;
+            }
+            let networks = service.get("networks");
+            of_service.push(match networks {
+                Some(Value::Object(all)) if !all.is_empty() => {
+                    all.keys().map(String::as_str).collect()
+                }
+                Some(Value::Array(all)) if !all.is_empty() => {
+                    all.iter().filter_map(Value::as_str).collect()
+                }
+                _ => ["default"].into(),
+            });
+            let fixed = ["ipv4_address", "ipv6_address"].into_iter().find(|key| {
+                let mut all = networks.and_then(Value::as_object).into_iter().flatten();
+                all.any(|(_, options)| options.get(key).is_some())
+            });
+            if let Some(key) = fixed {
+                self.notes.push(format!("{ONE}, so {key} of the service {name} has no effect."));
+            }
+        }
+        let used = |name: &String| of_service.iter().any(|all| all.contains(name.as_str()));
+        let networks = raw.get("networks").and_then(Value::as_object).into_iter().flatten();
+        for (name, options) in networks.filter(|(name, _)| used(name)) {
+            if is_on(options.get("internal")) {
+                self.notes.push(format!(
+                    "{ONE}, so \"internal\" of the network {name} has no effect: its services can \
+                     reach the internet."
+                ));
+            }
+            if is_on(options.get("external")) {
+                self.notes.push(format!(
+                    "{ONE}, so \"external\" of the network {name} has no effect: its services \
+                     cannot reach containers outside of Podnest there."
+                ));
+            }
+        }
+        let is_apart = |(at, one): (usize, &BTreeSet<&str>)| {
+            of_service[at + 1..].iter().any(|other| one.is_disjoint(other))
+        };
+        if of_service.iter().enumerate().any(is_apart) {
+            self.notes
+                .push(format!("{ONE}, so services on separate networks can reach each other."));
+        }
     }
 
     /// The service that builds the image of this one, if it has no `build` of its own. Both then run
@@ -593,6 +655,24 @@ impl Project {
             return Err(wrong("Some services wait for each other in a circle (depends_on)."));
         }
         Ok(())
+    }
+
+    /// Whether two places had the same volume before `once_shared` gave one of them its own.
+    pub fn shares_volumes(&self) -> bool {
+        !self.once_shared.is_empty()
+    }
+
+    /// Gives every place the volume that it had before, where its data is.
+    pub fn share_volumes(&mut self) {
+        for (name, usual) in &self.once_shared {
+            self.volumes.remove(name);
+            self.volumes.insert(usual.clone());
+            for mount in self.services.values_mut().flat_map(|service| &mut service.mounts) {
+                if mount.from == From::Volume(name.clone()) {
+                    mount.from = From::Volume(usual.clone());
+                }
+            }
+        }
     }
 
     /// Whether this service may be one that runs once, such as a migration: its file does not say
@@ -1094,7 +1174,21 @@ impl Reader<'_> {
             ("volume", None) => {
                 // It has no name. With one, its data stays when the container is replaced.
                 let path = target.trim_matches('/').replace('/', "-");
-                let name = format!("{}-{path}", self.name);
+                let usual = format!("{}-{path}", self.name);
+                let place = (self.name.to_owned(), target.clone());
+                let is_taken = self.known.volumes.contains(&usual)
+                    || self.project.unnamed.get(&usual).is_some_and(|other| *other != place);
+                let name = if is_taken {
+                    let hash = Sha256::digest(format!("{}:{target}", self.name));
+                    let hash: String =
+                        hash.iter().take(4).map(|byte| format!("{byte:02x}")).collect();
+                    let name = format!("{usual}-{hash}");
+                    self.project.once_shared.insert(name.clone(), usual);
+                    name
+                } else {
+                    self.project.unnamed.insert(usual.clone(), place);
+                    usual
+                };
                 self.project.volumes.insert(name.clone());
                 From::Volume(name)
             }

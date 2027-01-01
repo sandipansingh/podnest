@@ -361,6 +361,10 @@ pub struct StackSettings {
     /// service. Versions from before open what they always did, so that no update restarts them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub opens_all_ports: bool,
+    /// Only in a deploy: a volume without a name is never one that has a name too. Where it was so
+    /// before, it stays, because the data is there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_volumes: bool,
     /// Only in a deploy, until it has worked once: nobody named its page. It may be no website.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub guessed_page: bool,
@@ -399,6 +403,7 @@ impl Default for StackSettings {
             image_ids: BTreeMap::new(),
             fills_env_files: false,
             opens_all_ports: false,
+            own_volumes: false,
             guessed_page: false,
             not_a_website: None,
             run_once: BTreeSet::new(),

@@ -96,6 +96,9 @@ impl Version {
         let get = |name: &str| env.get(name).map(|value| value.expose().to_owned());
         let mut project = Project::read(content.compose.expose(), &get)?;
         project.run_once(&settings.run_once);
+        if !settings.own_volumes {
+            project.share_volumes();
+        }
         for (path, text) in &project.files {
             files.insert(path.clone(), text.expose().as_bytes().to_vec());
         }
@@ -249,6 +252,21 @@ mod tests {
         assert_eq!(of(true), ["db:a$b/shop-a$b", "a$b"]);
         // A running database must not get another password.
         assert_eq!(of(false), ["db:a$b/$NAME", "$PASSWORD"]);
+    }
+
+    #[test]
+    fn an_old_version_keeps_the_volumes_that_hold_its_data() {
+        let compose = "services: { web: { image: a, volumes: ['web-data:/lib', /data] } }\n\
+                       volumes: { web-data: }";
+        let content = Content { compose: compose.into(), ..Default::default() };
+        let volumes = |own_volumes: bool| {
+            let settings = StackSettings { own_volumes, ..Default::default() };
+            let version = Version::read("dep_1", settings, &content, BTreeMap::new()).unwrap();
+            // So that the next version keeps them too.
+            assert!(version.project.shares_volumes());
+            version.project.volumes.len()
+        };
+        assert_eq!((volumes(false), volumes(true)), (1, 2));
     }
 
     #[test]

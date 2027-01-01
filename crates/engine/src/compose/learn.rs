@@ -54,6 +54,9 @@ pub(super) async fn from_live(
         };
         live.settings.run_once.iter().filter(is_same).cloned().collect()
     });
+    settings.own_volumes = live
+        .as_ref()
+        .is_none_or(|live| live.settings.own_volumes || !live.project.shares_volumes());
     settings.not_a_website = None;
     settings.guessed_page = false;
     if settings.web.is_empty()

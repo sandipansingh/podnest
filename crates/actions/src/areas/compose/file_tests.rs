@@ -731,3 +731,57 @@ services:
     assert!(once("task"));
     assert!(!once("says") && !once("port") && !once("test"));
 }
+
+#[test]
+fn a_volume_without_a_name_is_never_a_named_one() {
+    let places = |project: &Project, name: &str| {
+        let mounts = project.services[name].mounts.iter();
+        mounts.map(|mount| (mount.target.clone(), mount.from.clone())).collect::<Vec<_>>()
+    };
+    let volume = |target: &str, name: &str| (target.to_owned(), From::Volume(name.to_owned()));
+    let plain = read("services: { app: { image: x, volumes: [/data, /data] } }");
+    assert_eq!(places(&plain, "app"), [volume("/data", "app-data")]);
+    assert!(!plain.shares_volumes());
+
+    let mut both = read(
+        "services: { app: { image: x, volumes: ['app-data:/lib', /data, /a/b, /a-b] } }\n\
+         volumes: { app-data: }",
+    );
+    let names: BTreeSet<_> =
+        places(&both, "app").into_iter().map(|(_, from)| from_name(from)).collect();
+    assert_eq!(names.len(), 4, "{names:?}");
+    assert!(names.contains("app-data") && names.contains("app-a-b"), "{names:?}");
+    assert_eq!(names, both.volumes);
+    assert!(both.shares_volumes());
+    // A version from before keeps its data where it is.
+    both.share_volumes();
+    assert_eq!(both.volumes, ["app-a-b", "app-data"].map(str::to_owned).into());
+    assert_eq!(places(&both, "app")[1], volume("/data", "app-data"));
+}
+
+fn from_name(from: From) -> String {
+    match from {
+        From::Volume(name) => name,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn networks_that_have_no_effect_are_named() {
+    let notes = |services: &str, networks: &str| {
+        read(&format!("services: {{ {services} }}\nnetworks: {{ {networks} }}")).notes.join("\n")
+    };
+    let all = "a: { image: x, networks: [one] }, b: { image: x, networks: { one: , two: } }";
+    assert_eq!(notes(all, "one: , two: { internal: false }"), "");
+    assert_eq!(
+        notes("a: { image: x }, b: { image: x }", "one: { internal: true }"),
+        "",
+        "not used"
+    );
+    assert!(notes(all, "one: { internal: true }").contains("reach the internet"));
+    assert!(notes(all, "one: { external: true }").contains("\"external\" of the network one"));
+    let fixed = "a: { image: x, networks: { one: { ipv4_address: 10.0.0.2 } } }";
+    assert!(notes(fixed, "one: ").contains("ipv4_address of the service a"));
+    let apart = "a: { image: x }, b: { image: x, networks: [one] }";
+    assert!(notes(apart, "one: ").contains("can reach each other"));
+}

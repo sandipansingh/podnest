@@ -724,6 +724,20 @@ fn a_port_that_is_no_website_needs_no_page() {
 }
 
 #[test]
+fn an_environment_without_room_is_told_before_anything_starts() {
+    run(async {
+        let world = World::new().await;
+        let one = |number| format!("  s{number}: {{ image: 'busybox:1.37', command: sleep 99 }}\n");
+        let text = format!("services:\n{}", (0..61).map(one).collect::<String>());
+        let shop = Shop::new(&world, "many", Stack::new(text)).await;
+        let deploy = shop.deploy().await;
+        let reason = deploy.reason.unwrap_or_default();
+        assert!(reason.contains("This environment has room for 60 containers"), "{reason}");
+        assert_eq!(shop.states().await, []);
+    });
+}
+
+#[test]
 fn a_service_that_ends_well_runs_once() {
     run(async {
         let world = World::new().await;
