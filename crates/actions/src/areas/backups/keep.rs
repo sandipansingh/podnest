@@ -340,6 +340,7 @@ mod tests {
             store_id: "bst_1".into(),
             state,
             size_bytes: None,
+            plain_bytes: None,
             checksum: None,
             location: None,
             reason: BackupReason::Schedule,

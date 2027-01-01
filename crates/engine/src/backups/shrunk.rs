@@ -94,7 +94,10 @@ async fn at_plan(
         .limit(BEFORE as u64 + 1)
         .all(db)
         .await?;
-    let sizes: Vec<_> = newest.iter().filter_map(|backup| backup.size_bytes).collect();
+    // Files are made smaller, unless nobody could count them, and not in old backups. So this compares
+    // how large they were before.
+    let sizes: Vec<_> =
+        newest.iter().filter_map(|backup| backup.plain_bytes.or(backup.size_bytes)).collect();
     let usual = usual_if_shrunk(&sizes);
     if usual.is_some() == alert.is_some() {
         return Ok(());
@@ -115,7 +118,7 @@ async fn at_plan(
         (Some(usual), None) => {
             let title = format!("The backup of {name} is much smaller than usual");
             let text = format!(
-                "The newest one has {}, the ones before had about {}. If nobody deleted that much, \
+                "The newest one holds {}, the ones before held about {}. If nobody deleted that much, \
                  data may be missing. Look at it now: the older backups still have it, until the \
                  plan deletes them.",
                 size(sizes[0]),
@@ -135,7 +138,7 @@ async fn at_plan(
             let grew = sizes.len() > 1 && sizes[1] < sizes[0] / 2;
             let back = grew.then(|| {
                 let title = format!("The backup of {name} has its usual size again");
-                let text = format!("The newest one has {}.", size(sizes[0]));
+                let text = format!("The newest one holds {}.", size(sizes[0]));
                 notice(cx, "backup.grown", Level::Success, title, text)
             });
             close(cx, dashboard, alert.clone(), back).await

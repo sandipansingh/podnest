@@ -98,6 +98,17 @@ impl Shop {
 
     /// The next backup has this size.
     async fn backup(&self, plan: &str, size: i64, state: BackupState, broken: bool) {
+        self.backup_of(plan, (size, None), state, broken).await;
+    }
+
+    /// And its files had this size before they were made smaller.
+    async fn backup_of(
+        &self,
+        plan: &str,
+        (size, plain): (i64, Option<i64>),
+        state: BackupState,
+        broken: bool,
+    ) {
         let number = self.made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let plans = backup_plans::Entity::find_by_id(plan).one(self.cx.db.read()).await;
         let tx = self.cx.db.begin_write().await.unwrap();
@@ -108,6 +119,7 @@ impl Shop {
             store_id: Set("bst_far".into()),
             state: Set(state),
             size_bytes: Set(Some(size)),
+            plain_bytes: Set(plain),
             reason: Set(BackupReason::Schedule),
             verify_result: Set(broken.then(|| "It is damaged.".into())),
             ..Default::default()
@@ -160,6 +172,29 @@ async fn a_team_hears_once_that_a_backup_shrank_and_that_it_is_back() {
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(told[0]["title"], "The backup of shop has its usual size again");
         assert_eq!(shop.open().await, 0);
+    })
+    .await;
+}
+
+/// Old backups hold files as they are, and so does a new one if nobody could count the files.
+#[tokio::test]
+async fn files_that_take_less_room_are_not_missing() {
+    const PACKED: (i64, Option<i64>) = (4 * MB, Some(40 * MB));
+    const AS_IT_IS: (i64, Option<i64>) = (40 * MB, None);
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        for (before, newest) in [(AS_IT_IS, PACKED), (PACKED, AS_IT_IS), (AS_IT_IS, PACKED)] {
+            for sizes in [before; 5].into_iter().chain([newest]) {
+                shop.backup_of("bpl_shop", sizes, BackupState::Done, false).await;
+                assert_eq!((shop.told().await.len(), shop.open().await), (0, 0), "{sizes:?}");
+            }
+        }
+        // Files are gone, though the backup is as large as the one before.
+        shop.backup_of("bpl_shop", (4 * MB, Some(5 * MB)), BackupState::Done, false).await;
+        let told = shop.told().await;
+        assert_eq!(told.len(), 1, "{told:?}");
+        let text = told[0]["text"].as_str().unwrap();
+        assert!(text.contains("holds 5.0 MB") && text.contains("about 40 MB"), "{text}");
     })
     .await;
 }

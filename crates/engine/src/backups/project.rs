@@ -3,7 +3,13 @@
 //! It stops while they are copied, because a file that changes halfway is worth nothing.
 //! That is also what makes the copy of a database in a project a good one.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+};
 
 use podnest_actions::areas::{
     backups::volumes_of,
@@ -26,6 +32,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
     time::timeout,
 };
+use tokio_util::io::InspectReader;
 
 use super::{
     Backups, BoxRead,
@@ -197,12 +204,19 @@ struct Resting {
 pub(super) struct Copying {
     project: Resting,
     helper: String,
+    /// How much of the archive was read before it is made smaller.
+    plain: Arc<AtomicU64>,
 }
 
 impl Copying {
     /// What its files need, about. Nothing if nobody could count them.
     pub fn bytes(&self) -> Option<u64> {
         self.project.bytes
+    }
+
+    /// Counts the archive before it is made smaller. Nothing if it is saved as it is.
+    pub fn plain(&self) -> Option<Arc<AtomicU64>> {
+        self.bytes().map(|_| self.plain.clone())
     }
 
     pub async fn end(self) -> Result<()> {
@@ -319,10 +333,18 @@ impl Backups<'_> {
         first.push(b'\n');
         let command = ["sh", "-c", PACK].map(String::from);
         let files = project.host.exec_stream(&helper, &command, None).await;
-        let copying = Copying { project, helper };
+        let plain = Arc::new(AtomicU64::new(0));
+        let copying = Copying { project, helper, plain: plain.clone() };
         match files {
             Ok(files) => {
-                let files = if contents.bytes.is_some() { packed::pack(files) } else { files };
+                let files = if contents.bytes.is_some() {
+                    let count = move |read: &[u8]| {
+                        plain.fetch_add(read.len() as u64, Relaxed);
+                    };
+                    packed::pack(Box::pin(InspectReader::new(files, count)))
+                } else {
+                    files
+                };
                 Ok((copying, Box::pin(std::io::Cursor::new(first).chain(files))))
             }
             Err(error) => {

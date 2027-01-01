@@ -833,6 +833,7 @@ fn a_backup_from_before_they_were_smaller_comes_back() {
             id: OLD.into(),
             location: Some("photos/old.backup".into()),
             size_bytes: Some(file.len() as i64),
+            plain_bytes: None,
             checksum: None,
             ..new.clone()
         };
@@ -944,7 +945,12 @@ fn a_backup_elsewhere_does_not_need_to_know_the_size() {
         backups.make("bak_hurry", &CancellationToken::new()).await.unwrap();
         world.finish().await;
         let large = backups::Entity::find_by_id("bak_hurry").one(world.cx.db.read()).await;
-        assert!(large.unwrap().unwrap().size_bytes > Some(30_000_000), "saved as it is");
+        let large = large.unwrap().unwrap();
+        assert!(large.size_bytes > Some(30_000_000), "saved as it is");
+        // So both can be compared. What differs is the first line and the encryption.
+        let (plain, saved) = (small.plain_bytes.unwrap(), large.size_bytes.unwrap());
+        assert!((saved - 50_000..saved).contains(&plain), "{plain} and {saved}");
+        assert_eq!(large.plain_bytes, None);
         let left = docker(&["ps", "-a", "--format", "{{.Names}}"]);
         assert!(!left.contains(&app), "a helper is left: {left}");
 
