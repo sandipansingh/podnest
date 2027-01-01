@@ -23,10 +23,11 @@ export default defineConfig({
       title: 'Podnest',
       description: 'A free, open source, self-hosted deployment platform. In development.',
       logo: { src: '../dashboard/design/logo/logo-white.svg', replacesTitle: true },
-      // One picture with its own background, for every browser and tab bar.
-      favicon: '/favicon.ico',
+      // A black mark on white. Safari puts a white box behind a dark icon when its tabs are dark.
+      favicon: '/tab-icon.svg',
       disable404Route: true,
       head: [
+        { tag: 'link', attrs: { rel: 'icon', href: '/tab-icon-96.png', sizes: '96x96', type: 'image/png' } },
         { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/app-icon-180.png' } },
         { tag: 'link', attrs: { rel: 'manifest', href: '/site.webmanifest' } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#000000' } },
