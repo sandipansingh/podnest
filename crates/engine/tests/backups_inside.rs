@@ -4,10 +4,13 @@ mod world;
 
 use std::{fs, process::Command};
 
-use podnest_actions::areas::{
-    backups::{CreateBackup, CreatePlan, CreateStore, Fields, RestoreData, VerifyBackup},
-    compose::{CreateCompose, Stack},
-    deploys::CreateDeploy,
+use podnest_actions::{
+    areas::{
+        backups::{CreateBackup, CreatePlan, CreateStore, Fields, RestoreData, VerifyBackup},
+        compose::{CreateCompose, Stack},
+        deploys::CreateDeploy,
+    },
+    run as act,
 };
 use podnest_core::Secret;
 use podnest_db::{
@@ -203,7 +206,12 @@ impl<'a> Shop<'a> {
 
     /// Returns what is wrong with a backup.
     async fn check(&self, id: &str) -> Option<String> {
-        self.world.act(VerifyBackup { id: id.to_owned() }).await;
+        // Podnest checks new backups by itself too, and may be a moment faster.
+        let check = VerifyBackup { id: id.to_owned() };
+        match act(&self.world.cx, &self.world.team.owner, check).await {
+            Ok(_) => {}
+            Err(error) => assert!(error.to_string().contains("already being checked"), "{error}"),
+        }
         self.world.finish().await;
         assert_eq!(runs(&format!("check-{id}")), None);
         let row = backups::Entity::find_by_id(id).one(self.world.cx.db.read()).await;

@@ -53,6 +53,9 @@ use crate::{
     network::{self, network_name},
 };
 
+/// How often an image is taken again if others take the same one at the same moment.
+const TAKES: u32 = 20;
+
 /// Of `exec`, which keeps it in memory. The app decides which program answers, and it may be one
 /// that never stops.
 pub(crate) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
@@ -547,7 +550,7 @@ impl Host for LocalHost {
         not_ours(image)?;
         let docker = self.docker().await?;
         let (repo, tag) = name.rsplit_once(':').context("the second name has no tag")?;
-        for last in [false, true] {
+        for more in (0..TAKES).rev() {
             let there = has_image(docker, image).await?;
             download(docker, image, login).await?;
             let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
@@ -558,8 +561,9 @@ impl Host for LocalHost {
                     self.remove_image(image).await?;
                     break;
                 }
-                // Another app that takes the same image just removed its first name.
-                Err(error) if status(&error) == Some(404) && !last => {}
+                // Another app that takes the same image just removed its first name. That one is
+                // done, so each time there is one less.
+                Err(error) if status(&error) == Some(404) && more > 0 => {}
                 Err(error) => return Err(explain(error, "image")),
             }
         }

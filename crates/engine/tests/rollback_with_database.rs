@@ -5,6 +5,7 @@ mod world;
 
 use std::{
     fs,
+    net::TcpListener,
     time::{Duration, Instant},
 };
 
@@ -14,6 +15,7 @@ use podnest_actions::{
         databases::{ConnectApp, CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback, StartApp, is_stopped},
         notifications::only,
+        ports::{SetPorts, WantedPort},
         request_logs::SetRequestLogs,
     },
     preview, undo,
@@ -609,6 +611,30 @@ fn no_copy_means_no_deploy_if_the_person_wants_one() {
         assert!(error.public_message().contains("no copy"), "{error}");
         let verify = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
         assert!(!verify.iter().any(|job| job.payload.0["handler"] == VERIFY));
+    });
+}
+
+/// It starts again with its ports while the way back is not over yet.
+#[test]
+fn an_app_with_a_port_runs_after_the_way_back() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world).await;
+        shop.keep_backups().await;
+        let server = TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+        let port = WantedPort { container: 7000, server: Some(server), ..Default::default() };
+        world.act(SetPorts { service_id: shop.app.id.clone(), ports: vec![port] }).await;
+        let one = shop.push(ONE, "name").await;
+        shop.sql("INSERT INTO items VALUES ('old')");
+        shop.push(TWO, "title").await;
+        world.act(GoBackWithDatabase::new(&one.id)).await;
+        world.finish().await;
+
+        assert_eq!(runs(&one.id), Some(true));
+        assert_eq!(shop.error().await, None);
+        assert_eq!(shop.app.live().await.as_ref(), Some(&one.id));
+        assert!(docker(&["port", &one.id]).contains(&server.to_string()));
+        shop.shows("old").await;
     });
 }
 
