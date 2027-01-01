@@ -80,6 +80,18 @@ You need the right to use that connection. In the API, the setting is `submodule
 - An app with private submodules is built on your server, not with **Build on GitHub**.
 - Docker Compose projects cannot use private submodules yet.
 
+## Large files (Git LFS)
+
+After version 0.1.5-preview.5, Podnest fetches files that `.gitattributes` puts in Git LFS, for apps and Compose
+projects from Git. There is nothing to switch on. It was tried with Gitea, not with GitHub or GitLab.
+
+- One deploy takes at most 2 GB and 20,000 files, and 2 GB of the server's disk stay free.
+- If a file is missing, the deploy fails and the site stays. To deploy without some files, name them
+  under `lfs.fetchexclude` in `.lfsconfig`.
+- Each deploy loads the files again, which counts for your Git host's limits.
+- Over SSH, only public LFS files come. Use the `https://` address with a token.
+- An app with such files is built on your server, not with **Build on GitHub**.
+
 ## Things to know
 
 - **Git submodules must be public**, or named as [private submodules](#private-submodules).

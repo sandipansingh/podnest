@@ -35,6 +35,14 @@ line says that the changes are not live.
 
 This works from version 0.1.5-preview.4.
 
+## Deploy all
+
+After version 0.1.5-preview.5, **Deploy all** on the project page deploys every app and Compose project of the
+environment you look at. You need the right to deploy.
+
+Apps that are live already are left alone unless you tick them. Stopped apps and some others are left
+out, and the window says why. [Quiet times](/docs/apps/deploy-times/) still count. There is no undo.
+
 ## Start, stop and restart
 
 On the app's page you can **Restart** or **Stop** an app without a new deploy, and **Start** it again.

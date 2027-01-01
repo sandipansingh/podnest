@@ -38,7 +38,8 @@ After version 0.1.5-preview.5, Coolify's scheduled tasks come over as
 
 ## After the import
 
-- **Nothing is deployed yet.** Check each app, then deploy it from its own page.
+- **Nothing is deployed yet.** Check each app, then deploy it from its own page. After version 0.1.5-preview.5,
+  [**Deploy all**](/docs/apps/applications/#deploy-all) does them together.
 - **Databases start empty.** Move the data yourself, and check the new passwords and addresses.
 - **Domains are added, but still lead to the old server.** Each one starts to work here once you
   [point its name](/docs/domains/own-domain/) to this server.
