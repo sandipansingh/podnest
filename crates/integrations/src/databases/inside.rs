@@ -321,6 +321,21 @@ mod tests {
         }
 
         fn start_with(kind: Inside, image: &str, env: &[(&str, &str)], command: &[&str]) -> Self {
+            // Registries refuse a download now and then. Only the download is tried again. If it never
+            // works, `run` below says why.
+            for wait in [1, 5, 20, 60] {
+                let here = Command::new("docker").args(["image", "inspect", image]).output();
+                if here.unwrap().status.success()
+                    || Command::new("docker")
+                        .args(["pull", "-q", image])
+                        .status()
+                        .unwrap()
+                        .success()
+                {
+                    break;
+                }
+                sleep(Duration::from_secs(wait));
+            }
             let mut docker = Command::new("docker");
             // As in Podnest. At its first start, the image of MongoDB runs it twice. `--shutdown` comes
             // back about 20 ms before the first one lets go of the port, so the second one sometimes
