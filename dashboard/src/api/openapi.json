@@ -43891,6 +43891,26 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only requests that were answered at this time or later",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only requests that were answered at this time or before",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
           }
         ],
         "responses": {

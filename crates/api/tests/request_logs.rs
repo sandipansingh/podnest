@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::Web;
 use podnest_actions::{areas::request_logs::DAY_MS, testing::Team};
 use podnest_core::new_id;
@@ -66,6 +68,43 @@ async fn an_app_shows_its_newest_requests_first() {
         assert!(paths(&list("path=/_").await.is(200)).is_empty());
         assert!(paths(&list("path=%25").await.is(200)).is_empty());
         list("status=9").await.is(400);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn requests_of_a_time_are_found() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let id = app(&web, &owner, &team).await;
+        let mut times = Vec::new();
+        for path in ["/before", "/first", "/last", "/after"] {
+            request(&web, &id, path, 200).await;
+            times.push(web.cx.clock.now_ms());
+            team.clock.advance(Duration::from_secs(1));
+        }
+        let list = async |query: String| {
+            let line = format!("GET /services/{id}/requests?{query}");
+            let page = web.call(&owner, &line, Value::Null).await.is(200);
+            let items = page["items"].as_array().unwrap().iter();
+            let paths: Vec<_> =
+                items.map(|item| item["path"].as_str().unwrap().to_owned()).collect();
+            (paths, page["next"].as_str().map(str::to_owned))
+        };
+        let (from, to) = (times[1], times[2]);
+        assert_eq!(list(format!("from={from}&to={to}")).await.0, ["/last", "/first"]);
+        assert_eq!(list(format!("from={}", from + 1)).await.0, ["/after", "/last"]);
+        assert_eq!(list(format!("to={}", to - 1)).await.0, ["/first", "/before"]);
+        assert!(list(format!("from={to}&to={from}")).await.0.is_empty());
+        // The next page keeps to the time.
+        let (first, next) = list(format!("from={from}&to={to}&limit=1")).await;
+        let more = async |after: Option<String>| {
+            list(format!("from={from}&to={to}&limit=1&after={}", after.unwrap())).await
+        };
+        let (second, next) = more(next).await;
+        assert_eq!((&*first, &*second), (&["/last".to_owned()][..], &["/first".to_owned()][..]));
+        assert!(more(next).await.0.is_empty());
     })
     .await;
 }
