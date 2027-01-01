@@ -2166,6 +2166,41 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_PageCheckState": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "skip": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "on",
+              "skip"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_PreviewSettings": {
         "allOf": [
           {
@@ -4916,6 +4951,27 @@
         "required": [
           "on",
           "days"
+        ],
+        "type": "object"
+      },
+      "EditPageCheck": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "skip": {
+            "description": "Such as `/account`. Everything below is left out too. The pages stay as they are if this is\nleft out",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -9606,6 +9662,78 @@
         "required": [
           "name",
           "ok"
+        ],
+        "type": "object"
+      },
+      "PageCheck": {
+        "properties": {
+          "cannot": {
+            "description": "Why it does nothing for this app. Also when it was switched on before the reason came",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "days": {
+            "description": "In so many days",
+            "format": "int64",
+            "type": "integer"
+          },
+          "least_views": {
+            "description": "A page needs so many views to be opened",
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          },
+          "pages": {
+            "description": "What the next deploy would open, the most visited first. Empty for somebody who may not read\nthe visitors of this app",
+            "items": {
+              "$ref": "#/components/schemas/VisitedPage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "request_logs": {
+            "description": "Without the request log, Podnest does not know which pages people visit",
+            "type": "boolean"
+          },
+          "skip": {
+            "description": "Pages that are never opened, with everything below them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "on",
+          "skip",
+          "request_logs",
+          "least_views",
+          "days"
+        ],
+        "type": "object"
+      },
+      "PageCheckState": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "skip": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "on",
+          "skip"
         ],
         "type": "object"
       },
@@ -18244,6 +18372,22 @@
         "required": [
           "version",
           "engine"
+        ],
+        "type": "object"
+      },
+      "VisitedPage": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "views": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "views"
         ],
         "type": "object"
       },
@@ -41411,6 +41555,124 @@
           }
         },
         "summary": "Memory, CPU and network for a chart, up to 30 days"
+      }
+    },
+    "/services/{id}/visited-pages": {
+      "get": {
+        "operationId": "read_visited_pages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageCheck"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the most visited pages are opened before a new version goes live, and which ones"
+      },
+      "put": {
+        "description": "Podnest opens up to 20 pages in the live and in the new version. If one works in the live version\nand is gone or fails in the new one, the new version does not go live. Both use the same data, so\nname pages that change something when they are opened.",
+        "operationId": "set_visited_pages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditPageCheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_PageCheckState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Open the most visited pages before a new version of an app goes live, or stop that",
+        "x-podnest-action": "visited_pages.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/visitors": {

@@ -65,7 +65,7 @@ use crate::{
     github_builds::{self, Progress},
     gpu,
     host::Host,
-    image_updates, network, patches, repo_settings, server_safety, spread,
+    image_updates, network, patches, repo_settings, server_safety, spread, visited_pages,
     work::Handler,
 };
 
@@ -247,6 +247,8 @@ async fn steps(
     let checked = engine.checking.during(id, checked).await;
     with_deploy::after(engine, id).await;
     checked?;
+    let opened = until(stop, visited_pages::check(engine, &*host, found, &row, log));
+    engine.checking.during(id, opened).await?;
     if !more.is_empty() {
         log.say(&format!("Starting {} copies in total", names.len())).await;
         let started = until(stop, start_these(engine, found, &row, more, &held)).await?;

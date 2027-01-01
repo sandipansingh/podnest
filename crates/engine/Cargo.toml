@@ -23,6 +23,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "rcgen"] }
 inventory = "0.3"
+percent-encoding = "2"
 hyper-util = { version = "0.1", features = ["tokio"] }
 podnest-actions = { path = "../actions" }
 podnest-core = { path = "../core" }

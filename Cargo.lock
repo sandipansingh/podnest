@@ -3425,6 +3425,7 @@ dependencies = [
  "hyper-util",
  "instant-acme",
  "inventory",
+ "percent-encoding",
  "podnest-actions",
  "podnest-api",
  "podnest-core",

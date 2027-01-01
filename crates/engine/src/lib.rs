@@ -55,6 +55,7 @@ pub mod team_moves;
 pub mod templates;
 pub mod tunnel;
 pub mod updates;
+mod visited_pages;
 pub mod work;
 
 pub use engine::Engine;
