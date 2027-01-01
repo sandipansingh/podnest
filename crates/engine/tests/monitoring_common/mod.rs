@@ -296,7 +296,6 @@ impl Install {
             replicas: Set(1),
             service_id: Set(self.service_id.clone()),
             server_id: Set(id.clone()),
-            ..Default::default()
         }
         .insert(&*tx)
         .await
