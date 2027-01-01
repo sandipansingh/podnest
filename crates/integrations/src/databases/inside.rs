@@ -261,7 +261,9 @@ mod tests {
 
         fn start_with(kind: Inside, image: &str, env: &[(&str, &str)], command: &[&str]) -> Self {
             let mut docker = Command::new("docker");
-            docker.args(["run", "-d"]);
+            // As most Compose files do. MongoDB runs twice at its first start, and sometimes the
+            // second one finds the port still taken by the first and ends.
+            docker.args(["run", "-d", "--restart", "unless-stopped"]);
             docker.args(
                 env.iter().flat_map(|(name, value)| ["-e".into(), format!("{name}={value}")]),
             );
@@ -275,8 +277,11 @@ mod tests {
                 }
                 sleep(Duration::from_millis(250));
             }
-            let logs = Command::new("docker").args(["logs", "--tail", "5", &container.1]).output();
-            panic!("{image} did not start: {}", String::from_utf8_lossy(&logs.unwrap().stderr));
+            let logs = Command::new("docker").args(["logs", "--tail", "20", &container.1]).output();
+            let logs = logs.unwrap();
+            let (out, err) =
+                (String::from_utf8_lossy(&logs.stdout), String::from_utf8_lossy(&logs.stderr));
+            panic!("{image} did not start: {out}{err}");
         }
 
         fn empty(kind: Inside, image: &str) -> Self {
