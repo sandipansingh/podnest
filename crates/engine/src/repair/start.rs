@@ -367,6 +367,9 @@ async fn without_answer<T: Clone, F: Future<Output = bool>>(
 /// How often it crashed before does not matter: many apps do until their database is there.
 async fn answers(engine: &Engine, server_id: &str, row: &deploys::Model) -> bool {
     let ask = async {
+        if podnest_actions::areas::services::only_jobs(&row.settings.0) {
+            return Ok(true);
+        }
         let host = engine.host(server_id).await?;
         let state = host.state(&row.id).await?;
         if !state.is_some_and(|state| state.running && !state.restarting) {

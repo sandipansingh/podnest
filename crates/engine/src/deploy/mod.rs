@@ -231,22 +231,28 @@ async fn steps(
         log.say(&line).await;
     }
     let held = hold(found, log, stop).await?;
-    log.say("Starting the new version").await;
     // One alone first, so that a version that does not work is not started many times, and work that
     // an app does at its first start has no company.
     let names = copies::wanted(engine, &row).await?;
-    let (first, more) = names.split_at(1);
-    until(stop, start_these(engine, found, &row, first, &held)).await?;
-    advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
-    log.say(match Reach::opens_no_port(&row) {
-        true => "Checking that it keeps running",
-        false => "Waiting for its first answer",
-    })
-    .await;
-    let checked = until(stop, check::check(&*host, &row));
-    let checked = engine.checking.during(id, checked).await;
-    with_deploy::after(engine, id).await;
-    checked?;
+    let (first, more) = names.split_at(names.len().min(1));
+    if first.is_empty() {
+        advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
+        log.say("Nothing to start: only the scheduled jobs of this app run").await;
+        with_deploy::after(engine, id).await;
+    } else {
+        log.say("Starting the new version").await;
+        until(stop, start_these(engine, found, &row, first, &held)).await?;
+        advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
+        log.say(match Reach::opens_no_port(&row) {
+            true => "Checking that it keeps running",
+            false => "Waiting for its first answer",
+        })
+        .await;
+        let checked = until(stop, check::check(&*host, &row));
+        let checked = engine.checking.during(id, checked).await;
+        with_deploy::after(engine, id).await;
+        checked?;
+    }
     if !more.is_empty() {
         log.say(&format!("Starting {} copies in total", names.len())).await;
         let started = until(stop, start_these(engine, found, &row, more, &held)).await?;

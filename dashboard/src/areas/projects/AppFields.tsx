@@ -6,7 +6,7 @@ import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
 import { PastedBuild } from './PastedDockerfile'
 import { PrivateSubmodules } from './PrivateSubmodules'
-import { type Reach, ReachChoice } from './Reach'
+import { type Reach, ReachChoice, choiceOf } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
 import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
@@ -48,7 +48,9 @@ type Props = {
 /** How an app is built and run. `settingsOf` reads what was written. */
 export function AppFields({ settings = {}, error, builds, pasted, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
-  const [reach, setReach] = useState(settings.reach ?? 'public')
+  const [choice, setChoice] = useState(choiceOf(settings))
+  const reach = choice === 'jobs' ? 'nobody' : choice
+  const only_jobs = choice === 'jobs'
   return (
     <>
       {builds && (
@@ -76,14 +78,24 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
         </FieldGroup>
       )}
       <FieldGroup title="Start" about="What runs, and when a new version may go live.">
-        <ReachChoice saved={settings.reach} value={reach} choose={setReach} error={error} />
-        <Field
-          label="Start command"
-          name="start_command"
-          defaultValue={settings.start_command ?? ''}
-          hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}.`}
+        <ReachChoice
+          saved={app && choiceOf(settings)}
+          value={choice}
+          choose={setChoice}
           error={error}
         />
+        {only_jobs ? (
+          // It means nothing now, and stays for a later change of mind.
+          <input type="hidden" name="start_command" value={settings.start_command ?? ''} />
+        ) : (
+          <Field
+            label="Start command"
+            name="start_command"
+            defaultValue={settings.start_command ?? ''}
+            hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}.`}
+            error={error}
+          />
+        )}
         <Field
           label="Command before going live"
           name="before_live_command"
@@ -123,20 +135,28 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
             />
           </>
         )}
-        <Field
-          label={
-            reach === 'nobody'
-              ? 'Seconds to wait until it keeps running'
-              : 'Seconds to wait for the health check'
-          }
-          name="health_timeout_seconds"
-          type="number"
-          required
-          min={1}
-          max={3600}
-          defaultValue={settings.health_timeout_seconds ?? 60}
-          error={error}
-        />
+        {only_jobs ? (
+          <input
+            type="hidden"
+            name="health_timeout_seconds"
+            value={settings.health_timeout_seconds ?? 60}
+          />
+        ) : (
+          <Field
+            label={
+              reach === 'nobody'
+                ? 'Seconds to wait until it keeps running'
+                : 'Seconds to wait for the health check'
+            }
+            name="health_timeout_seconds"
+            type="number"
+            required
+            min={1}
+            max={3600}
+            defaultValue={settings.health_timeout_seconds ?? 60}
+            error={error}
+          />
+        )}
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
@@ -157,7 +177,7 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           required
           min={16}
           defaultValue={settings.memory_mb ?? 512}
-          hint="An app that uses more is restarted."
+          hint={only_jobs ? 'Each job may use this much.' : 'An app that uses more is restarted.'}
           error={error}
         />
         <Field
@@ -170,7 +190,8 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           hint="Such as 0.5. Empty means no limit."
           error={error}
         />
-        <Copies settings={settings} reach={reach} error={error} app={app} />
+        {/* Without its fields, the number of copies stays as it is. */}
+        {!only_jobs && <Copies settings={settings} reach={reach} error={error} app={app} />}
       </FieldGroup>
     </>
   )

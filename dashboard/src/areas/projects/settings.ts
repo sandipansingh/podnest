@@ -58,7 +58,11 @@ export function settingsOf(form: Form) {
   const submodules = submodulesOf(form)
   return {
     ...(base_images && { base_images }),
-    ...(form.reach && { reach: form.reach }),
+    // One choice for people, and two settings.
+    ...(form.reach && {
+      reach: form.reach === 'jobs' ? 'nobody' : form.reach,
+      only_jobs: form.reach === 'jobs' ? true : null,
+    }),
     ...(submodules && { submodules }),
     ...(form.copies && { copies: Number(form.copies) }),
     ...(form.most_copies !== undefined && { most_copies: number(form.most_copies) }),
@@ -82,7 +86,7 @@ export function settingsOf(form: Form) {
     [
       name in Exclude<
         keyof AppSettings,
-        'base_images' | 'submodules' | 'copies' | 'most_copies' | 'reach' | 'docker'
+        'base_images' | 'submodules' | 'copies' | 'most_copies' | 'reach' | 'only_jobs' | 'docker'
       >
     ]: unknown
   }

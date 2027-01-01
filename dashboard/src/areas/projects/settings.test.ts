@@ -300,3 +300,12 @@ test('who can open an app stays as it is without its field', () => {
   expect(editOf(saved, { ...form, reach: 'public' })).toEqual({ settings: { reach: 'public' } })
   expect(editOf(saved, { ...form, reach: 'private' })).toBeUndefined()
 })
+
+test('an app that only has scheduled jobs', () => {
+  const only = { reach: 'nobody', only_jobs: true }
+  expect(editOf(app, { ...form, reach: 'jobs' })).toEqual({ settings: only })
+  const saved = { ...app, settings: { ...(app.settings as object), ...only } }
+  expect(editOf(saved, { ...form, reach: 'jobs' })).toBeUndefined()
+  expect(editOf(saved, form)).toBeUndefined()
+  expect(editOf(saved, { ...form, reach: 'nobody' })).toEqual({ settings: { only_jobs: null } })
+})
