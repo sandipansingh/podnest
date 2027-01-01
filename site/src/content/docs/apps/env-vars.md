@@ -15,6 +15,13 @@ paste the text of a `.env` file. The next deploy uses what you change.
 
 Live logs hide the values of secrets.
 
+## Without a new build
+
+If you only changed env vars that the build does not see, the app's page also offers **Apply without
+building**. The version that is live then starts again with the new values, in seconds, and without
+commits that came after it. It is a deploy of its own, so it is checked before visitors get it, and
+you can go back from it. Podnest does not offer it after other changes, or for `PORT`.
+
 For a database that Podnest runs, you do not have to copy anything:
 [connect it](/docs/databases/connect/#connect-a-database-to-an-app) with **Connect a database**.
 

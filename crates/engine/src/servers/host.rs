@@ -358,6 +358,10 @@ impl Host for SshHost {
         self.there(self.streams.load_image(tar)).await
     }
 
+    async fn name_image(&self, image: &str, name: &str) -> Result<()> {
+        self.there(self.calls.name_image(image, name)).await
+    }
+
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.there(self.calls.remove_image(image)).await
     }

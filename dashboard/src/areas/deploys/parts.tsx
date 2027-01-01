@@ -189,14 +189,23 @@ function Line({ deploy, children }: { deploy: Deploy; children: ReactNode }) {
 
 /** Starts a deploy, and then opens its page. */
 export function useStartDeploy() {
+  const onSuccess = useOpenDeploy()
+  return api.useMutation('post', '/services/{id}/deploys', { onSuccess })
+}
+
+/** Gives the live version new env vars without a build, and shows that deploy. */
+export function useApplyEnv() {
+  const onSuccess = useOpenDeploy()
+  return api.useMutation('post', '/services/{id}/apply-env', { onSuccess })
+}
+
+function useOpenDeploy() {
   const refresh = useRefresh()
   const navigate = useNavigate()
-  return api.useMutation('post', '/services/{id}/deploys', {
-    onSuccess: async (answer) => {
-      void refresh()
-      // Without an ID it was only planned, and nothing started.
-      if (!('id' in answer)) return
-      await navigate({ to: '/deploys/$deployId', params: { deployId: answer.id } })
-    },
-  })
+  return async (answer: object) => {
+    void refresh()
+    // Without an ID it was only planned, and nothing started.
+    if (!('id' in answer)) return
+    await navigate({ to: '/deploys/$deployId', params: { deployId: String(answer.id) } })
+  }
 }

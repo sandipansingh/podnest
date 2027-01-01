@@ -687,6 +687,13 @@ impl Host for LocalHost {
         }
     }
 
+    async fn name_image(&self, image: &str, name: &str) -> Result<()> {
+        let (repo, tag) = name.rsplit_once(':').context("the second name has no tag")?;
+        let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
+        let named = self.docker().await?.tag_image(image, Some(options)).await;
+        named.map_err(|error| explain(error, "image"))
+    }
+
     async fn remove_image(&self, image: &str) -> Result<()> {
         match self.docker().await?.remove_image(image, None::<RemoveImageOptions>, None).await {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "image")),
