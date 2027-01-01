@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Server } from '../../api/schema'
+import type { Server, Service } from '../../api/schema'
 import {
   addressOf,
   canBuildFor,
@@ -7,6 +7,7 @@ import {
   editOf,
   finds,
   newServerOf,
+  runsOn,
   stateOf,
   workOf,
 } from './server'
@@ -99,4 +100,15 @@ test('a server is found by its name or address', () => {
   expect(finds(server, '113.7')).toBe(true)
   expect(finds(server, '')).toBe(true)
   expect(finds(server, 'paris')).toBe(false)
+})
+
+test('a server lists its own services and the copies it runs', () => {
+  const service = (id: string, server_id: string, copies_on?: string[]) =>
+    ({ id, server_id, copies_on }) as Service
+  const all = [service('own', 'srv_1'), service('copy', 'srv_2', ['srv_1']), service('no', 'srv_2')]
+  const found = runsOn('srv_1', all).map((one) => [one.service.id, one.copy])
+  expect(found).toEqual([
+    ['own', false],
+    ['copy', true],
+  ])
 })

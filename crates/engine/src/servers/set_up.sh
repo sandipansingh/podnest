@@ -22,7 +22,8 @@ install_docker() {
     "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04" | "debian 12" | "debian 13") ;;
     *) fail "Docker is missing on this server, and Podnest can install it only on Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13. Install Docker 28 or newer yourself, then check the server again." ;;
   esac
-  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+  # Never restarts other programs of the server, such as a database. The installer does the same.
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   apt="apt-get -qq -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
   $apt update >/dev/null
   $apt install -y --no-install-recommends ca-certificates curl >/dev/null

@@ -33,7 +33,10 @@ use cloud::Order;
 
 use crate::{
     Action, Change, Cx, Risk, Target, Undo,
-    areas::{moves::left_on, teams::given},
+    areas::{
+        moves::{end_left_on, is_moving, left_on},
+        teams::given,
+    },
     instance_team, register_action,
 };
 
@@ -361,20 +364,33 @@ impl Action for DeleteServer {
             .filter(service_servers::Column::ServerId.eq(&self.id))
             .count(&**tx)
             .await?;
-        if left_on(&**tx, &self.id).await? > 0 {
+        let left = left_on(&**tx, &self.id).await?;
+        // One that is gone for good never lets `engine` clean it up.
+        let is_away = [WAITING, OFFLINE].contains(&&*server.status);
+        if !left.is_empty() && !is_away {
             return Err(Error::conflict(
                 "What moved away is still here, for a day if nobody chose otherwise. Delete the \
                  server after that.",
             ));
         }
+        for service_id in &left {
+            if is_moving(&**tx, service_id).await? {
+                return Err(Error::conflict("An app is moving right now. Wait until that ended."));
+            }
+        }
         let services = match std::cmp::max(main, copies) {
             0 => {
-                let warning = "Nothing on the server is touched. If you rent it, you still pay.";
-                return Ok(Change {
-                    before: describe(&server),
-                    warnings: vec![warning.to_owned()],
-                    ..Default::default()
-                });
+                let mut warnings = vec![
+                    "Nothing on the server is touched. If you rent it, you still pay.".to_owned(),
+                ];
+                if !left.is_empty() {
+                    warnings.push(
+                        "Podnest cannot reach it. What moved away from it is not removed there, and \
+                         if the server still runs, old versions of apps may run on."
+                            .to_owned(),
+                    );
+                }
+                return Ok(Change { before: describe(&server), warnings, ..Default::default() });
             }
             1 => "1 service".to_owned(),
             count => format!("{count} services"),
@@ -407,6 +423,7 @@ impl Action for DeleteServer {
             build_minutes: server.build_minutes,
             credentials,
         });
+        end_left_on(tx, &self.id).await?;
         servers::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         let undo = Undo::Run {
             action: RestoreServer::NAME,

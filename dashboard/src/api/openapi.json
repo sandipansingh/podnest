@@ -12786,6 +12786,13 @@
                     }
                   ]
                 },
+                "copies_on": {
+                  "description": "The other servers that run a copy of an app",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "crashing": {
                   "description": "Its live version crashes again and again",
                   "type": "boolean"
@@ -16087,6 +16094,13 @@
                 "type": "null"
               }
             ]
+          },
+          "copies_on": {
+            "description": "The other servers that run a copy of an app",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "crashing": {
             "description": "Its live version crashes again and again",

@@ -8,7 +8,7 @@ pub mod usage_history;
 mod volumes;
 mod wildcard;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{
     Json,
@@ -34,6 +34,7 @@ use podnest_actions::{
             AppSettings, ChangeService, CreateService, DeleteService, Found, Reach, ShowDockerfile,
             ShownDockerfile, SourceSpec, free_domain,
         },
+        spread,
         templates::{DeleteTemplateService, RenameTemplateService},
     },
 };
@@ -63,6 +64,9 @@ pub struct Service {
     pub environment_id: String,
     pub project_id: String,
     pub server_id: String,
+    /// The other servers that run a copy of an app
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies_on: Vec<String>,
     pub kind: ServiceKind,
     pub name: String,
     pub slug: String,
@@ -272,6 +276,7 @@ impl Service {
             environment_id: service.environment_id,
             project_id: place.project.id,
             server_id: service.server_id,
+            copies_on: Vec::new(),
             kind: service.kind,
             name: service.name,
             slug: service.slug,
@@ -328,11 +333,17 @@ async fn list(
     let mut databases = overviews(db, &all).await?;
     let trouble = Trouble::load(db, &all, state.cx.clock.now_ms()).await?;
     let back = went_back(db, all).await?;
+    let mut copies: HashMap<String, Vec<String>> = HashMap::new();
+    for (service_id, server_id) in spread::all(db).await? {
+        copies.entry(service_id).or_default().push(server_id);
+    }
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
         let database = databases.remove(&found.service.id);
-        items.push(Service::new(&state, found, source, database, &stopped, &trouble, &back));
+        let copies_on = copies.remove(&found.service.id).unwrap_or_default();
+        let service = Service::new(&state, found, source, database, &stopped, &trouble, &back);
+        items.push(Service { copies_on, ..service });
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -353,7 +364,9 @@ async fn read(
     let database = overviews(db, &[&found.service]).await?.remove(&id);
     let trouble = Trouble::load(db, &[&found.service], state.cx.clock.now_ms()).await?;
     let back = went_back(db, [&found.service]).await?;
-    Ok(Json(Service::new(&state, found, source, database, &stopped, &trouble, &back)))
+    let copies_on = spread::copies_of(db, &id).await?;
+    let service = Service::new(&state, found, source, database, &stopped, &trouble, &back);
+    Ok(Json(Service { copies_on, ..service }))
 }
 
 /// Create a service. Only apps and databases for now
