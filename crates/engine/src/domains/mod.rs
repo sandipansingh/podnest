@@ -392,6 +392,7 @@ impl<'a> Server<'a> {
         let since = if live { before.active_since.unwrap_or(now) } else { now };
         let needs_dns = through_dns || star_of(host).is_some();
         if active && !ready && problem.is_none() {
+            let zerossl_too = self.engine.config.certificate_email.is_some();
             problem = if needs_dns && live {
                 Some(self.why_no_certificate(&row).await?)
             } else if let Shown::Nothing(why) = &shown {
@@ -401,7 +402,7 @@ impl<'a> Server<'a> {
                     "This app has no live deploy yet. {host} works as soon as there is one."
                 ))
             } else if now - since >= MINUTE
-                && !self.engine.outside.dns.allows_lets_encrypt(host).await
+                && !self.engine.outside.dns.allows_certificate(host, zerossl_too).await
             {
                 Some(format!(
                     "{host} has a CAA record that does not allow Let's Encrypt, so there is no \

@@ -162,6 +162,7 @@ async fn capitals_in_the_settings_do_not_matter() {
         let config = Config {
             apps_domain: Some("Apps.Example.com".into()),
             tls_internal: true,
+            certificate_email: None,
             ..Config::default()
         };
         let addresses = Addresses::load(db, &config, 0, []).await.unwrap();
@@ -182,6 +183,7 @@ async fn public_addresses_wait_for_the_shared_certificate() {
         let public = Config {
             apps_domain: Some("apps.example.com".into()),
             tls_internal: false,
+            certificate_email: None,
             ..Config::default()
         };
         let opens = async |now| {

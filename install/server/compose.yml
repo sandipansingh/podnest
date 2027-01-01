@@ -18,6 +18,8 @@ x-settings: &settings
   PODNEST_DASHBOARD_DOMAIN: ${PODNEST_DASHBOARD_DOMAIN:?}
   PODNEST_APPS_DOMAIN: ${PODNEST_APPS_DOMAIN:?}
   PODNEST_TLS: ${PODNEST_TLS:-public}
+  # Empty means only Let's Encrypt. With an address, ZeroSSL is asked when that fails.
+  PODNEST_CERTIFICATE_EMAIL: ${PODNEST_CERTIFICATE_EMAIL:-}
   # Otherwise freed memory is kept: by each thread, and after the first sign-in also in large blocks, because
   # checking a password needs one. Together that was up to 40 MB.
   MALLOC_ARENA_MAX: "2"

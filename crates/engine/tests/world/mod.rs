@@ -179,6 +179,7 @@ impl World {
             engine_socket: dir.path().join("engine.sock"),
             apps_domain: Some("apps.test".into()),
             tls_internal: true,
+            certificate_email: None,
             ..Config::default()
         };
         fs::create_dir(&config.data_dir).unwrap();

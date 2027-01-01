@@ -743,6 +743,7 @@ async fn the_program_starts_and_stops_the_tunnel() {
         let config = Config {
             dashboard_domain: Some("panel.shop.test".into()),
             tls_internal: true,
+            certificate_email: None,
             data_dir: world.dir.path().join("podnest"),
             ..Config::default()
         };

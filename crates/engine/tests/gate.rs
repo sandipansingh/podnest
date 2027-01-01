@@ -124,6 +124,7 @@ impl World {
             dashboard_domain: Some(DASHBOARD.to_owned()),
             apps_domain: Some("test".to_owned()),
             tls_internal: true,
+            certificate_email: None,
             ..Config::default()
         };
         let engine = EngineClient::new(folder.path().join("engine.sock"));

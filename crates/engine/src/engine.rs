@@ -172,8 +172,7 @@ impl Engine {
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {
-        let direct =
-            if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } };
+        let direct = without_tunnel(&self.config);
         // Only this server can have a tunnel.
         if server_id != LOCAL_SERVER {
             return Ok(direct);
@@ -183,5 +182,28 @@ impl Engine {
             return Ok(self.tunnel.tls());
         }
         Ok(direct)
+    }
+}
+
+fn without_tunnel(config: &Config) -> Tls {
+    if config.tls_internal {
+        return Tls::Internal;
+    }
+    Tls::Public { email: config.certificate_email.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_source_of_certificates_needs_an_email_address() {
+        let mut config = Config::default();
+        assert!(matches!(without_tunnel(&config), Tls::Public { email: None }));
+        config.certificate_email = Some("a@b.test".into());
+        let public = without_tunnel(&config);
+        assert!(matches!(public, Tls::Public { email: Some(email) } if email == "a@b.test"));
+        config.tls_internal = true;
+        assert!(matches!(without_tunnel(&config), Tls::Internal));
     }
 }

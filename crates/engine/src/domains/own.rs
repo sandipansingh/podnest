@@ -84,9 +84,10 @@ impl Server<'_> {
         let (mut ok, mut problem) = judge(host, seen.silent, &seen.leads, &addresses, self.tunnel);
         // Nobody could open the dashboard to read what is wrong.
         ok &= problem.is_none();
+        let zerossl_too = self.engine.config.certificate_email.is_some();
         if ok
             && will_be_public(&self.engine.config)
-            && !self.engine.outside.dns.allows_lets_encrypt(host).await
+            && !self.engine.outside.dns.allows_certificate(host, zerossl_too).await
         {
             ok = false;
             problem = Some(format!(
