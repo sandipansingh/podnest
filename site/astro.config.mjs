@@ -23,10 +23,10 @@ export default defineConfig({
       title: 'Podnest',
       description: 'A free, open source, self-hosted deployment platform. In development.',
       logo: { src: '../dashboard/design/logo/logo-white.svg', replacesTitle: true },
-      favicon: '/favicon.svg',
+      // Not favicon.svg: it has no background, so it is black on black in a dark browser on a light system.
+      favicon: '/favicon.ico',
       disable404Route: true,
       head: [
-        { tag: 'link', attrs: { rel: 'icon', href: '/favicon.ico', sizes: '32x32' } },
         { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/app-icon-180.png' } },
         { tag: 'link', attrs: { rel: 'manifest', href: '/site.webmanifest' } },
         { tag: 'meta', attrs: { name: 'theme-color', content: '#000000' } },
