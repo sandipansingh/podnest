@@ -502,7 +502,7 @@ async fn what_belongs_to_nothing_is_forgotten() {
                 settings::Entity::find().filter(settings::Column::Key.starts_with("preview"));
             rows.all(shop.cx.db.read()).await.unwrap().len()
         };
-        assert_eq!(count().await, 3);
+        assert_eq!(count().await, 4);
         let tx = shop.cx.db.begin_write().await.unwrap();
         environments::Entity::delete_many().exec(&*tx).await.unwrap();
         tx.commit().await.unwrap();
