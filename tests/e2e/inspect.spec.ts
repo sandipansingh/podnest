@@ -194,7 +194,7 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
       void socket.close()
       return
     }
-    leave = () => void socket.close()
+    leave = () => void socket.close({ code: 1000 })
     socket.send(
       Buffer.from(
         '\x1b[38;2;1;200;3mgreen\x1b[0m \x1b[31mred\x1b[0m \x1b[38;2;1;200;3m漢\x1b[0m $ ',
@@ -249,26 +249,147 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
   expect(problems).toEqual([])
 })
 
-test('leaving a terminal in which somebody typed asks first', async ({ page, podnest }) => {
+const appTerminal = async (page: Page, podnest: Podnest) => {
   await page.route(/\/services\/[^/]+\/containers$/, (route) =>
     route.fulfill({ json: { items: [container('live', 1)], next: null } }),
   )
+  const sockets: { join: string; keep: string; typed: string; closed?: number }[] = []
+  let shown = ''
+  let ended = false
+  let lose = () => {}
+  await page.routeWebSocket(/\/services\/[^/]+\/terminal\?/, (socket) => {
+    const query = new URL(socket.url()).searchParams
+    const [join, keep] = [query.get('join') ?? '', query.get('keep')!]
+    const one: (typeof sockets)[number] = { join, keep, typed: '' }
+    sockets.push(one)
+    lose = () => void socket.close({ code: 1001 })
+    socket.onClose((code) => (one.closed = code ?? 1005))
+    socket.onMessage((message) => {
+      if (typeof message !== 'string') one.typed += message.toString()
+    })
+    if (ended) {
+      socket.send(JSON.stringify({ error: 'This terminal has ended.', code: 'ended' }))
+      return void socket.close({ code: 1000 })
+    }
+    if (join) {
+      socket.send(JSON.stringify({ history: true }))
+      return socket.send(Buffer.from(shown))
+    }
+    socket.send(Buffer.from('$ '))
+  })
+  await openApp(page, podnest, 'terminal')
+  const parts = page.getByRole('navigation', { name: 'Parts', exact: true })
+  return {
+    sockets,
+    rows: page.locator('.xterm-rows'),
+    lose: () => lose(),
+    end: () => (ended = true),
+    show: (text: string) => (shown = text),
+    go: (name: string) => parts.getByRole('link', { name, exact: true }).click(),
+    open: () => page.getByRole('button', { name: 'Open terminal' }).click(),
+  }
+}
+
+test('the terminal of an app is there again after a look at another page', async ({
+  page,
+  podnest,
+}) => {
+  const { sockets, rows, go, open, show, end } = await appTerminal(page, podnest)
+  // Nothing can run in it yet, so it ends with its page.
+  await open()
+  await expect(rows).toContainText('$')
+  await go('Settings')
+  await expect.poll(() => sockets[0]!.closed).toBe(4000)
+  await go('Terminal')
+  await open()
+  await expect(rows).toContainText('$')
+  expect(sockets[1]!.keep).toMatch(/^[0-9a-f]{32}$/)
+  expect(sockets[1]!.keep).not.toBe(sockets[0]!.keep)
+
+  await page.keyboard.type('sleep 60')
+  await go('Settings')
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect.poll(() => sockets[1]!.closed).not.toBeUndefined()
+  expect(sockets[1]!.closed).not.toBe(4000)
+
+  // The old text asks the terminal where its cursor is. An answer would land in the shell.
+  show('$ sleep 60\r\ndone\r\n\x1b[6n$ ')
+  await go('Terminal')
+  await expect(rows).toContainText('done')
+  expect(sockets[2]).toMatchObject({ join: 'true', keep: sockets[1]!.keep })
+  await page.keyboard.type('ls')
+  await expect.poll(() => sockets[2]!.typed).toBe('ls')
+
+  // Also after the page is loaded again. The browser asks, because it could be closing.
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.reload()
+  await expect(rows).toContainText('done')
+  expect(sockets[3]).toMatchObject({ join: 'true', keep: sockets[1]!.keep })
+
+  await page.getByRole('button', { name: 'Close terminal' }).click()
+  await expect.poll(() => sockets[3]!.closed).toBe(4000)
+  await go('Settings')
+  await go('Terminal')
+  await open()
+  await expect(rows).toContainText('$')
+  expect(sockets[4]!.join).toBe('')
+
+  await page.keyboard.type('x')
+  await go('Settings')
+  end()
+  await go('Terminal')
+  await expect(page.getByRole('alert')).toHaveText('This terminal has ended.')
+  await go('Settings')
+  await go('Terminal')
+  await expect(page.getByRole('button', { name: 'Open terminal' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('the terminal of an app comes back after a lost connection', async ({ page, podnest }) => {
+  const { sockets, rows, open, show, lose } = await appTerminal(page, podnest)
+  await open()
+  await expect(rows).toContainText('$')
+  await page.keyboard.type('a')
+  await expect.poll(() => sockets[0]!.typed).toBe('a')
+  show('$ still here')
+  lose()
+  await expect(page.getByText('Connection lost. Trying again.')).toBeVisible()
+  await expect(rows).toContainText('still here')
+  await expect(page.getByText('Connection lost. Trying again.')).toHaveCount(0)
+  // Only what is there now, not twice.
+  await expect(rows).not.toContainText('$ $')
+  await page.keyboard.type('b')
+  await expect.poll(() => sockets[1]!.typed).toBe('b')
+  expect(sockets).toHaveLength(2)
+})
+
+test('leaving a server terminal in which somebody typed asks first', async ({ page, podnest }) => {
   let closed = 0
+  await page.route(/\/servers\/[^/]+\/terminal-access$/, (route) =>
+    route.fulfill({ json: { on: true } }),
+  )
   await page.routeWebSocket(/\/terminal\?/, (socket) => {
     socket.send(Buffer.from('$ '))
     socket.onClose(() => closed++)
   })
-  await openApp(page, podnest, 'terminal')
-  const parts = page.getByRole('navigation', { name: 'Parts', exact: true })
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/servers`)
+  await page
+    .getByRole('row', { name: /Podnest runs here/ })
+    .getByRole('link')
+    .click()
+  const parts = page.getByRole('navigation', { name: 'Parts of the server' })
   const go = (name: string) => parts.getByRole('link', { name, exact: true }).click()
+  await go('Terminal')
   const question = page.getByRole('dialog', { name: 'Leave the terminal?' })
   const rows = page.locator('.xterm-rows')
 
   // Nothing can run in it yet, so nothing is lost.
   await page.getByRole('button', { name: 'Open terminal' }).click()
   await expect(rows).toContainText('$')
-  await go('Settings')
-  await expect(page).toHaveURL(/\/settings$/)
+  await go('Containers')
+  await expect(page).toHaveURL(/\/containers$/)
   await expect(question).toHaveCount(0)
   await expect.poll(() => closed).toBe(1)
 
@@ -276,16 +397,16 @@ test('leaving a terminal in which somebody typed asks first', async ({ page, pod
   await page.getByRole('button', { name: 'Open terminal' }).click()
   await expect(rows).toContainText('$')
   await page.keyboard.type('sleep 60')
-  await go('Settings')
+  await go('Containers')
   await expect(question).toContainText('everything that runs in it ends')
   await question.getByRole('button', { name: 'Stay' }).click()
   await expect(question).toHaveCount(0)
   await expect(page).toHaveURL(/\/terminal$/)
 
-  await go('Settings')
+  await go('Containers')
   const other = page.waitForEvent('popup')
   await question.getByRole('link', { name: 'Open in new tab' }).click()
-  await expect(await other).toHaveURL(/\/settings$/)
+  await expect(await other).toHaveURL(/\/containers$/)
   await expect(question).toHaveCount(0)
   await expect(rows).toBeVisible()
   expect(closed).toBe(1)
@@ -293,7 +414,7 @@ test('leaving a terminal in which somebody typed asks first', async ({ page, pod
   await page.evaluate(() => history.back())
   await expect(question).toBeVisible()
   await question.getByRole('button', { name: 'Leave' }).click()
-  await expect(page).toHaveURL(/\/settings$/)
+  await expect(page).toHaveURL(/\/containers$/)
   await expect.poll(() => closed).toBe(2)
 
   await go('Terminal')

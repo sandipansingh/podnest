@@ -4,7 +4,7 @@
 //! address, an error text or the name of a server here.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, LazyLock},
 };
 
@@ -17,7 +17,9 @@ use axum::{
 use podnest_actions::{
     Cx,
     areas::{
-        services::Found,
+        app_sleep::asleep_apps,
+        deploys::stopped_apps,
+        services::{Found, Reach},
         status_pages::{self, NoteKind},
     },
 };
@@ -62,7 +64,7 @@ pub struct PublicStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PageState {
-    /// Every app answers
+    /// Every app that is measured answers
     Up,
     /// Some apps do not answer
     PartlyDown,
@@ -72,7 +74,7 @@ pub enum PageState {
     Problem,
     /// The team works on something as planned
     Work,
-    /// At least one app was not checked in the last minutes
+    /// No app is measured, or the checks of one stopped without a reason that Podnest knows
     NotMeasured,
 }
 
@@ -83,6 +85,8 @@ pub enum AppNow {
     Down,
     /// Nobody checked it in the last minutes, so nobody knows
     NotMeasured,
+    /// The team stopped it on purpose. This is no outage
+    Stopped,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -185,7 +189,8 @@ fn shown(
         .collect();
     let goes_on = |note: &status_pages::Note| note.kind != NoteKind::Info && note.over_at.is_none();
     let open = |kind| page.notes.iter().any(|note| note.kind == kind && goes_on(note));
-    let state = page_state(&apps, open(NoteKind::Problem), open(NoteKind::Work));
+    let lost = page.apps.iter().any(|app| numbers.get(&app.service_id).is_some_and(|n| n.lost));
+    let state = page_state(&apps, lost, open(NoteKind::Problem), open(NoteKind::Work));
     let since = now - DAYS * DAY_MS;
     let recent = |note: &&status_pages::Note| note.over_at.unwrap_or(note.at) >= since;
     let (going_on, over): (Vec<_>, Vec<_>) = page.notes.iter().partition(|note| goes_on(note));
@@ -204,7 +209,9 @@ fn shown(
     PublicStatus { name: page.name.clone(), about: page.about.clone(), state, apps, notes, at }
 }
 
-fn page_state(apps: &[PublicApp], problem: bool, work: bool) -> PageState {
+/// `lost`: an app that was measured is not any more, such as on a server that is offline. Then
+/// nobody may say that everything works.
+fn page_state(apps: &[PublicApp], lost: bool, problem: bool, work: bool) -> PageState {
     let count = |state| apps.iter().filter(|app| app.state == state).count();
     let down = count(AppNow::Down);
     if down > 0 {
@@ -214,7 +221,7 @@ fn page_state(apps: &[PublicApp], problem: bool, work: bool) -> PageState {
         PageState::Problem
     } else if work {
         PageState::Work
-    } else if apps.is_empty() || count(AppNow::NotMeasured) > 0 {
+    } else if lost || count(AppNow::Up) == 0 {
         PageState::NotMeasured
     } else {
         PageState::Up
@@ -231,6 +238,8 @@ fn uptime(days: &[PublicDay]) -> Option<f64> {
 #[derive(Clone)]
 struct Numbers {
     state: AppNow,
+    /// It was measured, visitors should reach it, and there are no checks any more.
+    lost: bool,
     days: Vec<PublicDay>,
 }
 
@@ -273,11 +282,24 @@ async fn refresh(cx: &Cx, page: &status_pages::StatusPage, kept: &mut Kept) -> R
     let now = cx.clock.now_ms();
     let today = now / DAY_MS;
     let mut ids = Vec::new();
+    let stopped = stopped_apps(cx.db.read()).await?;
+    // One that sleeps answers as soon as somebody visits, and a check would wake it.
+    let asleep = asleep_apps(cx.db.read()).await?;
+    let mut off = HashSet::new();
+    let mut unchecked = HashSet::new();
     for app in &page.apps {
         match Found::find_active(cx.db.read(), &app.service_id).await {
             // One that moved to another team is not this team's to show.
             Ok(found) if found.place.project.team_id == page.team_id => {
-                ids.push(app.service_id.clone());
+                let (id, service) = (&app.service_id, &found.service);
+                ids.push(id.clone());
+                // Those that are no app keep it in their settings.
+                if stopped.contains(id) || service.settings.0["stopped"] == true {
+                    off.insert(id.clone());
+                }
+                if asleep.contains(id) || Reach::of(service) != Reach::Public {
+                    unchecked.insert(id.clone());
+                }
             }
             Ok(_) | Err(Error::NotFound { .. }) => {}
             Err(error) => return Err(error),
@@ -307,12 +329,16 @@ async fn refresh(cx: &Cx, page: &status_pages::StatusPage, kept: &mut Kept) -> R
             days.get(&day).copied().unwrap_or(empty)
         };
         let state = match newest.get(&id) {
+            _ if off.contains(&id) => AppNow::Stopped,
             Some(true) => AppNow::Up,
             Some(false) => AppNow::Down,
             None => AppNow::NotMeasured,
         };
-        let days = (today - DAYS + 1..=today).map(day).collect();
-        apps.insert(id, Numbers { state, days });
+        let days: Vec<_> = (today - DAYS + 1..=today).map(day).collect();
+        let lost = state == AppNow::NotMeasured
+            && !unchecked.contains(&id)
+            && days.iter().any(|day| day.checks > 0);
+        apps.insert(id, Numbers { state, lost, days });
     }
     kept.chosen = page.apps.iter().map(|app| app.service_id.clone()).collect();
     kept.apps = apps;

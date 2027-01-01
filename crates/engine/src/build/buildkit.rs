@@ -31,16 +31,17 @@ use bollard::{
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
 use podnest_core::{Error, OrInternal, Result, Stream, new_id};
+use podnest_integrations::registries::registry_of;
 use tokio::sync::{Mutex, mpsc};
 use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 
 use super::{
-    BuildRequest, Built, Recipe, access, failed,
+    Access, BuildRequest, Built, LIMIT, Method, Recipe, access, dockerfile, failed,
     output::{BuildLog, Lines, Progress, port_of_image},
     private, source,
 };
 use crate::{
-    host::{BoxRead, Host, RESERVED_BYTES, only},
+    host::{BoxRead, Host, RESERVED_BYTES, only, registry},
     network,
 };
 
@@ -744,6 +745,9 @@ impl Inner {
                  connection, Podnest downloads only the image itself.",
             );
         }
+        if registry::is_limit(&error) {
+            return limited(registry::image_in(&error).map(|image| log.hide(image)), req);
+        }
         if let Some(address) = private::unreachable(last.make_contiguous(), &error).await {
             return failed(format!(
                 "The build could not reach {}, because it is in a private network or on this \
@@ -997,4 +1001,30 @@ async fn disk_full(host: &dyn Host) -> Error {
 
 fn tokio_stream<T>(mut from: mpsc::Receiver<T>) -> impl futures_util::Stream<Item = T> + Unpin {
     futures_util::stream::poll_fn(move |context| from.poll_recv(context))
+}
+
+/// The error when a registry allows no more downloads. The builder does not always name the image.
+fn limited(image: Option<String>, req: &BuildRequest) -> Error {
+    let Some(image) = image else {
+        return Error::invalid(
+            LIMIT,
+            "The registry of an image that this build needs allows no more downloads for now. Try \
+             again later.",
+        );
+    };
+    let of_registry = |base: &Access| registry_of(&base.image) == registry_of(&image);
+    let error = registry::limited(&image, req.bases.iter().any(of_registry));
+    // Podnest chooses the images of the other methods.
+    let is_theirs = match &req.method {
+        Method::Dockerfile { .. } => true,
+        Method::Auto => req.source.join(&req.root_dir).join(dockerfile::DEFAULT).exists(),
+        _ => false,
+    };
+    let error = if is_theirs {
+        let choose = "list the image as a private base image in the settings of the build";
+        registry::advise(error, &image, choose)
+    } else {
+        error
+    };
+    Error::invalid(LIMIT, error.public_message())
 }

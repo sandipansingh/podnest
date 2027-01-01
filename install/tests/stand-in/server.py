@@ -102,7 +102,7 @@ def opens(path):
 
 class Engine(BaseHTTPRequestHandler):
     def do_GET(self):
-        ok = opens("/var/run/docker.sock") and opens(os.environ["PODNEST_CADDY_SOCKET"])
+        ok = opens("/var/run/docker.sock")  # like the real one, which also works while Caddy is stopped
         self.send_response(200 if ok else 503)
         self.end_headers()
 

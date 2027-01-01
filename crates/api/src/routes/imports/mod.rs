@@ -148,6 +148,8 @@ pub struct ImportedRules {
     pub compress: bool,
     #[serde(default)]
     pub bots: SiteBots,
+    #[serde(default)]
+    pub searchable: bool,
 }
 
 pub fn routes() -> Routes {

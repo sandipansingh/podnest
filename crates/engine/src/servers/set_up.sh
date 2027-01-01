@@ -92,6 +92,8 @@ if ! docker inspect "$CADDY" >/dev/null 2>&1; then
       fi
       exec caddy run --config /tmp/start.json --resume' >/dev/null
 fi
+# Whoever took its restart rule away wants it to stay stopped, see front_watch in engine.
+[ "$(docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' "$CADDY")" != "false no" ] || exit 0
 said=$(docker start "$CADDY" 2>&1 >/dev/null) || {
   docker rm -f "$CADDY" >/dev/null 2>&1 || true
   fail "The part that receives visitors could not start on this server: $(echo "$said" | head -1)"

@@ -148,6 +148,8 @@ pub struct Details {
     pub approved: Option<String>,
     /// When it was changed last, by the host's clock.
     pub changed_at: Option<i64>,
+    /// The `closed_at` after which everything of it was removed from its server.
+    pub cleaned: Option<i64>,
 }
 
 impl Details {
@@ -265,6 +267,15 @@ pub async fn clean_later(cx: &Cx, tx: &WriteTx, preview_id: &str, copy_id: &str)
         run_at_ms: cx.clock.now_ms(),
     };
     queue::enqueue(tx, job).await.map(drop)
+}
+
+/// Notes that nothing of a closed preview is left on its server. `row` is from before that work.
+pub async fn cleaned(cx: &Cx, row: &previews::Model) -> Result<()> {
+    let tx = cx.db.begin_write().await?;
+    let mut details = Details::find(&*tx, &row.id).await?;
+    details.cleaned = row.closed_at;
+    details.save(&tx, &row.id).await?;
+    tx.commit().await
 }
 
 /// Removes the rows here that belong to nothing any more. Only `engine` calls it.

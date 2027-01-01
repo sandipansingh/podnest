@@ -56,7 +56,7 @@ pub use wildcard::{Acme, look_after_wildcard};
 
 use crate::{
     Engine, compose,
-    routes::{Certificate, HERE, Site, Tls},
+    routes::{Certificate, HERE, Life, Site, Tls},
     site_rules::certificates,
     sites,
     work::{Every, Handler},
@@ -176,7 +176,10 @@ pub async fn look(engine: &Arc<Engine>, service_id: Option<&str>) -> Result<()> 
     let mut failed = None;
     for (server_id, rows) in by_server {
         // Not every server can do this yet.
-        let Ok(server) = Server::find(engine, &server_id, several_teams).await else { continue };
+        let hosts = rows.iter().map(|(row, _)| &*row.host);
+        let Ok(server) = Server::find(engine, &server_id, hosts, several_teams).await else {
+            continue;
+        };
         let work: Vec<_> = rows
             .into_iter()
             .map(|(row, shown)| {
@@ -248,6 +251,11 @@ fn pause(row: &domains::Model, check: &Check, now: i64) -> i64 {
     }
 }
 
+/// A DNS server that does not answer changes nothing.
+fn away_since(silent: bool, away: bool, before: Option<i64>, now: i64) -> Option<i64> {
+    if silent { before } else { away.then(|| before.unwrap_or(now)) }
+}
+
 /// What visitors of a domain find behind it.
 enum Shown {
     Yes,
@@ -265,8 +273,8 @@ struct Server<'a> {
     here: String,
     /// Its public addresses, as far as they are known.
     addresses: Vec<IpAddr>,
-    /// Empty if no certificates are needed.
-    certificates: Option<HashSet<String>>,
+    /// Those that Caddy got, by their names. Empty if none are needed.
+    certificates: Option<HashMap<String, Option<Life>>>,
     /// The ones that people brought and that Caddy gets.
     own: Vec<Certificate>,
     /// Visitors come through Cloudflare's tunnel.
@@ -283,7 +291,12 @@ struct Seen {
 }
 
 impl<'a> Server<'a> {
-    async fn find(engine: &'a Engine, id: &str, several_teams: bool) -> Result<Self> {
+    async fn find(
+        engine: &'a Engine,
+        id: &str,
+        hosts: impl Iterator<Item = &str>,
+        several_teams: bool,
+    ) -> Result<Self> {
         let caddy = engine.caddy(id).await?;
         let host = if id == LOCAL_SERVER {
             // Its record was checked when Podnest was installed.
@@ -306,7 +319,13 @@ impl<'a> Server<'a> {
                 if let Some(refused) = engine.refused.lock().await.get(id) {
                     own.retain(|own| !refused.iter().any(|(id, _)| *id == own.id));
                 }
-                (Some(caddy.certificates().await?), own)
+                let wanted: HashSet<_> =
+                    hosts.flat_map(|host| [Some(host.to_owned()), above(host)]).flatten().collect();
+                let mut all = caddy.certificates(wanted).await?;
+                // Caddy keeps the files of those that ended.
+                let now = engine.cx.clock.now_ms();
+                all.retain(|_, life| life.is_none_or(|life| life.ends_at > now));
+                (Some(all), own)
             }
             Tls::Tunnel { .. } | Tls::Off => (None, Vec::new()),
         };
@@ -353,8 +372,7 @@ impl<'a> Server<'a> {
         }
         let active = (right && proven) || row.status == ACTIVE;
         let brought = self.own.iter().any(|own| own.facts.covers(host));
-        let ready = active
-            && (brought || self.certificates.as_ref().is_none_or(|names| covers(names, host)));
+        let ready = active && (brought || self.certificates.is_none() || self.got(host).is_some());
         // Caddy only asks for certificates of names that lead somewhere.
         let live = !matches!(shown, Shown::NotYet | Shown::Nothing(_));
         let since = if live { before.active_since.unwrap_or(now) } else { now };
@@ -384,6 +402,10 @@ impl<'a> Server<'a> {
             } else {
                 None
             };
+        }
+        let ends_at = if ready && live { self.not_renewed(host, now) } else { None };
+        if let (None, Some(ends_at)) = (&problem, ends_at) {
+            problem = Some(self.why_not_renewed(&row, ends_at).await?);
         }
         if let (true, None, Shown::Another(why)) = (active, &problem, shown) {
             problem = Some(why);
@@ -416,10 +438,57 @@ impl<'a> Server<'a> {
             ready: ready && live,
             active_since: active.then_some(since),
             checked_at: now,
+            away_since: away_since(seen.silent, active && !right, before.away_since, now),
+            no_certificate_since: (active && live && !ready)
+                .then(|| before.no_certificate_since.unwrap_or(now)),
+            not_renewed_ends_at: ends_at,
         };
         let new = self.save(&row, active, check).await?;
         // Caddy may still have the one that ends. It ignores a config that changes nothing.
         Ok(new || changed || unused)
+    }
+
+    /// The certificate that Caddy got for this host. It may not know how long it is good.
+    fn got(&self, host: &str) -> Option<Option<Life>> {
+        let all = self.certificates.as_ref()?;
+        let names = [Some(host.to_owned()), above(host)];
+        names.into_iter().flatten().filter_map(|name| all.get(&name).copied()).max()
+    }
+
+    /// When the certificate that Podnest got ends, if there should be a new one for long.
+    fn not_renewed(&self, host: &str, now: i64) -> Option<i64> {
+        let mut own = self.own.iter().filter(|own| own.facts.covers(host)).peekable();
+        let life = if own.peek().is_none() {
+            self.got(host)??
+        } else {
+            let (facts, id) =
+                own.map(|own| (&own.facts, &own.id)).max_by_key(|(facts, _)| facts.expires_at)?;
+            // Its team hears about one that it brought itself.
+            if !id.starts_with(star::ID) {
+                return None;
+            }
+            Life { ends_at: facts.expires_at, starts_at: facts.starts_at }
+        };
+        is_late(life, now).then_some(life.ends_at)
+    }
+
+    async fn why_not_renewed(&self, row: &domains::Model, ends_at: i64) -> Result<String> {
+        let (host, now) = (&row.host, self.engine.cx.clock.now_ms());
+        let ends = match (ends_at - now) / DAY {
+            0 => "in less than a day".to_owned(),
+            1 => "in 1 day".to_owned(),
+            days => format!("in {days} days"),
+        };
+        let why = if star_of(host).is_some() {
+            let states = star_states(self.engine.cx.db.read(), [&*row.id]).await?;
+            let problem = states.into_values().next().and_then(|state| state.problem);
+            problem.unwrap_or_else(|| "Check the DNS account that it uses.".to_owned())
+        } else {
+            "Let's Encrypt must reach this server from the internet on the ports 80 and 443. \
+             Podnest keeps trying."
+                .to_owned()
+        };
+        Ok(format!("The certificate of {host} ends {ends}, and there is no new one yet. {why}"))
     }
 
     /// Podnest gets no certificate for a star by itself, so it says what the person can do.
@@ -628,8 +697,17 @@ async fn ask_with_https(address: SocketAddr, host: &str) -> reqwest::Result<Stri
 
 /// Whether a certificate for these names is good for the host.
 pub(crate) fn covers(names: &HashSet<String>, host: &str) -> bool {
-    let wildcard = host.split_once('.').map(|(_, above)| format!("*.{above}"));
-    names.contains(host) || wildcard.is_some_and(|name| names.contains(&name))
+    names.contains(host) || above(host).is_some_and(|name| names.contains(&name))
+}
+
+/// The star that covers the host, such as `*.shop.com`.
+fn above(host: &str) -> Option<String> {
+    host.split_once('.').map(|(_, above)| format!("*.{above}"))
+}
+
+/// Podnest and Caddy renew when a third of the time is left. Now they have tried for long.
+fn is_late(life: Life, now: i64) -> bool {
+    life.ends_at - now <= (14 * DAY).min((life.ends_at - life.starts_at) / 5)
 }
 
 fn kind(ip: IpAddr) -> &'static str {
@@ -734,6 +812,25 @@ mod tests {
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn a_silent_dns_server_does_not_change_since_when_a_domain_is_away() {
+        assert_eq!(away_since(false, true, None, 5), Some(5));
+        assert_eq!(away_since(false, true, Some(3), 5), Some(3));
+        assert_eq!(away_since(false, false, Some(3), 5), None);
+        assert_eq!(away_since(true, true, None, 5), None);
+        assert_eq!(away_since(true, true, Some(3), 5), Some(3));
+    }
+
+    #[test]
+    fn a_certificate_is_late_long_after_it_should_have_been_renewed() {
+        let life = |days| Life { starts_at: 0, ends_at: days * DAY };
+        assert!(!is_late(life(90), 75 * DAY));
+        assert!(is_late(life(90), 76 * DAY));
+        // One for a week is renewed two days before.
+        assert!(!is_late(life(7), 5 * DAY));
+        assert!(is_late(life(7), 6 * DAY));
     }
 
     #[test]

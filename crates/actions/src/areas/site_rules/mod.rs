@@ -70,6 +70,8 @@ pub struct Rules {
     /// Texts get smaller on their way to visitors.
     pub compress: bool,
     pub bots: Bots,
+    /// Search engines may list the free addresses. They may always list a domain of a person.
+    pub searchable: bool,
     pub login: Option<Login>,
 }
 
@@ -120,6 +122,8 @@ pub struct Shown {
     pub compress: bool,
     #[serde(default)]
     pub bots: Bots,
+    #[serde(default)]
+    pub searchable: bool,
     pub login: Option<ShownLogin>,
 }
 
@@ -154,6 +158,9 @@ impl Shown {
         if self.bots != Bots::default() {
             all["bots"] = json!(self.bots);
         }
+        if self.searchable {
+            all["searchable"] = json!(true);
+        }
         all
     }
 
@@ -167,6 +174,7 @@ impl Shown {
             redirects,
             compress,
             bots,
+            searchable,
             login: _,
         } = self;
         Rules {
@@ -178,6 +186,7 @@ impl Shown {
             redirects,
             compress,
             bots,
+            searchable,
             login,
         }
     }
@@ -242,7 +251,8 @@ pub async fn all(cx: &Cx) -> Result<HashMap<String, Rules>> {
 }
 
 /// For every action that makes a copy of a service, or brings one up to date. Without it, everyone
-/// could open the copy of an app that needs a password. The copy is not in maintenance.
+/// could open the copy of an app that needs a password. The copy is not in maintenance, and search
+/// engines do not list its free address, because it can be a preview.
 ///
 /// What only the copy has against visitors stays, as a person may have set it there.
 pub async fn copy(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()> {
@@ -250,11 +260,12 @@ pub async fn copy(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()> {
         settings::Entity::find().filter(settings::Column::Key.eq(key(id))).one(&**tx).await
     };
     let Some(original) = row(from).await? else { return Ok(()) };
-    let mut rules = Rules { maintenance: false, ..whole(cx, from, &original)? };
+    let mut rules = Rules { maintenance: false, searchable: false, ..whole(cx, from, &original)? };
     if let Some(row) = row(to).await?
         && let Ok(own) = whole(cx, to, &row)
     {
         rules.maintenance = own.maintenance;
+        rules.searchable = own.searchable;
         rules.login = rules.login.or(own.login);
         if rules.allow_ips.is_empty() {
             rules.allow_ips = own.allow_ips;
@@ -300,11 +311,23 @@ fn show(rules: Rules) -> Shown {
         redirects,
         compress,
         bots,
+        searchable,
         login,
     } = rules;
     let login =
         login.map(|login| ShownLogin { version: login.version(), username: login.username });
-    Shown { maintenance, pages, allow_ips, block_ips, headers, redirects, compress, bots, login }
+    Shown {
+        maintenance,
+        pages,
+        allow_ips,
+        block_ips,
+        headers,
+        redirects,
+        compress,
+        bots,
+        searchable,
+        login,
+    }
 }
 
 /// Changes the rules of a service. What is `None` stays, and a list replaces the whole list.
@@ -322,6 +345,8 @@ pub struct ChangeSiteRules {
     pub compress: Option<bool>,
     #[serde(default)]
     pub bots: Option<Bots>,
+    #[serde(default)]
+    pub searchable: Option<bool>,
     /// `Some(None)` lets people in without a password.
     #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
     pub login: Option<Option<Login>>,
@@ -346,6 +371,7 @@ impl ChangeSiteRules {
             redirects: None,
             compress: None,
             bots: None,
+            searchable: None,
             login: None,
         }
     }
@@ -384,6 +410,7 @@ impl ChangeSiteRules {
                 Some(new) => new.check()?,
                 None => now.bots,
             },
+            searchable: self.searchable.unwrap_or(now.searchable),
             login: self.login.clone().unwrap_or(now.login),
         })
     }
@@ -499,6 +526,7 @@ impl Action for ChangeSiteRules {
             redirects: self.redirects.as_ref().map(|_| before.redirects),
             compress: self.compress.map(|_| before.compress),
             bots: self.bots.as_ref().map(|_| before.bots),
+            searchable: self.searchable.map(|_| before.searchable),
             login: self.login.as_ref().map(|_| before.login),
         };
         let undo = if lost {

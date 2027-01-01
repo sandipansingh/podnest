@@ -1,7 +1,7 @@
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { type PointerEvent, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { useNow } from '../../ui/now'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { ago } from '../deploys/words'
 import type { Item } from './facts'
 import { layout } from './layout'
@@ -169,7 +169,7 @@ function Words({ item, more, focus }: WordsProps) {
   return (
     <>
       <span className="flex items-center gap-3">
-        <Tile of={markOf(item, more)} />
+        <AppTile id={item.id} of={markOf(item, more)} />
         <span className="min-w-0 flex-1 leading-snug">
           <ItemLink
             item={item}

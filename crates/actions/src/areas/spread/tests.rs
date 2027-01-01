@@ -363,7 +363,8 @@ async fn several_copies_and_a_port_exclude_each_other() {
             result.map(|_| ()).expect_err("refused").public_message()
         };
         let ports = |ports: Vec<WantedPort>| SetPorts { service_id: app.clone(), ports };
-        let game = WantedPort { container: 7777, server: None, protocol: PortProtocol::Udp };
+        let game =
+            WantedPort { container: 7777, protocol: PortProtocol::Udp, ..Default::default() };
         done(run(&shop.cx, owner, ports(vec![game])).await);
         let two = refused(run(&shop.cx, owner, copies_here(app, 2)).await);
         assert!(two.contains("ports of the server"), "{two}");
@@ -399,7 +400,8 @@ async fn the_highest_number_of_copies_counts() {
         assert!(away.contains("when it is busy"), "{away}");
         let volume = refused(run(&shop.cx, owner, CreateVolume::new(app, "data", "/data")).await);
         assert!(volume.contains("one copy"), "{volume}");
-        let game = WantedPort { container: 7777, server: None, protocol: PortProtocol::Udp };
+        let game =
+            WantedPort { container: 7777, protocol: PortProtocol::Udp, ..Default::default() };
         let ports = |ports: Vec<WantedPort>| SetPorts { service_id: app.clone(), ports };
         let port = refused(run(&shop.cx, owner, ports(vec![game])).await);
         assert!(port.contains("several copies"), "{port}");

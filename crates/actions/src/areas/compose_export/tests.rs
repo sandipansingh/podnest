@@ -282,9 +282,17 @@ async fn an_app_keeps_its_volumes_ports_and_docker_options() {
         let secret = Secret::from("hunter2-in-a-file");
         let file = done(cx, team, CreateFile::new(&app, "Rules", "/etc/rules", secret)).await;
         done(cx, team, AddServerFolder::new(&app, "Films", "/mnt/films", true, "/films")).await;
-        let port =
-            |server, protocol| WantedPort { container: 7000, server: Some(server), protocol };
-        let ports = vec![port(7000, PortProtocol::Tcp), port(7001, PortProtocol::Udp)];
+        let port = |container, server, protocol, local_only| WantedPort {
+            container,
+            server: Some(server),
+            protocol,
+            local_only,
+        };
+        let ports = vec![
+            port(7000, 7000, PortProtocol::Tcp, false),
+            port(7000, 7001, PortProtocol::Udp, false),
+            port(7002, 7002, PortProtocol::Tcp, true),
+        ];
         done(cx, team, SetPorts { service_id: app, ports }).await;
 
         let files = shop.export().await;
@@ -294,6 +302,8 @@ async fn an_app_keeps_its_volumes_ports_and_docker_options() {
         for text in [
             "7000:7000",
             "7001:7000/udp",
+            "127.0.0.1:7002:7002",
+            "opens port 7002 only to this computer",
             "game-maps:/maps",
             &file,
             "/mnt/films:/films:ro",

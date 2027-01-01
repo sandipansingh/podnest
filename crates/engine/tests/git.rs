@@ -597,3 +597,27 @@ fn a_commit_at_github_can_say_that_it_is_not_deployed() {
 fn a_commit_at_bitbucket_can_say_that_it_is_not_deployed() {
     run(a_commit_can_say_that_it_is_not_deployed("bitbucket"));
 }
+
+#[test]
+fn the_log_says_that_files_are_in_git_lfs() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "gitlab").await;
+        let pointer = format!(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 9\n",
+            "a".repeat(64)
+        );
+        let commit = shop.app.push(&[
+            ("Dockerfile", world::SITE),
+            ("www/index.html", "one"),
+            ("www/a.png", &pointer),
+            (".gitattributes", "*.png filter=lfs\n"),
+        ]);
+        shop.pushed(&commit).await;
+        let deploy = shop.deploys().await.pop().unwrap();
+        let log = world.log(&deploy.id).await.join("\n");
+        assert_eq!(deploy.state, DeployState::Ready, "{log}");
+        assert!(log.contains("Git LFS") && log.contains("\"www/a.png\""), "{log}");
+        shop.shows("/", "one").await;
+    });
+}

@@ -13,7 +13,7 @@ choose:
 - **Update by itself**, at the hour and time zone you choose. It is a normal deploy, so the old
   version stays live if the new one does not work.
 
-**Experimental**, after version 0.1.5-preview.4. Not tried with a real registry such as Docker Hub.
+**Experimental**, from version 0.1.5-preview.5. Not tried with a real registry such as Docker Hub.
 
 ## What counts as newer
 

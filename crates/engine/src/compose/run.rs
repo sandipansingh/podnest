@@ -15,6 +15,7 @@ use tokio::time::{Instant, sleep};
 
 use super::{
     COMPOSE, files,
+    missing::explain,
     plan::{
         DOOR, FILES, MADE_FROM, Planned, container_name, last_name, next_name, open_door, plan,
     },
@@ -87,6 +88,18 @@ fn now_at(found: &Found, beside: &Beside, name: &str) -> String {
 
 /// Makes the containers what the version says. What is right already keeps running.
 pub(super) async fn apply(
+    engine: &Engine,
+    found: &Found,
+    version: &Version,
+    mode: Mode,
+    end: Instant,
+    log: Option<&log::Writer>,
+) -> Result<Beside> {
+    let applied = change(engine, found, version, mode, end, log).await;
+    applied.map_err(|error| explain(version, error))
+}
+
+async fn change(
     engine: &Engine,
     found: &Found,
     version: &Version,
@@ -355,6 +368,17 @@ async fn look(host: &dyn Host, version: &Version, name: &str, container: &str) -
 /// Waits until every container works and every page answers. Fails with the reason a person should
 /// read.
 pub(super) async fn check(
+    engine: &Engine,
+    found: &Found,
+    version: &Version,
+    beside: &Beside,
+    end: Instant,
+) -> Result<()> {
+    let works = works(engine, found, version, beside, end).await;
+    works.map_err(|error| explain(version, error))
+}
+
+async fn works(
     engine: &Engine,
     found: &Found,
     version: &Version,

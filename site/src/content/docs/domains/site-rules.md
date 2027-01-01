@@ -19,11 +19,15 @@ Open the app and choose **Site rules**. The rules cover all addresses of the app
   (308) stays in people's browsers, so try it without first.
 - **Compression:** HTML, CSS, JSON and other texts get smaller on their way, so pages load faster on
   slow lines. It is off at first. If your app compresses already, nothing changes.
+- **Search engines:** the free address from Podnest and the addresses of previews and single deploys ask
+  search engines not to list them (`X-Robots-Tag: noindex`). Your own domains never do. If your app has
+  no domain of its own and people should find it, choose **Let search engines list it**. A header
+  `X-Robots-Tag` that you set yourself wins. Copies and previews of the app start without this choice.
 - **Headers:** added to every answer. A header on a domain wins over one here.
 - **Own pages:** your HTML for errors and maintenance, up to 64 KB. Programs still get what the app
   answers.
 
-**Bots** comes after version 0.1.5-preview.4. It is a simple filter, not a full firewall. A bot that lies about its name gets through.
+**Bots** works from version 0.1.5-preview.5. It is a simple filter, not a full firewall. A bot that lies about its name gets through.
 AI search and assistants that a person sends still get in. Add their names if you do not want them.
 WordPress paths such as `/wp-login.php` are not on the list of break-in tries, because a WordPress site
 needs them. If your app is not WordPress, add them to the closed paths. The addresses of single deploys

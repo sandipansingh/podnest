@@ -16,7 +16,7 @@ A database belongs to a project, so create a project first.
 1. Open **Databases** and choose **New database**.
 2. Pick the **kind**.
 3. Give it a **name**. Apps reach it under this name, so its address stays the same later.
-4. Pick the **project** and the **version**. The version cannot be changed later.
+4. Pick the **project** and the **version**. Later you can [update it](/docs/databases/versions/) (from version 0.1.5-preview.5).
 5. Choose **Create database**.
 
 The first one of a kind takes longer, because the server downloads the image first.
@@ -35,7 +35,7 @@ A database gets 1 GB of memory unless you choose another limit.
 | [Access from the internet](/docs/databases/access/) | Opening it to programs elsewhere, and changing the password |
 | [Backups](/docs/databases/backups/) | Copies by hand or on a schedule |
 | [Restore and checks](/docs/databases/restore/) | Bringing data back, and knowing that a backup works |
-| [Where backups are kept](/docs/databases/backup-stores/) | A folder, S3, SFTP or WebDAV |
+| [Where backups are kept](/docs/databases/backup-stores/) | A folder, S3, SFTP, WebDAV, Azure or Google Drive |
 
 A database can also be stopped, started and restarted from its page.
 

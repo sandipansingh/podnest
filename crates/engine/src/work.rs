@@ -18,10 +18,11 @@ use std::{
 
 use anyhow::anyhow;
 use futures_util::future::BoxFuture;
+use podnest_actions::areas::deploys::turns;
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::servers,
-    queue::{self, HEARTBEAT_EVERY, Job, JobKind},
+    queue::{self, Beside, HEARTBEAT_EVERY, Job, JobKind},
     sea_orm::{EntityTrait, Iterable},
 };
 use tokio::{
@@ -86,8 +87,16 @@ impl Work {
                 if kind == JobKind::Deploy && !repair::may_build(engine, id).await? {
                     continue;
                 }
+                let beside = match kind {
+                    JobKind::Deploy => {
+                        let checking = engine.checking.all();
+                        turns::beside(cx.db.read(), id, at_once as usize, &checking).await?
+                    }
+                    _ => Beside::default(),
+                };
+                let (clock, worker) = (&*cx.clock, &engine.worker);
                 while let Some(job) =
-                    queue::claim(&cx.db, &*cx.clock, &engine.worker, id, kind, at_once).await?
+                    queue::claim_beside(&cx.db, clock, worker, id, kind, at_once, &beside).await?
                 {
                     let work = self.clone();
                     self.spawn(async move { work.finish(job).await });

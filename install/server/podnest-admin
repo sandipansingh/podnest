@@ -43,6 +43,9 @@ Usage: podnest-admin <command>
                                the new certificates first, and changes nothing if that fails
          [--or-go-back]        Use the old domains again if the dashboard does not answer at the new one
   change-domain --back         Use the domains from before again
+  stop-sites                   Stop Caddy, so that nobody can open a site or the dashboard. It stays
+                               stopped until "start-sites", also after a restart or an update
+  start-sites                  Let visitors in again
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
@@ -156,7 +159,7 @@ start() {
   if uses_postgres; then
     compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
   fi
-  compose --progress quiet up -d --no-recreate caddy
+  sites_stay_stopped || compose --progress quiet up -d --no-recreate caddy
   compose --progress quiet up -d --no-deps web engine
   wait_until_healthy || return 1
   # Its database may be older than the last change of the domains. No app may get the dashboard's old name.
@@ -175,6 +178,21 @@ healthy() {
   [ $ok = 0 ] && answers --noproxy localhost --unix-socket "$data/run/engine/engine.sock" http://localhost/health
 }
 restarts() { docker inspect -f '{{.RestartCount}}' podnest-web podnest-engine 2>/dev/null | awk '{ n += $1 } END { print n + 0 }'; }
+# Without its restart rule, Docker and engine both leave a stopped Caddy alone.
+sites_stay_stopped() {
+  [ "$(docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' podnest-caddy 2>/dev/null)" = "false no" ]
+}
+stop_sites() {
+  confirm "Stop all sites and the dashboard now? Nobody can open them until: podnest-admin start-sites"
+  docker update --restart no podnest-caddy >/dev/null && docker stop podnest-caddy >/dev/null || fail "Caddy could not be stopped."
+  say "All sites are stopped. To let visitors in again, run: podnest-admin start-sites"
+}
+start_sites() {
+  local said
+  said=$({ docker update --restart unless-stopped podnest-caddy && docker start podnest-caddy; } 2>&1 >/dev/null) || fail "Caddy could not start: $said"
+  say "Visitors can open the sites again."
+}
+
 wait_until_healthy() {
   local until=$((SECONDS + ${PODNEST_HEALTH_SECONDS:-180})) before
   before=$(restarts)
@@ -354,6 +372,7 @@ update_caddy() {
     say "When that suits you, run: podnest-admin update --with-caddy"
     return 0
   fi
+  ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
   docker pull -q "$wanted" >/dev/null || fail "Could not download $wanted. Caddy was not changed."
   confirm "Replace Caddy now? All sites pause for a few seconds."
   networks=$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' podnest-caddy)
@@ -564,6 +583,7 @@ get_certificates() { # tls, names...
 
 change_domain() {
   local domain apps tls new_tls='' before wanted name names site until check=() skip=0 tunnel=0 or_back=0 last=''
+  ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
   before=$(domains_of_now)
   domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN) tls=$(setting PODNEST_TLS)
   if [ "${1:-}" = --back ]; then
@@ -859,6 +879,7 @@ status() {
   for part in $(find "$copies" -maxdepth 1 \( -name '*_update' -o -name '*_undone' -o -name '*_sqlite' \) 2>/dev/null | sort); do
     say "  copy to go back to: $(basename "$part")"
   done
+  ! sites_stay_stopped || say "  All sites are stopped on purpose. To start them, run: podnest-admin start-sites"
   [ ! -e "$marker" ] || say "  An update was cut off. Run: podnest-admin recover"
 }
 
@@ -998,7 +1019,7 @@ main() {
       only_one "$command"
       "$command" "$@"
       ;;
-    change-domain | recovery-file | use-postgres | restore-database | restore-server)
+    change-domain | stop-sites | start-sites | recovery-file | use-postgres | restore-database | restore-server)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "${command//-/_}" "$@"

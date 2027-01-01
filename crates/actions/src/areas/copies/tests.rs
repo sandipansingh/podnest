@@ -19,6 +19,7 @@ use crate::{
         env_vars::CreateEnvVar,
         environments::CreateEnvironment,
         gate,
+        notes::{SetNote, note_of},
         projects::CreateProject,
         services::{CreateService, SourceSpec},
         site_rules,
@@ -184,6 +185,8 @@ async fn a_copied_project_works_on_its_own() {
         let mut rules = site_rules::ChangeSiteRules::new(&shop.app);
         rules.allow_ips = Some(vec!["203.0.113.7".into()]);
         shop.go(rules).await;
+        let note = SetNote { service_id: shop.app.clone(), text: Some("Ask Dana first".into()) };
+        shop.go(note).await;
         // Saved without its action, which needs a real connection to GitHub.
         let waits = settings::ActiveModel {
             id: Set("set_waits".into()),
@@ -228,6 +231,8 @@ async fn a_copied_project_works_on_its_own() {
         // Nor does it deploy what failed its tests.
         assert!(deploy_waits::rule(shop.db.read(), &app.id).await.unwrap().is_some());
         assert!(!gate::is_on(shop.db.read(), &database.id).await.unwrap());
+        let note = note_of(shop.db.read(), &app.id).await.unwrap();
+        assert_eq!(note.as_deref(), Some("Ask Dana first"));
 
         undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
         assert_eq!(shop.services(&environments[0].id).await, []);

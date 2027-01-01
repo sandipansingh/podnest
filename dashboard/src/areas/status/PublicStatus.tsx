@@ -144,7 +144,7 @@ function Now({ status, lost }: { status: Shown; lost: boolean }) {
     ? { look: 'asleep' as const, text: 'No new numbers' }
     : headline(status)
   // Without any check, "Checked" would not be true.
-  const checked = status.apps.some((app) => app.state !== 'not_measured')
+  const checked = status.apps.some((app) => app.state === 'up' || app.state === 'down')
   const Icon = icons[look]
   return (
     <section

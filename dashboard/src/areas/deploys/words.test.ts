@@ -117,6 +117,14 @@ test('a running deploy says which step it is', () => {
   expect(stepNow(deploy())).toBeUndefined()
 })
 
+test('a waiting deploy says what it waits for', () => {
+  const waits = deploy({ state: 'queued', waits_for: 'Waits for My Blog, deploy 2' })
+  expect(stepNow(waits)).toBe('Waits for My Blog, deploy 2')
+  // An older answer can still be on the page when it has started.
+  expect(stepNow({ ...waits, state: 'building' })).toBe('Step 2 of 5: Build')
+  expect(stepNow(deploy({ state: 'queued' }))).toBe('Step 1 of 5: Wait for its turn')
+})
+
 test("the reason is apart from the app's own lines", () => {
   expect(reasonOf('It stopped. Its last lines:\nboom\n  at x')).toEqual({
     text: 'It stopped. Its last lines:',

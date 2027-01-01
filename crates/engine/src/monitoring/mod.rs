@@ -1,5 +1,6 @@
 //! Finds sites, disks and servers in trouble, and tells the team. `check` runs once a minute, and
-//! so does `Meter::measure`, which saves what apps and servers use.
+//! so does `Meter::measure`, which saves what apps and servers use, and compares it with what there
+//! is.
 //!
 //! `check` keeps nothing in memory. What has to be remembered is in the database: the last answers
 //! of a site in `uptime_checks`, and what the team already knows in `alerts`.
@@ -10,11 +11,12 @@
 //! measured, while the setting `monitoring.enabled` is `true`.
 
 mod disks;
+mod limits;
 pub mod notify;
 mod servers;
 mod sites;
 pub mod space;
-mod trouble;
+pub(crate) mod trouble;
 mod usage;
 mod work;
 

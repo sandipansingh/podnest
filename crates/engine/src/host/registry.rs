@@ -109,6 +109,60 @@ pub fn without_answer(error: Error, image: &str) -> Error {
     }
 }
 
+/// Whether a registry allows no more downloads, in what Docker or the builder says.
+pub fn is_limit(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    // The builder repeats the whole command of a step that failed.
+    !reason.contains("did not complete successfully")
+        && ["toomanyrequests", "429 too many requests"].iter().any(|word| reason.contains(word))
+}
+
+/// The error for it. Every team may read it, because nothing in it comes from the registry.
+pub fn limited(image: &str, has_login: bool) -> Error {
+    let registry = title(image);
+    let whose = if has_login { "with this account" } else { "from this server" };
+    Error::invalid(
+        "image",
+        format!(
+            "{registry} allows no more downloads {whose} for now, so the image {image} could not \
+             be downloaded. Try again later."
+        ),
+    )
+}
+
+/// Adds what helps against that limit, where a person can choose a connection. `choose` says how.
+pub fn advise(error: Error, image: &str, choose: &str) -> Error {
+    if error.public_message() != limited(image, false).public_message() {
+        return error;
+    }
+    let message = format!(
+        "{} Or add a connection to {} with your own account under Settings, Connections, and \
+         {choose}.",
+        error.public_message(),
+        host_in(image)
+    );
+    Error::invalid("image", message)
+}
+
+fn title(image: &str) -> String {
+    match host_in(image) {
+        "Docker Hub" => "Docker Hub".to_owned(),
+        host => format!("The registry {host}"),
+    }
+}
+
+/// As a person wrote it, with its port.
+fn host_in(image: &str) -> &str {
+    let host = image.split_once('/').map(|(host, _)| host);
+    host.filter(|_| registry_of(image).is_some()).unwrap_or("Docker Hub")
+}
+
+/// The image that the builder asked a registry about when it failed.
+pub fn image_in(error: &str) -> Option<&str> {
+    let (_, rest) = error.split_once("source metadata for ")?;
+    rest.split([' ', '\n']).next()?.strip_suffix(':').filter(|image| image.len() < 300)
+}
+
 /// The host and port in an image's name, as Docker reads it. `None` for Docker Hub.
 fn registry_of(image: &str) -> Option<(&str, u16)> {
     let (first, _) = image.split_once('/')?;
@@ -202,5 +256,61 @@ mod tests {
         assert!(told.public_message().contains("a.example/b"));
         let kept = without_answer(Error::invalid("image", "was not found"), "a.example/b");
         assert!(kept.public_message().contains("was not found"));
+    }
+    #[test]
+    fn a_limit_is_known_by_the_words_of_the_programs() {
+        for reason in [
+            "toomanyrequests: You have reached your unauthenticated pull rate limit. \
+             https://www.docker.com/increase-rate-limit",
+            "unexpected status from HEAD request to https://registry-1.docker.io/v2/library/a/\
+             manifests/1: 429 Too Many Requests",
+            "error from registry: retry-after: 1ms, allowed: 44000/minute, toomanyrequests",
+        ] {
+            assert!(is_limit(reason), "{reason}");
+        }
+        for reason in [
+            "unexpected status: 500 Internal Server Error",
+            "sha256:429 was not found",
+            "process \"/bin/sh -c echo 429 Too Many Requests\" did not complete successfully: \
+             exit code: 1",
+        ] {
+            assert!(!is_limit(reason), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_connection_is_advised_only_where_there_is_none() {
+        let told = |error: Error| error.public_message();
+        let without = told(advise(limited("nginx:1", false), "nginx:1", "choose it"));
+        assert!(without.starts_with("Docker Hub allows no more downloads from this server"));
+        assert!(without.contains("add a connection to Docker Hub"), "{without}");
+        let with = told(advise(limited("ghcr.io/a/b", true), "ghcr.io/a/b", "choose it"));
+        assert!(
+            with.starts_with("The registry ghcr.io allows no more downloads with this account")
+        );
+        assert!(!with.contains("add a connection"), "{with}");
+        assert_eq!(told(advise(Error::conflict("no"), "nginx:1", "choose it")), "no");
+        // Every team may read it.
+        assert_eq!(
+            told(without_answer(limited("nginx:1", false), "nginx:1")),
+            told(limited("nginx:1", false))
+        );
+    }
+
+    #[test]
+    fn a_base_image_is_found_in_what_the_builder_says() {
+        for (error, image) in [
+            (
+                "failed to solve: node:22: failed to resolve source metadata for \
+                 docker.io/library/node:22: failed to copy: 429 Too Many Requests",
+                Some("docker.io/library/node:22"),
+            ),
+            (
+                "failed to copy: https://production.cloudflare.docker.com/: 429 Too Many Requests",
+                None,
+            ),
+        ] {
+            assert_eq!(image_in(error), image);
+        }
     }
 }
