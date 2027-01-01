@@ -500,8 +500,9 @@ fn a_version_that_does_not_work_on_one_server_does_not_go_live() {
         world.act(Spread::new(&app.id, [&b.id])).await;
         world.finish().await;
 
-        // It needs another app, which is only on the app's own server.
-        let needs = SITE.replace("CMD ", "CMD nslookup mail >/dev/null || exit 3; ");
+        // It needs another app, which is only on the app's own server. With the dot, because this
+        // nslookup otherwise adds the domain of the computer's network, such as GitHub's.
+        let needs = SITE.replace("CMD ", "CMD nslookup mail. >/dev/null || exit 3; ");
         assert_ne!(needs, SITE);
         app.push(&[("Dockerfile", &needs), ("www/index.html", "version two")]);
         let two = app.deploy().await;

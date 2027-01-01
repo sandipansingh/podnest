@@ -475,12 +475,14 @@ fn a_small_disk_of_another_server_gets_room_and_stops_there() {
         let others = versions(&here, 3).await;
         let mut all = Vec::new();
         while free_mb().await >= 2048 {
-            assert!(all.len() < 20, "the disk never fills up");
+            // Podnest itself keeps only 10.
+            assert!(all.len() < 10, "{} MB are still free", free_mb().await);
             order_due(&world.engine).await.unwrap();
             assert!(!is_busy(world.cx.db.read(), &server).await.unwrap(), "too early");
-            // 150 MB that nobody can make smaller, which other versions do not have.
+            // 320 MB that nobody can make smaller, which other versions do not have. Docker 28 keeps
+            // them once and Docker 29 twice, so 9 or 5 versions fill the disk.
             let dockerfile = format!(
-                "FROM busybox:1.37\nCOPY . /app\nRUN head -c 150000000 /dev/urandom > /{}\n\
+                "FROM busybox:1.37\nCOPY . /app\nRUN head -c 320000000 /dev/urandom > /{}\n\
                  CMD exec httpd -f -p $PORT -h /app/www\n",
                 all.len()
             );

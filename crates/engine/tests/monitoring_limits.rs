@@ -8,6 +8,7 @@ use monitoring_common::{GB, Install};
 use podnest_actions::areas::{
     autoscale::{Choice, choose},
     deploys::set_stopped,
+    services::Found,
 };
 use podnest_core::Clock;
 use podnest_db::{
@@ -94,6 +95,11 @@ async fn set_live(install: &Install, settings: Value) {
     tx.commit().await.unwrap();
 }
 
+async fn services_project(install: &Install) -> String {
+    let found = Found::find(install.db.read(), &install.service_id).await;
+    found.unwrap().place.project.id
+}
+
 async fn open_alerts(install: &Install) -> Vec<String> {
     let all = alerts::Entity::find().all(install.db.read()).await.unwrap();
     all.into_iter().filter(|a| a.state == AlertState::Open).map(|a| a.rule).collect()
@@ -115,6 +121,8 @@ async fn a_server_without_free_memory_sends_one_message_and_one_when_it_is_over(
         let [(event, title)] = &sent[..] else { panic!("{sent:?}") };
         assert_eq!(event, "server.memory_high");
         assert!(title.ends_with("% of its memory"), "{title}");
+        let page = format!("https://deploy.test/servers/{}", install.server_id);
+        assert_eq!(install.bodies().await[0]["url"], page);
         assert_eq!(open_alerts(&install).await, ["server.memory_high"]);
 
         server_uses(&install, 5);
@@ -209,11 +217,28 @@ async fn an_app_near_its_own_limit_is_reported() {
         let open = alerts::Entity::find().one(install.db.read()).await.unwrap().unwrap();
         assert_eq!(open.service_id.as_ref(), Some(&install.service_id));
         assert_eq!(open.team_id, install.team_id);
+        // The version is new, so nobody knows about 10 minutes yet.
+        let first = install.bodies().await[0]["text"].as_str().unwrap().to_owned();
+        assert!(first.contains("in the last 8 minutes."), "{first}");
 
         app_minutes(&install, 12, 100, 100).await;
         assert_eq!(install.events().await[2..], ["app.memory_ok", "app.memory_ok"]);
         app_minutes(&install, 35, 100, 495).await;
         assert_eq!(install.events().await[4..], ["app.cpu_high", "app.cpu_high"]);
+
+        let bodies = install.bodies().await;
+        assert!(bodies[2]["text"].as_str().unwrap().contains("in the last 10 minutes."));
+        // There may be more apps with this name.
+        let project = services_project(&install).await;
+        let page = format!("https://deploy.test/projects/{project}/apps/{}", install.service_id);
+        for body in bodies {
+            assert_eq!(body["url"], format!("{page}/usage"), "{body}");
+            let place = json!([
+                { "name": "Project", "value": "Shop" },
+                { "name": "Environment", "value": "production" },
+            ]);
+            assert_eq!(body["facts"], place);
+        }
     })
     .await;
 }

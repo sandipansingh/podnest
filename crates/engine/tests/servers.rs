@@ -324,6 +324,7 @@ impl Install {
             hosts: &self.servers,
             tls: Tls::Internal,
             apps_domain: None,
+            dashboard_domain: None,
         };
         monitoring::check(&watch).await.unwrap();
         let rows = alerts::Entity::find()

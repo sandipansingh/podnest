@@ -545,6 +545,9 @@ fn builds_with_a_local_railpack() {
         );
         fs::copy(program, dir.path().join("railpack")).unwrap();
         push(&bench, dir.path(), image);
+        // Docker needs it too: Railpack reads the app's files in a container before the build.
+        docker_ok(&["build", "-q", "-t", image, dir.path().to_str().unwrap()]);
+        bench.images.lock().unwrap().push(image.into());
 
         let mut request = bench.request(&app("own-steps"), Method::Auto);
         request.env = values();
