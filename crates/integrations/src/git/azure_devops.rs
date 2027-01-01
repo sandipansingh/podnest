@@ -260,6 +260,8 @@ fn pull_request(pull: PullRequestResource, created: Option<&str>) -> Result<Opti
         author: pull.created_by.and_then(|person| person.display_name),
         from_repo,
         changed_at: moment(created),
+        labels: None,
+        relabeled: false,
     })))
 }
 
@@ -636,6 +638,8 @@ mod tests {
             author: Some("Ada".into()),
             from_repo: Some("Web Team/shop".into()),
             changed_at: Some(1_798_675_201_000),
+            labels: None,
+            relabeled: false,
         };
         let read = hook(&body, Some(HOOK)).await.unwrap();
         assert_eq!(read, Some(HookEvent::PullRequest(expected)));

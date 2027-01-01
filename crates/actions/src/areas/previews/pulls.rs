@@ -10,7 +10,10 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{ClosePreview, Pull, UpdatePreview, Wanted, actions::OLD_NEWS, apps_of, refused::note};
+use super::{
+    ClosePreview, Pull, UpdatePreview, Wanted, actions::OLD_NEWS, all_details, apps_of,
+    refused::note,
+};
 use crate::{Actor, Cx, areas::git::SKIP, run};
 
 /// The name of the job's handler in `engine`, which looks whether a pull request changes what the
@@ -96,20 +99,31 @@ pub async fn received(
         if !pull.open {
             forget_look(cx, &app.id, pull.number).await?;
             note(cx, &app.id, pull, None).await?;
-            let Some(row) = open else { continue };
-            let close = ClosePreview { id: row.id, changed_at: pull.changed_at };
-            match run(cx, actor, close).await {
-                Ok(_) => count += 1,
-                Err(Error::Conflict { message }) => {
-                    tracing::warn!("pull request {} stays: {message}", pull.number);
-                }
-                Err(error) => return Err(error),
+            if let Some(row) = open {
+                count += usize::from(close(cx, actor, row, pull).await?);
             }
             continue;
         }
         let wanted = Wanted::read(db, &app.id).await?;
         let follows = source.branch.is_none_or(|branch| branch == pull.into);
         if !wanted.pulls || (open.is_none() && !follows) {
+            continue;
+        }
+        // Nothing new to build, and nobody waits for a label.
+        if pull.relabeled && wanted.label.is_none() {
+            continue;
+        }
+        if !wanted.takes(pull) {
+            forget_look(cx, &app.id, pull.number).await?;
+            note(cx, &app.id, pull, None).await?;
+            let Some(row) = open else { continue };
+            let details = all_details(db, [&*row.id]).await?;
+            if !details.get(&row.id).is_some_and(|details| details.asked) {
+                count += usize::from(close(cx, actor, row, pull).await?);
+            }
+            continue;
+        }
+        if pull.relabeled && open.is_some() {
             continue;
         }
         // An open one keeps its version.
@@ -127,6 +141,19 @@ pub async fn received(
         count += usize::from(made);
     }
     Ok(count)
+}
+
+/// `false` if a newer message about the pull request was here already.
+async fn close(cx: &Cx, actor: &Actor, row: previews::Model, pull: &Pull) -> Result<bool> {
+    let close = ClosePreview { id: row.id, changed_at: pull.changed_at };
+    match run(cx, actor, close).await {
+        Ok(_) => Ok(true),
+        Err(Error::Conflict { message }) => {
+            tracing::warn!("pull request {} stays: {message}", pull.number);
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Lets `engine` compare it with the folders that the app watches.

@@ -14,8 +14,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, LabelAnswer, PullAnswer,
+    PullRequest, PullState, Push, PushTarget, Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -135,11 +135,13 @@ struct MergeRequest {
     oldrev: Option<String>,
     source: Option<HookProject>,
     updated_at: Option<String>,
+    labels: Option<Vec<LabelAnswer>>,
 }
 
 #[derive(Default, Deserialize)]
 struct Changes {
     target_branch: Option<serde::de::IgnoredAny>,
+    labels: Option<serde::de::IgnoredAny>,
 }
 
 fn unclear() -> Error {
@@ -183,9 +185,11 @@ fn read_push(message: PushMessage) -> Result<Option<HookEvent>> {
 fn read_merge_request(message: MergeMessage) -> Result<Option<HookEvent>> {
     let request = message.object_attributes;
     let changed = request.oldrev.is_some() || message.changes.target_branch.is_some();
+    let mut relabeled = false;
     match request.action.as_deref() {
         Some("open" | "reopen" | "close" | "merge") => {}
         Some("update") if changed => {}
+        Some("update") if message.changes.labels.is_some() => relabeled = true,
         _ => return Ok(None),
     }
     Ok(Some(HookEvent::PullRequest(PullRequest {
@@ -202,6 +206,8 @@ fn read_merge_request(message: MergeMessage) -> Result<Option<HookEvent>> {
         author: None,
         from_repo: request.source.map(|source| source.path_with_namespace),
         changed_at: moment(request.updated_at.as_deref()),
+        labels: request.labels.map(|all| all.into_iter().map(|label| label.name).collect()),
+        relabeled,
     })))
 }
 
@@ -599,6 +605,8 @@ mod tests {
             author: None,
             from_repo: Some("acme/web/shop".into()),
             changed_at: Some(1_798_675_201_000),
+            labels: None,
+            relabeled: false,
         };
         assert_eq!(
             read(merge("open", "opened", 1)).await.unwrap(),
@@ -610,6 +618,18 @@ mod tests {
         }
         let fork = read(merge("reopen", "opened", 2)).await.unwrap();
         assert!(matches!(fork, Some(HookEvent::PullRequest(p)) if p.from_fork && p.open));
+    }
+
+    #[tokio::test]
+    async fn a_message_about_a_label_names_all_of_them() {
+        let mut body = merge("update", "opened", 1);
+        body["object_attributes"]["labels"] = json!([{ "id": 1, "title": "preview" }]);
+        body["changes"] =
+            json!({ "labels": { "previous": [], "current": [{ "title": "preview" }] } });
+        let Some(HookEvent::PullRequest(pull)) = read(body).await.unwrap() else {
+            panic!("not read")
+        };
+        assert!(pull.relabeled && pull.labels.unwrap() == ["preview"]);
     }
 
     #[tokio::test]

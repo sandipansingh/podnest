@@ -30,7 +30,7 @@ pub const BRANCHES: &str = "previews.branches";
 /// the queue that all teams share.
 const MOST_WAITING: usize = 20;
 /// No host allows longer ones.
-const LONGEST_NAME: usize = 250;
+pub(super) const LONGEST_NAME: usize = 250;
 
 /// A look at the branches of one app. There is never more than one that runs and one that waits, so
 /// an app holds at most one place in the queue, however many messages arrive.
@@ -49,6 +49,9 @@ pub struct BranchPush {
     pub branch: String,
     pub commit: String,
     pub message: Option<String>,
+    /// Whether a person asked for a preview of it.
+    #[serde(default)]
+    pub asked: bool,
     /// How often it was looked for already, and when it is due again.
     pub tries: usize,
     pub at: i64,
@@ -59,12 +62,15 @@ impl BranchJob {
     /// that is only looked for again gives way.
     fn join(&mut self, waiting: Self) {
         let new = std::mem::replace(&mut self.pushes, waiting.pushes);
-        for push in new {
+        for mut push in new {
             let same = self.pushes.iter().position(|old| old.branch == push.branch);
             match same {
-                Some(index) if push.tries == 0 => self.pushes[index] = push,
-                Some(_) => {}
-                None if self.pushes.len() < MOST_WAITING => self.pushes.push(push),
+                Some(index) if push.tries == 0 => {
+                    push.asked |= self.pushes[index].asked;
+                    self.pushes[index] = push;
+                }
+                Some(index) => self.pushes[index].asked |= push.asked,
+                None if push.asked || self.pushes.len() < MOST_WAITING => self.pushes.push(push),
                 None => tracing::warn!("too many branches of {} wait already", self.service_id),
             }
         }
@@ -82,11 +88,15 @@ pub async fn pushed(cx: &Cx, connection: &connections::Model, pushed: &Pushed) -
         return Ok(0);
     }
     let mut wants = Vec::new();
+    // Such as one that a person asked for.
+    let rows = open_of_branches(cx).await?;
+    let open =
+        |id: &str| rows.iter().any(|row| row.service_id == id && row.branch == pushed.branch);
     for (found, source) in apps_of(cx, connection, Some(&pushed.repo)).await? {
         let wanted = Wanted::read(cx.db.read(), &found.service.id).await?;
         // Without a branch it is the main one, which only `engine` can find out.
         let own = source.tag_pattern.is_none() && source.branch.as_ref() == Some(&pushed.branch);
-        if wanted.branches.take(&pushed.branch) && !own {
+        if !own && (wanted.branches.take(&pushed.branch) || open(&found.service.id)) {
             wants.push(found.service);
         }
     }
@@ -96,6 +106,7 @@ pub async fn pushed(cx: &Cx, connection: &connections::Model, pushed: &Pushed) -
             branch: pushed.branch.clone(),
             commit: pushed.commit.clone(),
             message: pushed.message.as_deref().and_then(first_line),
+            asked: false,
             tries: 0,
             at: now,
         };

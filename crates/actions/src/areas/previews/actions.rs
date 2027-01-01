@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{env_vars as vars, environments, jobs, previews, services, sources},
+    entities::{connections, env_vars as vars, environments, jobs, previews, services, sources},
     kinds::{DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
@@ -44,6 +44,7 @@ pub struct PreviewsState {
     pub branches: Branches,
     pub comments: bool,
     pub only_touched: bool,
+    pub label: Option<String>,
 }
 
 /// Says what of a service gets previews. What is empty stays as it is. Open previews that are no
@@ -60,6 +61,9 @@ pub struct SetPreviews {
     /// Whether a pull request has to change something in the folders that the app watches.
     #[serde(default)]
     pub only_touched: Option<bool>,
+    /// Only pull requests with this label. An empty text means all of them.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 impl SetPreviews {
@@ -75,6 +79,10 @@ impl SetPreviews {
         Self { only_touched: Some(only_touched), ..Self::none(service_id) }
     }
 
+    pub fn of_label(service_id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self { label: Some(label.into()), ..Self::none(service_id) }
+    }
+
     fn none(service_id: impl Into<String>) -> Self {
         Self {
             service_id: service_id.into(),
@@ -82,6 +90,7 @@ impl SetPreviews {
             branches: None,
             comments: None,
             only_touched: None,
+            label: None,
         }
     }
 
@@ -90,6 +99,14 @@ impl SetPreviews {
         after.pulls = self.on.unwrap_or(before.pulls);
         after.comments = self.comments.unwrap_or(before.comments);
         after.only_touched = self.only_touched.unwrap_or(before.only_touched);
+        if let Some(label) = &self.label {
+            let label = label.trim();
+            if label.chars().count() > LONGEST_LABEL || label.chars().any(char::is_control) {
+                let message = "A label has at most 255 characters, in one line.";
+                return Err(Error::invalid("label", message));
+            }
+            after.label = (!label.is_empty()).then(|| label.to_owned());
+        }
         if let Some(new) = &self.branches {
             after.branches = new.clone();
             for name in &mut after.branches.names {
@@ -116,6 +133,8 @@ impl SetPreviews {
 pub(super) const OLD_NEWS: &str = "A newer message about it was already here.";
 const MOST_PATTERNS: usize = 20;
 const LONGEST_PATTERN: usize = 200;
+/// As at GitLab. Other hosts allow less.
+const LONGEST_LABEL: usize = 255;
 
 register_action!(SetPreviews);
 
@@ -149,10 +168,22 @@ impl Action for SetPreviews {
                     .to_owned(),
             );
         }
-        let open = open_ones(tx, &self.service_id).await?;
-        let gone = open.iter().filter(|row| !after.keeps(row)).count();
+        let open = open_with_details(tx, &self.service_id).await?;
+        let gone = open.iter().filter(|(row, details)| !after.keeps(row, details)).count();
         if gone > 0 {
             warnings.push(format!("Open previews that are removed: {gone}."));
+        }
+        if after.label.is_some() && after.label != before.label {
+            if no_labels(tx, &self.service_id).await? {
+                return Err(Error::conflict(
+                    "This Git host does not tell Podnest about labels. GitHub, GitLab, Gitea and \
+                     Forgejo do.",
+                ));
+            }
+            if !open.is_empty() {
+                let message = "Open previews stay until something changes on their pull request.";
+                warnings.push(message.to_owned());
+            }
         }
         Ok(Change { before: json!(before), after: json!(after), warnings })
     }
@@ -161,8 +192,8 @@ impl Action for SetPreviews {
         let before = Wanted::read(&**tx, &self.service_id).await?;
         let after = self.after(&before)?;
         after.save(tx, &self.service_id).await?;
-        for row in open_ones(tx, &self.service_id).await? {
-            if !after.keeps(&row) {
+        for (row, details) in open_with_details(tx, &self.service_id).await? {
+            if !after.keeps(&row, &details) {
                 close(cx, tx, row, None).await?;
             }
         }
@@ -172,13 +203,14 @@ impl Action for SetPreviews {
             branches: Some(before.branches),
             comments: Some(before.comments),
             only_touched: Some(before.only_touched),
+            label: Some(before.label.unwrap_or_default()),
         };
         let undo = Undo::Run { action: Self::NAME, args: json!(back), expects: json!(after) };
         if !after.pulls {
             refused::forget_all(tx, &self.service_id).await?;
         }
-        let Wanted { pulls: on, branches, comments, only_touched } = after;
-        Ok((PreviewsState { on, branches, comments, only_touched }, undo))
+        let Wanted { pulls: on, branches, comments, only_touched, label } = after;
+        Ok((PreviewsState { on, branches, comments, only_touched, label }, undo))
     }
 }
 
@@ -192,6 +224,9 @@ pub struct UpdatePreview {
     service_id: String,
     provider: String,
     pull: Pull,
+    /// Whether a person asked for it.
+    #[serde(default)]
+    asked: bool,
 }
 
 impl UpdatePreview {
@@ -203,6 +238,7 @@ impl UpdatePreview {
             service_id: service_id.into(),
             provider: provider.to_owned(),
             pull,
+            asked: false,
         }
     }
 
@@ -226,9 +262,18 @@ impl UpdatePreview {
             author: None,
             from_repo: None,
             changed_at: None,
+            labels: None,
+            relabeled: false,
         };
         // The host matters only for forks.
         Self::new(service_id, "", pull)
+    }
+
+    /// It is made and stays although the app wants no previews like it.
+    #[must_use]
+    pub fn asked(mut self, asked: bool) -> Self {
+        self.asked = asked;
+        self
     }
 
     /// The row of this pull request or branch, open or not.
@@ -325,14 +370,15 @@ impl Action for UpdatePreview {
         let wanted = Wanted::read(&**tx, &self.service_id).await?;
         let (number, branch) = (self.number()?, &self.pull.branch);
         let of_branch = number == OF_BRANCH;
-        if !if of_branch { wanted.branches.take(branch) } else { wanted.pulls } {
+        let existing = self.existing(tx).await?;
+        let is_open = existing.as_ref().is_some_and(Existing::is_open);
+        let asked = self.asked || (is_open && existing.as_ref().is_some_and(|it| it.details.asked));
+        if !asked && !if of_branch { wanted.branches.take(branch) } else { wanted.pulls } {
             return Err(Error::conflict("Previews are switched off for this app."));
         }
         if of_branch && of_same_code(tx, &self.service_id, branch, false).await?.is_some() {
             return Err(Error::conflict("Its pull request already has a preview."));
         }
-        let existing = self.existing(tx).await?;
-        let is_open = existing.as_ref().is_some_and(Existing::is_open);
         let mut before = None;
         if let Some(Existing { details, .. }) = existing {
             // The host's messages can arrive in the wrong order.
@@ -344,7 +390,7 @@ impl Action for UpdatePreview {
         }
         if !is_open {
             // Strangers have places of their own, so they cannot take those of the team.
-            let most = of_branch.then_some(wanted.branches.most);
+            let most = (of_branch && !asked).then_some(wanted.branches.most);
             let own = |row: &previews::Model| row.pull_request == number && !of_branch;
             free_place(tx, &self.service_id, own, self.pull.from_fork, most).await?;
         }
@@ -377,6 +423,7 @@ impl Action for UpdatePreview {
         };
         // Once a fork, always a fork.
         details.from_fork |= self.pull.from_fork;
+        details.asked |= self.asked;
         details.title = short(&self.pull.title);
         details.commit.clone_from(&self.pull.commit);
         details.author = self.pull.author.as_deref().map(short);
@@ -626,6 +673,27 @@ async fn find(tx: &WriteTx, id: &str) -> Result<(previews::Model, Found)> {
     Ok((row, found))
 }
 
+async fn open_with_details(
+    tx: &WriteTx,
+    service_id: &str,
+) -> Result<Vec<(previews::Model, Details)>> {
+    let rows = open_ones(tx, service_id).await?;
+    let mut details = all_details(&**tx, rows.iter().map(|row| &*row.id)).await?;
+    let with = |row: previews::Model| {
+        let details = details.remove(&row.id).unwrap_or_default();
+        (row, details)
+    };
+    Ok(rows.into_iter().map(with).collect())
+}
+
+/// Whether the messages of this app's Git host never say which labels there are.
+async fn no_labels(tx: &WriteTx, service_id: &str) -> Result<bool> {
+    let source = SourceSpec::find(&**tx, service_id).await?;
+    let Some(id) = source.and_then(|source| source.connection_id) else { return Ok(false) };
+    let row = connections::Entity::find_by_id(id).one(&**tx).await?;
+    Ok(row.is_some_and(|row| ["bitbucket", "azure_devops"].contains(&&*row.provider)))
+}
+
 async fn open_ones(tx: &WriteTx, service_id: &str) -> Result<Vec<previews::Model>> {
     let rows = previews::Entity::find()
         .filter(previews::Column::ServiceId.eq(service_id))
@@ -705,6 +773,7 @@ async fn close(cx: &Cx, tx: &WriteTx, row: previews::Model, changed_at: Option<i
     details.changed_at = changed_at.or(details.changed_at);
     // Or a stranger could undo what a person closed, by opening the pull request again.
     details.approved = None;
+    details.asked = false;
     details.save(tx, &row.id).await?;
     let mut row = row.into_active_model();
     row.closed_at = Set(Some(now));

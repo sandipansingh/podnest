@@ -15,8 +15,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, LabelAnswer, PullAnswer,
+    PullRequest, PullState, Push, PushTarget, Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -145,6 +145,8 @@ struct PullRequestAnswer {
     base: End,
     user: Option<User>,
     updated_at: Option<String>,
+    // It can also be null.
+    labels: Option<Vec<LabelAnswer>>,
 }
 
 #[derive(Deserialize)]
@@ -211,13 +213,16 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
     let counts = match message.action.as_str() {
         "opened" | "reopened" | "synchronized" | "closed" => true,
         "edited" => message.changes.is_some_and(|it| it.r#ref.is_some() || it.base.is_some()),
-        // Such as a new label. It changes nothing that is built.
+        "label_updated" | "label_cleared" => true,
+        // Such as a new reviewer. It changes nothing that is built.
         _ => false,
     };
     if !counts {
         return Ok(None);
     }
-    let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
+    let relabeled = matches!(message.action.as_str(), "label_updated" | "label_cleared");
+    let PullRequestAnswer { title, state, head, base, user, updated_at, labels } =
+        message.pull_request;
     if !is_commit(&head.sha) {
         return Err(unclear());
     }
@@ -238,6 +243,8 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         author: user.map(|user| user.login),
         from_repo,
         changed_at: moment(updated_at.as_deref()),
+        labels: Some(labels.unwrap_or_default().into_iter().map(|label| label.name).collect()),
+        relabeled,
     })))
 }
 
@@ -560,6 +567,8 @@ mod tests {
             author: Some("ada".into()),
             from_repo: Some("acme/shop".into()),
             changed_at: Some(1_798_675_201_000),
+            labels: Some(Vec::new()),
+            relabeled: false,
         };
         let read = signed("pull_request", &body).await.unwrap();
         assert_eq!(read, Some(HookEvent::PullRequest(expected)));
@@ -614,9 +623,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_message_about_a_label_names_all_of_them() {
+        let own = json!({ "full_name": "acme/shop" });
+        for (action, labels, expected) in [
+            ("label_updated", json!([{ "name": "preview" }]), vec!["preview"]),
+            ("label_cleared", json!(null), vec![]),
+        ] {
+            let mut body: serde_json::Value =
+                serde_json::from_str(&pull_request(action, "open", own.clone())).unwrap();
+            body["pull_request"]["labels"] = labels;
+            let read = signed("pull_request", &body.to_string()).await.unwrap();
+            let Some(HookEvent::PullRequest(pull)) = read else { panic!("not read: {body}") };
+            assert!(pull.relabeled && pull.labels.unwrap() == expected, "{action}");
+        }
+    }
+
+    #[tokio::test]
     async fn other_messages_do_nothing() {
-        let labelled = pull_request("label_updated", "open", json!(null));
-        assert_eq!(signed("pull_request", &labelled).await.unwrap(), None);
+        let assigned = pull_request("assigned", "open", json!(null));
+        assert_eq!(signed("pull_request", &assigned).await.unwrap(), None);
         assert_eq!(signed("issue_comment", "{}").await.unwrap(), None);
         let deleted = json!({
             "ref": "refs/heads/old", "after": "0".repeat(40),

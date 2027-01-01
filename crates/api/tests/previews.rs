@@ -79,6 +79,8 @@ impl Shop {
             author: None,
             from_repo: None,
             changed_at: None,
+            labels: None,
+            relabeled: false,
         };
         previews::received(&self.web.cx, &Actor::system("git"), &self.connection, &pull)
             .await
@@ -101,7 +103,7 @@ async fn previews_are_switched_on_listed_and_closed() {
         assert_eq!(
             web.call(&shop.member, &read, Value::Null).await.is(200),
             json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "comments": true, "data": null,
-                    "only_touched": false, "refused": [] })
+                    "only_touched": false, "label": null, "refused": [] })
         );
         assert_eq!(shop.hear(7, ONE, false).await, 0);
 
@@ -197,7 +199,7 @@ async fn branches_have_settings_of_their_own() {
         let now = web.call(&shop.member, &read, Value::Null).await.is(200);
         let expected = json!({
             "on": false, "branches": wanted, "comments": true, "data": null,
-            "only_touched": false, "refused": [],
+            "only_touched": false, "label": null, "refused": [],
         });
         assert_eq!(now, expected);
         let wrong = json!({ "branches": { "on": true, "names": [], "most": 11 } });
@@ -314,6 +316,24 @@ async fn env_vars_only_for_previews_are_set_and_read() {
         assert_eq!(now["items"], json!([saved["items"][1]]));
         let visible = json!({ "items": [{ "name": "KEY", "secret": false }] });
         web.call(&shop.owner, &set, visible).await.fails(400, "invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_label_and_a_branch_can_be_asked_for() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, path) = (&shop.web, format!("/services/{}/previews", shop.app));
+        let change = format!("PATCH {path}/settings");
+        web.call(&shop.owner, &change, json!({ "label": "preview" })).await.is(200);
+        let now = web.call(&shop.member, &format!("GET {path}/settings"), Value::Null).await;
+        assert_eq!(now.is(200)["label"], json!("preview"));
+        let make = format!("POST {path}");
+        let new = json!({ "branch": "blue" });
+        web.call(&shop.member, &make, new.clone()).await.fails(403, "forbidden");
+        web.call(&shop.owner, &make, new).await.is(200);
+        web.call(&shop.owner, &make, json!({ "branch": "main" })).await.fails(400, "invalid");
     })
     .await;
 }

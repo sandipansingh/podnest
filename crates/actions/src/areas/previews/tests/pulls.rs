@@ -4,7 +4,7 @@ impl Shop {
     /// The number and reason of each pull request without a preview of its newest commit.
     async fn refused(&self) -> Vec<(u64, String)> {
         let all = refused(&self.cx, self.cx.db.read(), &self.app).await.unwrap();
-        all.into_iter().map(|one| (one.pull_request, one.reason)).collect()
+        all.into_iter().map(|one| (one.pull_request.unwrap(), one.reason)).collect()
     }
 
     async fn watch(&self, places: &[&str]) {
@@ -31,7 +31,7 @@ async fn a_pull_request_without_a_preview_is_named_with_the_reason() {
         assert_eq!(shop.hear(&numbered(11)).await, 0);
         let all = refused(&shop.cx, shop.cx.db.read(), &shop.app).await.unwrap();
         let [one] = all.try_into().unwrap();
-        assert_eq!((one.pull_request, &*one.title), (11, "Change 11"));
+        assert_eq!((one.pull_request, &*one.title), (Some(11), "Change 11"));
         assert!(one.reason.contains("already has 10 previews"), "{}", one.reason);
         // Twice is once, and the newest comes first.
         shop.hear(&numbered(11)).await;
@@ -124,6 +124,108 @@ async fn an_app_that_wants_it_gets_a_look_before_its_preview() {
         shop.act(SetPreviews::of_touched(&shop.app, false)).await;
         assert_eq!(shop.hear(&numbered(3)).await, 1);
         assert_eq!(shop.all().await.len(), 2);
+    })
+    .await;
+}
+
+/// The message after somebody changed the labels.
+fn labels(all: &[&str]) -> Pull {
+    let labels = Some(all.iter().map(|label| (*label).to_owned()).collect());
+    Pull { labels, relabeled: true, ..pull(ONE) }
+}
+
+#[tokio::test]
+async fn only_a_pull_request_with_the_label_gets_a_preview() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        // Nobody waits for a label.
+        assert_eq!(shop.hear(&labels(&["preview"])).await, 0);
+
+        shop.act(SetPreviews::of_label(&shop.app, " Preview ")).await;
+        assert_eq!(shop.hear(&pull(ONE)).await, 0);
+        assert_eq!(shop.hear(&Pull { relabeled: false, ..labels(&["bug"]) }).await, 0);
+        assert!(shop.all().await.is_empty() && shop.refused().await.is_empty());
+
+        // Three at once are three messages, each with all of them.
+        assert_eq!(shop.hear(&labels(&["bug", "preview"])).await, 1);
+        assert_eq!(shop.hear(&labels(&["bug", "preview", "css"])).await, 0);
+        let first = shop.one().await;
+        assert_eq!((first.0.closed_at, shop.waiting("git.push").await.len()), (None, 1));
+        // A push updates it.
+        let push = Pull { commit: TWO.into(), relabeled: false, ..labels(&["preview"]) };
+        assert_eq!(shop.hear(&push).await, 1);
+        assert_eq!(shop.one().await.1.commit, TWO);
+
+        assert_eq!(shop.hear(&labels(&["bug"])).await, 1);
+        assert!(shop.one().await.0.closed_at.is_some());
+        assert_eq!(shop.hear(&labels(&["PREVIEW"])).await, 1);
+        assert!(shop.one().await.0.closed_at.is_none());
+        // The message about the label got lost.
+        assert_eq!(shop.hear(&pull(TWO)).await, 1);
+        assert!(shop.one().await.0.closed_at.is_some());
+
+        shop.act(SetPreviews::of_label(&shop.app, "")).await;
+        assert_eq!(shop.hear(&pull(TWO)).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_host_that_says_no_labels_cannot_wait_for_one() {
+    both(|db| async move {
+        let shop = Shop::at(db, "bitbucket").await;
+        let error =
+            run(&shop.cx, &shop.team.owner, SetPreviews::of_label(&shop.app, "preview")).await;
+        assert!(error.unwrap_err().public_message().contains("labels"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_can_ask_for_the_preview_of_a_branch() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.act(SetPreviews::of_pulls(&shop.app, false)).await;
+        let ask = |branch: &str| RequestPreview {
+            service_id: shop.app.clone(),
+            branch: branch.to_owned(),
+        };
+        for wrong in ["", "main", "refs/pull/7/head"] {
+            let error = run(&shop.cx, &shop.team.owner, ask(wrong)).await.unwrap_err();
+            assert_eq!(error.code(), "invalid", "{wrong}");
+        }
+        let error = run(&shop.cx, &shop.team.member, ask("search")).await.unwrap_err();
+        assert_eq!(error.code(), "forbidden");
+
+        shop.act(ask("search")).await;
+        let [job] = shop.waiting(BRANCHES).await.try_into().unwrap();
+        assert_eq!(
+            (&job["pushes"][0]["branch"], &job["pushes"][0]["asked"]),
+            (&json!("search"), &json!(true))
+        );
+
+        // What `engine` does then. Without a yes, it is refused.
+        let made = || UpdatePreview::of_branch(&shop.app, "acme/shop", "search", ONE, "");
+        assert!(run(&shop.cx, &shop.team.owner, made()).await.is_err());
+        shop.act(made().asked(true)).await;
+        // It follows its branch, and no switch takes it away.
+        shop.act(made()).await;
+        shop.act(SetPreviews::of_branches(&shop.app, Branches::default())).await;
+        let (row, details, _) = shop.one().await;
+        assert!(row.closed_at.is_none() && Wanted::default().keeps(&row, &details));
+        let connection = &shop.connection;
+        let push = Pushed {
+            repo: "acme/shop".into(),
+            branch: "search".into(),
+            commit: TWO.into(),
+            message: None,
+        };
+        assert_eq!(pushed(&shop.cx, connection, &push).await.unwrap(), 1);
+
+        // Once closed, only another yes brings it back.
+        shop.act(ClosePreview { id: row.id, changed_at: None }).await;
+        assert!(run(&shop.cx, &shop.team.owner, made()).await.is_err());
+        assert_eq!(pushed(&shop.cx, connection, &push).await.unwrap(), 0);
     })
     .await;
 }
