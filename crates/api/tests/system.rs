@@ -35,7 +35,8 @@ async fn the_owner_of_the_first_team_starts_an_update() {
         assert!(done["audit_event_id"].is_string());
         let job = jobs::Entity::find().one(db.read()).await.unwrap().unwrap();
         assert_eq!(done["id"], job.id);
-        assert_eq!(job.payload.0, json!({ "handler": "system.update", "version": "latest" }));
+        let asked = json!({ "handler": "system.update", "version": "latest", "automatic": false });
+        assert_eq!(job.payload.0, asked);
 
         let again = web.call(&owner, "POST /system/update", Value::Null).await;
         assert!(again.fails(409, "conflict").contains("already"));
