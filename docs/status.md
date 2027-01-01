@@ -151,7 +151,8 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.10**, made on 1 January: preview 9 and #747, so a backup of a
+- The newest public preview is **0.1.5-preview.10**, made from dda5f6b0 and public since 00:29 IST on
+  2 January: preview 9 and #747, so a backup of a
   database with the image `postgis/postgis` can be restored again.
 - **0.1.5-preview.9** was made from 7c1c9cae on 1 January: preview 8 and #712, so a restore uses only
   PostgreSQL's own functions. It cannot restore a backup of a `postgis/postgis` database. The restore
