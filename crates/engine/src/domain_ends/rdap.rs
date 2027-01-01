@@ -68,10 +68,13 @@ impl Registries for Rdap {
     }
 }
 
-/// Without a readable body, it is empty.
+/// The body only counts if the answer is good. Some registries send none with a 404, or break off.
 async fn read(client: &Client, url: &str) -> Option<(StatusCode, Value)> {
     let mut answer = client.get(url).send().await.ok()?;
     let (status, mut bytes) = (answer.status(), Vec::new());
+    if status != StatusCode::OK {
+        return Some((status, Value::Null));
+    }
     while let Some(part) = answer.chunk().await.ok()? {
         if bytes.len() + part.len() > MOST {
             return None;

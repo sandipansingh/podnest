@@ -30,7 +30,7 @@ export default function DomainEnds() {
             <>
               <Section
                 title="Warnings"
-                about="Once it is on, the names of the team's domains go to their public registries. Nothing else leaves the server."
+                about="Once it is on, the names of the team's domains go to their public registries."
               >
                 <List label="Warnings">
                   {teams.map((team) => (

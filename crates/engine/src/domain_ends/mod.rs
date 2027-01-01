@@ -84,7 +84,7 @@ async fn ours(cx: &Cx) -> Result<Vec<Ours>> {
     let mut of: HashMap<String, Option<String>> = HashMap::new();
     for service in found.all(db).await? {
         let place = Place::find(db, &service.environment_id).await?;
-        let team = place.is_active().then(|| place.project.team_id);
+        let team = place.is_active().then_some(place.project.team_id);
         of.insert(service.id, team.filter(|team| on.contains(team)));
     }
     let ours = rows.into_iter().filter_map(|row| {
@@ -126,14 +126,16 @@ pub async fn ask(cx: &Cx, registries: &dyn Registries, pause: Duration) -> Resul
         if !asked.is_empty() {
             sleep(pause).await;
         }
-        let (state, ends_at) = match registries.ask(&name).await {
-            Said::Ends(at) => (EndState::Known, Some(at)),
-            Said::NotRegistered => (EndState::NotRegistered, None),
-            Said::Nothing => (EndState::Silent, None),
-            Said::NoAnswer => {
-                let before = area::found(cx.db.read()).await?.remove(&name);
-                (EndState::Failed, before.and_then(|end| end.ends_at))
-            }
+        let said = registries.ask(&name).await;
+        let before = area::found(cx.db.read()).await?.remove(&name).and_then(|end| end.ends_at);
+        let (state, ends_at) = match (said, before) {
+            (Said::Ends(at), _) => (EndState::Known, Some(at)),
+            (Said::NoAnswer, _) => (EndState::Failed, before),
+            // It was registered, so now it is lost, or its registry stopped telling. Either way the
+            // last known end still counts.
+            (_, Some(_)) => (EndState::Known, before),
+            (Said::NotRegistered, None) => (EndState::NotRegistered, None),
+            (Said::Nothing, None) => (EndState::Silent, None),
         };
         let end = End { state, asked_at: cx.clock.now_ms(), ends_at };
         let tx = cx.db.begin_write().await?;

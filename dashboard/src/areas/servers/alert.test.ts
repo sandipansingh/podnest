@@ -120,8 +120,8 @@ test('an alert says what runs out', () => {
 })
 
 test('an alert about a registration names the domain', () => {
-  const alert = { rule: 'registration.ending:shop.com', service_id: 'svc_1' } as Alert
-  expect(describeAlert(alert, 'Shop')).toBe('The domain shop.com must be renewed')
+  const ending = { rule: 'registration.ending:shop.com', service_id: 'svc_1' } as Alert
+  expect(describeAlert(ending, 'Shop')).toBe('The domain shop.com must be renewed')
 })
 
 test('an alert about a domain names it', () => {

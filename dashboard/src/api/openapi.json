@@ -4331,6 +4331,79 @@
         ],
         "type": "object"
       },
+      "DomainRegistration": {
+        "properties": {
+          "asked_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ends_at": {
+            "description": "When the registration ends, in milliseconds",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hosts": {
+            "description": "The domains of apps that belong to it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The registered name, such as `shop.com` for `www.shop.com`",
+            "type": "string"
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndState",
+                "description": "Empty until Podnest has asked"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "team_id",
+          "hosts"
+        ],
+        "type": "object"
+      },
+      "DomainRegistrations": {
+        "properties": {
+          "domains": {
+            "description": "The domains of the teams where it is on. The one that ends first comes first",
+            "items": {
+              "$ref": "#/components/schemas/DomainRegistration"
+            },
+            "type": "array"
+          },
+          "teams": {
+            "description": "Your teams in which you may see domains",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationTeam"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "teams",
+          "domains"
+        ],
+        "type": "object"
+      },
       "EditApiKey": {
         "additionalProperties": false,
         "properties": {
@@ -5397,6 +5470,15 @@
           "value"
         ],
         "type": "object"
+      },
+      "EndState": {
+        "enum": [
+          "known",
+          "not_registered",
+          "silent",
+          "failed"
+        ],
+        "type": "string"
       },
       "EngineChoice": {
         "description": "A kind of database that this install offers",
@@ -14513,6 +14595,26 @@
         ],
         "type": "object"
       },
+      "RegistrationTeam": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "on": {
+            "description": "Whether Podnest asks the registries about its domains",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "on"
+        ],
+        "type": "object"
+      },
       "RentedServer": {
         "description": "How Podnest rented a server.",
         "properties": {
@@ -18566,6 +18668,18 @@
           "tell_about",
           "hour",
           "time_zone"
+        ],
+        "type": "object"
+      },
+      "WatchRegistrations": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -23788,6 +23902,23 @@
         "summary": "Go back to this deploy",
         "x-podnest-action": "deploys.rollback",
         "x-podnest-permission": "deploys.rollback"
+      }
+    },
+    "/domain-registrations": {
+      "get": {
+        "operationId": "read_domain_registrations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainRegistrations"
+                }
+              }
+            }
+          }
+        },
+        "summary": "When the registrations of your domains end"
       }
     },
     "/domains/wildcard": {
@@ -44842,6 +44973,99 @@
         "summary": "Change a team",
         "x-podnest-action": "teams.change",
         "x-podnest-permission": "teams.update"
+      }
+    },
+    "/teams/{id}/domain-registrations": {
+      "put": {
+        "description": "Once it is on, the names of its domains go to their public registries.",
+        "operationId": "watch_domain_registrations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchRegistrations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Warn a team before the registration of one of its domains ends",
+        "x-podnest-action": "domain_ends.set",
+        "x-podnest-permission": "domains.update"
       }
     },
     "/teams/{id}/two-factor": {

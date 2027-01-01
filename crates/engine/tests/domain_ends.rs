@@ -217,6 +217,22 @@ async fn endings_with_two_parts_work_and_a_registry_that_is_away_changes_nothing
 }
 
 #[tokio::test]
+async fn a_domain_that_was_lost_stays_an_alert() {
+    both(|db| async move {
+        let shop = Shop::new(db, &["www.shop.test"]).await;
+        shop.switch(true).await;
+        shop.says("shop.test", shop.in_days(3));
+        assert_eq!(shop.round().await.1.len(), 1);
+        // Nobody renewed it, and its registry forgot it.
+        shop.says("shop.test", Said::NotRegistered);
+        shop.days(80);
+        assert_eq!(shop.round().await, (vec!["shop.test".to_owned()], vec![]));
+        assert_eq!(shop.open().await, ["registration.last_days:shop.test"]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn only_a_few_are_asked_at_once() {
     both(|db| async move {
         let hosts: Vec<_> = (0..25).map(|at| format!("shop{at}.test")).collect();
