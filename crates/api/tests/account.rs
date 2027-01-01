@@ -199,7 +199,10 @@ async fn two_factor_codes_are_asked_for_after_the_password() {
         let new = ada.post(&here, "/me/two-factor", Value::Null).await.is(200);
         let secret = new["secret"].as_str().unwrap();
         let url = new["url"].as_str().unwrap();
-        assert!(url.starts_with("otpauth://totp/Podnest") && url.contains(secret), "{url}");
+        assert!(url.contains(secret), "{url}");
+        // The app shows which Podnest it is for.
+        let label = "otpauth://totp/Podnest%20%28deploy.example.com%29:ada%40example.com?";
+        assert!(url.starts_with(label), "{url}");
         // Nothing is asked for until a first code was right.
         ada.sign_in().await;
         let wrong = json!({ "id": new["id"], "code": "000000" });
