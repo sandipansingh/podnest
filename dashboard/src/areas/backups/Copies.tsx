@@ -140,7 +140,7 @@ function Copy(props: {
   const mayDelete =
     can('backups.delete', place) && (backup.state === 'done' || backup.state === 'failed')
   // No other program can read the copy of a database inside a project.
-  const mayTake = !own && !backup.part && backup.state === 'done' && mayDownload(can, place)
+  const mayTake = !own && backup.state === 'done' && mayDownload(can, place)
   const mayStop = can('backups.create', place) && canBeStopped(backup)
   const close = () => setAsks(undefined)
   return (

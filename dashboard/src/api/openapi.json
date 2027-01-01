@@ -22928,7 +22928,7 @@
     },
     "/backups/{id}/download": {
       "get": {
-        "description": "The data as it was in the database, in the form of the database's own tools, or a tar archive with\na folder for each volume. **It is not encrypted any more.** So this needs the permission to restore\nbackups and to change the database, or the files of volumes, and it is in the history. An AI cannot\nuse it. If the connection breaks off, the file is not complete.",
+        "description": "The data as it was in the database, in the form of the database's own tools, or a tar archive with\na folder for each volume. One database inside a Compose project is a file of its own tools, or a zip\narchive if the server holds several. **It is not encrypted any more.** So this needs the permission to restore\nbackups and to change the database, or the files of volumes, and it is in the history. An AI cannot\nuse it. If the connection breaks off, the file is not complete.",
         "operationId": "download_backup",
         "parameters": [
           {

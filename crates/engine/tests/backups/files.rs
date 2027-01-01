@@ -11,7 +11,7 @@ use super::*;
 impl Shop {
     /// What a person gets who downloads it.
     async fn download(&self, id: &str) -> Vec<u8> {
-        let mut data = self.backups().for_people(id).await.unwrap();
+        let (_, mut data) = self.backups().for_people(id).await.unwrap();
         let mut all = Vec::new();
         data.read_to_end(&mut all).await.unwrap();
         all

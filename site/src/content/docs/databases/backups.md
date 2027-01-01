@@ -110,7 +110,7 @@ the project builds from a Dockerfile.
 - Accounts and their passwords stay as they are now. PostgreSQL gets a missing account back without a
   password. The others do not get it back.
 - MySQL, MariaDB and MongoDB are empty for a moment during a restore.
-- These backups cannot be downloaded.
+- You can [download](/docs/databases/restore/#download-a-backup) them, from version 0.1.5-preview.9.
 - A plan for only the database does not back up the project's other files.
 - After a [lost server](/docs/operate/lost-server/), restore them yourself once the project runs.
 

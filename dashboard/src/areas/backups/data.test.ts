@@ -85,6 +85,8 @@ test('taking an app offline and moving data need more than the right to backups'
   expect(mayDownload(having('backups.restore', 'databases.update'), db)).toBe(true)
   expect(mayDownload(having('backups.restore', 'databases.update'), app)).toBe(false)
   expect(mayDownload(having('backups.restore', 'volumes.update'), app)).toBe(true)
+  const part = only({ ...app, kind: 'compose' }, 'db')
+  expect(mayDownload(having('backups.restore', 'volumes.update'), part)).toBe(true)
   expect(mayDownload(having('backups.restore', 'volumes.update'), { team_id: 'a' })).toBe(false)
   expect(mayLoad(having('backups.create'), db)).toBe(false)
   expect(mayLoad(having('backups.create', 'databases.update'), db)).toBe(true)
