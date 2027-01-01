@@ -436,7 +436,7 @@ function List({ app, project }: { app: Service; project: Project }) {
         <h2 id="previews-open" className="font-medium">
           Open previews
         </h2>
-        {may('services.create') && canHear(app.source) && (
+        {may('services.create') && may('deploys.create') && canHear(app.source) && (
           <Button look="plain" onClick={() => setMaking(true)}>
             Make a preview
           </Button>
