@@ -25,7 +25,7 @@ export const GROUPS = [
   {
     event: 'domain.*',
     label:
-      'A domain does not lead here, has no certificate or one that ends soon, or is fine again',
+      'A domain does not lead here, must be renewed, has no certificate or one that ends soon, or is fine again',
   },
 ] as const
 
@@ -105,6 +105,9 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   if (rule === 'domain.not_renewed') return `${part} ${closed ? 'got' : 'gets'} no new certificate`
   if (rule === 'domain.certificate_ending' || rule === 'domain.certificate_last_days') {
     return `A certificate${name ? ` of ${name}` : ''} ${closed ? 'almost ended' : 'ends soon'}`
+  }
+  if (rule === 'registration.ending' || rule === 'registration.last_days') {
+    return `The domain ${part} ${closed ? 'almost ended' : 'must be renewed'}`
   }
   if (rule === 'cron.failed') {
     return `A scheduled job${name ? ` of ${name}` : ''} ${closed ? 'failed' : 'fails'}`

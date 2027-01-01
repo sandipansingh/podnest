@@ -48,6 +48,8 @@ const ALERTS: Record<string, [now: string, before: string]> = {
   'domain.not_renewed': ['A domain gets no new certificate', 'A domain got no new certificate'],
   'domain.certificate_ending': ['A certificate ends soon', 'A certificate almost ended'],
   'domain.certificate_last_days': ['A certificate ends in days', 'A certificate almost ended'],
+  'registration.ending': ['A domain must be renewed soon', 'A domain almost ended'],
+  'registration.last_days': ['A domain ends in days', 'A domain almost ended'],
   'server.lost': ['Its server does not answer', 'Its server did not answer'],
   'server.front_down': [
     'Nobody can open the sites on its server',

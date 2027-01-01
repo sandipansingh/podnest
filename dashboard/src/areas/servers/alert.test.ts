@@ -134,6 +134,11 @@ test('an alert says what runs out', () => {
   expect(said('app.cpu_high', undefined, 'closed')).toBe('An app ran out of processor time')
 })
 
+test('an alert about a registration names the domain', () => {
+  const ending = { rule: 'registration.ending:shop.com', service_id: 'svc_1' } as Alert
+  expect(describeAlert(ending, 'Shop')).toBe('The domain shop.com must be renewed')
+})
+
 test('an alert about a domain names it', () => {
   const said = (rule: string, name?: string, state: Alert['state'] = 'open') =>
     describeAlert({ ...alert, rule, state }, name)
