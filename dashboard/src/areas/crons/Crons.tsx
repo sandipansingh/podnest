@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import { Button, Empty, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
@@ -196,6 +196,8 @@ function Runs({ at, cron, mayChange }: RunsProps) {
 function Run({ at, cron, run, mayChange }: RunsProps & { run: CronRun }) {
   const refresh = useRefresh()
   const [asked, setAsked] = useState(false)
+  // Whoever saw it run wants to see what it writes, also after its end.
+  const [watched] = useState(isOpen(run))
   const stop = api.useMutation('post', `${at.crons}/{item}/runs/{run}/stop`, {
     onSuccess: async () => {
       setAsked(false)
@@ -240,13 +242,33 @@ function Run({ at, cron, run, mayChange }: RunsProps & { run: CronRun }) {
       )}
       {run.message && <p className="text-muted">{run.message}</p>}
       {run.output && (
-        <details className="contain-inline-size">
+        <details className="contain-inline-size" open={watched || undefined}>
           <summary className="cursor-pointer">Output</summary>
-          <pre className="mt-2 max-h-96 overflow-auto rounded-sm bg-page p-3 font-mono whitespace-pre-wrap wrap-anywhere">
-            {run.output}
-          </pre>
+          <Output text={run.output} />
         </details>
       )}
     </li>
+  )
+}
+
+/** New lines come by themselves while it runs. */
+function Output({ text }: { text: string }) {
+  const lines = useRef<HTMLPreElement>(null)
+  // Stays at the end, unless a person scrolled up to read.
+  const atEnd = useRef(true)
+  useEffect(() => {
+    const element = lines.current
+    if (element && atEnd.current) element.scrollTop = element.scrollHeight
+  })
+  return (
+    <pre
+      ref={lines}
+      onScroll={({ currentTarget: { scrollTop, scrollHeight, clientHeight } }) => {
+        atEnd.current = scrollHeight - scrollTop - clientHeight < 40
+      }}
+      className="mt-2 max-h-96 overflow-auto rounded-sm bg-page p-3 font-mono whitespace-pre-wrap wrap-anywhere"
+    >
+      {text}
+    </pre>
   )
 }

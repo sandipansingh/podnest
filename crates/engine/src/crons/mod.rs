@@ -131,6 +131,7 @@ struct Ended {
     state: CronState,
     exit_code: Option<i64>,
     message: Option<String>,
+    /// Empty if nothing is known beyond what was saved while it ran.
     output: Option<String>,
 }
 
@@ -148,11 +149,15 @@ impl Ended {
 /// Saves how a run ended, and tells the team. The first one to say so counts.
 async fn end(engine: &Engine, run: &cron_runs::Model, ended: Ended) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
-    let first = cron_runs::Entity::update_many()
+    let mut change = cron_runs::Entity::update_many();
+    // Otherwise what was saved while it ran stays, such as after a restart.
+    if let Some(output) = &ended.output {
+        change = change.col_expr(cron_runs::Column::Output, Expr::value(output.clone()));
+    }
+    let first = change
         .col_expr(cron_runs::Column::State, Expr::value(ended.state))
         .col_expr(cron_runs::Column::ExitCode, Expr::value(ended.exit_code))
         .col_expr(cron_runs::Column::Message, Expr::value(ended.message.clone()))
-        .col_expr(cron_runs::Column::Output, Expr::value(ended.output.clone()))
         .col_expr(cron_runs::Column::FinishedAt, Expr::value(engine.cx.clock.now_ms()))
         .filter(cron_runs::Column::Id.eq(&run.id))
         .filter(cron_runs::Column::State.is_in(OPEN))
