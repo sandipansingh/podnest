@@ -31,7 +31,7 @@ use podnest_actions::{
     Access, Actor,
     areas::{
         app_sleep,
-        deploys::{Addresses, Waking, can_open, is_stopped, port, wake},
+        deploys::{Addresses, Waking, can_open, is_https, is_stopped, port, wake},
         gate::{self, GateState, SetLoginGate},
         services::Found,
     },
@@ -363,10 +363,12 @@ fn go_on(deploy: Option<AtAddress>) -> Response {
     }
     if can_open(&row) {
         let port = port(&row).to_string();
+        let scheme = if is_https(&row) { "https" } else { "http" };
         let to = [
             ("x-podnest-deploy", row.id),
             ("x-podnest-environment", found.service.environment_id),
             ("x-podnest-port", port),
+            ("x-podnest-scheme", scheme.to_owned()),
         ];
         return (StatusCode::NO_CONTENT, to).into_response();
     }

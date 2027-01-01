@@ -37,7 +37,8 @@ For a private repository, [connect your Git account](/docs/git/) first.
 Podnest gives a web address to the services that visitors should see. In **More settings** or the
 **Settings** tab, say which service and port each page uses. You can also set a health check path: a
 deploy goes live when it answers. Without any pages listed, Podnest takes the only service with an
-open port, if there is just one.
+open port, if there is just one. Some programs refuse plain HTTP at their port: switch on **It speaks
+only HTTPS inside** for that page.
 
 The first page is `name.` followed by your apps domain. Others are `name--service.` followed by it.
 If a service has a second page, that one also gets its port, such as `name--service-9001.`.

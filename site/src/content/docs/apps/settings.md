@@ -14,6 +14,7 @@ Open an app and choose **Settings**. The next deploy uses what you save.
 | **Port** | Also given to the app as `PORT`. Empty means the variable `PORT`, then the image's port, then 8080 |
 | **Health check path** | A new version goes live when this answers without a server error. The default is `/` |
 | **Seconds to wait for the health check** | The default is 60 |
+| **The app speaks only HTTPS inside** | For a program that refuses plain HTTP at its port. Podnest then asks it over HTTPS and does not check its own certificate. Off by default, and only for an app with one copy. It counts from the next deploy. A domain that leads to another port of the app uses plain HTTP |
 | **Memory in MB** | The default is 512. An app that uses more is restarted |
 | **Processor cores** | Such as `0.5`. Empty means no limit |
 

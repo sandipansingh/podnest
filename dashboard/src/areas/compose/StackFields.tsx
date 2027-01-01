@@ -82,6 +82,12 @@ export function Pages({ domains, ...props }: RowsProps<PageRow> & { domains?: st
               onChange={(event) => set(at, { path: event.target.value })}
             />
           </div>
+          <Check
+            label="It speaks only HTTPS inside"
+            hint="For a program that refuses plain HTTP at this port. Its own certificate is not checked."
+            checked={row.https ?? false}
+            onChange={(event) => set(at, { https: event.target.checked })}
+          />
           <Button
             look="danger-soft"
             className="self-start"

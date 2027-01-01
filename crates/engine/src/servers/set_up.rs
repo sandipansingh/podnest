@@ -11,7 +11,7 @@ use super::{
 };
 
 /// The same version as in install/server/versions.env.
-const IMAGE: &str = "caddy:2.11.9-alpine";
+pub(crate) const IMAGE: &str = "caddy:2.11.9-alpine";
 const SCRIPT: &str = include_str!("set_up.sh");
 /// The same files that the installer puts on Podnest's own server.
 const FIREWALL: [(&str, &str); 4] = [

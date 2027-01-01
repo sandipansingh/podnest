@@ -52,6 +52,10 @@ pub struct AppSettings {
     pub before_live_command: Option<String>,
     /// The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.
     pub port: Option<u16>,
+    /// The app speaks only HTTPS at its port, so Podnest asks it over HTTPS too. Its certificate is
+    /// not checked, because nobody outside of the server can come between the two. Only with one copy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub https_inside: bool,
     /// A deploy goes live when this address answers with anything below 500.
     pub health_path: String,
     pub health_timeout_seconds: u32,
@@ -226,6 +230,7 @@ impl Default for AppSettings {
             start_command: None,
             before_live_command: None,
             port: None,
+            https_inside: false,
             health_path: "/".to_owned(),
             health_timeout_seconds: 60,
             memory_mb: 512,
@@ -260,6 +265,19 @@ impl AppSettings {
         json!(Self { dockerfile: None, ..self.clone() })
     }
 
+    fn check_https(&self) -> Result<()> {
+        let several = self.copies > 1 || self.most_copies.is_some_and(|most| most > 1);
+        let files = self.output_dir.is_some() || matches!(self.build, BuildMethod::Static { .. });
+        let why = match (several, files) {
+            (true, _) => "It works only with one copy of the app.",
+            (_, true) => {
+                "Podnest serves the finished files of a website itself, without HTTPS inside."
+            }
+            _ => return Ok(()),
+        };
+        Err(wrong("https_inside", why))
+    }
+
     fn check(&self) -> Result<()> {
         if self.port == Some(0) {
             return Err(wrong("port", "It must be between 1 and 65535."));
@@ -284,6 +302,9 @@ impl AppSettings {
         if self.most_copies.is_some_and(|most| !(self.copies..=MOST_COPIES).contains(&most)) {
             let why = format!("It must be between the number of copies and {MOST_COPIES}.");
             return Err(wrong("most_copies", &why));
+        }
+        if self.https_inside {
+            self.check_https()?;
         }
         self.docker.check(self.memory_mb)?;
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
@@ -474,6 +495,21 @@ mod tests {
             let all = json!({ "build": { "method": method }, "build_on": "build_server" });
             assert_eq!(AppSettings::read(&all).unwrap().build_on, BuildPlace::BuildServer);
         }
+    }
+
+    #[test]
+    fn https_inside_is_only_for_one_copy_of_a_program() {
+        let with = |more: Value| {
+            let mut all = json!({ "https_inside": true });
+            all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            AppSettings::read(&all)
+        };
+        assert!(with(json!({})).unwrap().https_inside);
+        assert!(with(json!({ "copies": 2 })).is_err());
+        assert!(with(json!({ "most_copies": 2 })).is_err());
+        assert!(with(json!({ "output_dir": "dist" })).is_err());
+        // Apps from before keep the settings that they have.
+        assert!(!AppSettings::default().shown().to_string().contains("https_inside"));
     }
 
     #[test]

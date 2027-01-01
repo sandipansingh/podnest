@@ -22,6 +22,8 @@ use podnest_core::{OrInternal, Result, new_id};
 use super::ExecOutput;
 
 pub const IMAGE: &str = "busybox:1.37";
+/// The `wget` of `IMAGE` knows only old kinds of HTTPS. Every server has this one already.
+pub(crate) use crate::servers::CADDY_IMAGE as WITH_HTTPS;
 const MB: i64 = 1024 * 1024;
 /// All output is kept in memory.
 const MOST_OUTPUT: usize = 64 * 1024 * 1024;
@@ -48,8 +50,14 @@ impl Drop for Runs {
     }
 }
 
-/// Needs `IMAGE`. `name` is the name of the app's container.
-pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> Result<ExecOutput> {
+/// Needs `image`. `name` is the name of the app's container.
+pub async fn run(
+    docker: &Docker,
+    image: &str,
+    id: &str,
+    name: &str,
+    command: &[String],
+) -> Result<ExecOutput> {
     let start = format!("podnest-beside-{name}-");
     // Left behind by a crash. With the start of the ID, or `dep_1` would find those of `dep_1-2`.
     let mine = HashMap::from([("name", vec![format!("{start}_")])]);
@@ -62,7 +70,7 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
     }
     // A new name each time, because the last one may only be removed in a moment.
     let body = ContainerCreateBody {
-        image: Some(IMAGE.into()),
+        image: Some(image.into()),
         cmd: Some(command.to_vec()),
         user: Some("65534:65534".into()),
         labels: Some(HashMap::from([("dev.podnest.part".into(), "beside".into())])),

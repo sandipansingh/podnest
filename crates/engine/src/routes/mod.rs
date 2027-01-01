@@ -47,6 +47,7 @@ pub struct Below {
     pub strip: bool,
     pub container: String,
     pub port: u16,
+    pub https: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +65,8 @@ pub enum SiteTarget {
         environment_id: String,
         container: String,
         port: u16,
+        /// It speaks only HTTPS there.
+        https: bool,
     },
     Dashboard,
     /// The single deploys, each at its own name below a `*`. `web` tells for each request which

@@ -142,6 +142,7 @@ async fn caddy_learns_where_a_deploy_runs() {
         assert_eq!(status, 204);
         assert_eq!(headers["x-podnest-deploy"], id);
         assert_eq!(headers["x-podnest-port"], "3000");
+        assert_eq!(headers["x-podnest-scheme"], "http");
         assert!(headers["x-podnest-environment"].to_str().unwrap().starts_with("env_"));
 
         let shown = world.web.call(&world.owner, &format!("GET /deploys/{id}"), Value::Null).await;

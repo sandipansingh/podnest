@@ -12,7 +12,7 @@ use tokio::time::{Instant, sleep};
 use super::copies;
 use crate::{
     Engine,
-    host::{ContainerState, Host, KILLED, logs::newest_lines},
+    host::{ContainerState, ExecOutput, Host, KILLED, logs::newest_lines},
 };
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -40,6 +40,28 @@ done
 echo "status $status"
 cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
 "#;
+
+/// Runs a script beside a container, which asks it for a page with `wget`. The script is the third
+/// part of the command. An app that speaks only HTTPS is asked over HTTPS.
+pub(crate) async fn ask_beside(
+    host: &dyn Host,
+    container: &str,
+    https: bool,
+    command: &[String],
+) -> Result<ExecOutput> {
+    if !https {
+        return host.run_beside(container, command).await;
+    }
+    let mut command = command.to_vec();
+    if let Some(script) = command.get_mut(2) {
+        *script = over_https(script);
+    }
+    host.run_beside_with_https(container, &command).await
+}
+
+fn over_https(script: &str) -> String {
+    script.replace("wget ", "wget --no-check-certificate ").replace("http://", "https://")
+}
 
 /// Looks at the first copy. Fails with the reason a person should read.
 pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
@@ -114,7 +136,7 @@ async fn check_one(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<
             }
         };
         let asked = tokio::select! {
-            asked = host.run_beside(name, &command) => asked,
+            asked = ask_beside(host, name, settings.https_inside, &command) => asked,
             () = crashes => continue,
         };
         match asked {
@@ -294,6 +316,15 @@ mod tests {
         2: 050011AC:C350 0A0011AC:1538 01 00000000:00000000\n   \
         0: 00000000000000000000000000000000:270F 00000000000000000000000000000000:0000 0A 0\n   \
         1: 00000000000000000000000001000000:0050 00000000000000000000000000000000:0000 0A 0\n";
+
+    #[test]
+    fn the_script_also_asks_over_https() {
+        let asked = over_https(SCRIPT);
+        assert!(
+            asked.contains("wget --no-check-certificate -S -O /dev/null \"https://$ip:$port$path")
+        );
+        assert!(!asked.contains("http://"));
+    }
 
     #[test]
     fn finds_what_an_app_listens_on() {

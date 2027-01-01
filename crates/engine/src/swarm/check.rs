@@ -20,7 +20,7 @@ use super::{
 use crate::{
     Engine,
     compose::{MADE_FROM, Version, about, container_name, problem},
-    deploy::check::{SCRIPT, Seen, explain_crash},
+    deploy::check::{SCRIPT, Seen, ask_beside, explain_crash},
 };
 
 /// How long everything must work without a crash.
@@ -235,7 +235,8 @@ async fn page(
             // Short, so that a crash in between is noticed.
             let (port, wait) = (web.port.to_string(), left.min(5).to_string());
             let command = ["sh", "-c", SCRIPT, "sh", &port, &web.path, &wait];
-            let asked = member.host.run_beside(&container, &command.map(str::to_owned)).await;
+            let asked =
+                ask_beside(&*member.host, &container, web.https, &command.map(str::to_owned)).await;
             seen = asked.map(|output| Seen::read(&String::from_utf8_lossy(&output.out)));
         }
         if seen.as_ref().is_ok_and(|seen| seen.status.is_some_and(|status| status < 500)) {

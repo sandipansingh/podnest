@@ -88,6 +88,7 @@ test('only what changed is sent', () => {
   })
   expect(editOf(saving(true), form)).toEqual({ settings: { save_database: null } })
   expect(editOf(saving(false), form)).toBeUndefined()
+  expect(editOf(app, { ...form, https_inside: 'on' })).toEqual({ settings: { https_inside: true } })
   expect(editOf(app, { ...form, undo_on_errors: 'on' })).toEqual({
     settings: { undo_on_errors: true },
   })

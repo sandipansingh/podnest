@@ -448,7 +448,13 @@ impl Host for LocalHost {
     async fn run_beside(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
         let (id, name) = self.find_id(id).await?;
         self.pull_image(beside::IMAGE).await?;
-        beside::run(self.docker().await?, &id, &name, command).await
+        beside::run(self.docker().await?, beside::IMAGE, &id, &name, command).await
+    }
+
+    async fn run_beside_with_https(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        let (id, name) = self.find_id(id).await?;
+        self.pull_image(beside::WITH_HTTPS).await?;
+        beside::run(self.docker().await?, beside::WITH_HTTPS, &id, &name, command).await
     }
 
     async fn run_apart(&self, wanted: &Apart) -> Result<ExecOutput> {

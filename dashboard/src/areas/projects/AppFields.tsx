@@ -96,6 +96,7 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
             {/* They mean nothing now, and stay for a later change of mind. */}
             <input type="hidden" name="port" value={settings.port ?? ''} />
             <input type="hidden" name="health_path" value={settings.health_path ?? '/'} />
+            {settings.https_inside && <input type="hidden" name="https_inside" value="on" />}
           </>
         ) : (
           <>
@@ -140,6 +141,16 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
+        {reach !== 'nobody' && (
+          <div className="@xl:col-span-2">
+            <Check
+              label="The app speaks only HTTPS inside"
+              name="https_inside"
+              defaultChecked={settings.https_inside ?? false}
+              hint="For a program that refuses plain HTTP at its port. Its own certificate is not checked. Works with one copy of the app."
+            />
+          </div>
+        )}
         {reach === 'public' ? (
           <div className="@xl:col-span-2">
             <UndoOnErrors settings={settings} app={app} />

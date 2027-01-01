@@ -27,6 +27,9 @@ pub struct Web {
     pub service: String,
     /// The port it listens on
     pub port: u16,
+    /// It speaks only HTTPS there. Its certificate is not checked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub https: bool,
     /// Which of the project's own domains leads here. The domain itself is added like any other.
     /// Without one, the page has an address below the apps domain
     #[serde(default)]
@@ -64,7 +67,14 @@ fn start_page() -> String {
 
 impl Web {
     pub fn new(service: impl Into<String>, port: u16) -> Self {
-        Self { service: service.into(), port, host: None, path: start_page(), shares: None }
+        Self {
+            service: service.into(),
+            port,
+            https: false,
+            host: None,
+            path: start_page(),
+            shares: None,
+        }
     }
 }
 

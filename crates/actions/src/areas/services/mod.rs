@@ -33,7 +33,7 @@ use crate::{
         previews::open_copies,
         projects::move_services,
         servers::check_place,
-        spread::{copies_of, refuse_servers, refuse_several},
+        spread::{copies_of, refuse_servers, refuse_servers_with_https, refuse_several},
         teams::limits,
         volumes::beside_folders,
     },
@@ -351,6 +351,9 @@ impl Action for ChangeService {
             }
             if most_copies(&merged) > most_copies(&found.service.settings.0) {
                 refuse_several(tx, &self.id).await?;
+            }
+            if settings.https_inside {
+                refuse_servers_with_https(tx, &self.id).await?;
             }
             if settings.most_copies.is_some() {
                 refuse_servers(tx, &self.id).await?;

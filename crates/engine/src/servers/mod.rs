@@ -41,6 +41,7 @@ pub use host::SshHost;
 pub use link::{Login, first_contact};
 pub(crate) use link::{Shell, quote};
 #[doc(hidden)]
+pub(crate) use set_up::IMAGE as CADDY_IMAGE;
 pub use set_up::Places;
 
 use crate::{host::Host, monitoring::Hosts, routes::Caddy};

@@ -289,6 +289,7 @@ impl World {
                 environment_id: ENVIRONMENT.into(),
                 container: container.into(),
                 port: 8080,
+                https: false,
             },
             path: None,
             below: Vec::new(),

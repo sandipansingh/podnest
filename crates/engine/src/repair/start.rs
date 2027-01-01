@@ -380,7 +380,10 @@ async fn answers(engine: &Engine, server_id: &str, row: &deploys::Model) -> bool
         let open = if settings.reach == Reach::Private { "open" } else { "" };
         let command =
             ["sh", "-c", ASK, "sh", &port, &settings.health_path, open].map(str::to_owned);
-        Ok::<_, podnest_core::Error>(host.run_beside(&row.id, &command).await?.out == b"up\n")
+        Ok::<_, podnest_core::Error>(
+            deploy::check::ask_beside(&*host, &row.id, settings.https_inside, &command).await?.out
+                == b"up\n",
+        )
     };
     ask.await.unwrap_or_else(|error| {
         tracing::debug!("{} does not answer yet: {error}", row.id);

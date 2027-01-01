@@ -9,7 +9,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         app_sleep,
-        deploys::{Addresses, stopped_apps},
+        deploys::{Addresses, is_https, stopped_apps},
         gate, request_logs,
         services::Reach,
         site_rules::{self, Rules},
@@ -255,9 +255,13 @@ pub(crate) async fn live_of(
 }
 
 fn app(service: &services::Model, deploy: &deploys::Model, port: Option<i64>) -> SiteTarget {
+    let usual = deploy::port(deploy);
+    let port = port.and_then(|port| port.try_into().ok()).unwrap_or(usual);
     SiteTarget::App {
         environment_id: service.environment_id.clone(),
         container: deploy.id.clone(),
-        port: port.and_then(|port| port.try_into().ok()).unwrap_or_else(|| deploy::port(deploy)),
+        port,
+        // The setting is about the app's own port.
+        https: port == usual && is_https(deploy),
     }
 }
