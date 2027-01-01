@@ -51,6 +51,7 @@ if (command === "convert" && values.dokploy && values.coolify) {
     writeFileSync(join(templates, "checks", `${slug}.json`), JSON.stringify(result, null, 2) + "\n");
     if (result.ok) passed++;
     console.log(`${result.ok ? "ok  " : "FAIL"} ${slug} ${result.seconds}s ${result.reason ?? ""}`);
+    if (result.memory_mb) console.log(`     MB: ${JSON.stringify(result.memory_mb)}${result.out_of_memory ? ` out of memory: ${result.out_of_memory.join(", ")}` : ""}`);
     if (values["prune-images"]) execFileSync("docker", ["image", "prune", "-af"], { stdio: "ignore" });
   }
   console.log(`${passed} of ${wanted.length} passed`);

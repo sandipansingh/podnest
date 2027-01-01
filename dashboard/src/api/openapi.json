@@ -14757,6 +14757,27 @@
         ],
         "type": "object"
       },
+      "RoomForTemplate": {
+        "properties": {
+          "too_little": {
+            "description": "Whether the server has less free. Empty if nobody knows",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "uses_mb": {
+            "description": "How much all its containers used right after the start in its last test",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Rules": {
         "additionalProperties": false,
         "description": "The rules of the whole install.",
@@ -17503,6 +17524,15 @@
                 "description": "The team whose own template it is. Empty for those in Podnest's list",
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "uses_mb": {
+                "description": "How much memory all its containers used right after the start in its last test. Empty if\nnobody measured it",
+                "format": "int64",
+                "minimum": 0,
+                "type": [
+                  "integer",
                   "null"
                 ]
               },
@@ -45138,6 +45168,42 @@
         "summary": "Install a one-click service",
         "x-podnest-action": "templates.install",
         "x-podnest-permission": "services.create"
+      }
+    },
+    "/templates/{slug}/memory": {
+      "get": {
+        "operationId": "read_template_memory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Podnest's own server if it is left out",
+            "in": "query",
+            "name": "server_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomForTemplate"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether a server has enough free memory for a one-click service"
       }
     }
   },
