@@ -21,6 +21,7 @@ description: Get a message by email, chat or webhook when something goes wrong.
 | Mattermost | A webhook address |
 | Lark | A custom bot's webhook address, and its signing secret if signature checks are on |
 | ntfy | A topic, and your server's address if you run your own |
+| Matrix | Your homeserver's address, an access token and the ID of a room that is not encrypted |
 | Gotify | Your server's address and an application token |
 | Pushover | An API token and a user or group key |
 | Webhook | Any address. Podnest sends JSON with `POST`. With a signing secret, the header `X-Podnest-Signature` holds `sha256=` and the HMAC of the body |
