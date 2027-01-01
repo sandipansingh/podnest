@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, LogOut, type LucideIcon, Menu, Search, Settings, X } from 'lucide-react'
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
-import { type Area, areas } from '../areas'
+import { type Area, areas, isUseful } from '../areas'
 import { CodesNeeded } from '../areas/account/CodesNeeded'
 import { Load, Problem } from '.'
 import { Logo } from './branding'
@@ -16,7 +16,13 @@ import { closeUndo } from './undo'
 const Jump = lazy(() => import('./Jump').then((all) => ({ default: all.Jump })))
 
 const linked = (nav: Area['nav']) => areas.filter((area) => area.nav === nav)
+const main = linked('main')
 const settings = linked('settings')
+/** Without the pages that would be empty for this person. */
+function useUseful(all: Area[]) {
+  const me = api.useQuery('get', '/me').data
+  return me ? all.filter((area) => isUseful(area, me.teams)) : all
+}
 const isIn = (area: Area, path: string) => path === area.path || path.startsWith(`${area.path}/`)
 
 /** The navigation around every screen, for people who are signed in. */
@@ -112,17 +118,20 @@ export function Frame({ children }: { children: ReactNode }) {
 }
 
 function MainMenu() {
+  const useful = useUseful(main)
+  // “General” comes first, if the person may see it.
+  const first = useUseful(settings).find((area) => area.path === '/settings') ?? settings[0]
   const menu = useRef<HTMLElement>(null)
   useSlide(menu, 'Main', '::before')
   return (
     <nav ref={menu} aria-label="Main" className="isolate flex flex-1 flex-col gap-0.5">
-      {linked('main').map((area) => (
+      {useful.map((area) => (
         <Item key={area.path} to={area.path} icon={area.icon}>
           {area.title}
         </Item>
       ))}
       <div className="mt-4 border-t border-line pt-4">
-        <Item to="/settings" icon={Settings}>
+        <Item to={first?.path ?? '/settings'} icon={Settings}>
           Settings
         </Item>
       </div>
@@ -132,7 +141,8 @@ function MainMenu() {
 
 /** Stands in the place of the main menu, so that both stay short. */
 function SettingsMenu() {
-  const groups = [...new Set(settings.map((area) => area.group))]
+  const useful = useUseful(settings)
+  const groups = [...new Set(useful.map((area) => area.group))]
   const menu = useRef<HTMLElement>(null)
   useSlide(menu, 'Settings', '::before')
   return (
@@ -144,7 +154,7 @@ function SettingsMenu() {
         {groups.map((group) => (
           <div key={group} className="flex flex-col gap-0.5">
             <p className="px-3 py-1.5 text-[13px] text-asleep/70">{group}</p>
-            {settings
+            {useful
               .filter((area) => area.group === group)
               .map((area) => (
                 <Item key={area.path} to={area.path} icon={area.icon}>

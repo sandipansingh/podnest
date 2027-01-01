@@ -27,6 +27,10 @@ export function allows(roles: Role[], permission: string, place?: Place): boolea
   )
 }
 
+/** Whether somebody has the right anywhere, also in only one project. */
+export const allowsSomewhere = (roles: Role[], permission: string): boolean =>
+  roles.some((role) => role.permissions.some((given) => gives(given, permission)))
+
 function gives(given: string, wanted: string): boolean {
   if (given === '*') return true
   const [thing, verb] = given.split('.')
