@@ -8,6 +8,9 @@ crate::integration!(Databases, DatabaseEngine);
 pub use inside::Inside;
 pub use options::{Options, Rules};
 
+/// How the error of a `restore` or `load` ends that was refused before it removed anything.
+pub const UNCHANGED: &str = "Nothing was changed.";
+
 /// Describes how to run and look after one kind of database. It starts nothing itself.
 ///
 /// The commands run inside the database's own container, and 0 as their exit code means that it

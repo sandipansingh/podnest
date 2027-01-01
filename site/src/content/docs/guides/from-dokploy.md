@@ -12,6 +12,18 @@ projects and values came over, and the apps went live after **Deploy**. Private 
 not tried.
 :::
 
+:::caution[Known faults in the previews up to 0.1.5-preview.7]
+- **You can lose the data of a PostgreSQL that uses an image of your own.** It happens when the
+  image has another main version than the one chosen in Podnest, such as PostGIS 17 while the version
+  says 18, or a pgvector 17 that came from Dokploy. The data is gone when Podnest replaces the
+  container, for example after **Restart** or a new memory limit. Don't use such an image for now. If
+  you already have such a database, don't restart or change it, and save a copy of its data outside of
+  Podnest first. Databases with Podnest's own PostgreSQL images are not affected.
+- A MariaDB with a row over 8 MB can't be restored from its backup, and the failed try leaves the
+  database empty. Don't restore such a backup into a database that you still need.
+- A good backup of a PostgreSQL can be shown as broken when the database has a second user.
+:::
+
 In Dokploy, export a project with a passphrase of at least 12 characters. The file ends in `.dokploy` and holds one project. In Podnest choose
 **Dokploy**, pick the file and enter the passphrase you chose for the export. Podnest does not save
 it.
