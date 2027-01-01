@@ -13,7 +13,7 @@ import { AppTile } from '../notes/AppTile'
 import { Note } from '../notes/Note'
 import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { Registries } from '../compose/StackFields'
-import { ago } from '../deploys/words'
+import { ago, waitOf } from '../deploys/words'
 import { PartLogs } from '../logs/PartLogs'
 import { PanelDeploys } from '../map/PanelDeploys'
 import EnvVars from '../projects/EnvVars'
@@ -232,6 +232,11 @@ function Overview(props: Props) {
   const parts = next === service.version ? template?.compose : undefined
   return (
     <>
+      {newest && waitOf(newest) && (
+        <p className="rounded-lg border border-building/35 bg-building/6 px-5 py-4 wrap-anywhere">
+          {waitOf(newest)}.
+        </p>
+      )}
       {failed && (
         <div className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-failed/35 bg-failed/6 px-5 py-4">
           <div className="min-w-0">

@@ -132,6 +132,21 @@ test('a waiting deploy can be opened and stopped', async ({ page, podnest }) => 
   await expect(page.getByRole('heading', { name: 'Deploy 2', exact: true })).toBeVisible()
 })
 
+test('a waiting deploy says what it waits for', async ({ page, podnest }) => {
+  const app = await addApp(page, podnest)
+  const wait = 'Waits for My Blog, deploy 2'
+  const waiting = { state: 'queued', waits_for: wait, started_at: null, ready_at: null } as const
+  await standIn(page, [deploy(app, 2, waiting), deploy(app, 1, { live: true })])
+  await page.goto(`${podnest.url}/deploys/dep_2`)
+  await expect(state(page)).toHaveText('Waiting')
+  await expect(page.getByText(`${wait}.`)).toBeVisible()
+  await page.goto(`${podnest.url}/deploys`)
+  await expect(page.getByRole('cell').filter({ hasText: wait }).last()).toContainText('Change 2')
+  const { project_id } = await call(page, 'GET', `/services/${app}`)
+  await page.goto(`${podnest.url}/projects/${project_id}/apps/${app}/deploys`)
+  await expect(page.getByText(wait)).toBeVisible()
+})
+
 test('the build log of a waiting deploy is empty', async ({ page, podnest }) => {
   const app = await addApp(page, podnest)
   const { id } = await call(page, 'POST', `/services/${app}/deploys`, {})

@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::{
     build::Builder,
+    deploy::checking::Checking,
     domains::{self, Outside},
     host::Host,
     repair::Memory,
@@ -51,6 +52,7 @@ pub struct Engine {
     /// The first versions of services that go live in a moment, by the ID of the service. Caddy
     /// already leads visitors to them.
     pub(crate) soon: std::sync::Mutex<HashMap<String, String>>,
+    pub(crate) checking: Checking,
     /// The certificates that the Caddy of a server refused: the ID and the chain.
     pub(crate) refused: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
@@ -82,8 +84,15 @@ impl Engine {
             scanner: OnceLock::new(),
             routing: Mutex::default(),
             soon: std::sync::Mutex::default(),
+            checking: Checking::default(),
             refused: Mutex::default(),
         }
+    }
+
+    /// How many deploys only wait for their app now. For tests.
+    #[doc(hidden)]
+    pub fn checking(&self) -> usize {
+        self.checking.all().len()
     }
 
     /// Uses a stand-in for Cloudflare. Only for tests.
