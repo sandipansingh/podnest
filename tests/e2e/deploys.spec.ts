@@ -271,6 +271,7 @@ test('a person sees what is lost before the database goes back too', async ({ pa
 })
 
 test('the page follows a deploy until it is live', async ({ page, podnest }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const app = await addApp(page, podnest)
   const running = deploy(app, 1, { state: 'building', ready_at: null })
   await standIn(page, [running], [line('step 1')])

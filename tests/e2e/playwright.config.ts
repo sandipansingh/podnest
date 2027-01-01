@@ -16,6 +16,8 @@ export default defineConfig({
       browserName: name as 'chromium' | 'firefox' | 'webkit',
       // See `addressOf` in podnest.ts.
       ignoreHTTPSErrors: name === 'webkit',
+      // The others need no permission to copy, and do not know it by name.
+      ...(name === 'chromium' && { permissions: ['clipboard-read', 'clipboard-write'] }),
       // The Linux build of WebKit sometimes crashes while something moves, in a part that draws only
       // there and not in Safari.
       ...(name === 'webkit' && { contextOptions: { reducedMotion: 'reduce' as const } }),
