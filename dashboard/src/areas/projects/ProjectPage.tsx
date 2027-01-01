@@ -61,7 +61,11 @@ function Page({ project, data }: { project: Project; data: Data }) {
         about={countOf(data)}
         actions={
           <>
-            {mayDeployAll && <DeployAll key={place.id} place={place} />}
+            {mayDeployAll && (
+              <div className="max-md:hidden">
+                <DeployAll key={place.id} place={place} />
+              </div>
+            )}
             {(mayAdd || mayAddDatabase) && (
               <More>
                 {mayAdd && (
@@ -90,6 +94,12 @@ function Page({ project, data }: { project: Project; data: Data }) {
           </>
         }
       >
+        {/* The bar on top has no room for it on a phone. */}
+        {mayDeployAll && (
+          <div className="md:hidden">
+            <DeployAll key={place.id} place={place} />
+          </div>
+        )}
         <Tabs
           label="Parts"
           tabs={[

@@ -47,7 +47,10 @@ test('all apps of an environment are deployed at once, except those that cannot 
 
   await app('Api')
   await app('Empty', null)
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
+  await expect(button(page)).toHaveCount(1)
+  await page.setViewportSize({ width: 1280, height: 720 })
   await button(page).click()
   const names = ask(page).getByRole('region', { name: 'Not live yet' })
   await expect(names.getByRole('listitem')).toHaveText(['Web', 'Api'])
