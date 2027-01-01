@@ -3,15 +3,15 @@
 //! The limit of a whole team is set by the owner of the install, so a team cannot raise its own.
 //! The limits inside a team are set by that team's Owner.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
     entities::{
-        command_runs, deploys, environments, jobs, limits, projects, service_servers, services,
-        teams,
+        command_runs, cron_runs, crons, deploys, environments, jobs, limits, projects,
+        service_servers, services, teams,
     },
     kinds::{JobState, ScopeType},
     sea_orm::{
@@ -26,7 +26,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::ways_back,
-        commands,
+        commands, crons as scheduled,
         deploys::{RUNNING, switch_group},
         env_vars::scope_target,
         environments::Place,
@@ -298,6 +298,10 @@ fn amounts(settings: &Value) -> (i64, Option<i64>) {
     if let Some(total) = settings["total_memory_mb"].as_i64() {
         return (total, settings["total_cpu_milli"].as_i64());
     }
+    // Nothing of it runs in between, and each run of a job counts by itself.
+    if area::only_jobs(settings) {
+        return (0, Some(0));
+    }
     times(amounts_of_one(settings), i64::from(area::most_copies(settings)))
 }
 
@@ -409,6 +413,49 @@ async fn open_commands(tx: &WriteTx, services: &[services::Model]) -> Result<Has
     Ok(found)
 }
 
+/// What the runs of scheduled jobs that have a container of their own may use, by the ID of the
+/// service.
+async fn open_jobs(
+    tx: &WriteTx,
+    services: &[services::Model],
+) -> Result<HashMap<String, (i64, Option<i64>)>> {
+    let runs = cron_runs::Entity::find()
+        .select_only()
+        .columns([
+            cron_runs::Column::CronId,
+            cron_runs::Column::MemoryMb,
+            cron_runs::Column::CpuMilli,
+        ])
+        .filter(cron_runs::Column::State.is_in(scheduled::OPEN))
+        .filter(cron_runs::Column::MemoryMb.is_not_null());
+    let runs: Vec<(String, i64, Option<i64>)> = runs.into_tuple().all(&**tx).await?;
+    let mut found = HashMap::new();
+    if runs.is_empty() {
+        return Ok(found);
+    }
+    let jobs = crons::Entity::find()
+        .filter(crons::Column::Id.is_in(runs.iter().map(|(job, ..)| job)))
+        .all(&**tx)
+        .await?;
+    let services: HashSet<&str> = services.iter().map(|one| &*one.id).collect();
+    let jobs: HashMap<String, String> = jobs
+        .into_iter()
+        .filter_map(|job| Some((job.id, job.service_id?)))
+        .filter(|(_, service)| services.contains(&**service))
+        .collect();
+    for (job, memory, cpu) in runs {
+        let Some(service) = jobs.get(&job) else { continue };
+        let sum = found.entry(service.clone()).or_insert((0, Some(0)));
+        *sum = plus(*sum, (memory, cpu));
+    }
+    Ok(found)
+}
+
+fn plus(one: (i64, Option<i64>), other: (i64, Option<i64>)) -> (i64, Option<i64>) {
+    let cpu = one.1.zip(other.1).map(|(one, other)| one.saturating_add(other));
+    (one.0.saturating_add(other.0), cpu)
+}
+
 /// Without a processor limit, there is nothing larger.
 fn larger(one: (i64, Option<i64>), other: (i64, Option<i64>)) -> (i64, Option<i64>) {
     (one.0.max(other.0), one.1.zip(other.1).map(|(one, other)| one.max(other)))
@@ -443,9 +490,9 @@ async fn hold_all(
         let versions = versions(tx, &services).await?;
         let copies = copies(tx, &services).await?;
         // The limit of one service is for the app, and a command runs only for a while beside it.
-        let commands = match scope_type {
-            ScopeType::Service => HashMap::new(),
-            _ => open_commands(tx, &services).await?,
+        let (commands, jobs) = match scope_type {
+            ScopeType::Service => Default::default(),
+            _ => (open_commands(tx, &services).await?, open_jobs(tx, &services).await?),
         };
         let amounts = services.iter().map(|service| {
             let version = version.filter(|version| version.service_id == service.id);
@@ -456,12 +503,15 @@ async fn hold_all(
                 |of: fn(&Value) -> _| runs.clone().map(of).reduce(larger).unwrap_or_default();
             // Each server may use as much as the first one.
             let servers = copies.get(&service.id).map_or(1, |copies| copies.saturating_add(1));
-            let (memory, cpu) = times(most(amounts), servers);
+            let mut sum = times(most(amounts), servers);
+            if let Some(jobs) = jobs.get(&service.id) {
+                sum = plus(sum, *jobs);
+            }
             // A command gets as much as one container of the app.
-            let Some(commands) = commands.get(&service.id) else { return (memory, cpu) };
-            let (more_memory, more_cpu) = times(most(amounts_of_one), *commands);
-            let cpu = cpu.zip(more_cpu).map(|(cpu, more)| cpu.saturating_add(more));
-            (memory.saturating_add(more_memory), cpu)
+            match commands.get(&service.id) {
+                Some(commands) => plus(sum, times(most(amounts_of_one), *commands)),
+                None => sum,
+            }
         });
         if let Some(most) = limit.memory_mb {
             let used = amounts.clone().map(|(memory, _)| memory).fold(0, i64::saturating_add);

@@ -64,6 +64,10 @@ pub const MAIN: &[Step] = &[
             _ => "ALTER TABLE api_keys ALTER COLUMN user_id DROP NOT NULL".to_owned(),
         },
     },
+    Step {
+        name: "m0022_cron_run_size",
+        sql: |_| include_str!("m0022_cron_run_size.sql").to_owned(),
+    },
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.
