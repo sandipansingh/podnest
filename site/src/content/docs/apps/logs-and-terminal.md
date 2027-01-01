@@ -10,6 +10,9 @@ sidebar:
 **Logs** shows what the app writes, as it comes. You can search it, show only error output or a time
 range, pause, and download. The build log of each version is under **Deploys**.
 
+A line is red if it says itself that it is an error, such as `ERROR: no route` or
+`{"level":"error"}`.
+
 ## Older logs
 
 The live log holds only what the running version still has. To keep lines longer, open **Logs**,

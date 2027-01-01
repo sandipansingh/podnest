@@ -23,6 +23,8 @@ type Props = {
   fill?: boolean
   /** How many copies of an app run. Each has its own log. */
   copies?: number
+  /** See `LogRows`. */
+  hidesErr?: boolean
 }
 
 /** How often new lines are drawn at most. */
@@ -140,7 +142,7 @@ function useLog(of: Props['of'], copy: number) {
   return { lines, connection, tryAgain: () => setOpen(() => opener(of, copy)), draw }
 }
 
-function View({ of, name, fill, copy, choice }: ViewProps) {
+function View({ of, name, fill, copy, choice, hidesErr }: ViewProps) {
   const { lines, connection, tryAgain, draw } = useLog(of, copy)
   const [filter, setFilter] = useState<Filter>({
     search: '',
@@ -244,6 +246,7 @@ function View({ of, name, fill, copy, choice }: ViewProps) {
           filter={filter}
           empty={emptyText(lines, state)}
           marksErrors={'service' in of}
+          hidesErr={hidesErr}
         >
           <p className="ml-auto truncate tabular-nums">{countText(lines)}</p>
           {/* Only the state is read out loud. The numbers change all the time. */}
