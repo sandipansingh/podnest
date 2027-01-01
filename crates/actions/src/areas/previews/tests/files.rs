@@ -53,6 +53,7 @@ async fn a_preview_has_the_config_files_of_its_app() {
         // Each push brings what has changed.
         shop.rewrite(&shop.app, &own, "color: blue").await;
         let change = ChangeVolume {
+            owner: None,
             service_id: shop.app.clone(),
             id: own.clone(),
             name: None,
