@@ -9,6 +9,7 @@ use podnest_actions::areas::{
     domains::ChangeDomain,
     environments::Place,
     site_rules::certificates::{CreateCertificate, ReplaceCertificate, facts},
+    system::remember_dashboard,
 };
 use podnest_actions::testing::Team;
 use podnest_actions::{Outcome, run as act};
@@ -116,6 +117,14 @@ fn a_base_domain_gives_the_dashboard_no_certificate_of_a_team() {
         for host in ["web.shop.test", "panel.shop.test"] {
             assert_eq!(seen(&world, host).await, brought.der, "{host}");
         }
+
+        // A name that the dashboard once had is no app's, because browsers may still send their
+        // sign-ins there.
+        assert!(world.caddy_config().contains("panel.shop.test"));
+        remember_dashboard(&world.cx.db, "panel.shop.test").await.unwrap();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        let config = world.caddy_config();
+        assert!(config.contains("web.shop.test") && !config.contains("panel.shop.test"));
     });
 }
 
