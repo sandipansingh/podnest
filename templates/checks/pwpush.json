@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.20.0",
-  "checked_at": "2026-12-31T08:16:02.752Z",
-  "seconds": 38
+  "checked_at": "2027-01-01T07:03:25.577Z",
+  "seconds": 40,
+  "memory_mb": {
+    "pwpush": 340
+  }
 }

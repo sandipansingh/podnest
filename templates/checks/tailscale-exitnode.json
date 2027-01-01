@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.0.0",
-  "checked_at": "2026-12-31T08:43:52.141Z",
-  "seconds": 21
+  "checked_at": "2027-01-01T07:43:14.845Z",
+  "seconds": 19,
+  "memory_mb": {
+    "tailscale-exitnode": 18
+  }
 }

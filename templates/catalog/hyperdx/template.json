@@ -58,5 +58,6 @@
       "path": "clickhouse-config.xml",
       "content": "<clickhouse>\n  <logger>\n    <level>warning</level>\n  </logger>\n  <custom_settings_prefixes>hyperdx</custom_settings_prefixes>\n  <max_server_memory_usage>2147483648</max_server_memory_usage>\n  <mark_cache_size>134217728</mark_cache_size>\n  <uncompressed_cache_size>67108864</uncompressed_cache_size>\n</clickhouse>\n"
     }
-  ]
+  ],
+  "fixed": true
 }

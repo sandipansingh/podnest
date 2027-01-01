@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     Engine,
-    compose::{MADE_FROM, Version, about, container_name, problem},
+    compose::{Guess, MADE_FROM, Version, about, container_name, hint, problem},
     deploy::check::{SCRIPT, Seen, explain_crash},
 };
 
@@ -136,7 +136,11 @@ async fn fail(
     let memory = memory.unwrap_or(version.settings.memory_mb);
     Err(match (member, state) {
         (Some(member), Some(state)) => {
-            about(name, explain_crash(&*member.host, &state, memory).await)
+            let error = about(name, explain_crash(&*member.host, &state, memory).await);
+            match service {
+                Some(service) => hint(service, state.exit_code, error),
+                None => error,
+            }
         }
         _ => {
             let reason = status.err.or(status.message).unwrap_or_default();
@@ -145,21 +149,23 @@ async fn fail(
     })
 }
 
-/// Waits until every service has all its containers and every page answers.
+/// Waits until every service has all its containers and every page answers. `false` means that the
+/// page nobody named is no website.
 pub(crate) async fn check(
     engine: &Engine,
     found: &Found,
     version: &Version,
     end: Instant,
-) -> Result<()> {
+) -> Result<bool> {
     let placed = placed(engine.cx.db.read(), &found.service.id).await?;
     let placed = placed.ok_or_else(|| Error::conflict("The project is not on a Docker Swarm."))?;
     let cluster = cluster_of(engine, &found.service.server_id, &placed).await?;
     settle(&cluster, found, version, end).await?;
+    let mut is_website = true;
     for web in &version.settings.web {
-        page(&cluster, found, version, web, end).await?;
+        is_website = page(&cluster, found, version, web, end).await?;
     }
-    Ok(())
+    Ok(is_website)
 }
 
 async fn settle(cluster: &Cluster, found: &Found, version: &Version, end: Instant) -> Result<()> {
@@ -217,11 +223,13 @@ async fn page(
     version: &Version,
     web: &Web,
     end: Instant,
-) -> Result<()> {
+) -> Result<bool> {
     let full = container_name(&found.service.id, &web.service);
     let seconds = version.settings.timeout_seconds;
+    let mut guess = Guess::of(version);
     loop {
         let left = end.saturating_duration_since(Instant::now()).as_secs();
+        let mut took = Duration::ZERO;
         let made_from = made_from(cluster, found, &full).await?;
         let now = look(cluster, &full, made_from.as_ref()).await?;
         let place = now.works.iter().find_map(|task| {
@@ -232,14 +240,18 @@ async fn page(
         });
         let mut seen = Err(Error::conflict(format!("{} is not running.", web.service)));
         if let Some((member, container)) = place {
-            // Short, so that a crash in between is noticed.
-            let (port, wait) = (web.port.to_string(), left.min(5).to_string());
-            let command = ["sh", "-c", SCRIPT, "sh", &port, &web.path, &wait];
+            let (port, (wait, how)) = (web.port.to_string(), guess.how(left));
+            let asked_at = Instant::now();
+            let command = ["sh", "-c", SCRIPT, "sh", &port, &web.path, &wait, how];
             let asked = member.host.run_beside(&container, &command.map(str::to_owned)).await;
             seen = asked.map(|output| Seen::read(&String::from_utf8_lossy(&output.out)));
+            took = asked_at.elapsed();
         }
         if seen.as_ref().is_ok_and(|seen| seen.status.is_some_and(|status| status < 500)) {
-            return Ok(());
+            return Ok(true);
+        }
+        if seen.as_ref().is_ok_and(|seen| guess.is_wrong(seen, web.port, took, left)) {
+            return Ok(false);
         }
         if left == 0 {
             return Err(Error::conflict(problem(web, &seen?, seconds)));

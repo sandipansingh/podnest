@@ -102,7 +102,7 @@ function columnsOf(places: Place[], now: number): Column<Database>[] {
         return <span className="text-muted">{place && nameOf(place)}</span>
       },
     },
-    { title: 'State', cell: ({ database }) => <StateLabel state={database.state} /> },
+    { title: 'State', cell: (database) => <StateLabel of={database} /> },
     {
       title: 'Created',
       wideOnly: true,

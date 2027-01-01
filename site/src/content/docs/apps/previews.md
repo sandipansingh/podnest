@@ -16,6 +16,33 @@ settings at GitHub, and then accept that where it is installed. Gitea and Forgej
 issues. Without it, previews work and only the comment is missing. Take away the tick on the
 **Previews** tab if you want no comments.
 
+### The button "View deployment" at GitHub
+
+GitHub can also show its own button **View deployment** in the pull request. It is off until you allow it:
+
+1. At GitHub, open the settings of Podnest's app, then **Permissions & events**.
+2. Under **Repository permissions**, set **Deployments** to **Read and write**, and save.
+3. Accept the change where the app is installed: **Settings**, **Applications**, **Installed GitHub
+   Apps**, **Review request**.
+
+The next deploy of a preview then adds the button. Pull requests from forks do not get it. Closing the pull request takes it away. GitHub lists
+all previews of an app under one environment, **Preview of &lt;project&gt;/&lt;app&gt;**.
+
+## Merge only if the preview works
+
+Podnest shows the state of each preview next to its commit at your Git host. The name is the same for
+all pull requests of an app, so you can make it a condition:
+
+1. Open a pull request and wait until its preview is there.
+2. At GitHub, open the repository's **Settings**, then **Rules**, **Rulesets**, and the rule for your
+   main branch. Or open **Branches** if you use branch protection.
+3. Choose **Require status checks to pass**, and add `podnest/<project>/<environment>/<app>/preview`.
+   The environment is the app's own, such as `production`.
+
+GitHub waits for this check at every commit. It gets none if Podnest deploys nothing, such as a push
+that changes none of the folders the app watches, or a pull request from a fork before you approve it.
+If you rename the project, environment or app, the check gets a new name too.
+
 ## Find the backend of the same pull request
 
 The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number of the

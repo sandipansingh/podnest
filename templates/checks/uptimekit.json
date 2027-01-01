@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "5.2.1",
-  "checked_at": "2026-12-31T08:53:16.757Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T07:57:38.923Z",
+  "seconds": 53,
+  "memory_mb": {
+    "clickhouse": 132,
+    "dash": 84,
+    "db": 40,
+    "redis": 5
+  }
 }

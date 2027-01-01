@@ -1,10 +1,11 @@
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { Plus } from 'lucide-react'
+import { Pin, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { Card, Cards } from '../../ui/Card'
+import { Dropdown } from '../../ui/Dropdown'
 import { focus, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { Choices } from '../../ui/Tabs'
@@ -14,6 +15,8 @@ import { Window } from '../../ui/Window'
 import { marksOf } from '../map/more'
 import { FirstSteps } from './FirstSteps'
 import { useProjects, useRefresh, useServices, useTeamNames, useTeamsForNew } from './data'
+import { inOrder, keepView, keptView, type Order, ORDERS, type View } from './order'
+import { stateOfAll } from './words'
 
 export default function Projects() {
   const projects = useProjects()
@@ -77,15 +80,43 @@ export default function Projects() {
   )
 }
 
-/** With more than one team, each card names its team, and one team can be looked at alone. */
+/**
+ * With more than one team, each card names its team, and one team can be looked at alone. This
+ * browser keeps the order and what is pinned.
+ */
 function List({ projects, services }: { projects: Project[]; services: Service[] | undefined }) {
   const names = useTeamNames()
   const [clicked, setTeam] = useState('')
   const teams = [...names].filter(([id]) => projects.some((one) => one.team_id === id))
   // The last project of a team can go while the team is chosen.
   const team = teams.length > 1 && teams.some(([id]) => id === clicked) ? clicked : ''
+  const [view, setView] = useState(keptView)
+  const change = (edit: Partial<View>) => {
+    const next = { ...view, ...edit }
+    keepView(next)
+    setView(next)
+  }
+  const pin = ({ id }: Project) => {
+    const { pins } = view
+    change({ pins: pins.includes(id) ? pins.filter((one) => one !== id) : [...pins, id] })
+  }
   return (
     <>
+      {projects.length > 1 && (
+        <Dropdown
+          place="w-52"
+          aria-label="Order"
+          value={view.order}
+          onChange={({ target }) => change({ order: target.value as Order })}
+          className="h-9 rounded-md border border-line-strong/80 bg-page pl-3"
+        >
+          {Object.entries(ORDERS).map(([order, title]) => (
+            <option key={order} value={order}>
+              {title}
+            </option>
+          ))}
+        </Dropdown>
+      )}
       {teams.length > 1 && (
         <Choices
           label="Team"
@@ -95,7 +126,7 @@ function List({ projects, services }: { projects: Project[]; services: Service[]
         />
       )}
       <Cards label="Projects">
-        {projects
+        {inOrder(projects, services, view)
           .filter((one) => !team || one.team_id === team)
           .map((one) => (
             <ProjectCard
@@ -103,6 +134,9 @@ function List({ projects, services }: { projects: Project[]; services: Service[]
               project={one}
               services={services}
               team={names.size > 1 ? names.get(one.team_id) : undefined}
+              pinned={view.pins.includes(one.id)}
+              // One project alone is always first.
+              pin={projects.length > 1 ? () => pin(one) : undefined}
             />
           ))}
       </Cards>
@@ -119,17 +153,33 @@ function ProjectCard(props: {
   services: Service[] | undefined
   /** Only when there is more than one. */
   team?: string
+  pinned: boolean
+  pin?: () => void
 }) {
   const { project } = props
   const services = props.services?.filter((one) => one.project_id === project.id)
   const apps = services?.filter((one) => one.kind === 'app') ?? []
-  const live = apps.filter((one) => one.live_deploy_id).length
+  const state = stateOfAll(apps)
   return (
     <Card
       to={`/projects/${project.id}`}
       title={project.name}
       icon={<Tile name={project.name} />}
       about={props.team}
+      action={
+        props.pin && (
+          <button
+            type="button"
+            aria-label={`Pin ${project.name}`}
+            title={props.pinned ? 'Pinned. Click to take the pin away' : 'Pin to the top'}
+            aria-pressed={props.pinned}
+            onClick={props.pin}
+            className="grid size-8 cursor-pointer place-items-center rounded-md text-muted hover:bg-selected hover:text-text aria-pressed:text-text"
+          >
+            <Pin size={16} fill={props.pinned ? 'currentColor' : 'none'} />
+          </button>
+        )
+      }
     >
       {services && services.length > 0 && (
         <span className="flex w-full items-center gap-2 pb-2">
@@ -143,12 +193,8 @@ function ProjectCard(props: {
         {services && `${services.length} ${services.length === 1 ? 'service' : 'services'}`}
       </span>
       {apps.length > 0 && (
-        <Status quiet look={live === apps.length ? 'live' : 'asleep'}>
-          {live === 0
-            ? 'Not live'
-            : live === apps.length
-              ? 'Live'
-              : `${live} of ${apps.length} live`}
+        <Status quiet look={state.look}>
+          {state.word}
         </Status>
       )}
     </Card>

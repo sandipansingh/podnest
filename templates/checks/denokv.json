@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.14.0",
-  "checked_at": "2026-12-30T23:35:11.379Z",
-  "seconds": 18
+  "checked_at": "2027-01-01T07:43:21.137Z",
+  "seconds": 31,
+  "memory_mb": {
+    "denokv": 2
+  }
 }

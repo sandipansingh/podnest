@@ -38,5 +38,8 @@ of the answer can help to guess the secret. So Podnest does not compress what an
 the name of a signed-in visitor, or what a browser asks for with a cookie without saying who asks, as
 old ones do. Leave compression off if secrets still worry you. Images, videos, archives, CSV files, live events and parts of files stay as they are.
 
-**IPv6:** Podnest cannot tell IPv6 visitors apart yet, so an app with IP rules refuses all of them.
+**IPv6:** at first, Podnest cannot tell IPv6 visitors apart, so an app with IP rules refuses all of them, and
+apps and request logs see an address of Docker. If your server has IPv6, run
+`sudo podnest-admin ipv6-visitors on` there. All sites pause for a few seconds. To undo it, use `off`.
 If a service such as Cloudflare passes visitors on, Podnest may see its address instead.
+For your own web server or another CDN, see [Behind another web server or CDN](/docs/domains/behind-a-proxy/).

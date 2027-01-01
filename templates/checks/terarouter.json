@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v1.23.0",
-  "checked_at": "2026-12-31T08:45:20.273Z",
-  "seconds": 42
+  "checked_at": "2027-01-01T08:08:27.271Z",
+  "seconds": 49,
+  "memory_mb": {
+    "headroom": 269,
+    "terarouter": 73
+  }
 }

@@ -31,7 +31,11 @@ pub use redirects::Redirect;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{domains::check_headers, gate::APPLY, services::Found},
+    areas::{
+        domains::{ACTIVE, check_headers, star_covers},
+        gate::APPLY,
+        services::Found,
+    },
     register_action,
 };
 
@@ -416,9 +420,55 @@ impl ChangeSiteRules {
     }
 }
 
-async fn hosts(tx: &WriteTx, service_id: &str) -> Result<Vec<String>> {
+/// The names of a service, and those of `redirects` that one of its stars covers.
+async fn hosts(tx: &WriteTx, service_id: &str, redirects: &[Redirect]) -> Result<Vec<String>> {
     let rows = domains::Entity::find().filter(domains::Column::ServiceId.eq(service_id));
-    Ok(rows.all(&**tx).await?.into_iter().map(|domain| domain.host).collect())
+    let mut hosts: Vec<_> = rows.all(&**tx).await?.into_iter().map(|domain| domain.host).collect();
+    for to in redirects.iter().filter_map(Redirect::other_host).collect::<BTreeSet<_>>() {
+        if leads_here(tx, service_id, &hosts, &to).await? && !hosts.contains(&to) {
+            hosts.push(to);
+        }
+    }
+    Ok(hosts)
+}
+
+/// Whether visitors of `to` end up at the service that has `hosts`.
+async fn leads_here(tx: &WriteTx, service_id: &str, hosts: &[String], to: &str) -> Result<bool> {
+    if hosts.iter().any(|host| host == to) {
+        return Ok(true);
+    }
+    if !hosts.iter().any(|host| star_covers(host, to)) {
+        return Ok(false);
+    }
+    let others = domains::Entity::find()
+        .filter(domains::Column::Host.eq(to))
+        .filter(domains::Column::ServiceId.ne(service_id))
+        .filter(domains::Column::Status.eq(ACTIVE));
+    Ok(others.one(&**tx).await?.is_none())
+}
+
+/// Refuses a new domain that a redirect of its own service leads to, if visitors would then go round
+/// for ever. Redirects that have nothing to do with it do not hold it up.
+pub(super) async fn check_domain(tx: &WriteTx, service_id: &str, new: &str) -> Result<()> {
+    let redirects = read(&**tx, service_id).await?.redirects;
+    let (name, mut to_it) = (new.to_owned(), None);
+    for to in redirects.iter().filter_map(Redirect::other_host).collect::<BTreeSet<_>>() {
+        if leads_here(tx, service_id, std::slice::from_ref(&name), &to).await? {
+            to_it = Some(to);
+        }
+    }
+    let Some(to) = to_it else { return Ok(()) };
+    let mut hosts = hosts(tx, service_id, &redirects).await?;
+    hosts.push(to.clone());
+    let Some(first) = redirects::circle(&redirects, &hosts) else { return Ok(()) };
+    Err(Error::invalid(
+        "host",
+        format!(
+            "The redirect from {} leads to {to}, so visitors would go round in a circle. Change or \
+             remove that redirect first.",
+            first.from
+        ),
+    ))
 }
 
 register_action!(ChangeSiteRules);
@@ -441,7 +491,8 @@ impl Action for ChangeSiteRules {
             return Err(Error::conflict("A database has no web address, so it needs no rules."));
         }
         let before = read(&**tx, &service.id).await?;
-        let hosts = hosts(tx, &service.id).await?;
+        let redirects = self.redirects.as_deref().unwrap_or_default();
+        let hosts = hosts(tx, &service.id, redirects).await?;
         let mut after = show(self.over(before.clone().with(None), &hosts)?);
         if self.login.is_none() {
             after.login = before.login.clone();
@@ -515,7 +566,9 @@ impl Action for ChangeSiteRules {
                 }
             },
         };
-        let after = self.over(before.clone(), &hosts(tx, &self.service_id).await?)?;
+        let redirects = self.redirects.as_deref().unwrap_or_default();
+        let hosts = hosts(tx, &self.service_id, redirects).await?;
+        let after = self.over(before.clone(), &hosts)?;
         let opposite = Self {
             service_id: self.service_id.clone(),
             maintenance: self.maintenance.map(|_| before.maintenance),

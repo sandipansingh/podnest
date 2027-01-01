@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "9.19.0",
-  "checked_at": "2026-12-30T23:02:48.512Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T11:18:55.850Z",
+  "seconds": 64,
+  "memory_mb": {
+    "pgadmin": 286
+  }
 }

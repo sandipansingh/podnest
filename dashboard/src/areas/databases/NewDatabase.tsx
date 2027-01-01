@@ -68,6 +68,8 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
   const [more, setMore] = useState(false)
   const place = places.find((one) => one.environment.id === environmentId) ?? places[0]!
   const engine = engines.find((one) => one.id === engineId)
+  const [chosenVersion, setVersion] = useState<string>()
+  const version = chosenVersion ?? engine?.versions[0]
   const file = engine?.is_file ?? false
   const changed = useChanged()
   // `gcTime` forgets the password when this page is closed.
@@ -120,7 +122,14 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
         create.mutate({ body: newFrom(new FormData(event.currentTarget)) })
       }}
     >
-      <Kinds engines={engines} chosen={engineId} choose={setEngineId} />
+      <Kinds
+        engines={engines}
+        chosen={engineId}
+        choose={(id) => {
+          setEngineId(id)
+          setVersion(undefined)
+        }}
+      />
       <Panel>
         <div className="flex flex-col gap-5">
           <Field
@@ -155,10 +164,12 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
             key={engineId}
             label="Version"
             name="version"
+            value={version}
+            onChange={(event) => setVersion(event.target.value)}
             hint={file ? undefined : 'Later you can only change it to a newer one.'}
           >
-            {engine?.versions.map((version) => (
-              <option key={version}>{version}</option>
+            {engine?.versions.map((one) => (
+              <option key={one}>{one}</option>
             ))}
           </Select>
           {/* A field with a problem must not stay hidden. */}
@@ -197,7 +208,12 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
                   hint="Empty makes a strong one, which you see once."
                   error={create.error}
                 />
-                <LimitFields key={engineId} engine={engine} error={create.error} />
+                <LimitFields
+                  key={engineId}
+                  engine={engine}
+                  version={version}
+                  error={create.error}
+                />
               </div>
             </details>
           )}

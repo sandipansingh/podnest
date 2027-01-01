@@ -20,6 +20,11 @@ changes nothing, and the backup itself stays good. 0.1.5-preview.10 restores it.
 For a database inside a Compose project, older previews had this fault too.
 :::
 
+It holds the one database that Podnest made. If somebody makes a second database or another user in the
+same server, those are not in it. The backup and its plan then name them, and your team gets a message
+when a planned backup leaves out something new. Move such data into a database of its own, or copy it
+yourself.
+
 First [add a place](/docs/databases/backup-stores/) where backups are kept.
 
 ## Back up now
@@ -54,12 +59,18 @@ plan back, but not the backups.
 
 The newest good backup is always kept, even when it is older than the plan allows. If backups have
 stopped working, it is the only one left. The newest one that passed its check is kept too, until a
-newer one passes.
+newer one passes. Each place that a plan uses keeps its own newest, so a copy on the server never
+takes the place of the one outside it. If you switch a plan off or delete it, this ends for its place.
 
 A backup that was missed while Podnest was off is made once, when it is back. A stopped database is
-not backed up.
+not backed up. If you change the time of a plan or switch it on again, it waits for its next time.
 
-If a planned backup fails, your team is told once, and again when the next one works.
+If a planned backup fails, Podnest tries again after 10 minutes, then after 1 hour, then after
+4 hours. An app or project goes offline for its backup, so there it tries only once more, and not if
+the first try took over 10 minutes.
+
+Your team is told once that a plan fails, and again when this plan works. Another plan or a backup by
+hand does not count.
 Set up notifications to get that message.
 
 ## Before each new version of an app
@@ -77,8 +88,9 @@ Open the project's **Backups** tab. Under **What of it**, choose the files of al
 one database. The files are copied while the project is offline. A single database is backed up while
 everything runs.
 
-This works for PostgreSQL, MySQL, MariaDB and MongoDB from their official images, also pgvector and
-PostGIS. It does not work for an image that the project builds from a Dockerfile.
+This works for PostgreSQL, MySQL, MariaDB and MongoDB from their official images, also for pgvector,
+PostGIS, the PostgreSQL of Immich and the MariaDB of linuxserver.io. It does not work for an image that
+the project builds from a Dockerfile.
 
 - A restore replaces that database only, and saves the data of now first.
 - Accounts and their passwords stay as they are now. PostgreSQL gets a missing account back without a

@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 automod::dir!("src/git");
 
+pub use commit_page::{commit_page, is_at_public_host, public_commit_page};
 pub use github::{NewApp, finish_app};
 
 crate::integration!(Git, GitHost);
@@ -37,6 +38,18 @@ pub trait GitHost: Send + Sync {
     /// Writes a comment on a pull request, or changes the one that it names, and returns its ID.
     /// `None` if the host cannot do this. A comment that a person deleted is `Error::NotFound`.
     async fn comment(&self, _comment: &Comment) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Shows where a pull request runs, in a place of its own beside the comment. Does nothing if the
+    /// host has none. `Error::Invalid` if the account may not do it.
+    async fn show_preview(&self, _preview: &ShownPreview) -> Result<()> {
+        Ok(())
+    }
+
+    /// The name that a repository has now, so that Podnest can follow a renamed one. `number` is the
+    /// host's own, and `told` is the name that a message gave. `None` if the host cannot say it.
+    async fn current_name(&self, _number: &str, _told: &str) -> Result<Option<String>> {
         Ok(None)
     }
 
@@ -237,6 +250,32 @@ impl PullAnswer {
     }
 }
 
+/// A repository, as GitHub, Gitea and Bitbucket describe it.
+#[derive(Deserialize)]
+struct NamedRepo {
+    full_name: String,
+}
+
+/// The repository that a message is about: its number at the host, which stays when it is renamed, and
+/// its name. Only for a message that `GitHost::read_hook` found to be real. `None` if this host does
+/// not say it.
+pub fn repo_of(provider: &str, body: &[u8]) -> Option<(String, String)> {
+    let (number, name) = match provider {
+        "github" | "gitea" | "forgejo" => ("/repository/id", "/repository/full_name"),
+        "gitlab" => ("/project/id", "/project/path_with_namespace"),
+        "bitbucket" => ("/repository/uuid", "/repository/full_name"),
+        _ => return None,
+    };
+    let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let number = body.pointer(number)?;
+    let number = number.as_str().map(str::to_owned).or_else(|| Some(number.as_u64()?.to_string()));
+    Some((number?, body.pointer(name)?.as_str()?.to_owned()))
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// The time in a message, in milliseconds. Older versions of GitLab write it in their own way.
 fn moment(text: Option<&str>) -> Option<i64> {
     let text = text?;
@@ -264,6 +303,26 @@ pub struct Comment {
     pub id: Option<String>,
     /// Markdown.
     pub text: String,
+}
+
+/// Where a pull request runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownPreview {
+    pub repo: String,
+    /// Never changes, and no other preview has it.
+    pub id: String,
+    /// What people read as the name of the place, such as `Preview of shop/web`.
+    pub place: String,
+    /// `None` if it is gone.
+    pub live: Option<LivePreview>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LivePreview {
+    pub commit: String,
+    pub url: String,
+    /// Where people with an account at Podnest can read more.
+    pub log: Option<String>,
 }
 
 /// What a host answers after it wrote a comment.
@@ -335,6 +394,22 @@ mod tests {
     }
 
     /// Asks this host about pull request 7. `open` and `closed` are its own words for them.
+    /// Asks for the name of repository 42, which is at `place`.
+    pub async fn current_name(git: &dyn GitHost, server: &MockServer, place: &str, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(place))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(server)
+            .await;
+        let name = git.current_name("42", "acme/store").await.unwrap();
+        assert_eq!(name.as_deref(), Some("acme/store"));
+        // A number is only a number, and never another part of the address.
+        for odd in ["", "42/../7", "acme", "-1"] {
+            assert_eq!(git.current_name(odd, "acme/store").await.unwrap(), None, "{odd}");
+        }
+    }
+
     pub async fn pulls(
         git: &dyn GitHost,
         server: &MockServer,
@@ -362,6 +437,28 @@ mod tests {
             mock.respond_with(answer).up_to_n_times(1).expect(1).mount(server).await;
             assert!(git.pull_request(repo, 7).await.is_err(), "{status}");
         }
+    }
+
+    #[test]
+    fn a_message_names_the_number_of_its_repository() {
+        let plain =
+            json!({ "repository": { "id": 42, "uuid": "{a-b}", "full_name": "acme/shop" } });
+        let lab = json!({ "project": { "id": 42, "path_with_namespace": "acme/shop" } });
+        for (provider, body, number) in [
+            ("github", &plain, Some("42")),
+            ("gitea", &plain, Some("42")),
+            ("forgejo", &plain, Some("42")),
+            ("bitbucket", &plain, Some("{a-b}")),
+            ("gitlab", &lab, Some("42")),
+            ("gitlab", &plain, None),
+            ("azure_devops", &plain, None),
+            ("plain", &plain, None),
+        ] {
+            let found = repo_of(provider, body.to_string().as_bytes());
+            let wanted = number.map(|number| (number.to_owned(), "acme/shop".to_owned()));
+            assert_eq!(found, wanted, "{provider}");
+        }
+        assert_eq!(repo_of("github", b"{"), None);
     }
 
     #[test]

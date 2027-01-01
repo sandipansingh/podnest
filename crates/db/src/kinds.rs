@@ -47,7 +47,10 @@ kind!(
     /// Why a scheduled job ran. `Missed` is a run that is made up for later.
     CronReason: Schedule Missed Manual
 );
-kind!(CronState: Waiting Running Done Failed Skipped);
+kind!(
+    /// `Stopping` from the moment somebody asks until its command is gone.
+    CronState: Waiting Running Stopping Done Failed Skipped Stopped
+);
 kind!(
     /// A command in a fresh copy of an app. `Stopping` until its container is gone.
     CommandState: Waiting Running Stopping Done Failed Stopped

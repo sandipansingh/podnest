@@ -98,6 +98,12 @@ test('an alert says what is wrong, also when the name is not known', () => {
   expect(describeAlert({ ...backup, rule: 'backup.failed:db' }, 'Shop')).toBe(
     'The backup of db in Shop fails',
   )
+  expect(describeAlert({ ...backup, rule: 'backup.failed:db:bpl_1' }, 'Shop')).toBe(
+    'The backup of db in Shop fails',
+  )
+  expect(describeAlert({ ...backup, rule: 'backup.failed::bpl_1' }, 'Shop')).toBe(
+    'The backup of Shop fails',
+  )
   const cron = { ...alert, rule: 'cron.failed:crn_1' }
   expect(describeAlert(cron, 'Shop')).toBe('A scheduled job of Shop fails')
   expect(describeAlert({ ...cron, state: 'closed' }, undefined)).toBe('A scheduled job failed')

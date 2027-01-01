@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.7.0.5723-ls168",
-  "checked_at": "2026-12-31T08:12:27.253Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T08:08:13.863Z",
+  "seconds": 27,
+  "memory_mb": {
+    "prowlarr": 93
+  }
 }

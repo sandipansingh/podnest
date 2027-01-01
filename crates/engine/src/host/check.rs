@@ -51,10 +51,7 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
                 format!("The server's port {} is needed for all websites.", port.server),
             ));
         }
-        let twice = |other: &Port| {
-            other.udp == port.udp
-                && (other.server == port.server || other.container == port.container)
-        };
+        let twice = |other: &Port| (other.server, other.udp) == (port.server, port.udp);
         if spec.ports[..i].iter().any(twice) {
             return Err(Error::invalid("ports", "A port can be opened only once."));
         }
@@ -339,7 +336,9 @@ mod tests {
             )
         };
         opening(&[(5432, 5432), (8080, 15432)]).unwrap();
-        for ports in [[(1, 2000), (2, 2000)], [(1, 2000), (1, 2001)]] {
+        // One port of a container can have several on the server.
+        opening(&[(1, 2000), (1, 2001)]).unwrap();
+        for ports in [[(1, 2000), (2, 2000)], [(1, 2000), (1, 2000)]] {
             assert_eq!(opening(&ports).unwrap_err().code(), "invalid");
         }
     }

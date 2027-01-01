@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.7.2",
-  "checked_at": "2026-12-31T07:55:42.432Z",
-  "seconds": 29
+  "checked_at": "2027-01-01T07:36:38.175Z",
+  "seconds": 34,
+  "memory_mb": {
+    "openbao": 12
+  }
 }

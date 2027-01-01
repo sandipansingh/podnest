@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.77.2",
-  "checked_at": "2026-12-31T07:48:13.772Z",
-  "seconds": 68
+  "checked_at": "2027-01-01T06:58:36.613Z",
+  "seconds": 55,
+  "memory_mb": {
+    "nexus": 2323
+  }
 }

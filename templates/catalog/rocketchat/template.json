@@ -76,5 +76,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/rocketchat"
-  }
+  },
+  "fixed": true
 }

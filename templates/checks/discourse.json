@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2026.1.4",
-  "checked_at": "2026-12-31T09:26:03.045Z",
-  "seconds": 232
+  "checked_at": "2027-01-01T08:16:29.457Z",
+  "seconds": 145,
+  "memory_mb": {
+    "discourse-app": 1157,
+    "discourse-db": 100,
+    "discourse-redis": 7
+  }
 }

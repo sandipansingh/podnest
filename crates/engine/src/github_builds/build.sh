@@ -45,6 +45,32 @@ for fact in "${facts[@]}"; do
   arguments+=(--build-arg "$fact")
 done
 
+# The env vars that the Dockerfile names in an `ARG`. Secret ones are not given, because arguments stay
+# in the history of the image.
+take_arguments() {
+  local entry name lines
+  lines="$(sed '/^[[:space:]]*#/d' "$1" | sed -E ':a;/\\[[:space:]]*$/{N;s/\\[[:space:]]*\n/ /;ba}' |
+    grep -Ei '^[[:space:]]*ARG[[:space:]]' || true)"
+  for entry in "${values[@]}"; do
+    name="${entry%%=*}"
+    if [[ "$entry" == -e || "${name^^}" == BUILDKIT_* || " ${facts[*]%%=*} " == *" $name "* ]] ||
+      ! grep -Eq "[[:space:]]$name([[:space:]=]|$)" <<<"$lines"; then
+      continue
+    fi
+    if [[ " ${open[*]} " == *" $name "* ]]; then
+      arguments+=(--build-arg "$entry")
+    elif ! grep -Fq "id=$name" "$1"; then
+      echo "The Dockerfile has \"ARG $name\", but $name is a secret, so it gets no value there. Mark it" \
+        "as not secret, or read it in a step with RUN --mount=type=secret,id=$name,env=$name"
+    fi
+  done
+}
+
+with_dockerfile() {
+  take_arguments "$1"
+  build "${@:2}" -f "$1" .
+}
+
 build() {
   docker buildx build --builder "$builder" --progress plain --provenance=false --sbom=false \
     --output "type=docker,name=$image,compression=uncompressed,dest=$work/image.tar" \
@@ -80,10 +106,10 @@ docker buildx create --name "$builder" --driver docker-container \
   --driver-opt "image=$buildkit" >/dev/null
 
 case "$method" in
-  dockerfile) build ${stage:+--target "$stage"} -f "./$path" . ;;
+  dockerfile) with_dockerfile "./$path" ${stage:+--target "$stage"} ;;
   static) with_files ;;
   railpack) with_railpack ;;
-  auto) if [ -e Dockerfile ]; then build -f Dockerfile .; else with_railpack; fi ;;
+  auto) if [ -e Dockerfile ]; then with_dockerfile Dockerfile; else with_railpack; fi ;;
 esac
 
 echo "Sending the image to Podnest"

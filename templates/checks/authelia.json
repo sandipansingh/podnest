@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T06:12:48.233Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T07:43:55.760Z",
+  "seconds": 61,
+  "memory_mb": {
+    "authelia": 52,
+    "postgres": 35,
+    "redis": 4
+  }
 }

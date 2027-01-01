@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "4.2.3",
-  "checked_at": "2026-12-31T00:01:35.274Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T06:54:39.470Z",
+  "seconds": 58,
+  "memory_mb": {
+    "kener": 123,
+    "redis": 6
+  }
 }

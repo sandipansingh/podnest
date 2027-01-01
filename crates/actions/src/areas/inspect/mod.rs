@@ -3,6 +3,7 @@
 //! An AI needs approval for a change to a file. It cannot open a terminal or read a file at all,
 //! because nobody could approve that before it happened.
 
+mod more;
 pub mod on_server;
 mod path;
 #[cfg(test)]
@@ -27,6 +28,7 @@ use crate::{
     register_action,
 };
 
+pub use more::{LARGEST_UPLOAD, MAKE_FOLDER, MakeFolder, RENAME, RenameFile, UploadFile};
 pub use path::FilePath;
 
 /// The handlers in `engine`.

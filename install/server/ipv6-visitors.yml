@@ -1,0 +1,4 @@
+# Only used after "podnest-admin ipv6-visitors on". Docker then passes on the address of a visitor who comes
+# over IPv6, instead of its own. Docker cannot make such a network where Linux has no IPv6.
+networks:
+  podnest: { enable_ipv6: true }

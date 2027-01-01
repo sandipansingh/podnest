@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "stable",
-  "checked_at": "2026-12-30T23:25:14.696Z",
-  "seconds": 85
+  "checked_at": "2027-01-01T07:57:06.542Z",
+  "seconds": 126,
+  "memory_mb": {
+    "hermes": 733
+  }
 }

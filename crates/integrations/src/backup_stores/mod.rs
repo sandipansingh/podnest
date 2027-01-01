@@ -29,6 +29,11 @@ pub trait BackupStore: Send + Sync {
 
     /// Every finished file, also when there are several pages of them.
     async fn list(&self) -> Result<Vec<StoredFile>>;
+
+    /// How many bytes its disk can still take. Empty if nobody knows, as for storage elsewhere.
+    async fn free_bytes(&self) -> Option<u64> {
+        None
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

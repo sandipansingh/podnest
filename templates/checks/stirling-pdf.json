@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.3.0",
-  "checked_at": "2026-12-30T22:40:55.419Z",
-  "seconds": 66
+  "checked_at": "2027-01-01T07:33:41.299Z",
+  "seconds": 60,
+  "memory_mb": {
+    "stirling-pdf": 603
+  }
 }

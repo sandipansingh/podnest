@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.13.2",
-  "checked_at": "2027-01-01T06:39:27.407Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T06:53:20.647Z",
+  "seconds": 105,
+  "memory_mb": {
+    "langflow": 1315,
+    "postgres": 48
+  }
 }

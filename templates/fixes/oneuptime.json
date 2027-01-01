@@ -1,0 +1,15 @@
+{
+  "compose": {
+    "services": {
+      "oneuptime": {
+        "mem_limit": "7g"
+      },
+      "ingress": {
+        "mem_limit": "3g"
+      },
+      "probe": {
+        "mem_limit": "2g"
+      }
+    }
+  }
+}

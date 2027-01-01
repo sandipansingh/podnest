@@ -1,5 +1,5 @@
-//! Gets the certificates for `*.shop.com` and others that people brought with a star, through the
-//! DNS account that a person chose for it, and renews them.
+//! Gets the certificates for `*.shop.com` and other domains of people through the DNS account that a
+//! person chose for it, and renews them.
 
 use std::{
     collections::HashMap,
@@ -11,9 +11,7 @@ use futures_util::{StreamExt, stream};
 use podnest_actions::{
     Cx,
     areas::{
-        domains::{
-            ACTIVE, STATE, StarAccount, Wildcard, forget_star, star_accounts, star_of, star_states,
-        },
+        domains::{ACTIVE, STATE, StarAccount, Wildcard, forget_star, star_accounts, star_states},
         site_rules::certificates::facts,
     },
 };
@@ -121,9 +119,7 @@ async fn look_after_one(
     chosen: &StarAccount,
 ) -> Result<()> {
     let cx = &engine.cx;
-    let (Some(base), Some(server_id)) = (star_of(&row.host), server_of(cx, row).await?) else {
-        return Ok(());
-    };
+    let Some(server_id) = server_of(cx, row).await? else { return Ok(()) };
     if engine.config.tls_internal {
         return Ok(());
     }
@@ -136,7 +132,7 @@ async fn look_after_one(
     let mut shared = load(cx, &format!("{ACME}{team}")).await?;
     kept.account.clone_from(&shared.account);
     kept.directory.clone_from(&shared.directory);
-    let done = look_after(engine, base, &accounts, state, kept, Some(&server_id)).await;
+    let done = look_after(engine, &row.host, &accounts, state, kept, Some(&server_id)).await;
     let kept = load(cx, &format!("{STATE}{}", row.id)).await?;
     if kept.account.is_some() && kept.account != shared.account {
         shared.account = kept.account;
@@ -195,20 +191,17 @@ pub(crate) async fn certificates(
     rows: &[domains::Model],
 ) -> Result<Vec<(String, Certificate)>> {
     let (cx, now) = (&engine.cx, engine.cx.clock.now_ms());
-    let stars: Vec<_> = rows
-        .iter()
-        .filter(|row| row.certificate_id.is_none())
-        .filter_map(|row| Some((row, star_of(&row.host)?)))
-        .collect();
-    if stars.is_empty() || engine.config.tls_internal {
+    if rows.is_empty() || engine.config.tls_internal {
         return Ok(Vec::new());
     }
     let chosen = star_accounts(cx.db.read()).await?;
     let mut all = Vec::new();
-    for (row, base) in stars {
+    for row in rows.iter().filter(|row| row.certificate_id.is_none()) {
         let Some(one) = chosen.get(&row.id) else { continue };
         let kept: Kept = load(cx, &format!("{STATE}{}", row.id)).await?;
-        let Some(made) = kept.certificate.filter(|made| made.is_good(base, now)) else { continue };
+        let Some(made) = kept.certificate.filter(|made| made.is_good(&row.host, now)) else {
+            continue;
+        };
         match facts(&made.chain) {
             Ok(facts) => {
                 let id = format!("{ID}{}", row.id);

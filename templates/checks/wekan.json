@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "13.64",
-  "checked_at": "2026-12-31T08:58:18.682Z",
-  "seconds": 45
+  "checked_at": "2027-01-01T08:09:39.556Z",
+  "seconds": 56,
+  "memory_mb": {
+    "wekan": 198,
+    "wekan-mongo": 189
+  }
 }

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "5.18.0-1-ce",
-  "checked_at": "2026-12-31T09:42:59.963Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T07:54:32.050Z",
+  "seconds": 46,
+  "memory_mb": {
+    "mariadb": 116,
+    "passbolt": 70
+  }
 }

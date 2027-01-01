@@ -82,6 +82,7 @@ services:
 
         exec env TEMPLATE_ASSET_REF=d8a82420dad013a3eb7e5d8afc0b9f2700a0045a \
           /workspace/run-cluster.sh
+    mem_limit: 4g
   reef-dev-cluster-eth-rpc:
     image: anukulpandey/reef-chain-eth-rpc:latest
     restart: unless-stopped

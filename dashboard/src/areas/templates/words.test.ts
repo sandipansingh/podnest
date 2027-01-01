@@ -5,6 +5,7 @@ import {
   find,
   groupOf,
   groupsOf,
+  memoryText,
   needText,
   partsOf,
   stateOf,
@@ -34,6 +35,16 @@ test('the search needs every word, in any place', () => {
   expect(find(all, 'photos nothing', '')).toEqual([])
   expect(find(all, '', 'Websites').map((one) => one.name)).toEqual(['Other'])
   expect(groupsOf(all)).toEqual(['Websites', 'Media'])
+})
+
+test('memory is short to read', () => {
+  expect([9, 999, 1024, 1552, 4463].map(memoryText)).toEqual([
+    '9 MB',
+    '999 MB',
+    '1 GB',
+    '1.5 GB',
+    '4.4 GB',
+  ])
 })
 
 test('a service with the word in its name comes first', () => {
@@ -115,6 +126,14 @@ test('a stopped service says so, but not while it is updated', () => {
   const deploy = (id: string, state: string) => ({ id, state }) as Deploy
   expect(stateOf(service, deploy('1', 'ready')).word).toBe('Stopped')
   expect(stateOf(service, deploy('2', 'starting')).word).toBe('Updating')
+})
+
+test('a service on a lost server says so', () => {
+  const service = { live_deploy_id: '1', server_lost: true, settings: {} } as unknown as Service
+  const deploy = (id: string, state: string) => ({ id, state }) as Deploy
+  const lost = { word: 'Server does not answer', look: 'failed' }
+  expect(stateOf(service, deploy('1', 'ready'))).toEqual({ ...lost, busy: false })
+  expect(stateOf(service, deploy('2', 'starting'))).toEqual({ ...lost, busy: true })
 })
 
 test('the state follows the newest deploy and the update', () => {

@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T00:06:08.467Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T06:49:25.779Z",
+  "seconds": 31,
+  "memory_mb": {
+    "evolution-gateway": 5,
+    "evolution-go": 19,
+    "evolution-postgres": 52
+  }
 }

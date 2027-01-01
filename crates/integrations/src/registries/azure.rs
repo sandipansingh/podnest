@@ -5,7 +5,7 @@ use podnest_core::{Error, Result};
 
 use super::{
     ImageRegistry,
-    plain::{Plain, address},
+    plain::{ONLY_FOR, Plain, address},
 };
 use crate::{Field, Label, Provider, Settings};
 
@@ -32,6 +32,7 @@ inventory::submit! {
                 "Password",
                 "The password of that token or service principal. It only needs to read.",
             ),
+            ONLY_FOR,
         ],
         open: |settings| Ok(Box::new(open(&settings)?)),
     }

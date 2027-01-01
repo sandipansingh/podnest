@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "version-6.7.9",
-  "checked_at": "2026-12-31T09:29:36.346Z",
-  "seconds": 51
+  "checked_at": "2027-01-01T06:49:30.841Z",
+  "seconds": 57,
+  "memory_mb": {
+    "cron": 1,
+    "firefly": 58,
+    "mysql": 131
+  }
 }

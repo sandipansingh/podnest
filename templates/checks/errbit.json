@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.11.7",
-  "checked_at": "2026-12-31T09:28:02.214Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T08:21:12.295Z",
+  "seconds": 56,
+  "memory_mb": {
+    "errbit": 145,
+    "errbit-init": 0,
+    "errbit-mongo": 82
+  }
 }

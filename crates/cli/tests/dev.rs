@@ -84,6 +84,31 @@ async fn the_database_is_reached_through_the_tunnel() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_connected_database_needs_only_its_password() {
+    let connected = |name: &str, part: &str| {
+        let mut var = var(name, None, "service");
+        var["database"] = json!({ "database_id": "svc_db", "part": part });
+        var
+    };
+    let vars = json!([
+        connected("DATABASE_HOST", "host"),
+        connected("DATABASE_PORT", "port"),
+        connected("DATABASE_NAME", "name"),
+        connected("DATABASE_PASSWORD", "password"),
+    ]);
+    let server = server("standard", vars).await;
+    server.on("GET /services/svc_db", 200, app("svc_db", "main-db"));
+    let folder = tempfile::tempdir().unwrap();
+    link(&server, folder.path());
+    let show = r#"echo "$DATABASE_HOST $DATABASE_NAME [$DATABASE_PASSWORD] $DATABASE_PORT""#;
+    let ran = server.run(folder.path(), &["dev", "--", "sh", "-c", show]).await;
+    assert!(ran.err.contains("Without a value here: DATABASE_PASSWORD."), "{}", ran.err);
+    assert!(ran.err.contains("main-db is at 127.0.0.1:"), "{}", ran.err);
+    let out = ran.ok();
+    assert!(out.contains("127.0.0.1 shop [] ") && !out.contains("5432"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_database_that_is_a_file_gets_no_tunnel() {
     let vars = json!([
         var("DATABASE_URL", Some("sqlite:///data/app.db"), "service"),

@@ -13,11 +13,27 @@ export PODNEST_USER PODNEST_PASSWORD
 # In YAML, only this sign means something between two of it.
 config="password: '$(printf '%s' "$PODNEST_PASSWORD" | sed "s/'/''/g")'"
 
+# A project can choose another port. The server is not always the first process.
+port_of_server() {
+    for one in /proc/[0-9]*/cmdline; do
+        words=$(tr '\0' '\n' 2> /dev/null < "$one") || continue
+        case ${words%%
+*} in
+        mongod | */mongod)
+            printf '%s\n' "$words" | sed -n -e 's/^--port=//p' -e '/^--port$/{n;p;}' | tail -n 1
+            return
+            ;;
+        esac
+    done 2> /dev/null
+}
+port=$(port_of_server)
+port=${port:-27017}
+
 # Old versions have another shell, which reads variables in its own way.
 if command -v mongosh > /dev/null; then
-    js() { HOME=/tmp mongosh --quiet --norc "$@"; }
+    js() { HOME=/tmp mongosh --quiet --norc --port "$port" "$@"; }
 else
-    js() { HOME=/tmp mongo --quiet --norc "$@"; }
+    js() { HOME=/tmp mongo --quiet --norc --port "$port" "$@"; }
 fi
 begin='var get = function (name) {
     return typeof process === "undefined" ? _getEnv(name) : process.env[name] || ""; };
@@ -29,11 +45,11 @@ tool() {
     program=$1
     shift
     if [ -n "$PODNEST_USER" ]; then
-        "$program" --config=/dev/fd/3 --username="$PODNEST_USER" --authenticationDatabase=admin "$@" 3<<END
+        "$program" --port="$port" --config=/dev/fd/3 --username="$PODNEST_USER" --authenticationDatabase=admin "$@" 3<<END
 $config
 END
     else
-        "$program" "$@"
+        "$program" --port="$port" "$@"
     fi
 }
 

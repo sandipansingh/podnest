@@ -1,6 +1,16 @@
 {
   "ok": true,
   "version": "0.3.21",
-  "checked_at": "2026-12-31T08:27:23.923Z",
-  "seconds": 55
+  "checked_at": "2027-01-01T07:33:12.012Z",
+  "seconds": 57,
+  "memory_mb": {
+    "idp": 152,
+    "jwks-fetch": 0,
+    "nginx": 6,
+    "pgbouncer": 8,
+    "postgres": 49,
+    "postgrest": 9,
+    "scalar": 12,
+    "semantius": 12
+  }
 }

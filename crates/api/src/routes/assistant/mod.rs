@@ -159,7 +159,9 @@ async fn switch_on(
             let account = assistant::through(db, secrets, &team_id, &id, &model).await?;
             Account { key: Secret::from(""), ..account }
         }
-        (None, Some(url), Some(key)) => Account { url, model, key, connection_id: None },
+        (None, Some(url), Some(key)) => {
+            Account { url, model, key, connection_id: None, headers: Vec::new() }
+        }
         _ => {
             let message = "Send either a connection, or an address and a key.";
             return Err(Error::invalid("connection_id", message).into());

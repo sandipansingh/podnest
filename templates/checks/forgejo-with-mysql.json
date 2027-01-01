@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "17",
-  "checked_at": "2026-12-31T09:32:03.508Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T08:24:08.816Z",
+  "seconds": 48,
+  "memory_mb": {
+    "forgejo": 101,
+    "mysql": 425
+  }
 }

@@ -7,15 +7,18 @@ app=/opt/podnest
 data=/var/lib/podnest
 copies=$data/updates
 marker=$copies/in-progress # exists only while an update runs. Says what to do if it is cut off
+left_out=$copies/left-out # a version that automatic updates leave out, and why: "failed" or "back"
 units=/etc/systemd/system
 request=$data/run/engine/update-request # written by engine, when someone presses "Update"
 answer=$data/run/engine/update-status.json # our answer to it
 domains_request=$data/run/engine/domains-request # the same two files, for other domains
+trusted=$data/certificates # own.pem from "trust", and all.pem, which web and engine use
 saved=$app/domains-before # the domains that "change-domain --back" uses again
 domains_answer=$data/run/engine/domains-status.json
 version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
 swapfile=/swapfile.podnest
 firewall=/usr/local/lib/podnest/podnest-firewall # not in $app, because it stays as long as hosted apps do
+routes_file=/etc/sysctl.d/90-podnest-ipv6.conf
 user=10001 # web, engine and Caddy run as this user, see compose.yml
 
 usage() {
@@ -46,13 +49,20 @@ Usage: podnest-admin <command>
   stop-sites                   Stop Caddy, so that nobody can open a site or the dashboard. It stays
                                stopped until "start-sites", also after a restart or an update
   start-sites                  Let visitors in again
+  ipv6-visitors on | off       Show apps and IP rules the address of visitors who come over IPv6, or stop
+                               that. All sites pause for a few seconds
+  ipv6 on | off                Let Podnest reach other servers that have only an IPv6 address, or stop that.
+                               Only Podnest itself restarts. Hosted sites are not touched
+  trust FILE                   Also trust the certificate authorities in FILE, such as your company's own.
+                               FILE holds all of them, and replaces those from before
+  trust --remove               Trust only the public ones again
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
 T
 }
 
-say() { printf '%s\n' "$*"; }
+say() { printf '%s\n' "$*" || true; } # the terminal may be gone, which must not end an update half way
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # Asks a yes or no question. Without a person to ask, the answer is no.
@@ -67,10 +77,11 @@ ask() {
 confirm() { [ "$yes" = 1 ] || ask "$1" || fail "Nothing was changed. Add --yes to continue without a question."; }
 
 setting() { sed -n "s/^$1=//p" "$app/.env" 2>/dev/null | tail -n 1; }
-save_setting() {
-  { grep -v "^$1=" "$app/.env" || true; echo "$1=$2"; } >"$app/.env.new"
-  chmod 600 "$app/.env.new"
-  mv "$app/.env.new" "$app/.env"
+save_setting() { replace_settings "^$1=" "$1=$2"; }
+# On a full disk the old file must stay. "set -e" does not help there, because it is off inside "if".
+replace_settings() { # pattern of the lines to leave out, new lines
+  { grep -vE "$1" "$app/.env" || [ $? = 1 ]; } >"$app/.env.new" && echo "$2" >>"$app/.env.new" &&
+    chmod 600 "$app/.env.new" && mv "$app/.env.new" "$app/.env" || { rm -f "$app/.env.new"; return 1; }
 }
 
 # An empty image name means "every image" to Docker, so never work with damaged settings.
@@ -84,7 +95,7 @@ check_settings() { # command
   done
   case $(setting PODNEST_DATABASE) in sqlite | postgres) ;; *) damaged PODNEST_DATABASE ;; esac
   case $1 in
-    update | back | uninstall | use-postgres | restore-database | restore-server | change-domain)
+    update | back | uninstall | ipv6 | ipv6-visitors | use-postgres | restore-database | restore-server | change-domain)
       compose --profile postgres config -q 2>/dev/null || fail "Docker cannot read $app/compose.yml with $app/.env. Nothing was changed."
       ;;
   esac
@@ -97,7 +108,23 @@ remove_images() { # image without a version
   docker images --format '{{.Repository}}:{{.Tag}}' "$1" | grep -v ':<none>$' | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
 }
 
-compose() { docker compose --project-directory "$app" -f "$app/compose.yml" "$@"; }
+compose() {
+  local files=(-f "$app/compose.yml")
+  ! uses_ipv6 || files+=(-f "$app/files/ipv6.yml")
+  ! shows_ipv6_visitors || files+=(-f "$app/files/ipv6-visitors.yml")
+  docker compose --project-directory "$app" "${files[@]}" "$@"
+}
+# Without IPv6 in Linux, Docker could not make the network, and Podnest would not start. The file is missing
+# while an older version is put back.
+uses_ipv6() { [ "$(setting PODNEST_IPV6)" = on ] && [ -e "$app/files/ipv6.yml" ] && has_ipv6; }
+# The network that is there decides. To change it, Compose would stop Caddy and web first, and they would stay
+# stopped while anything else is in the network. So only a new network asks for the setting.
+shows_ipv6_visitors() {
+  [ -e "$app/files/ipv6-visitors.yml" ] || return 1
+  case $(front_has_ipv6) in true) ;; false) return 1 ;; *) [ "$(setting PODNEST_IPV6_VISITORS)" = on ] && has_ipv6 ;; esac
+}
+front_has_ipv6() { docker network inspect -f '{{.EnableIPv6}}' podnest 2>/dev/null || true; } # says nothing without the network
+has_ipv6() { awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; } # an address that is not only for the local cable
 uses_postgres() { [ "$(setting PODNEST_DATABASE)" = postgres ]; }
 use_database() { # sqlite or postgres
   local url=sqlite://$data/data/podnest.db
@@ -135,6 +162,7 @@ start() {
   chown "$user:$user" "$data/data" "$data/backups" "$data/run/engine" "$data/run/caddy"
   find "$data/data" -maxdepth 1 -type f -exec chown -h "$user:$user" {} +
   chown -R "$user:$user" "$data/caddy"
+  join_certificates
   save_setting PODNEST_DOCKER_GROUP "$(stat -c %g /var/run/docker.sock)"
 
   sed -e "s|@DASHBOARD_DOMAIN@|$(setting PODNEST_DASHBOARD_DOMAIN)|" -e "s|@ISSUERS@|$issuer|" \
@@ -156,17 +184,74 @@ start() {
     systemctl -q enable --now podnest-update.path podnest-domains.path
   fi
 
+  if uses_ipv6 || shows_ipv6_visitors; then keep_ipv6_routes; fi
   if uses_postgres; then
     compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
   fi
   sites_stay_stopped || compose --progress quiet up -d --no-recreate caddy
   compose --progress quiet up -d --no-deps web engine
   wait_until_healthy || return 1
+  if [ "$(setting PODNEST_IPV6_VISITORS)" = on ] && ! shows_ipv6_visitors; then
+    say "Apps see Docker's address for visitors who come over IPv6, because the network was made again without it. To change that, run: podnest-admin ipv6-visitors on"
+  fi
   # Its database may be older than the last change of the domains. No app may get the dashboard's old name.
   if [ -s "$saved" ]; then
     pass_on remember-address "$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved")" </dev/null >/dev/null ||
       say "Warning: Podnest could not note the dashboard's old domain. Do not give it to an app."
   fi
+}
+
+# The list of the image changes with updates, so it is joined with the own ones at each start.
+join_certificates() {
+  mkdir -p "$trusted"
+  chmod 755 "$trusted"
+  if [ ! -s "$trusted/own.pem" ]; then
+    rm -f "$trusted/all.pem" "$app/certificates.env"
+    return
+  fi
+  { docker run --rm --network none --entrypoint cat "$(setting PODNEST_IMAGE):$(setting PODNEST_VERSION)" /etc/ssl/certs/ca-certificates.crt &&
+    echo && cat "$trusted/own.pem"; } >"$trusted/all.new" || fail "The list of certificate authorities could not be read from Podnest's image."
+  chmod 644 "$trusted/all.new"
+  mv "$trusted/all.new" "$trusted/all.pem"
+  # Git does not look at the first one.
+  printf '%s\n' "SSL_CERT_FILE=$trusted/all.pem" "GIT_SSL_CAINFO=$trusted/all.pem" >"$app/certificates.env"
+}
+
+trust() { # file, or --remove
+  local part rest count=0 new=$trusted/own.new before=$trusted/own.before
+  [ $# = 1 ] || fail "Use: podnest-admin trust /path/to/authority.pem"
+  mkdir -p "$trusted"
+  rm -f "$new" "$before"
+  if [ "$1" = --remove ]; then
+    [ -s "$trusted/own.pem" ] || { say "Podnest trusts only the public authorities already."; return; }
+  else
+    [ -f "$1" ] && [ -r "$1" ] || fail "The file $1 is missing."
+    # Only the certificates are taken, so a private key in the same file never gets to Podnest.
+    rest=$(tr -d '\r' <"$1" | sed -n '/^-----BEGIN CERTIFICATE-----$/,/^-----END CERTIFICATE-----$/p')
+    while [[ $rest == *"-----END CERTIFICATE-----"* ]]; do
+      part=${rest%%-----END CERTIFICATE-----*} rest=${rest#*-----END CERTIFICATE-----}
+      # Each is base64, and what is inside begins with the byte 30.
+      [[ $(sed '/^-----/d' <<<"$part" | base64 -d 2>/dev/null | od -An -v -tx1 && echo whole) == " 30 "*whole ]] ||
+        fail "The certificate number $((count + 1)) in $1 is damaged. Nothing was changed."
+      printf '%s\n' "${part#$'\n'}-----END CERTIFICATE-----" >>"$new"
+      count=$((count + 1))
+    done
+    [ $count -gt 0 ] || fail "$1 holds no certificate in the PEM format, which begins with -----BEGIN CERTIFICATE-----. Nothing was changed."
+  fi
+  trap '' HUP INT TERM
+  [ ! -e "$trusted/own.pem" ] || mv "$trusted/own.pem" "$before"
+  [ $count = 0 ] || mv "$new" "$trusted/own.pem"
+  # Both read the list only when they start.
+  compose stop -t 30 web engine >/dev/null 2>&1 || true
+  if ! "$app/podnest-admin" start; then
+    rm -f "$trusted/own.pem"
+    [ ! -e "$before" ] || mv "$before" "$trusted/own.pem"
+    "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-web"
+    fail "Podnest did not start with them. It trusts the same authorities as before."
+  fi
+  rm -f "$before"
+  if [ $count = 0 ]; then say "Podnest trusts only the public authorities again."
+  else say "Podnest now trusts $count more certificate authorities. This stays through updates."; fi
 }
 
 answers() { curl -fsS -m 3 -o /dev/null "$@" 2>/dev/null; }
@@ -191,6 +276,27 @@ start_sites() {
   local said
   said=$({ docker update --restart unless-stopped podnest-caddy && docker start podnest-caddy; } 2>&1 >/dev/null) || fail "Caddy could not start: $said"
   say "Visitors can open the sites again."
+}
+
+# For such a network, Docker makes the server pass on IPv6 packets. Linux then no longer listens to the
+# router that told it the way to the internet, and the server would lose IPv6 after some minutes or hours.
+# The value 2 keeps it listening. Ways that were set in another manner do not need this.
+keep_ipv6_routes() {
+  local name
+  : >"$routes_file.new"
+  # The default routes that Linux learned from a router: the flag 0x40000.
+  while read -r name; do
+    [ "$(cat "/proc/sys/net/ipv6/conf/$name/accept_ra" 2>/dev/null)" != 0 ] || continue
+    echo "net/ipv6/conf/$name/accept_ra = 2" >>"$routes_file.new"
+    echo 2 >"/proc/sys/net/ipv6/conf/$name/accept_ra"
+  done < <(awk '$1 ~ /^0+$/ && $2 == "00" && substr($9, 4, 1) ~ /[4-7c-f]/ { print $10 }' /proc/net/ipv6_route | sort -u)
+  # Without such a route now, one from before may only be away for a moment.
+  if [ -s "$routes_file.new" ]; then
+    chmod 644 "$routes_file.new"
+    mv "$routes_file.new" "$routes_file"
+  else
+    rm -f "$routes_file.new"
+  fi
 }
 
 wait_until_healthy() {
@@ -226,13 +332,17 @@ make_copy() { # name. web and engine must be stopped
   if uses_postgres; then
     docker exec podnest-postgres pg_dump -U podnest -Fc podnest >"$dir/podnest.dump"
   fi
-  find "$data/data" -maxdepth 1 -name '*.db*' -exec cp -a {} "$dir/data/" \;
+  # With "+", find fails when cp does. With ";" it would not, and there would be no copy to go back to.
+  find "$data/data" -maxdepth 1 -name '*.db*' -exec cp -a -t "$dir/data/" {} +
   sync
+  touch "$dir/whole"
 }
 put_copy_back() { # name
   local dir=$copies/$1
-  [ -s "$dir/version" ] || fail "The copy $dir is not complete."
+  # Before the database of now is deleted.
+  [ -s "$dir/version" ] && { [ -s "$dir/podnest.dump" ] || [ -s "$dir/data/podnest.db" ]; } || fail "The copy $dir is not complete."
   rm -rf "$domains_request" # an older version may not know it
+  use_files "$dir/files" # first, because compose needs its file, and that may be damaged
   compose stop -t 30 web engine >/dev/null 2>&1 || true
   if [ -e "$dir/podnest.dump" ]; then
     use_database postgres
@@ -244,15 +354,24 @@ put_copy_back() { # name
   fi
   find "$data/data" -maxdepth 1 -name '*.db*' -delete
   cp -a "$dir/data/." "$data/data/"
-  use_files "$dir/files"
   save_setting PODNEST_VERSION "$(cat "$dir/version")"
+  # A version from before "ipv6-visitors" would run into what shows_ipv6_visitors explains. Whoever starts it
+  # joins the networks again after that.
+  [ -e "$app/files/ipv6-visitors.yml" ] || [ "$(front_has_ipv6)" != true ] || remove_front_network
+}
+# From here on people may work with Podnest again, even if it starts too slowly for us. So nothing may put
+# the copy back a second time. "copying" says that, and versions from before this know it too.
+put_back() { # name
+  put_copy_back "$1"
+  note copying "$1"
 }
 use_files() { # folder. Moves, never writes over: this script may be running
   rm -rf "$app/files.new"
   cp -a "$1" "$app/files.new"
   rm -rf "$app/files"
   mv "$app/files.new" "$app/files"
-  cp "$app/files/compose.yml" "$app/compose.yml"
+  cp "$app/files/compose.yml" "$app/compose.yml.new"
+  mv "$app/compose.yml.new" "$app/compose.yml"
   install -m 755 "$app/files/podnest-admin" "$app/podnest-admin.new"
   mv "$app/podnest-admin.new" "$app/podnest-admin"
 }
@@ -272,7 +391,29 @@ clean_up_copies() { # keeps 3 updates, 1 undone and 1 from before PostgreSQL, an
       docker rmi "$image:$tag" >/dev/null 2>&1 || true
   done
 }
-mark() { echo "$*" >"$marker.new"; mv "$marker.new" "$marker"; sync; }
+# Notes how far a change got. From then on, a step that fails puts everything back at once.
+mark() {
+  trap put_back_at_exit EXIT
+  note "$@"
+}
+note() { # step, name of the copy
+  echo "$*" >"$marker.new"
+  mv "$marker.new" "$marker"
+  sync
+}
+put_back_at_exit() {
+  local output
+  trap - EXIT
+  [ -e "$marker" ] || return 0 # all went well, or it was put back already
+  trap '' PIPE # nobody may be reading any more
+  say "A step failed. Putting back what was there before..."
+  # A program of its own, because "set -e" does not work inside "if".
+  if output=$("$app/podnest-admin" recover 2>&1); then
+    fail "A step failed half way, so nothing was changed. Podnest is back on version $(setting PODNEST_VERSION) with its data."
+  fi
+  say "$output"
+  fail "A step failed half way, and Podnest could not be put back. To try that again, run: podnest-admin recover"
+}
 
 # --- Commands --------------------------------------------------------------------------------
 
@@ -303,12 +444,15 @@ need_space() { # for two copies of the database and 1 GB more. Saved logs are no
   [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
 }
 
+is_left_out() { [ "$(cut -d " " -f 1 "$left_out" 2>/dev/null)" = "$1" ]; } # version
+
 update() {
-  local version=latest with_caddy=0 now name why
+  local version=latest with_caddy=0 automatic=0 now name why
   while [ $# -gt 0 ]; do
     case $1 in
       --version) version=${2:?--version needs a version}; shift ;;
       --with-caddy) with_caddy=1 ;;
+      --automatic) automatic=1 ;; # nobody asked for it, see requested_update
       *) fail "Unknown option for update: $1" ;;
     esac
     shift
@@ -320,6 +464,10 @@ update() {
 
   if [ "$found" = "$now" ]; then
     say "Podnest is already on version $now."
+  elif [ $automatic = 1 ] && is_older "$found" "$now"; then
+    say "Podnest $now is newer than the newest release, $found."
+  elif [ $automatic = 1 ] && is_left_out "$found"; then
+    say "$found did not start before, or somebody went back from it, so it is left out."
   elif is_older "$found" "$now"; then
     fail "$found is older than $now. To go back, run: podnest-admin back"
   else
@@ -337,16 +485,19 @@ update() {
     save_setting PODNEST_VERSION "$found"
     # The new version starts itself: only it knows what it needs.
     if ! "$app/podnest-admin" start; then
+      # On a full disk nothing starts, which says nothing about the version.
+      [ "$(free_kb "$data")" -lt 102400 ] || echo "$found failed" >"$left_out"
       why=$copies/failed-$found.log
       show_why | tee "$why"
       say "Version $found did not start. Going back to $now..."
-      put_copy_back "$name"
+      put_back "$name"
       "$app/podnest-admin" start || fail "Version $now did not start either. Its copy is in $copies/$name. See: docker logs podnest-web"
+      join_networks_again
       rm -rf "$marker" "${copies:?}/$name"
       clean_up_copies
       fail "The update to $found failed. Podnest is back on $now with its data. The reason is in $why"
     fi
-    rm -f "$marker"
+    rm -f "$marker" "$left_out"
     clean_up_copies
     trap - HUP INT TERM
     say "Podnest is now on version $found. To go back: podnest-admin back"
@@ -368,13 +519,13 @@ update_caddy() {
     return 0
   fi
   if [ "$1" = 0 ]; then
-    say "$new Installing it pauses all sites for a few seconds."
+    say "$new Installing it pauses all sites for a few seconds, also those on your other servers."
     say "When that suits you, run: podnest-admin update --with-caddy"
     return 0
   fi
   ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
   docker pull -q "$wanted" >/dev/null || fail "Could not download $wanted. Caddy was not changed."
-  confirm "Replace Caddy now? All sites pause for a few seconds."
+  confirm "Replace Caddy now? All sites pause for a few seconds. Your other servers follow within minutes."
   networks=$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' podnest-caddy)
   if replace_caddy "$wanted" "$networks"; then
     say "Caddy is updated."
@@ -410,9 +561,10 @@ report() { # file, tried, state, one sentence
 
 # Runs when engine has written a request. engine is an ordinary user, so do not trust the text.
 requested_update() {
-  local version output
+  local version='' who='' output options=()
   [ -e "$request" ] || return 0
-  version=$(head -c 100 "$request" | head -n 1) || version=
+  { read -r version; read -r who; } < <(head -c 100 "$request") || true
+  [ "$who" != automatic ] || options=(--automatic)
   # Before anything can fail. A request that stays would make systemd start this again and again.
   rm -f "$request" "$app/.found"
   if ! output=$(check_settings update 2>&1); then
@@ -424,8 +576,15 @@ requested_update() {
     return 1
   fi
   tell running "The update to $version is running."
-  if output=$("$app/podnest-admin" update --version "$version" 2>&1); then
-    tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
+  if output=$("$app/podnest-admin" update --version "$version" "${options[@]}" 2>&1); then
+    found=$(cat "$app/.found")
+    if [ "$who" = automatic ] && grep -qsxF "$found back" "$left_out"; then
+      tell "done" "Podnest is on version $(setting PODNEST_VERSION). Somebody went back from $found, so automatic updates leave it out and wait for the next one."
+    elif [ "$who" = automatic ] && is_left_out "$found"; then
+      tell failed "Version $found did not start before, so automatic updates leave it out and wait for the next one."
+    else
+      tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
+    fi
     say "$output"
   else
     say "$output"
@@ -523,16 +682,15 @@ restore_server() { # file
 valid_domain() { [[ ${#1} -le 200 && $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; }
 domains_of_now() { grep -E '^PODNEST_(DASHBOARD_DOMAIN|APPS_DOMAIN|TLS)=' "$app/.env"; }
 use_domains() { # what domains_of_now printed. All at once, so a cut in between leaves no mix
-  { grep -vE '^PODNEST_(DASHBOARD_DOMAIN|APPS_DOMAIN|TLS)=' "$app/.env"; echo "$1"; } >"$app/.env.new"
-  chmod 600 "$app/.env.new"
-  mv "$app/.env.new" "$app/.env"
+  replace_settings '^PODNEST_(DASHBOARD_DOMAIN|APPS_DOMAIN|TLS)=' "$1"
 }
+front() { local ip; ip=$(setting PODNEST_BIND); echo "${ip:-127.0.0.1}"; } # where this server reaches Caddy
 dashboard_answers() { # as a browser sees it: with a certificate that it trusts
   local domain trust=()
   domain=$(setting PODNEST_DASHBOARD_DOMAIN)
   [ "$(setting PODNEST_TLS)" != internal ] || trust=(-k)
   # Caddy says 200 with nothing in it for a name that it does not know yet.
-  [[ $(curl -fsS -m 3 "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/system/health" 2>/dev/null) == "{"* ]]
+  [[ $(curl -fsS -m 3 "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:$(front)" "https://$domain/api/v1/system/health" 2>/dev/null) == "{"* ]]
 }
 
 caddy_api() { # method, path under the apps in its config. Reads the new value from standard input
@@ -546,7 +704,7 @@ behind_tunnel() { # Caddy then has no HTTPS of its own, and this server needs no
 has_certificate() { # name, tls
   local trust=()
   [ "$2" != internal ] || trust=(-k)
-  curl -sS -m 5 "${trust[@]}" -o /dev/null --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1/" 2>/dev/null
+  curl -sS -m 5 "${trust[@]}" -o /dev/null --noproxy "$1" --resolve "$1:443:$(front)" "https://$1/" 2>/dev/null
 }
 
 # Without this, every site would be away for the seconds that Let's Encrypt needs. It asks Caddy for the
@@ -711,6 +869,10 @@ back() {
   docker image inspect "$(setting PODNEST_IMAGE):$old" >/dev/null 2>&1 ||
     docker pull -q "$(setting PODNEST_IMAGE):$old" >/dev/null || fail "Could not download version $old. Nothing was changed."
 
+  if [ ! -e "$dir/files/ipv6-visitors.yml" ] && [ "$(front_has_ipv6)" = true ]; then
+    ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
+    say "Version $old cannot show apps who comes over IPv6, so all sites pause for a few seconds."
+  fi
   say "This goes back from $now to $old, with Podnest's database as it was at ${name%%_*} (UTC)."
   say "Deploys and settings made in Podnest since then are undone, and apps made since then go offline. Files and databases of your apps are not touched."
   confirm "Continue?"
@@ -721,16 +883,37 @@ back() {
   make_copy "$undone"
   mark switching "$undone"
   put_copy_back "$name"
+  # A version from before "left-out" would update again within minutes. After a failed update it does not,
+  # until a person asks. Before its engine starts, because that reads this.
+  if is_older "$old" "$now" && ! grep -qs left-out "$app/podnest-admin"; then
+    report "$answer" "$now" failed "Somebody went back from $now. Automatic updates start again after the next update by hand."
+  fi
   if ! "$app/podnest-admin" start; then
+    rm -f "$answer"
     show_why
-    put_copy_back "$undone"
+    put_back "$undone"
     "$app/podnest-admin" start || fail "Version $now did not start either. Its copy is in $copies/$undone"
+    join_networks_again
     rm -rf "$marker" "${copies:?}/$undone"
     fail "Version $old did not start. Podnest is still on $now."
   fi
+  join_networks_again
+  leave_out_after_back "$now" "$old"
   rm -rf "$marker" "$dir"
   clean_up_copies
   say "Podnest is on version $old. To undo this: podnest-admin back --to $undone"
+}
+
+# Automatic updates must not bring back what somebody just left. They go on with the next version.
+leave_out_after_back() { # version before, version now
+  local other
+  if is_older "$1" "$2"; then # forward again, with "back --to"
+    ! is_left_out "$2" || rm -f "$left_out"
+    return 0
+  fi
+  # After going back twice, the newest one is what an update would bring.
+  other=$(cut -d " " -f 1 "$left_out" 2>/dev/null) || other=
+  [ "$1" = "$2" ] || { [ -n "$other" ] && is_older "$1" "$other"; } || echo "$1 back" >"$left_out" || true
 }
 
 # The program copies the data itself, because only it knows its tables. It fails unless everything
@@ -760,7 +943,7 @@ use_postgres() {
   if [ $ok = 0 ]; then
     [ ! -s "$why" ] || cat "$why"
     say "Going back to SQLite..."
-    put_copy_back "$name"
+    put_back "$name"
     "$app/podnest-admin" start || fail "Podnest did not start again. Its copy is in $copies/$name. See: docker logs podnest-web"
     rm -rf "$marker" "${copies:?}/$name"
     fail "The move to PostgreSQL failed. Podnest still uses SQLite, with all its data."
@@ -847,13 +1030,15 @@ put_back_cut_off() {
   read -r step name <"$marker"
   [[ $name =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || fail "$marker is damaged. The copies are in $copies"
   case $step in
-    copying) ;; # nothing was changed yet, and the copy may be half
-    switching) put_copy_back "$name" ;;
+    copying) # the database is the right one. Half a copy only fills the disk
+      [ -e "$copies/$name/whole" ] || rm -rf "${copies:?}/$name"
+      ;;
+    switching) put_back "$name" ;;
     *) fail "$marker is damaged. The copies are in $copies" ;;
   esac
 }
 
-# After a power cut or a killed update: back to the version and database from before it.
+# After a power cut, a killed update or a step that failed: back to the version and database from before it.
 recover() {
   local name
   if [ ! -e "$marker" ]; then
@@ -861,9 +1046,18 @@ recover() {
     return 0
   fi
   trap '' HUP INT TERM
-  say "An update was cut off. Putting back the version from before it..."
+  if [ "$(cat "$marker")" = "copying ipv6" ]; then
+    say "Switching IPv6 was cut off. Going on with it..."
+    remove_engine_network
+  elif [ "$(cat "$marker")" = "copying ipv6-visitors" ]; then
+    say "Switching IPv6 for visitors was cut off. Going on with it..."
+    remove_front_network
+  else
+    say "An update was cut off. Putting back the version from before it..."
+  fi
   put_back_cut_off
   "$app/podnest-admin" start || fail "Podnest did not start. The copy is in $copies/$name"
+  join_networks_again
   rm -rf "$marker" "${copies:?}/$name"
   if grep -qs '"state":"running"' "$answer"; then
     tell failed "The update was cut off. Podnest is back on version $(setting PODNEST_VERSION)."
@@ -881,6 +1075,103 @@ status() {
   done
   ! sites_stay_stopped || say "  All sites are stopped on purpose. To start them, run: podnest-admin start-sites"
   [ ! -e "$marker" ] || say "  An update was cut off. Run: podnest-admin recover"
+}
+
+ipv6() { # on or off
+  local before
+  case "$#${1:-}" in 1on | 1off) ;; *) fail "Use: podnest-admin ipv6 on, or: podnest-admin ipv6 off" ;; esac
+  recover quiet
+  before=$(setting PODNEST_IPV6)
+  if [ "${before:-off}" = "$1" ]; then
+    say "Nothing to do: it is already $1."
+    return 0
+  fi
+  [ "$1" = off ] || has_ipv6 || fail "This server has no IPv6 address itself, so it cannot reach others over IPv6. Nothing was changed."
+  [ "$(free_kb "$app")" -gt 102400 ] || fail "The disk is full. Free some space first. Nothing was changed."
+  confirm "Restart Podnest now? Hosted sites keep running, but a running deploy is cut off."
+  trap '' HUP INT TERM
+  # If this is cut off, "recover" goes on with it. "copying" means that no copy has to be put back.
+  mark copying ipv6
+  save_setting PODNEST_IPV6 "$1"
+  remove_engine_network
+  if ! "$app/podnest-admin" start; then
+    show_why
+    save_setting PODNEST_IPV6 "${before:-off}"
+    remove_engine_network
+    "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-engine"
+    rm -f "$marker"
+    fail "Podnest did not start with that. It runs as before."
+  fi
+  rm -f "$marker"
+  if [ "$1" = on ]; then
+    say "Podnest can now reach servers that have only an IPv6 address. Check the server again in the dashboard."
+  else
+    shows_ipv6_visitors || rm -f "$routes_file"
+    say "Podnest reaches other servers only over IPv4 again. Until its next restart, this server still passes on IPv6 packets, as Docker set it."
+  fi
+}
+# Docker cannot change a network, only make it again. engine alone is in this one. "start" makes both.
+remove_engine_network() {
+  compose --progress quiet rm -sf engine >/dev/null 2>&1 || true
+  docker network rm podnest-system_engine >/dev/null 2>&1 || true
+}
+
+ipv6_visitors() { # on or off
+  local before wanted=false
+  case "$#${1:-}" in 1on | 1off) ;; *) fail "Use: podnest-admin ipv6-visitors on, or: podnest-admin ipv6-visitors off" ;; esac
+  recover quiet
+  before=$(setting PODNEST_IPV6_VISITORS)
+  [ "$1" = off ] || wanted=true
+  # After going back to a version that did not know this, only the setting still says "on".
+  if [ "${before:-off}" = "$1" ] && [ "$(front_has_ipv6)" = $wanted ]; then
+    say "Nothing to do: it is already $1."
+    return 0
+  fi
+  ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
+  [ "$1" = off ] || has_ipv6 || fail "This server has no IPv6 address, so nobody comes over IPv6. Nothing was changed."
+  [ "$(free_kb "$app")" -gt 102400 ] || fail "The disk is full. Free some space first. Nothing was changed."
+  confirm "Start Caddy and the dashboard again now? All sites pause for a few seconds."
+  trap '' HUP INT TERM
+  mark copying ipv6-visitors
+  save_setting PODNEST_IPV6_VISITORS "$1"
+  remove_front_network
+  if ! "$app/podnest-admin" start || [ "$(front_has_ipv6)" != $wanted ]; then
+    show_why
+    save_setting PODNEST_IPV6_VISITORS "${before:-off}"
+    remove_front_network
+    "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-caddy"
+    join_networks_again
+    rm -f "$marker"
+    fail "Podnest did not start with that. It runs as before."
+  fi
+  join_networks_again
+  rm -f "$marker"
+  if [ "$1" = on ]; then
+    say "Apps, request logs and IP rules now see the address of visitors who come over IPv6."
+  else
+    uses_ipv6 || rm -f "$routes_file"
+    say "Apps see Docker's address again for visitors who come over IPv6."
+  fi
+}
+# Docker cannot change a network, only make it again. "start" makes this one, Caddy and web.
+remove_front_network() {
+  local other
+  # Of a switch that was cut off, the first list is the right one.
+  [ -e "$app/.networks" ] || {
+    docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} podnest-caddy{{println}}{{end}}' podnest-caddy | grep -v '^podnest '
+    docker network inspect -f '{{range .Containers}}podnest {{.Name}}{{println}}{{end}}' podnest | grep -Ev ' (podnest-web|podnest-caddy)?$'
+  } 2>/dev/null >"$app/.networks" || true
+  compose --progress quiet rm -sf web caddy >/dev/null 2>&1 || true
+  sed -n 's/^podnest //p' "$app/.networks" | while read -r other; do docker network disconnect -f podnest "$other" >/dev/null 2>&1 || true; done
+  docker network rm podnest >/dev/null 2>&1 || true
+}
+join_networks_again() { # those of the apps for Caddy, and the one of Caddy for helpers
+  local network container
+  [ -e "$app/.networks" ] || return 0
+  while read -r network container; do
+    [ -z "$container" ] || docker network connect "$network" "$container" >/dev/null 2>&1 || true
+  done <"$app/.networks"
+  rm -f "$app/.networks"
 }
 
 uninstall() {
@@ -975,7 +1266,7 @@ uninstall() {
     install -m 600 "$app/.env" "$data/settings.env" # so that installing again finds everything
   fi
   [ $backups = 0 ] || rm -rf /var/lib/podnest/backups
-  rm -f /var/lib/podnest/spare-room
+  rm -f /var/lib/podnest/spare-room "$routes_file"
   # These two go only when they are empty.
   rmdir "$data/backups" "$data" 2>/dev/null || true
   # Written out, so that no empty variable can ever turn this into another folder.
@@ -1014,12 +1305,12 @@ main() {
     reset-password | reset-two-factor | change-email | tunnel-off) pass_on "$command" "${everything[@]}" ;;
     requested-update) requested_update ;;
     requested-domains) requested_domains ;;
-    start | update | back | recover | uninstall)
+    start | update | back | recover | ipv6 | uninstall | trust)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "$command" "$@"
       ;;
-    change-domain | stop-sites | start-sites | recovery-file | use-postgres | restore-database | restore-server)
+    change-domain | ipv6-visitors | stop-sites | start-sites | recovery-file | use-postgres | restore-database | restore-server)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "${command//-/_}" "$@"

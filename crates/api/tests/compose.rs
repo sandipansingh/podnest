@@ -71,6 +71,15 @@ async fn a_project_is_pasted_in_changed_and_deleted() {
             assert_eq!(service["settings"]["stopped"], step == "stop");
         }
 
+        let hook = format!("POST /services/{id}/deploy-hooks");
+        let hook = web.call(&owner, &hook, json!({ "name": "CI" })).await.is(200);
+        let (_, path) = hook["url"].as_str().unwrap().split_once("/api/v1").unwrap();
+        let hook = format!("POST {path}");
+        web.call("", &hook, json!({ "message": "From CI" })).await.is(200);
+        let line = format!("GET /deploys?service_id={id}");
+        let deploys = web.call(&owner, &line, Value::Null);
+        assert_eq!(deploys.await.is(200)["items"][0]["commit_message"], "From CI");
+
         web.call(&owner, &format!("DELETE /compose/{id}"), Value::Null).await.is(200);
         web.call(&owner, &format!("GET /services/{id}"), Value::Null).await.fails(404, "not_found");
     })

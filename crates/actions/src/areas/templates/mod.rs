@@ -4,6 +4,7 @@
 //! The actions save a version of `areas::compose` and a job. `podnest_engine::templates` starts it,
 //! and goes back by itself if an update does not work.
 
+mod address;
 mod bin;
 mod definition;
 mod install;
@@ -17,6 +18,7 @@ mod stack;
 mod tests;
 mod update;
 
+pub use address::ChangeTemplateAddress;
 pub use bin::{DeleteTemplateService, RenameTemplateService, RestoreTemplateService};
 pub use definition::{Definition, File, Make, Origin, Variable, WebPort};
 pub use install::{InstallBackups, InstallTemplate, Installed, START, is_busy};

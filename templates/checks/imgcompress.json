@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.0.0",
-  "checked_at": "2026-12-30T23:37:23.448Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T07:47:54.361Z",
+  "seconds": 43,
+  "memory_mb": {
+    "imgcompress": 341
+  }
 }

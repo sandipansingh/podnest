@@ -4,7 +4,7 @@
 //! which has a container with a memory limit of its own and sleeps when nobody builds.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, OnceLock},
     time::Duration,
@@ -43,7 +43,9 @@ pub use source::{
 };
 pub(crate) use source::{file, folder};
 pub use ssh::{SshKey, host_key};
-pub(crate) use static_site::{DOCKERFILE as STATIC_DOCKERFILE, caddyfile as static_caddyfile};
+pub(crate) use static_site::{
+    DOCKERFILE as STATIC_DOCKERFILE, built_caddyfile, caddyfile as static_caddyfile,
+};
 pub use upload::{LARGEST_UPLOAD, unpack};
 
 /// How long BuildKit stays awake after the last build.
@@ -59,6 +61,13 @@ pub enum Method {
     Dockerfile {
         path: String,
         /// The stage to stop at, or else the last one.
+        stage: Option<String>,
+    },
+    /// A Dockerfile that is not in the app's folder, by its text.
+    Written {
+        text: String,
+        /// What is in the `.dockerignore` of its own, if it has one.
+        ignore: Option<String>,
         stage: Option<String>,
     },
     /// Serves a folder of finished files.
@@ -88,6 +97,9 @@ pub struct BuildRequest {
     pub args: BTreeMap<String, String>,
     /// Reaches the build as secrets. A Dockerfile gets only those it asks for.
     pub env: BTreeMap<String, Secret>,
+    /// The names in `env` that the person did not mark as secret. A Dockerfile gets those it names
+    /// in an `ARG`. `None` if it can only get `args`.
+    pub open: Option<BTreeSet<String>>,
     /// Those in `env` that are not secret and come from Podnest. A Dockerfile can also ask for them
     /// as arguments.
     pub facts: BTreeMap<String, String>,
@@ -219,7 +231,7 @@ impl Builder {
         check(req)?;
         let root = source::folder(&req.source, &req.root_dir)?;
         let has_dockerfile = match &req.method {
-            Method::Dockerfile { .. } => true,
+            Method::Dockerfile { .. } | Method::Written { .. } => true,
             Method::Auto => root.join(dockerfile::DEFAULT).exists(),
             Method::Static { .. }
             | Method::Railpack
@@ -273,6 +285,9 @@ impl Builder {
             Method::Dockerfile { path, stage } => {
                 Some(dockerfile::recipe(root, path, stage.as_deref())?)
             }
+            Method::Written { text, ignore, stage } => {
+                Some(dockerfile::written(root, text, ignore.as_deref(), stage.as_deref()))
+            }
             Method::Auto if root.join(dockerfile::DEFAULT).exists() => {
                 Some(dockerfile::recipe(root, dockerfile::DEFAULT, None)?)
             }
@@ -301,6 +316,23 @@ impl Builder {
         // Cache folders, such as npm's, are never shared between apps.
         let app = req.app();
         let mut args = req.facts.clone();
+        let file = match &req.method {
+            Method::Dockerfile { path, .. } => Some(&**path),
+            Method::Auto if root.join(dockerfile::DEFAULT).exists() => Some(dockerfile::DEFAULT),
+            _ => None,
+        };
+        if let (Some(file), Some(open)) = (file, &req.open) {
+            let (given, secret) = dockerfile::values(root, file, &req.env, open)?;
+            args.extend(given);
+            for name in secret {
+                log.say(&format!(
+                    "The Dockerfile has \"ARG {name}\", but {name} is a secret, so it gets no value \
+                     there. Mark it as not secret, or read it in a step with RUN \
+                     --mount=type=secret,id={name},env={name}"
+                ))
+                .await;
+            }
+        }
         args.extend(req.args.clone());
         recipe.args.extend(build_args(&caches, &args)?);
 
@@ -466,6 +498,7 @@ mod tests {
                 method: Method::Auto,
                 args: BTreeMap::new(),
                 env: env.map(|(name, value)| (name.to_owned(), value.into())).into(),
+                open: None,
                 facts: env
                     .into_iter()
                     .filter(|_| is_fact)

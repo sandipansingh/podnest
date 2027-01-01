@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.3.0",
-  "checked_at": "2026-12-31T08:38:01.433Z",
-  "seconds": 18
+  "checked_at": "2027-01-01T07:33:33.016Z",
+  "seconds": 19,
+  "memory_mb": {
+    "statusnook": 4
+  }
 }

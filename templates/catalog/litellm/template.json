@@ -140,5 +140,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/litellm"
-  }
+  },
+  "fixed": true
 }

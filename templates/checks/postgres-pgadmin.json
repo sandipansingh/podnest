@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "18-alpine",
-  "checked_at": "2026-12-31T08:11:16.543Z",
-  "seconds": 72
+  "checked_at": "2027-01-01T07:04:05.162Z",
+  "seconds": 79,
+  "memory_mb": {
+    "pgadmin": 222,
+    "postgres": 31
+  }
 }

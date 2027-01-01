@@ -1,12 +1,12 @@
 # Podnest TypeScript SDK
 
-A small typed client for the [Podnest API](../docs/api.md). It is not on npm yet.
+A small typed client for the [Podnest API](../docs/api.md). It is not on npm yet:
+build it with `npm ci && npm run build`, then run `npm install /path/to/podnest/sdk` in your project.
 
 ```ts
 import { createPodnest, done } from "@podnest/sdk";
 
-const podnest = createPodnest({ url: "https://deploy.example.com" });
-await podnest.POST("/sign-in", { body: { email, password } });
+const podnest = createPodnest({ url: "https://deploy.example.com", apiKey: process.env.PODNEST_API_KEY });
 
 const { data } = await podnest.POST("/projects", { body: { team_id, name: "Shop" } });
 const { id } = done(data);
@@ -17,7 +17,8 @@ const { id } = done(data);
 - `done(data)` gives what a change made. It throws `not_done` if the change waits for approval or
   was only planned with `?plan=true`.
 - `all(...)` reads every page of a list.
-- `apiKey` is sent as a bearer token. The server cannot make keys yet.
+- `apiKey` is sent as a bearer token. Make one in the dashboard.
+  `/me` and some other routes of a person need `POST /sign-in` with email and password instead.
 - Routes that are not built yet are typed too. They throw `not_built_yet`.
 - Live logs: pass `parseAs: "stream"` and read the server-sent events yourself.
 

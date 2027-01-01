@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.5.0",
-  "checked_at": "2026-12-30T23:23:48.065Z",
-  "seconds": 48
+  "checked_at": "2027-01-01T07:08:47.788Z",
+  "seconds": 64,
+  "memory_mb": {
+    "postgresql": 29,
+    "umami": 126
+  }
 }

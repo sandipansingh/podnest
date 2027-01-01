@@ -111,7 +111,7 @@ test('colors come from the design tokens', () => {
 test('pages show the logo and browser icons', () => {
   const html = page('');
   assert.match(html, /<img[^>]*src="[^"]*logo-white[^"]*\.svg"/);
-  assert.match(html, /<link rel="icon" href="\/favicon\.ico"/);
+  assert.match(html, /<link rel="icon" href="\/tab-icon\.svg"/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/app-icon-180\.png"/);
   for (const name of ['favicon.svg', 'app-icon-180.png']) {
     assert.ok(readFileSync(join(dist, name)).equals(readFileSync(join(design, 'logo', name))), `${name} differs from dashboard/design`);
@@ -183,14 +183,14 @@ test('every page has one main title and a description', () => {
 });
 
 test('every page has the icons, a picture for links and one address', () => {
-  for (const name of ['favicon.ico', 'favicon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png', 'app-icon-maskable.png', 'link.png', 'robots.txt', 'site.webmanifest', 'sitemap-index.xml']) {
+  for (const name of ['favicon.ico', 'favicon.svg', 'tab-icon.svg', 'tab-icon-96.png', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png', 'app-icon-maskable.png', 'link.png', 'robots.txt', 'site.webmanifest', 'sitemap-index.xml']) {
     assert.ok(existsSync(join(dist, name)), `${name} is missing`);
   }
   for (const icon of JSON.parse(readFileSync(join(dist, 'site.webmanifest'), 'utf8')).icons) assert.ok(existsSync(join(dist, icon.src)), icon.src);
   for (const file of htmlFiles()) {
     const html = readFileSync(file, 'utf8');
     const name = relative(dist, file);
-    for (const what of [/href="\/favicon\.ico"/, /href="\/site\.webmanifest"/, /property="og:image" content="https:\/\/podnest\.dev\/link\.png"/, /property="og:url"/, /name="twitter:card" content="summary_large_image"/]) {
+    for (const what of [/href="\/tab-icon\.svg"/, /href="\/tab-icon-96\.png"/, /href="\/site\.webmanifest"/, /property="og:image" content="https:\/\/podnest\.dev\/link\.png"/, /property="og:url"/, /name="twitter:card" content="summary_large_image"/]) {
       assert.equal((html.match(new RegExp(what, 'g')) ?? []).length, 1, `${name}: ${what}`);
     }
     assert.match(html, name === '404.html' ? /name="robots" content="noindex"/ : /rel="canonical" href="https:\/\/podnest\.dev\//, name);
@@ -227,6 +227,6 @@ test('the build keeps the movement of the pictures readable for browsers', () =>
   assert.doesNotMatch(css, /animation:[^;}]*view\(/);
 });
 
-test('every page offers favicon.ico as its only tab icon', () => {
-  for (const file of htmlFiles()) assert.doesNotMatch(readFileSync(file, 'utf8'), /<link[^>]*href="\/favicon\.svg/, relative(dist, file));
+test('no page offers the old tab icons, which are dark and get a white box in Safari', () => {
+  for (const file of htmlFiles()) assert.doesNotMatch(readFileSync(file, 'utf8'), /<link[^>]*href="\/favicon\./, relative(dist, file));
 });

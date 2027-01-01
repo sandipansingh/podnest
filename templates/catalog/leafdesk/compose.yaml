@@ -21,6 +21,7 @@ services:
       - 3000
     volumes:
       - leafdesk-uploads:/app/data/uploads
+    mem_limit: 2g
   db:
     image: postgres:18-alpine
     restart: unless-stopped

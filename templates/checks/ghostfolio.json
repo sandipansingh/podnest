@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "3.100.0",
-  "checked_at": "2026-12-31T07:12:52.527Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T08:22:02.879Z",
+  "seconds": 50,
+  "memory_mb": {
+    "ghostfolio": 351,
+    "ghostfolio-db": 33,
+    "ghostfolio-redis": 5
+  }
 }

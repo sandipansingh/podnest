@@ -15,6 +15,7 @@ impl Backups<'_> {
         // All in one transaction, so that nobody can start to restore one of them meanwhile.
         let tx = cx.db.begin_write().await?;
         self.explain_given_up(&tx).await?;
+        self.forget_alerts(&tx).await?;
         let kept = Kept::load(&*tx).await?;
         for row in kept.old(cx.clock.now_ms()) {
             area::remove_later(cx, &tx, &row.id).await?;

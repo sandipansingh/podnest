@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "4.19.1",
-  "checked_at": "2026-12-30T23:21:11.065Z",
-  "seconds": 68
+  "checked_at": "2027-01-01T07:43:55.340Z",
+  "seconds": 66,
+  "memory_mb": {
+    "cloudreve": 123,
+    "postgres": 40,
+    "redis": 5
+  }
 }

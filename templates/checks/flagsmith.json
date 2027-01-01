@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2.177.1",
-  "checked_at": "2026-12-31T00:14:50.571Z",
-  "seconds": 72
+  "checked_at": "2027-01-01T06:51:44.478Z",
+  "seconds": 96,
+  "memory_mb": {
+    "flagsmith": 174,
+    "flagsmith-task-processor": 140,
+    "postgres": 64
+  }
 }

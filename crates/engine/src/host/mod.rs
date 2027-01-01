@@ -2,7 +2,7 @@
 //! servers reached over SSH.
 
 mod apart;
-mod beside;
+pub(crate) mod beside;
 mod check;
 pub(crate) mod exec;
 mod local;
@@ -250,6 +250,11 @@ pub trait Host: Send + Sync {
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
+    /// The disk that Docker keeps images on. Deleting images makes room there and nowhere else, and
+    /// `disk` can be about another one.
+    async fn image_disk(&self) -> Result<DiskSpace> {
+        self.disk().await
+    }
     /// The disk space that the containers and volumes of a service take now. All files are counted,
     /// so it can take minutes, but never much longer than four.
     async fn space(&self, _of: SpaceOf<'_>) -> Result<SpaceUsed> {
@@ -288,6 +293,8 @@ pub struct ContainerState {
     /// Empty while it does not run, or when it has no test.
     pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
+    /// How long it may take to stop, if it was made with a time of its own.
+    pub stop_seconds: Option<u32>,
 }
 
 /// Where a container or an image keeps files that do not go with its own disk.
@@ -350,6 +357,9 @@ pub struct ServerUsage {
     pub memory_total_bytes: u64,
     /// Without cached files.
     pub memory_used_bytes: u64,
+    /// The part of the disk that is used as memory. 0 without one.
+    pub swap_total_bytes: u64,
+    pub swap_used_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

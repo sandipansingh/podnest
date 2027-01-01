@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.48",
-  "checked_at": "2026-12-31T09:04:14.400Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T08:20:51.364Z",
+  "seconds": 29,
+  "memory_mb": {
+    "zabbix-mcp-server": 101
+  }
 }

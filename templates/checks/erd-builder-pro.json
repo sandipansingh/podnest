@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.5.6",
-  "checked_at": "2026-12-31T09:29:00.618Z",
-  "seconds": 69
+  "checked_at": "2027-01-01T08:09:26.936Z",
+  "seconds": 76,
+  "memory_mb": {
+    "db": 41,
+    "erd-builder-pro": 208
+  }
 }

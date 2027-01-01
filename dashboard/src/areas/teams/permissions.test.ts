@@ -36,6 +36,9 @@ test('permissions are said in words', () => {
   expect(inWords('*.read')).toBe('Read everything')
   expect(inWords('env_vars.*')).toBe('Env vars: everything')
   expect(inWords('deploys.rollback')).toBe('Deploys: go back')
+  expect(inWords('sandboxes.run')).toBe('Sandboxes: run commands')
+  expect(inWords('servers.run')).toBe('Servers: run commands as root')
+  expect(inWords('servers.*')).toBe('Servers: everything (full control)')
   // One that this page does not know yet is still shown.
   expect(inWords('robots.dance')).toBe('robots.dance')
 })
@@ -53,4 +56,64 @@ test('a wider permission takes the place of those it covers', () => {
 test('every permission is listed once', () => {
   const all = things.flatMap((thing) => thing.verbs.map((verb) => `${thing.name}.${verb}`))
   expect(new Set(all).size).toBe(all.length)
+})
+
+/**
+ * The permissions that the server's code asks for. They stand there in these ways: an action's
+ * `PERMISSION`, a route's `require`, `allows` or `with`, and what an action `needs` besides its own.
+ * A name such as `ON_SERVER` is looked up in the same file.
+ */
+function asked() {
+  const code = import.meta.glob<string>('../../../../crates/*/src/**/*.rs', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+  const found = new Set<string>()
+  /** Every text that could be a permission, but for the names of actions. */
+  const named = new Set<string>()
+  for (const [path, text] of Object.entries(code)) {
+    if (/tests?\.rs$|\/tests?\//.test(path)) continue
+    const real = text.split(/#\[cfg\(test\)\]\s*mod \w+ \{/)[0]!
+    for (const [, before, name] of real.matchAll(/(\w+: &'static str = )?"([a-z_]+\.[a-z_]+)"/g))
+      if (!before?.startsWith('NAME')) named.add(name!)
+    const uses = [
+      /\bPERMISSION: &(?:'static )?str =\s*([^;]+);/g,
+      /\.(?:require|allows)\(\s*([^,]+),/g,
+      /\.with\([^,()]+,\s*([^,]+),/g,
+      /\(\s*("[a-z_]+\.[a-z_]+"|[A-Z_]+)\.(?:to_owned|into)\(\),/g,
+    ]
+    // Elsewhere such a pair is something else, such as a file and its text.
+    if (!path.includes('/actions/')) uses.pop()
+    for (const [, name = ''] of uses.flatMap((use) => [...real.matchAll(use)])) {
+      const value = /^[A-Z_]+$/.test(name)
+        ? new RegExp(`const ${name}: &(?:'static )?str =\\s*([^;]+);`).exec(real)?.[1]
+        : name
+      const permission = /^"([a-z_]+\.[a-z_]+)"$/.exec(value ?? '')?.[1]
+      if (permission) found.add(permission)
+    }
+  }
+  return { wanted: found, named }
+}
+
+/** These have no box on purpose. */
+const WITHOUT_BOX = [
+  // Everyone may change their own account, and no role is asked.
+  'me.api_keys',
+  'me.delete',
+  'me.update',
+  // Only for somebody at the server's own terminal.
+  'system.recover',
+]
+
+test('every permission that the server asks for has a box, and no box is for nothing', () => {
+  const offered = things.flatMap(({ name, verbs }) => verbs.map((verb) => `${name}.${verb}`))
+  const { wanted, named } = asked()
+  // Each is written in another way, so this fails if one of them is no longer found.
+  for (const one of ['servers.mount', 'servers.run', 'servers.protect', 'tags.read'])
+    expect(wanted).toContain(one)
+  for (const one of WITHOUT_BOX) expect(wanted).toContain(one)
+  const missing = [...wanted].filter((one) => !offered.includes(one) && !WITHOUT_BOX.includes(one))
+  expect(missing.toSorted()).toEqual([])
+  expect(offered.filter((one) => !named.has(one))).toEqual([])
 })
