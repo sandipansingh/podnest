@@ -29,8 +29,8 @@ use crate::{
         databases::{APPLY, password_place},
         deploy_keys, deploy_times, deploy_waits, disk,
         env_vars::{open, place},
-        gate, git_polls, image_updates, log_export, notes, old_logs, ports, previews, request_logs,
-        self_heal,
+        gate, git_polls, image_updates, log_export, notes, old_logs, ports, previews, repo_ids,
+        request_logs, self_heal,
         services::{free_slug, open_dockerfile, seal_dockerfile},
         site_rules, spread, visitor_access,
         volumes::{file_content, owner_text, save_file},
@@ -301,6 +301,7 @@ impl Copy {
         git_polls::copy(tx, &old.id, id).await?;
         self_heal::copy(tx, &old.id, id).await?;
         disk::copy(cx, tx, &old.id, id).await?;
+        repo_ids::copy(tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
         if let Some(scope) = self.scopes.last_mut() {
             scope.own = own;

@@ -807,14 +807,22 @@ const VISITOR: [(&str, &str); 2] =
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tunnels_visitors_reach_the_app_with_their_own_address() {
     let world = world_with_tunnel().await;
-    // Cloudflare passes on what a visitor writes into these two.
-    let made_up = [("X-Forwarded-For", "6.6.6.6"), ("X-Forwarded-Host", "evil.test")];
+    // Cloudflare passes on what a visitor writes into these.
+    let made_up = [
+        ("X-Forwarded-For", "6.6.6.6"),
+        ("X-Forwarded-Host", "evil.test"),
+        ("X-Real-IP", "6.6.6.6"),
+        ("X-Client-IP", "6.6.6.6"),
+        ("True-Client-IP", "6.6.6.6"),
+        ("Forwarded", "for=6.6.6.6"),
+    ];
     let headers: Vec<_> = VISITOR.into_iter().chain(made_up).collect();
     let seen = ask_from(&world, "tunnel", "site.test", "/headers", &headers).to_lowercase();
     assert!(seen.starts_with("200 none "), "{seen}");
     for line in [
         "x-forwarded-for: 203.0.113.7",
         "cf-connecting-ip: 203.0.113.7",
+        "x-real-ip: 203.0.113.7",
         "x-forwarded-proto: https",
         "x-forwarded-host: site.test",
     ] {
@@ -869,7 +877,11 @@ async fn told_with_https(world: &World, host: &str, more: &[(&str, &str)]) -> Ve
             .get(format!("https://{host}:{}/headers", address.port()))
             .header("X-Forwarded-For", "6.6.6.6")
             .header("X-Forwarded-Host", "evil.test")
-            .header("X-Forwarded-Proto", "http");
+            .header("X-Forwarded-Proto", "http")
+            .header("X-Real-IP", "6.6.6.6")
+            .header("X-Client-IP", "6.6.6.6")
+            .header("True-Client-IP", "6.6.6.6")
+            .header("Forwarded", "for=6.6.6.6");
         for (name, value) in more {
             request = request.header(*name, *value);
         }
@@ -898,6 +910,7 @@ async fn without_cloudflare_nobody_can_make_up_an_address() {
     let real = address_in(&told, "x-forwarded-for");
     assert!(real.parse::<std::net::IpAddr>().is_ok(), "{real}");
     assert_eq!(address_in(&told, "cf-connecting-ip"), real);
+    assert_eq!(address_in(&told, "x-real-ip"), real);
 }
 
 /// Everybody can send requests from Cloudflare's addresses, with a program that runs there. Only a
@@ -917,7 +930,7 @@ async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
     // Everybody is Cloudflare here.
     apply("0.0.0.0/0").await;
     let told = told_with_https(&world, "behind.test", &[visitor]).await;
-    for header in ["x-forwarded-for", "cf-connecting-ip"] {
+    for header in ["x-forwarded-for", "cf-connecting-ip", "x-real-ip"] {
         assert_eq!(address_in(&told, header), visitor.1);
     }
     let real = told_with_https(&world, "direct.test", &[visitor]).await;

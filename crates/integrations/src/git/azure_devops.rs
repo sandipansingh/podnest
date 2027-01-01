@@ -298,6 +298,11 @@ impl AzureDevops {
     }
 }
 
+#[derive(Deserialize)]
+struct RepoId {
+    id: String,
+}
+
 #[async_trait]
 impl GitHost for AzureDevops {
     async fn repos(&self) -> Result<Vec<Repo>> {
@@ -344,7 +349,7 @@ impl GitHost for AzureDevops {
                 return Ok(branches);
             }
             pages += 1;
-            self.http.check_length(pages, branches.len())?;
+            self.http.check_shown(pages, branches.len())?;
         }
     }
 
@@ -354,6 +359,12 @@ impl GitHost for AzureDevops {
         // With a token as the password, the name does not matter.
         set_login(&mut url, "git", &self.token)?;
         Ok(Secret::from(String::from(url)))
+    }
+
+    async fn repo_id(&self, repo: &str) -> Result<Option<String>> {
+        let (project, name) = split(repo)?;
+        let path = [project, "_apis", "git", "repositories", name];
+        Ok(Some(self.http.json::<RepoId>(self.request(Method::GET, &path)?).await?.id))
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {

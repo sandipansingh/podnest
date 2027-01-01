@@ -22,6 +22,7 @@ use crate::{
     Action, Actor, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         connections::{is_github_com, target_of},
+        repo_ids,
         services::{Found, SourceSpec},
     },
     register_action, run,
@@ -50,7 +51,7 @@ pub async fn seen(
         return Ok(());
     }
     let with_public = is_github_com(&cx.secrets, connection);
-    let used = !apps(db, connection, name, with_public).await?.is_empty();
+    let used = !apps(db, connection, number, name, with_public).await?.is_empty();
     if !used && old.is_none() {
         return Ok(());
     }
@@ -61,7 +62,7 @@ pub async fn seen(
         // The old name may belong to another repository by now.
         let is_taken =
             names.iter().any(|(id, name)| id != number && name.eq_ignore_ascii_case(old));
-        if !is_taken && !apps(db, connection, old, with_public).await?.is_empty() {
+        if !is_taken && !apps(db, connection, number, old, with_public).await?.is_empty() {
             let action = FollowRename {
                 connection_id: connection.id.clone(),
                 number: number.to_owned(),
@@ -82,9 +83,11 @@ pub async fn seen(
 }
 
 /// The sources of a team that get this repository through the connection, also those in the bin.
+/// Not those whose code came from another number so far: that one only had the same name.
 async fn apps(
     db: &impl ConnectionTrait,
     connection: &connections::Model,
+    number: &str,
     repo: &str,
     with_public: bool,
 ) -> Result<Vec<String>> {
@@ -98,11 +101,15 @@ async fn apps(
     }
     let mut apps = Vec::new();
     for source in sources::Entity::find().filter(wanted).all(db).await? {
-        if source.repo.is_some_and(|own| own.eq_ignore_ascii_case(repo))
-            && (source.connection_id.is_some()
-                || Found::find(db, &source.service_id).await?.place.project.team_id
-                    == connection.team_id)
-        {
+        if !source.repo.is_some_and(|own| own.eq_ignore_ascii_case(repo)) {
+            continue;
+        }
+        let service_id = &source.service_id;
+        let is_theirs = match &source.connection_id {
+            Some(id) => repo_ids::of(db, service_id, id, repo).await?.is_none_or(|id| id == number),
+            None => Found::find(db, service_id).await?.place.project.team_id == connection.team_id,
+        };
+        if is_theirs {
             apps.push(source.id);
         }
     }
@@ -159,7 +166,7 @@ impl FollowRename {
     }
 
     async fn apps(&self, tx: &WriteTx) -> Result<Vec<String>> {
-        apps(&**tx, &self.connection(tx).await?, &self.from, self.with_public).await
+        apps(&**tx, &self.connection(tx).await?, &self.number, &self.from, self.with_public).await
     }
 }
 
@@ -193,6 +200,8 @@ impl Action for FollowRename {
             let mut source = source.ok_or_else(|| Error::not_found("source"))?;
             source.repo = Some(self.to.clone());
             source.check(tx, &team_id).await?;
+            repo_ids::rename(tx, &row.service_id, &self.connection_id, &self.from, &self.to)
+                .await?;
         }
         sources::Entity::update_many()
             .col_expr(sources::Column::Repo, Expr::value(self.to.clone()))

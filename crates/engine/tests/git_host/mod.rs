@@ -9,7 +9,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -67,6 +67,8 @@ pub struct Host {
     pub tests: Tests,
     pub pulls: Pulls,
     pub deployments: Deployments,
+    /// The host's own number for the repository. 0 if it does not say it.
+    pub number: Arc<AtomicU64>,
 }
 
 /// The end is empty while the test runs.
@@ -183,6 +185,8 @@ pub struct Serves {
     pub tests: Tests,
     pub pulls: Pulls,
     pub deployments: Deployments,
+    /// The host's own number for the repository. 0 if it does not say it.
+    pub number: Arc<AtomicU64>,
 }
 
 impl Host {
@@ -196,6 +200,7 @@ impl Host {
         let tests = Tests::default();
         let pulls = Pulls::default();
         let deployments = Deployments::default();
+        let number = Arc::new(AtomicU64::new(4711));
         let serves = Serves {
             root,
             down: down.clone(),
@@ -205,12 +210,13 @@ impl Host {
             tests: tests.clone(),
             pulls: pulls.clone(),
             deployments: deployments.clone(),
+            number: number.clone(),
         };
         let router = Router::new().fallback(answer).with_state(serves);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Self { address, down, statuses, comments, refuses, tests, pulls, deployments }
+        Self { address, down, statuses, comments, refuses, tests, pulls, deployments, number }
     }
 }
 
@@ -285,6 +291,23 @@ pub async fn answer(
         let Some((open, at)) = known else { return StatusCode::NOT_FOUND.into_response() };
         let state = if open { "open" } else { "closed" };
         return axum::Json(json!({ "state": state, "updated_at": at })).into_response();
+    }
+    let whole = [
+        "/api/v3/repos/acme/shop",
+        "/api/v4/projects/acme%2Fshop",
+        "/api/v1/repos/acme/shop",
+        "/2.0/repositories/acme/shop",
+        "/acme/_apis/git/repositories/shop",
+    ];
+    if whole.contains(&path) {
+        let number = serves.number.load(Ordering::Relaxed);
+        if number == 0 {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        // Two of them write it as a text.
+        let id =
+            if path.contains("_apis") { json!(format!("{number}-uuid")) } else { json!(number) };
+        return axum::Json(json!({ "id": id, "uuid": format!("{{{number}}}") })).into_response();
     }
     if path == "/api/v3/repos/acme/shop/actions/runs" {
         return axum::Json(json!({ "workflow_runs": [] })).into_response();

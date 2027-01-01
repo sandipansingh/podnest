@@ -698,3 +698,64 @@ fn visitors_see_a_picture_that_is_in_git_lfs() {
         }
     });
 }
+
+async fn another_repository_of_the_same_name_is_not_deployed(provider: &'static str) {
+    let world = World::new().await;
+    let shop = Shop::new(&world, provider).await;
+    // An install that could not ask for the number before goes on as it did.
+    shop.host.number.store(0, Ordering::Relaxed);
+    shop.pushed(&shop.app.push_text("version one")).await;
+    shop.shows("/", "version one").await;
+    shop.host.number.store(1, Ordering::Relaxed);
+    shop.pushed(&shop.app.push_text("version two")).await;
+    shop.shows("/", "version two").await;
+
+    for number in [2, 0] {
+        // Or the host does not say any more which one it is.
+        shop.host.number.store(number, Ordering::Relaxed);
+        let commit = shop.app.push_text(&format!("from somebody else {number}"));
+        shop.send(shop.message("main", &commit)).await;
+        world.finish().await;
+        shop.wait().await;
+        shop.check("git.missed").await;
+        let last = shop.deploys().await.pop().unwrap();
+        assert!(last.commit_sha.as_deref() != Some(&*commit) || last.state == DeployState::Failed);
+        shop.shows("/", "version two").await;
+        if number == 2 {
+            let reason = last.reason.unwrap_or_default();
+            assert!(reason.contains("another repository"), "{reason}");
+        }
+    }
+
+    // A person who chooses it again means this one.
+    shop.host.number.store(2, Ordering::Relaxed);
+    shop.follow(|source| source.repo = Some("acme/other".into())).await;
+    shop.follow(|source| source.repo = Some("acme/shop".into())).await;
+    shop.pushed(&shop.app.push_text("version three")).await;
+    shop.shows("/", "version three").await;
+}
+
+#[test]
+fn another_repository_of_the_same_name_at_github() {
+    run(another_repository_of_the_same_name_is_not_deployed("github"));
+}
+
+#[test]
+fn another_repository_of_the_same_name_at_gitlab() {
+    run(another_repository_of_the_same_name_is_not_deployed("gitlab"));
+}
+
+#[test]
+fn another_repository_of_the_same_name_at_gitea() {
+    run(another_repository_of_the_same_name_is_not_deployed("gitea"));
+}
+
+#[test]
+fn another_repository_of_the_same_name_at_bitbucket() {
+    run(another_repository_of_the_same_name_is_not_deployed("bitbucket"));
+}
+
+#[test]
+fn another_repository_of_the_same_name_at_azure() {
+    run(another_repository_of_the_same_name_is_not_deployed("azure_devops"));
+}

@@ -471,15 +471,16 @@ impl GitHub {
     ) -> Result<Vec<I>> {
         let mut all = Vec::new();
         // The end is a guard against a server that ignores the page number.
-        for page in 1..=1000 {
+        for number in 1..=1000 {
             let request = self
                 .request(Method::GET, path, token)?
-                .query(&[("per_page", "100".to_owned()), ("page", page.to_string())]);
+                .query(&[("per_page", "100".to_owned()), ("page", number.to_string())]);
             let page = items(self.http.json(request).await?);
             if page.is_empty() {
                 break;
             }
             all.extend(page);
+            self.http.check_shown(number, all.len())?;
         }
         Ok(all)
     }
@@ -522,6 +523,11 @@ impl GitHub {
     }
 }
 
+#[derive(Deserialize)]
+struct RepoId {
+    id: u64,
+}
+
 #[async_trait]
 impl GitHost for GitHub {
     async fn repos(&self) -> Result<Vec<Repo>> {
@@ -542,6 +548,7 @@ impl GitHost for GitHub {
             match found.await {
                 Ok(found) => {
                     repos.extend(found);
+                    self.http.check_shown(1, repos.len())?;
                     works = true;
                 }
                 // One account says nothing about the others.
@@ -573,6 +580,13 @@ impl GitHost for GitHub {
         let mut url = join(&self.place.web, [owner, &format!("{name}.git")])?;
         set_login(&mut url, "x-access-token", &token)?;
         Ok(Secret::from(String::from(url)))
+    }
+
+    async fn repo_id(&self, repo: &str) -> Result<Option<String>> {
+        let (owner, name) = split(repo)?;
+        let token = self.token_for(owner, name, json!({ "metadata": "read" })).await?;
+        let request = self.request(Method::GET, &["repos", owner, name], &token)?;
+        Ok(Some(self.http.json::<RepoId>(request).await?.id.to_string()))
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {
@@ -851,6 +865,27 @@ pub(super) mod tests {
         let list = vec![shop, json!({ "repositories": [] })];
         pages(&server, "/api/v3/installation/repositories", list).await;
         github(Some(&server.uri())).repos().await
+    }
+
+    #[tokio::test]
+    async fn a_list_of_short_items_has_an_end() {
+        let server = stand_in(json!({ "permissions": { "metadata": "read" } })).await;
+        for (page, body) in [("1", json!(vec![json!({ "id": 7 }); 9])), ("2", json!([]))] {
+            Mock::given(path("/api/v3/app/installations"))
+                .and(query_param("page", page))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        // Each account has an end, but all of them together are too many.
+        let many = vec![json!({ "full_name": "" }); 20_000];
+        let list = vec![json!({ "repositories": many }), json!({ "repositories": [] })];
+        pages(&server, "/api/v3/installation/repositories", list).await;
+        let error = github(Some(&server.uri())).repos().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+        let asked = server.received_requests().await.unwrap();
+        let tokens = asked.iter().filter(|asked| asked.url.path().ends_with("access_tokens"));
+        assert_eq!(tokens.count(), 3);
     }
 
     #[tokio::test]

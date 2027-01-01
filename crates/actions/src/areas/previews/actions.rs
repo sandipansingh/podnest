@@ -33,6 +33,7 @@ use crate::{
         env_vars, gate,
         git::{PushJob, enqueue},
         projects::{move_services, services_in, stop_deploys},
+        repo_ids,
         services::{Found, SourceSpec, free_slug},
         site_rules,
         teams::limits,
@@ -967,6 +968,7 @@ async fn follow(
         source.branch = Set(None);
     }
     sources::Entity::insert(source).exec_without_returning(&**tx).await?;
+    repo_ids::copy(tx, &from.id, &copy.service.id).await?;
     // The code of a fork is somebody else's repository.
     if !details.from_fork {
         deploy_keys::copy(cx, tx, &from.id, &copy.service.id).await?;

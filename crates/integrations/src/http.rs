@@ -2,7 +2,10 @@
 
 pub(crate) mod trust;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    cell::Cell,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use bytes::{Bytes, BytesMut};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -30,6 +33,30 @@ pub(crate) const LIMITED: &str = "wants fewer requests";
 /// The longest list, in pages and in items.
 const MOST_PAGES: usize = 5_000;
 const MOST_ITEMS: usize = 500_000;
+/// For a list that `web` asks for while a person waits. A short item takes far more memory than it
+/// has letters.
+const MOST_SHOWN: usize = 50_000;
+
+tokio::task_local! {
+    /// How many more bytes may be read, see `at_most`.
+    static LEFT: Cell<usize>;
+}
+
+/// Reads at most `bytes` for everything that `question` asks together, such as all pages of a list.
+/// It does not reach into tasks that `question` starts.
+pub async fn at_most<T>(bytes: usize, question: impl Future<Output = T>) -> T {
+    LEFT.scope(Cell::new(bytes), question).await
+}
+
+/// Whether so many bytes may still be read. After a no, nothing may.
+fn may_read(bytes: usize) -> bool {
+    let take = |left: &Cell<usize>| {
+        let rest = left.get().checked_sub(bytes);
+        left.set(rest.unwrap_or(0));
+        rest.is_some()
+    };
+    LEFT.try_with(take).unwrap_or(true)
+}
 
 /// Sends requests for one provider. Every error names the provider, and none holds a setting.
 ///
@@ -170,7 +197,7 @@ impl Http {
     pub(crate) async fn up_to(&self, mut answer: Response, most: usize) -> Result<Bytes> {
         let mut body = BytesMut::new();
         while let Some(piece) = answer.chunk().await.map_err(|error| self.failed(error))? {
-            if body.len() + piece.len() > most {
+            if body.len() + piece.len() > most || !may_read(piece.len()) {
                 return Err(self.error("gave an answer that is too long."));
             }
             body.extend_from_slice(&piece);
@@ -191,6 +218,11 @@ impl Http {
             return Err(self.error("gave a list that is too long."));
         }
         Ok(())
+    }
+
+    /// Like `check_length`, for a list that a person chooses from, such as repositories.
+    pub(crate) fn check_shown(&self, pages: usize, items: usize) -> Result<()> {
+        self.check_length(pages, items.saturating_add(MOST_ITEMS - MOST_SHOWN))
     }
 
     /// The provider's own words, but only for the first team. Any other could use them to read
@@ -445,6 +477,17 @@ mod tests {
         let answer = http.send(http.get(&url)).await.unwrap();
         let error = http.up_to(answer, 64 * 1024 - 1).await.unwrap_err();
         assert!(error.public_message().contains("too long"), "{error}");
+
+        // Two answers fit, and the third one not.
+        let url = endless(64 * 1024).await;
+        let get = async || http.up_to(http.send(http.get(&url)).await?, MOST).await;
+        let all = at_most(2 * 64 * 1024, async {
+            get().await.unwrap();
+            get().await.unwrap();
+            get().await.unwrap_err()
+        });
+        assert!(all.await.public_message().contains("too long"));
+        get().await.unwrap();
 
         let url = endless(MOST + 1024).await;
         let error = http.json::<serde_json::Value>(http.get(&url)).await.unwrap_err();

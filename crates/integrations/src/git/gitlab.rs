@@ -260,10 +260,15 @@ impl GitLab {
                 .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
             all.extend(items);
             pages += 1;
-            self.http.check_length(pages, all.len())?;
+            self.http.check_shown(pages, all.len())?;
         }
         Ok(all)
     }
+}
+
+#[derive(Deserialize)]
+struct RepoId {
+    id: u64,
 }
 
 #[async_trait]
@@ -289,6 +294,11 @@ impl GitHost for GitLab {
         let mut url = join(&self.url, group.split('/').chain([name.as_str()]))?;
         set_login(&mut url, "oauth2", &self.token)?;
         Ok(Secret::from(String::from(url)))
+    }
+
+    async fn repo_id(&self, repo: &str) -> Result<Option<String>> {
+        let request = self.api(Method::GET, repo, &[])?;
+        Ok(Some(self.http.json::<RepoId>(request).await?.id.to_string()))
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {

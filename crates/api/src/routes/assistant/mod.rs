@@ -34,7 +34,8 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::UtoipaMethodRouterExt, routes};
 
 use crate::{
-    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes, guard,
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes,
+    guard, routes::connections::room,
 };
 use provider::Provider;
 use running::Running;
@@ -113,7 +114,8 @@ async fn list_models(
     let row = row.ok_or_else(|| Error::not_found("connection"))?;
     caller.require("connections.read", &connection_target(&row.team_id, &row.id))?;
     caller.require(ChangeAssistant::PERMISSION, &target_of(&row.team_id))?;
-    Ok(Json(open::<dyn AiProvider>(&state.cx, &row).await?.models().await?))
+    let asked = async { open::<dyn AiProvider>(&state.cx, &row).await?.models().await };
+    Ok(Json(room::ask(&row.team_id, room::LONGEST, asked).await?))
 }
 
 // Without `Debug`, because of the key.
