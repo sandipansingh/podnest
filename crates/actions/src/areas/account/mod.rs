@@ -1,8 +1,8 @@
 //! A person's own name and email, a password that they forgot, and which email connection Podnest
 //! writes to people with.
 
-mod sign_in_length;
 mod help;
+mod sign_in_length;
 
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, new_id};
@@ -28,10 +28,10 @@ use crate::{
     Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, instance_team, mark, register_action,
 };
 
+pub use help::{HelpWithLostPhone, HelpWithPassword};
 pub use sign_in_length::{
     SetSignInDays, sign_in_days, sign_in_days_target, sign_in_lasts_ms, signed_in_at,
 };
-pub use help::{HelpWithLostPhone, HelpWithPassword};
 
 /// The row in `settings` that names the connection.
 const KEY: &str = "account_mail";

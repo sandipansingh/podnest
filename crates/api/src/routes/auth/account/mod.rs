@@ -16,12 +16,9 @@ use podnest_actions::{
     areas::{
         account::{
             AccountMail, AccountMailRef, AskForNewEmail, ChangeOwnEmail, ChangeOwnName,
-            NewEmailAsked, ResetForgottenPassword, SetAccountMail, SetSignInDays, account_mail,
-            account_mail_target, email_connections, is_run_by_company, look_at, sign_in_days,
-            sign_in_days_target,
             HelpWithLostPhone, HelpWithPassword, NewEmailAsked, ResetForgottenPassword,
-            SetAccountMail, account_mail, account_mail_target, email_connections,
-            is_run_by_company, look_at,
+            SetAccountMail, SetSignInDays, account_mail, account_mail_target, email_connections,
+            is_run_by_company, look_at, sign_in_days, sign_in_days_target,
         },
         password::AccountRef,
     },

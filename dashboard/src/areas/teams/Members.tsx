@@ -279,10 +279,6 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
   )
 }
 
-type Made = { email: string; url: string; sent: boolean }
-
-/** Makes the link of an invite. */
-function useCreateInvite(done: (made?: Made) => void) {
 /** Whatever uses these keys stops, such as a script that somebody forgot. */
 function KeysThatStop({ person, team_id }: { person: Person; team_id: string }) {
   const keys = useQuery({
@@ -305,7 +301,10 @@ function KeysThatStop({ person, team_id }: { person: Person; team_id: string }) 
   )
 }
 
-function NewInvite({ team }: { team: Team }) {
+type Made = { email: string; url: string; sent: boolean }
+
+/** Makes the link of an invite. */
+function useCreateInvite(done: (made?: Made) => void) {
   const refresh = useRefresh()
   const create = api.useMutation('post', '/invites', {
     onSuccess: async (answer, { body }) => {
