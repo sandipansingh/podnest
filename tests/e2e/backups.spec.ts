@@ -211,6 +211,23 @@ test('a restore that worked says so', async ({ page, podnest }) => {
   await expect(page.getByText(/^Restored on /)).toBeVisible()
 })
 
+test('a backup and its plan name what they leave out', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const left_out = ['the database reports', 'the user reader']
+  await standIn(page, {
+    backups: [
+      { ...backup, left_out },
+      { ...backup, id: 'bkp_0', left_out: [] },
+    ],
+    plans: [{ ...plan, left_out }],
+  })
+  const text = 'Not in it: the database reports and the user reader.'
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByText(text)).toHaveCount(1)
+  await page.goto(`${podnest.url}/backups/plans`)
+  await expect(page.getByText(text)).toBeVisible()
+})
+
 test('a broken backup warns, and can be checked again', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const broken = { ...backup, verify_result: 'A table is missing.' }
