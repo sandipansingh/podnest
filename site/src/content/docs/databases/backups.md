@@ -9,12 +9,10 @@ leaves the server, so the place that keeps it cannot read it.
 An app's files are backed up separately: see [volumes](/docs/apps/volumes/). For a database that runs
 inside a Compose project, see [below](#a-database-inside-a-compose-project).
 
-:::caution[Known faults in the previews up to 0.1.5-preview.7]
-- A PostgreSQL with an image of your own can lose its data. Read the
-  [warning on the databases page](/docs/databases/) before you restart or change one.
-- A MariaDB with a row over 8 MB can't be restored from its backup, and the failed try leaves the
-  database empty. Don't restore such a backup into a database that you still need.
-- A good backup of a PostgreSQL can be shown as broken when the database has a second user.
+:::caution[Update to 0.1.5-preview.8 first]
+Three faults with databases are fixed in 0.1.5-preview.8, and two of them could cost data. If your
+version is 0.1.5-preview.7 or older, [update Podnest](/docs/operate/update/) before you restart, change
+or restore a database. The [databases page](/docs/databases/) has the details.
 :::
 
 First [add a place](/docs/databases/backup-stores/) where backups are kept.
