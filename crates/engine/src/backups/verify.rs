@@ -21,7 +21,7 @@ use std::{
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     backups::{Subject, VERIFY, is_checked, is_tried, open_jobs, trial_of, verify_later},
-    databases::Settings,
+    databases::{Settings, Upgrade},
     notifications,
 };
 use podnest_core::{ContainerCommand, Error, Result, created_at_ms};
@@ -53,7 +53,7 @@ use super::{
 };
 use crate::{
     databases::{Databases, download::Image},
-    host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
+    host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES, logs::newest_lines},
     work::{Every, Handler},
 };
 
@@ -62,8 +62,9 @@ const NAME: &str = "check-";
 const TRY_AGAIN_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a new, empty database may take until it answers.
 const PATIENCE: Duration = Duration::from_secs(180);
-const LOOK_AT_DISK_EVERY: Duration = Duration::from_secs(5);
+pub(super) const LOOK_AT_DISK_EVERY: Duration = Duration::from_secs(5);
 const ASK_EVERY: Duration = Duration::from_millis(500);
+const NOT_STARTED: &str = "An empty database for the check did not start.";
 const LET_GO: Duration = Duration::from_secs(10);
 /// After this many crashes it will not start by itself.
 const MOST_CRASHES: u32 = 3;
@@ -324,7 +325,6 @@ impl Backups<'_> {
         tx.commit().await
     }
 
-    /// `id` names the container and the volume of this check.
     async fn examine(
         &self,
         row: &backups::Model,
@@ -333,13 +333,53 @@ impl Backups<'_> {
         host: &Arc<dyn Host>,
         stop: &CancellationToken,
     ) -> Result<Verdict> {
-        let work = self.look_into(row, id, service, host, stop);
+        self.examine_with(None, row, id, service, host, stop).await
+    }
+
+    /// Tries a backup with the version that its database gets next.
+    pub(super) async fn try_version(
+        &self,
+        next: &Upgrade,
+        service: &services::Model,
+        stop: &CancellationToken,
+    ) -> Result<()> {
+        let host = self.engine.host(&service.server_id).await?;
+        let row = self.find(&next.before_id).await?;
+        let trial = trial_of(&row.id);
+        remove(&*host, &trial).await?;
+        let verdict = self.examine_with(Some(next), &row, &trial, service, &host, stop).await;
+        if let Err(error) = remove(&*host, &trial).await {
+            // `clear` does it later.
+            tracing::warn!("the trial of {} could not be removed: {error}", row.id);
+        }
+        match verdict? {
+            Verdict::Good => Ok(()),
+            Verdict::Broken(reason) => Err(Error::conflict(format!(
+                "The data does not fit into version {}. {reason}",
+                next.version
+            ))),
+        }
+    }
+
+    /// `id` names the container and the volume of this check. `next` is the version to try it with, in
+    /// place of the one that the database has.
+    async fn examine_with(
+        &self,
+        next: Option<&Upgrade>,
+        row: &backups::Model,
+        id: &str,
+        service: &services::Model,
+        host: &Arc<dyn Host>,
+        stop: &CancellationToken,
+    ) -> Result<Verdict> {
+        let work = self.look_into(next, row, id, service, host, stop);
         // Whoever called this removes the container.
         timeout(self.limits.longest, work).await.unwrap_or_else(|_| Err(self.limits.too_long()))
     }
 
     async fn look_into(
         &self,
+        next: Option<&Upgrade>,
         row: &backups::Model,
         id: &str,
         service: &services::Model,
@@ -372,15 +412,21 @@ impl Backups<'_> {
         }
 
         let mut source = self.copy_of(service, host, id).await?;
+        let mut image = Settings::read(service)?.limits.image;
+        if let Some(next) = next {
+            source.database.spec.version.clone_from(&next.version);
+            image.clone_from(&next.image);
+        }
         let wanted = source.database.spec.memory_mb;
         source.database.spec.memory_mb = memory(&**host, wanted).await?;
         // Only the second refusal counts. The first can come from trouble with the server, such as
         // a restart of Docker.
-        if self.refusal(&source, service, row, id, wanted, stop).await?.is_none() {
+        let image = OwnImage { service_id: &service.id, name: image };
+        if self.refusal(&source, &image, row, id, wanted, stop).await?.is_none() {
             return Ok(Verdict::Good);
         }
         remove(&**host, id).await?;
-        let refusal = self.refusal(&source, service, row, id, wanted, stop).await?;
+        let refusal = self.refusal(&source, &image, row, id, wanted, stop).await?;
         Ok(refusal.map_or(Verdict::Good, Verdict::Broken))
     }
 
@@ -471,15 +517,14 @@ impl Backups<'_> {
     async fn refusal(
         &self,
         source: &Source,
-        service: &services::Model,
+        image: &OwnImage<'_>,
         row: &backups::Model,
         id: &str,
         wanted_mb: u64,
         stop: &CancellationToken,
     ) -> Result<Option<String>> {
         let (host, spec) = (&*source.host, &source.database.spec);
-        let image = Settings::read(service)?.limits.image;
-        source.start_empty(&service.id, id, image, stop).await?;
+        source.start_empty(image.service_id, id, image.name.clone(), stop).await?;
         let cut_off = Arc::new(AtomicBool::new(false));
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
@@ -517,6 +562,12 @@ impl Backups<'_> {
     }
 }
 
+/// The image that a person chose for a database, if there is one.
+struct OwnImage<'a> {
+    service_id: &'a str,
+    name: Option<String>,
+}
+
 impl Source {
     /// Starts this database for the first time, and waits until it answers.
     pub(super) async fn start_empty(
@@ -538,7 +589,27 @@ impl Source {
         until(stop, image.get(&**host)).await?;
         // Not stopped halfway, because Docker would go on, and nobody would remove the container.
         image.start(&**host, &spec).await?;
-        answers_soon(&**host, &spec.name, &db.engine.ready(&db.spec), stop).await
+        let answer = answers_soon(&**host, &spec.name, &db.engine.ready(&db.spec), stop).await;
+        match answer {
+            Err(Error::Conflict { message }) if message == NOT_STARTED => {
+                let mut reason = message;
+                let last = newest_lines(&**host, &spec.name, 5).await;
+                if !last.is_empty() {
+                    let last: Vec<_> = last.into_iter().map(|line| line.text).collect();
+                    let last = self.clean(&last.join(
+                        "
+",
+                    ));
+                    reason.push_str(&format!(
+                        " Its last log lines:
+{last}
+"
+                    ));
+                }
+                Err(Error::conflict(reason))
+            }
+            answer => answer,
+        }
     }
 }
 
@@ -561,7 +632,7 @@ async fn answers_soon(
             return Ok(());
         }
         if state.out_of_memory || state.restarts >= MOST_CRASHES || start.elapsed() >= PATIENCE {
-            return Err(Error::conflict("An empty database for the check did not start."));
+            return Err(Error::conflict(NOT_STARTED));
         }
         let pause = async {
             sleep(ASK_EVERY).await;
@@ -633,7 +704,7 @@ pub(super) async fn until<T>(
 }
 
 /// The name of the container of a check, and of its volume.
-fn name(backup_id: &str) -> String {
+pub(super) fn name(backup_id: &str) -> String {
     format!("{NAME}{backup_id}")
 }
 

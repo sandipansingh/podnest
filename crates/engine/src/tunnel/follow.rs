@@ -179,6 +179,11 @@ impl Follower {
         self.tunnel.tls()
     }
 
+    /// Whether the program is connected now. Asks only this server.
+    pub async fn state(&self) -> Result<TunnelState> {
+        self.tunnel.state().await
+    }
+
     /// Compares what a person wants with what is there, and corrects it. What Cloudflare refuses
     /// is in the status, and is tried again at the next look.
     pub async fn look(&self, cx: &Cx) -> Result<Status> {
@@ -413,6 +418,13 @@ impl Follower {
             Some(address) => Cloudflare::at(address, api_token.clone()),
             None => Cloudflare::new(api_token.clone()),
         }
+    }
+
+    /// The ones of all teams, those of the install first.
+    pub(super) async fn all_hosts(&self, cx: &Cx) -> Result<Vec<String>> {
+        let Hosts { mut ours, foreign } = self.hosts(cx).await?;
+        ours.extend(foreign.into_iter().take(MOST_FOREIGN));
+        Ok(ours)
     }
 
     /// Every address that visitors use.

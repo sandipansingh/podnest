@@ -61,6 +61,7 @@ export function settingsOf(form: Form) {
     ...(form.reach && { reach: form.reach }),
     ...(submodules && { submodules }),
     ...(form.copies && { copies: Number(form.copies) }),
+    ...(form.most_copies !== undefined && { most_copies: number(form.most_copies) }),
     build: buildOf(form),
     build_on: placeOf(form.build_on),
     install_command: form.install_command || null,
@@ -81,7 +82,7 @@ export function settingsOf(form: Form) {
     [
       name in Exclude<
         keyof AppSettings,
-        'base_images' | 'submodules' | 'copies' | 'reach' | 'docker'
+        'base_images' | 'submodules' | 'copies' | 'most_copies' | 'reach' | 'docker'
       >
     ]: unknown
   }

@@ -18,7 +18,7 @@ kept until you delete it.
 
 ## On a schedule
 
-Choose **Make a schedule** on the same tab, or **Make a plan** on the **Backups** page. A plan sets:
+Choose **Make a plan** on the same tab, or on the **Backups** page. A plan sets:
 
 - **Where to keep it.**
 - **How often:** every hour, day, week or month, or your own schedule in five cron fields.
@@ -61,7 +61,7 @@ PostGIS. It does not work for an image that the project builds from a Dockerfile
 - A plan for only the database does not back up the project's other files.
 - After a [lost server](/docs/operate/lost-server/), restore them yourself once the project runs.
 
-This is **experimental**, newer than version 0.1.5-preview.3.
+This is **experimental**, from version 0.1.5-preview.4.
 
 ## Podnest's own data
 

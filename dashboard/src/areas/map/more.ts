@@ -30,6 +30,7 @@ export function useMore(projectId: string) {
 const DATABASE: Record<string, [string, Look]> = {
   starting: ['Starting', 'building'],
   downloading: ['Downloading', 'building'],
+  updating: ['Updating', 'building'],
   running: ['Running', 'live'],
   stopped: ['Stopped', 'asleep'],
   failed: ['Failed', 'failed'],

@@ -288,7 +288,7 @@ impl AzureDevops {
     }
 
     async fn list<T: DeserializeOwned>(&self, answer: Response) -> Result<Vec<T>> {
-        let body = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let body = self.http.body(answer).await?;
         serde_json::from_slice::<List<T>>(&body)
             .map(|list| list.value)
             .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))
@@ -316,6 +316,7 @@ impl GitHost for AzureDevops {
         let path = [project, "_apis", "git", "repositories", name, "refs"];
         let mut branches = Vec::new();
         let mut next: Option<String> = None;
+        let mut pages = 0;
         loop {
             let mut request =
                 self.request(Method::GET, &path)?.query(&[("filter", "heads/"), ("$top", "1000")]);
@@ -339,6 +340,8 @@ impl GitHost for AzureDevops {
             if next.is_none() {
                 return Ok(branches);
             }
+            pages += 1;
+            self.http.check_length(pages, branches.len())?;
         }
     }
 
@@ -428,7 +431,7 @@ impl GitHost for AzureDevops {
             "status": 4,
         });
         let answer = self.send(self.request(Method::POST, &path)?.json(&body)).await?;
-        let answer = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let answer = self.http.body(answer).await?;
         let written: Written = serde_json::from_slice(&answer)
             .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
         Ok(Some(written.id.to_string()))

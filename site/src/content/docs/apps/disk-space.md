@@ -32,6 +32,6 @@ under [notifications](/docs/integrations/notifications/).
 
 ## Limits
 
-- **Experimental**, newer than version 0.1.5-preview.3. Not tried on a second server.
+- **Experimental**, from version 0.1.5-preview.4. Not tried on a second server.
 - Only for apps, not for databases, Compose projects or one-click services.
 - A copy of an app starts without it.

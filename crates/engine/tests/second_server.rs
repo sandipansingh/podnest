@@ -20,6 +20,7 @@ use podnest_actions::{
         audit::empty_bin,
         compose::{ChangeCompose, CreateCompose, Stack},
         databases::{CreateDatabase, NewDatabase},
+        deploy_times::{DeployTimes, QuietTime, SetDeployTimes, StartNow},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
         gate::SetLoginGate,
         moves::{MoveService, is_moving, left},
@@ -395,7 +396,8 @@ fn a_lost_server_does_not_stop_the_others() {
         assert_eq!(second.status(&world).await, OFFLINE);
         // Deploys here go on, and the checks do not complain every minute.
         here.push_text("here");
-        assert_eq!(here.deploy().await.state, DeployState::Ready);
+        let deploy = here.deploy().await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
         assert_eq!(here.visit("/").await, (200, "here".into()));
         repair(&world.engine).await.unwrap();
         // A deploy to the lost one ends with a reason.
@@ -537,6 +539,52 @@ fn the_next_deploy_goes_to_the_new_server_and_old_versions_are_gone() {
         world.act(Rollback { deploy_id: two.id.clone() }).await;
         world.finish().await;
         assert_eq!(second.visit("shop.example.com"), "version two");
+    });
+}
+
+/// One app without data and one with a volume, because they move in different ways.
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn an_app_moves_while_a_deploy_waits_for_its_time() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        for (name, domain, has_data) in
+            [("shop", "shop.example.com", false), ("files", "files.example.com", true)]
+        {
+            let app = world.app(name).await;
+            app.domain(domain).await;
+            if has_data {
+                world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
+            }
+            app.push_text("version one");
+            app.deploy().await;
+            // All day, but for the last hour of Sunday.
+            let day = |days: &[u8], until: &str| QuietTime {
+                days: days.to_vec(),
+                from: "00:00".to_owned(),
+                until: until.to_owned(),
+            };
+            let times = DeployTimes {
+                time_zone: "UTC".to_owned(),
+                quiet: vec![day(&[1, 2, 3, 4, 5, 6], "00:00"), day(&[7], "23:00")],
+            };
+            world.act(SetDeployTimes { service_id: app.id.clone(), times: Some(times) }).await;
+            app.push_text("version two");
+            let two = app.deploy().await;
+            assert_eq!(two.state, DeployState::Queued);
+
+            moved(&world, &app.id, &second.id).await.unwrap();
+            assert_eq!(server_of(&world, &app).await, second.id);
+            assert_eq!(second.visit(domain), "version one");
+            let service_id = app.id.clone();
+            world.act(StartNow { service_id, deploy_id: two.id.clone() }).await;
+            world.finish().await;
+            let two = world.deploy(&two.id).await;
+            assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+            assert_eq!(second.visit(domain), "version two");
+        }
     });
 }
 
