@@ -26,7 +26,7 @@ Podnest checks first whether the files fit, and leaves the app running if they d
 place on the same server, and for a restore. Files with holes, such as images of virtual machines, take
 their full length in a backup and after a restore.
 
-From version 0.1.5-preview.10, Podnest makes the files smaller in the backup. Text, programs and
+From version 0.1.5-preview.12, Podnest makes the files smaller in the backup. Text, programs and
 databases often take a third of the room. Pictures, films and archives are small already, so they stay
 as they are. Backups from before still work. An older Podnest can't read the new ones: it refuses them
 and changes nothing.

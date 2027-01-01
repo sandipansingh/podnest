@@ -756,7 +756,7 @@ const FILES: &str = "mkdir -p 'a folder/closed'; echo first > 'a folder/ü'; \
 const LIST: &str = "find . | sort | tr '\\n' '\\0' | xargs -0 stat -c '%n %u:%g %a %h %N'; \
     stat -c %y text | cut -c 1-10; cat text zeros 'a folder/ü' | sha256sum";
 
-/// Backups take less room since 0.1.5-preview.10. `old/files.backup` was made by the version before.
+/// Backups take less room since 0.1.5-preview.12. `old/files.backup` was made by the version before.
 /// To make it again, run this test there with `OLD_BACKUP=<where to write it>`.
 #[test]
 fn a_backup_from_before_they_were_smaller_comes_back() {
