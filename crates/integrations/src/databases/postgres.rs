@@ -25,19 +25,90 @@ struct Postgres;
 
 /// Fills a new database first and swaps it in at the end, so a damaged copy changes nothing.
 /// `template1` is there in every PostgreSQL, and `template0` is always empty.
+///
+/// A copy names users that may use its tables, but does not hold them. On a new server they are
+/// missing, so they are made, without a login: whoever needs one gives it a password.
 const RESTORE: &str = r#"
 set -e
 user=$1 database=$2 new=podnest_restore
-export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s"
+export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s -c lc_messages=C"
+folder=$(mktemp -d)
+trap 'rm -rf "$folder"' EXIT
+start=$folder/start all=$folder/all main=$folder/main late=$folder/late log=$folder/log
 drop() { dropdb -U "$user" --maintenance-db=template1 --if-exists --force "$1"; }
+sql() { psql -XqU "$user" -d template1 -v ON_ERROR_STOP=1 -v user="$user" "$@"; }
+fail() { drop "$new"; exit 1; }
+
+# The list of what the copy holds is at its beginning, and is read until it is whole. A damaged copy has
+# none, and fails below.
+: > "$start"
+size=1 before=0 listed=
+while [ "$size" -le 256 ]; do
+    dd bs=1M count="$size" iflag=fullblock 2> /dev/null >> "$start"
+    now=$(wc -c < "$start")
+    if [ "$now" = "$before" ]; then break; fi
+    if pg_restore --list "$start" > "$all" 2> /dev/null; then listed=yes; break; fi
+    before=$now size=$((size * 2))
+done
+# What can name other users, and the triggers that always come after it.
+named='^[0-9]+; [0-9]+ [0-9]+ (ACL|DEFAULT ACL|POLICY|USER MAPPING|EVENT TRIGGER|COMMENT .*(POLICY|EVENT TRIGGER)) '
+if [ -n "$listed" ] && grep -E "$named" "$all" > "$late"; then
+    grep -vE "$named" "$all" > "$main"
+    set -- --use-list="$main"
+else
+    late=
+    set --
+fi
+
 drop "$new"
 createdb -U "$user" --maintenance-db=template1 --template=template0 "$new"
-if ! pg_restore -U "$user" -d "$new" --no-owner --exit-on-error; then
-    drop "$new"
-    exit 1
+# Who may connect is set below, when it is complete.
+sql -v new="$new" <<'SQL'
+REVOKE ALL ON DATABASE :"new" FROM PUBLIC;
+SQL
+if ! cat "$start" - | pg_restore -U "$user" -d "$new" --no-owner --exit-on-error "$@"; then fail; fi
+
+if [ -n "$late" ]; then
+    pg_restore --no-owner --use-list="$late" -f "$folder/sql" "$start" || fail
+    last=
+    while ! psql -XqU "$user" -d "$new" -v ON_ERROR_STOP=1 -1 -f "$folder/sql" > /dev/null 2> "$log"; do
+        role=$(sed -n 's/^.*ERROR:  role "\(.*\)" does not exist$/\1/p' "$log")
+        if [ -z "$role" ] || [ "$role" = "$last" ]; then cat "$log" >&2; fail; fi
+        last=$role
+        sql -v role="$role" <<'SQL' || fail
+CREATE ROLE :"role" NOLOGIN;
+SQL
+    done
 fi
+
+# What belongs to the database itself is not in a copy: who may connect, how often, and its settings.
+# Without an old one, everybody may, as in every new database.
+sql -v new="$new" -v database="$database" > /dev/null <<'SQL' || fail
+SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO PUBLIC', :'new')
+    WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'database' AND datacl IS NOT NULL) \gexec
+SELECT format('GRANT %s ON DATABASE %I TO %s', a.privilege_type, :'new',
+        CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END)
+        || CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
+    FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = :'database' \gexec
+SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', :'new', datconnlimit)
+    FROM pg_database WHERE datname = :'database' \gexec
+-- In some settings, each word of a list is quoted by itself.
+SELECT CASE s.setrole WHEN 0 THEN format('ALTER DATABASE %I', :'new')
+        ELSE format('ALTER ROLE %I IN DATABASE %I', pg_get_userbyid(s.setrole), :'new') END
+        || format(' SET %s TO ', (SELECT string_agg(quote_ident(part), '.' ORDER BY n)
+            FROM unnest(string_to_array(split_part(line, '=', 1), '.')) WITH ORDINALITY p(part, n)))
+        || CASE WHEN split_part(line, '=', 1) IN ('search_path', 'temp_tablespaces',
+                'local_preload_libraries', 'session_preload_libraries')
+            THEN coalesce((SELECT string_agg(quote_literal(CASE WHEN m[1] LIKE '"%'
+                    THEN replace(substr(m[1], 2, length(m[1]) - 2), '""', '"') ELSE m[1] END), ', ')
+                FROM regexp_matches(substr(line, strpos(line, '=') + 1),
+                    '("(?:[^"]|"")*"|[^",\s]+)', 'g') m), quote_literal(''))
+            ELSE quote_literal(substr(line, strpos(line, '=') + 1)) END
+    FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase, unnest(s.setconfig) line
+    WHERE d.datname = :'database' \gexec
+SQL
 drop "$database"
-psql -XqU "$user" -d template1 -v ON_ERROR_STOP=1 -v new="$new" -v database="$database" <<'SQL'
+sql -v new="$new" -v database="$database" <<'SQL'
 ALTER DATABASE :"new" RENAME TO :"database";
 SQL
 "#;
@@ -228,11 +299,21 @@ impl Postgres {
     }
 }
 
+/// The number that a text begins with.
+fn number(text: &str) -> Option<u32> {
+    let digits = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+    text[..digits].parse().ok()
+}
+
+/// What images with extensions have in their tags, such as `pg17` and `0.8.1-pg18`.
+fn number_after_pg(tag: &str) -> Option<u32> {
+    tag.split(['-', '_', '.']).find_map(|part| number(part.strip_prefix("pg")?))
+}
+
 /// Since version 18, the image keeps the data of each version in its own folder below this one.
 fn data_folder(version: &str) -> &'static str {
-    let digits = version.find(|c: char| !c.is_ascii_digit()).unwrap_or(version.len());
-    match version[..digits].parse::<u32>() {
-        Ok(major) if major < 18 => "/var/lib/postgresql/data",
+    match number_after_pg(version).or_else(|| number(version)) {
+        Some(major) if major < 18 => "/var/lib/postgresql/data",
         _ => "/var/lib/postgresql",
     }
 }
@@ -315,6 +396,19 @@ impl DatabaseEngine for Postgres {
         })
     }
 
+    fn says_data(&self) -> Option<[&'static str; 2]> {
+        Some(["PGDATA", "PG_MAJOR"])
+    }
+
+    fn version_in(&self, image: &str) -> Option<String> {
+        let image = image.split('@').next()?;
+        let (folder, tag) = image.rsplit_once(':').filter(|(_, tag)| !tag.contains('/'))?;
+        let name = folder.rsplit('/').next()?;
+        // In other images, a number can be the version of anything.
+        let plain = || number(tag).filter(|_| name.contains("postg"));
+        number_after_pg(tag).or_else(plain).map(|major| major.to_string())
+    }
+
     fn ready(&self, db: &DbSpec) -> ContainerCommand {
         // While the image sets itself up, it answers on its socket only, so this asks over TCP.
         ContainerCommand::new([
@@ -390,11 +484,32 @@ mod tests {
             ("17.5-alpine", "/var/lib/postgresql/data"),
             ("18", "/var/lib/postgresql"),
             ("19-alpine", "/var/lib/postgresql"),
+            ("latest", "/var/lib/postgresql"),
+            ("pg17", "/var/lib/postgresql/data"),
+            ("latest-pg17", "/var/lib/postgresql/data"),
+            ("0.8.1-pg18", "/var/lib/postgresql"),
         ] {
             let spec = Postgres.container(&sample(version)).unwrap();
             assert_eq!(spec.image, format!("postgres:{version}"));
             assert_eq!(spec.mounts[0].source, "vol_1");
             assert_eq!(spec.mounts[0].target, target, "{version}");
+        }
+    }
+
+    #[test]
+    fn the_name_of_an_image_tells_its_version() {
+        for (image, version) in [
+            ("pgvector/pgvector:pg17", Some("17")),
+            ("pgvector/pgvector:0.8.1-pg18-trixie", Some("18")),
+            ("timescale/timescaledb:latest-pg16", Some("16")),
+            ("postgis/postgis:17-3.5", Some("17")),
+            ("h.example.com:5000/my-postgres:15@sha256:ab", Some("15")),
+            ("pgvector/pgvector:0.8.1", None),
+            ("me/shop-db:12", None),
+            ("h.example.com:5000/postgres", None),
+            ("postgres", None),
+        ] {
+            assert_eq!(Postgres.version_in(image).as_deref(), version, "{image}");
         }
     }
 
@@ -543,6 +658,115 @@ mod tests {
             empty.ok(&Postgres.restore(&db), &copy);
             empty.ok(&Postgres.check(&db), b"");
             assert_eq!(query(&empty, ask).unwrap(), "2", "{image}");
+        }
+    }
+
+    /// Readers of an app's tables, such as Grafana, with every way in which a copy can name them.
+    #[test]
+    fn a_copy_with_other_users_fits_everywhere() {
+        for version in ["17-alpine", "18"] {
+            let db = sample(version);
+            let password = db.password.expose();
+            let one = Container::start(&db);
+            let query = |sql: &str| one.query(&db, password, sql).unwrap();
+            query(
+                r#"CREATE ROLE readonly LOGIN PASSWORD 'r'; CREATE ROLE "odd ""name; --" LOGIN;
+                CREATE TABLE m (id int, owner text);
+                INSERT INTO m SELECT n, md5(n::text) || md5((-n)::text)
+                    FROM generate_series(1, 60000) n;
+                INSERT INTO m VALUES (0, 'readonly');
+                GRANT SELECT ON m TO readonly WITH GRANT OPTION;
+                SET SESSION AUTHORIZATION readonly;
+                GRANT SELECT ON m TO "odd ""name; --"; RESET SESSION AUTHORIZATION;
+                ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO readonly;
+                ALTER TABLE m ENABLE ROW LEVEL SECURITY;
+                CREATE POLICY own ON m TO readonly, "odd ""name; --" USING (owner = current_user);
+                COMMENT ON POLICY own ON m IS 'only their own';
+                CREATE FUNCTION no() RETURNS event_trigger LANGUAGE plpgsql
+                    AS $$ BEGIN RAISE 'no changes'; END $$;
+                CREATE EVENT TRIGGER no_rights ON ddl_command_start WHEN TAG IN ('GRANT')
+                    EXECUTE FUNCTION no()"#,
+            );
+            let copy = one.ok(&Postgres.dump(&db), b"");
+            assert!(copy.len() > 2 * 1024 * 1024, "more than is read at first: {}", copy.len());
+
+            // On the same server, they can read as before.
+            one.ok(&Postgres.restore(&db), &copy);
+            let readonly = DbSpec { username: "readonly".into(), ..db.clone() };
+            let count = "SELECT count(*) FROM m";
+            assert_eq!(one.query(&readonly, "r", count).unwrap(), "1", "{version}");
+
+            // A new one has all data, and the users without a login.
+            let two = Container::start(&db);
+            two.ok(&Postgres.restore(&db), &copy);
+            two.ok(&Postgres.check(&db), b"");
+            let there = |sql: &str| two.query(&db, password, sql).unwrap();
+            assert_eq!(there(count), "60001", "{version}");
+            let roles = "SELECT count(*) FROM pg_roles WHERE NOT rolcanlogin AND rolname !~ '^pg_'";
+            assert_eq!(there(roles), "2");
+            assert_eq!(there("SET ROLE readonly; SELECT count(*) FROM m"), "SET\n1");
+            assert_eq!(there("SELECT count(*) FROM pg_event_trigger"), "1");
+            assert_eq!(there("SELECT count(*) FROM pg_default_acl"), "1");
+            assert!(two.query(&readonly, "r", count).is_err());
+            let structure =
+                |container: &Container| container.ok(&Postgres.structure(&db).unwrap(), b"");
+            assert_eq!(structure(&one), structure(&two), "{version}");
+
+            // Nothing stays behind, and a damaged copy changes nothing.
+            let damaged = two.run(&Postgres.restore(&db), &copy[..copy.len() / 2]);
+            assert!(!damaged.status.success());
+            assert_eq!(there(count), "60001");
+            let left = ContainerCommand::new(["sh", "-c", "ls /tmp"]);
+            assert_eq!(two.ok(&left, b""), b"");
+            assert_eq!(there("SELECT count(*) FROM pg_database WHERE datname ~ 'restore'"), "0");
+        }
+    }
+
+    #[test]
+    fn a_restore_keeps_what_was_set_for_the_database() {
+        for version in ["15-alpine", "18"] {
+            let db = DbSpec { database: "my-shop".into(), ..sample(version) };
+            let password = db.password.expose();
+            let container = Container::start(&db);
+            let query = |sql: &str| container.query(&db, password, sql).unwrap();
+            query(
+                r#"CREATE ROLE reader LOGIN PASSWORD 'r'; CREATE ROLE stranger LOGIN PASSWORD 's';
+                CREATE SCHEMA "my app"; CREATE TABLE "my app".orders (id int);
+                ALTER DATABASE "my-shop" SET timezone = 'Asia/Kolkata';
+                ALTER DATABASE "my-shop" SET search_path = "my app", "$user", public;
+                ALTER DATABASE "my-shop" SET "app.Key" = 'it''s, "this"';
+                ALTER ROLE reader IN DATABASE "my-shop" SET work_mem = '7MB';
+                ALTER DATABASE "my-shop" CONNECTION LIMIT 33;
+                REVOKE ALL ON DATABASE "my-shop" FROM PUBLIC;
+                GRANT CONNECT ON DATABASE "my-shop" TO reader WITH GRANT OPTION"#,
+            );
+            let all = r#"SELECT (SELECT json_agg(json_build_array(setrole, setconfig) ORDER BY setrole)
+                    FROM pg_db_role_setting s WHERE s.setdatabase = d.oid),
+                datconnlimit, has_database_privilege('reader', datname, 'CONNECT WITH GRANT OPTION'),
+                has_database_privilege('reader', datname, 'TEMPORARY'),
+                has_database_privilege('stranger', datname, 'CONNECT')
+                FROM pg_database d WHERE datname = current_database()"#;
+            let before = query(all);
+            assert!(before.ends_with("|33|t|f|f"), "{before}");
+            let copy = container.ok(&Postgres.dump(&db), b"");
+            container.ok(&Postgres.restore(&db), &copy);
+            assert_eq!(query(all), before, "{version}");
+            assert_eq!(query("SHOW timezone"), "Asia/Kolkata");
+            assert_eq!(query("SELECT count(*) FROM orders"), "0");
+            let reader = DbSpec { username: "reader".into(), ..db.clone() };
+            assert_eq!(container.query(&reader, "r", "SHOW work_mem").unwrap(), "7MB");
+            let stranger = DbSpec { username: "stranger".into(), ..db.clone() };
+            assert!(container.query(&stranger, "s", "SELECT 1").is_err());
+
+            // As long as nobody took it away, everybody may connect.
+            query(r#"GRANT CONNECT ON DATABASE "my-shop" TO PUBLIC"#);
+            container.ok(&Postgres.restore(&db), &copy);
+            assert_eq!(container.query(&stranger, "s", "SELECT 1").unwrap(), "1");
+            let usual = DbSpec { database: "usual".into(), ..db.clone() };
+            query("CREATE DATABASE usual");
+            container.ok(&Postgres.restore(&usual), &copy);
+            let usual = DbSpec { username: "stranger".into(), ..usual };
+            assert_eq!(container.query(&usual, "s", "SELECT 1").unwrap(), "1");
         }
     }
 
