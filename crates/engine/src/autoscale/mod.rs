@@ -123,7 +123,9 @@ async fn asking(engine: &Engine) -> Result<Vec<deploys::Model>> {
 /// Whether nothing of this app may start now.
 async fn is_resting(engine: &Engine, id: &str) -> Result<bool> {
     let db = engine.cx.db.read();
-    Ok(is_stopped(db, id).await?
+    let service = services::Entity::find_by_id(id).one(db).await?;
+    Ok(service.is_none_or(|service| service.deleted_at.is_some())
+        || is_stopped(db, id).await?
         || is_asleep(db, id).await?
         || is_going_back(db, id).await?
         || backups::is_restoring(db, id).await?
