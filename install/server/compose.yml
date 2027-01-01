@@ -109,6 +109,7 @@ services:
     container_name: podnest-postgres
     profiles: [postgres]
     restart: unless-stopped
+    stop_grace_period: 60s # it writes its data to the disk first
     environment:
       POSTGRES_USER: podnest
       POSTGRES_DB: podnest
