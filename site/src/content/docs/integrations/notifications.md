@@ -47,7 +47,7 @@ With **Only what I choose**, tick what the place gets:
 | Choice | Events | When |
 |---|---|---|
 | A site is down, or back | `site.*` | Needs [site checks](/docs/servers/monitoring/) on |
-| An app keeps crashing, hangs, takes too much disk space or has a new security hole, or is fine again | `app.*` | Crashes are always watched. [Self-repair](/docs/apps/self-repair/), [disk space](/docs/apps/disk-space/) and [security holes](/docs/servers/security-holes/) need to be switched on |
+| An app keeps crashing, hangs, takes too much disk space or has a new security hole, shows a secret to visitors, or is fine again | `app.*` | Crashes are always watched. [Self-repair](/docs/apps/self-repair/), [disk space](/docs/apps/disk-space/), [security holes](/docs/servers/security-holes/) and [secrets in public pages](/docs/apps/public-secrets/) need to be switched on |
 | A backup failed or cannot be restored, or works again | `backup.*` | |
 | A [scheduled job](/docs/apps/scheduled-jobs/) failed, or works again | `cron.*` | From version 0.1.5-preview.5 |
 | A domain's certificate or DNS needs a look | `domain.*` | From version 0.1.5-preview.6 |

@@ -2215,6 +2215,34 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_PublicSecretsSetting": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_RecoveryCodes": {
         "allOf": [
           {
@@ -4927,6 +4955,17 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "EditPublicSecrets": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -14327,6 +14366,121 @@
           "title",
           "text",
           "at"
+        ],
+        "type": "object"
+      },
+      "PublicSecret": {
+        "properties": {
+          "env_var": {
+            "description": "The name of the env var",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file on the site, such as `/assets/app.js`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "env_var",
+          "path"
+        ],
+        "type": "object"
+      },
+      "PublicSecrets": {
+        "properties": {
+          "cannot": {
+            "description": "Why it does nothing for this app. Also when it was switched on before the reason came",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          },
+          "search": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublicSecretsSearch",
+                "description": "What the search of the live version found. None if it was not searched yet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "PublicSecretsSearch": {
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deploy_id": {
+            "type": "string"
+          },
+          "env_vars_left_out": {
+            "description": "How many secret env vars were not searched for, because the app has very many",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failed": {
+            "description": "Its page could not be read, so nobody knows",
+            "type": "boolean"
+          },
+          "files": {
+            "description": "How many files were searched",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "found": {
+            "description": "Whether visitors can read a secret",
+            "type": "boolean"
+          },
+          "leaks": {
+            "description": "Where. None for those who may not see env vars. Never holds a value",
+            "items": {
+              "$ref": "#/components/schemas/PublicSecret"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "left_out": {
+            "description": "How many files were not searched, or only their start",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deploy_id",
+          "at",
+          "failed",
+          "files",
+          "left_out",
+          "env_vars_left_out",
+          "found"
+        ],
+        "type": "object"
+      },
+      "PublicSecretsSetting": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -39626,6 +39780,124 @@
         },
         "summary": "Change what of an app gets previews. Open ones that no longer fit are removed",
         "x-podnest-action": "previews.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/public-secrets": {
+      "get": {
+        "operationId": "read_public_secrets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicSecrets"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether visitors of an app can read one of its secrets"
+      },
+      "put": {
+        "description": "It reads the page at `/` and the scripts and styles that it loads, once for each new version. It\nonly warns, and never holds up a deploy.",
+        "operationId": "set_public_secrets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditPublicSecrets"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_PublicSecretsSetting"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let Podnest search the public pages of an app for its secrets, or stop that",
+        "x-podnest-action": "public_secrets.set",
         "x-podnest-permission": "services.update"
       }
     },
