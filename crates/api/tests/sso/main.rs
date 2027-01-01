@@ -13,7 +13,13 @@ use axum::{
 use common::Web;
 use http_body_util::BodyExt;
 use podnest_actions::{
-    Actor, ROLE_ADMIN, ROLE_MEMBER, areas::password::needs_company_login, testing::Team,
+    Actor, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER,
+    areas::{
+        account::{AskForNewEmail, ChangeOwnEmail},
+        password::needs_company_login,
+    },
+    run,
+    testing::Team,
 };
 use podnest_api::guard;
 use podnest_core::new_id;
@@ -899,6 +905,158 @@ async fn an_invited_person_joins_with_company_login() {
         team.clock.advance(Duration::from_secs(60));
         assert_eq!(try_with("t4").await, "invite");
         assert_eq!(events(&db, "invites.accept").await.len(), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn new_people_join_with_the_chosen_role_if_the_owner_allows_it() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let new = || person("new", "new@team.example");
+        // Off by default.
+        let page = Browser::default().sign_in(&web, &oidc, &id, new()).await;
+        assert_eq!(page.problem(), "unknown");
+        let change = format!("PATCH /sso-connections/{id}");
+        let set = |role: &str| json!({ "join_role_id": role });
+        web.call(&owner, &change, set(ROLE_MEMBER)).await.is(200);
+        let read = format!("GET /sso-connections/{id}");
+        // Another change keeps it.
+        let edit = json!({ "name": "New", "settings": { "client_id": "podnest" } });
+        web.call(&owner, &change, edit).await.is(200);
+        let shown = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(shown["join_role_id"], ROLE_MEMBER);
+        assert_eq!(shown["settings"].as_object().unwrap().len(), 2);
+
+        // Neither an unchecked email, nor another domain, nor an account that exists.
+        let unchecked = Person { verified: Some(false), ..new() };
+        let page = Browser::default().sign_in(&web, &oidc, &id, unchecked).await;
+        assert_eq!(page.problem(), "unverified");
+        let page = Browser::default();
+        let page = page.sign_in(&web, &oidc, &id, person("new", "new@else.example")).await;
+        assert_eq!(page.problem(), "unknown");
+        let tx = db.begin_write().await.unwrap();
+        let member = members::Entity::delete_many();
+        let member = member.filter(members::Column::UserId.eq(&team.member.id));
+        member.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let page = Browser::default().sign_in(&web, &oidc, &id, person("member", MEMBER)).await;
+        assert_eq!(page.problem(), "unknown");
+
+        let browser = Browser::default();
+        browser.sign_in(&web, &oidc, &id, new()).await.signed_in();
+        assert_eq!(browser.me(&web).await.unwrap(), "new@team.example");
+        let user = users::Entity::find().filter(users::Column::Email.eq("new@team.example"));
+        let user = user.one(db.read()).await.unwrap().unwrap();
+        let joined = members::Entity::find().filter(members::Column::UserId.eq(&user.id));
+        let joined = joined.all(db.read()).await.unwrap();
+        assert_eq!(joined.len(), 1);
+        assert_eq!((&joined[0].team_id, &*joined[0].role_id), (&team.id, ROLE_MEMBER));
+        assert_eq!(events(&db, "sso.join").await.len(), 1);
+        // The second time they are known.
+        Browser::default().sign_in(&web, &oidc, &id, new()).await.signed_in();
+        assert_eq!(events(&db, "sso.join").await.len(), 1);
+
+        // Whoever was removed does not come back by themselves.
+        web.call(&owner, &format!("DELETE /members/{}", joined[0].id), Value::Null).await.is(200);
+        let page = Browser::default().sign_in(&web, &oidc, &id, new()).await;
+        assert_eq!(page.problem(), "unknown");
+
+        web.call(&owner, &change, set("")).await.is(200);
+        let shown = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(shown["join_role_id"], Value::Null);
+        let page = Browser::default();
+        let page = page.sign_in(&web, &oidc, &id, person("two", "two@team.example")).await;
+        assert_eq!(page.problem(), "unknown");
+    })
+    .await;
+}
+
+/// Otherwise somebody could get rid of their account, and join again with the role for new people.
+#[tokio::test]
+async fn an_email_that_could_join_again_is_not_given_free() {
+    both(|db| async move {
+        let (web, team, _, id) = with_oidc(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let connection = format!("PATCH /sso-connections/{id}");
+        web.call(&owner, &connection, json!({ "join_role_id": ROLE_ADMIN })).await.is(200);
+        let member = web.fresh_session(&team.member).await;
+        let person = Actor::person(&team.member.id, None);
+        let email = || ChangeOwnEmail {
+            user_id: team.member.id.clone(),
+            old: MEMBER.into(),
+            new: "private@else.example".into(),
+        };
+        let ask = || {
+            let new = "private@else.example".to_owned();
+            AskForNewEmail::new(team.member.id.clone(), new, String::new())
+        };
+        for body in [json!({ "enabled": true }), json!({ "enabled": false })] {
+            web.call(&owner, &connection, body).await.is(200);
+            let why = web.call(&member, "DELETE /me", Value::Null).await.fails(409, "conflict");
+            assert!(why.contains("company manages"), "{why}");
+            let refused = run(&web.cx, &person, email()).await.unwrap_err();
+            assert!(refused.to_string().contains("company manages"), "{refused}");
+            assert_eq!(run(&web.cx, &person, ask()).await.unwrap_err().code(), "conflict");
+        }
+        // Another domain is free, and so is this one when new people need an invite.
+        let other = json!({ "domains": ["else.example"] });
+        web.call(&owner, &connection, other).await.is(200);
+        run(&web.cx, &person, ask()).await.unwrap();
+        let none = json!({ "domains": ["team.example"], "join_role_id": "" });
+        web.call(&owner, &connection, none).await.is(200);
+        run(&web.cx, &person, email()).await.unwrap();
+        web.call(&member, "DELETE /me", Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nobody_joins_as_an_owner_or_from_a_public_mail_service() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db.clone()).await;
+        let other = Team::add(&web.cx, "other").await;
+        let owner = web.session(&team.owner).await;
+        let change = format!("PATCH /sso-connections/{id}");
+        let role = |team: &Team, name: &str, gives: &[&str]| {
+            json!({ "team_id": team.id, "name": name, "permissions": gives })
+        };
+        let create = |role| web.call(&owner, "POST /roles", role);
+        let strong = create(role(&team, "Strong", &["*.*"])).await.is(200)["id"].clone();
+        let own = create(role(&team, "Own", &["projects.read"])).await.is(200)["id"].clone();
+        let theirs = web.session(&other.owner).await;
+        let theirs = web.call(&theirs, "POST /roles", role(&other, "Other", &["projects.read"]));
+        let theirs = theirs.await.is(200)["id"].clone();
+        for bad in [json!(ROLE_OWNER), strong, theirs, json!("role_gone")] {
+            let answer = web.call(&owner, &change, json!({ "join_role_id": bad })).await.is(400);
+            assert_eq!(answer["error"]["field"], "join_role_id", "{answer}");
+        }
+        let public = json!({ "join_role_id": own, "domains": ["team.example", "Gmail.com"] });
+        let answer = web.call(&owner, &change, public).await.is(400);
+        assert_eq!(answer["error"]["field"], "domains");
+
+        let plan = format!("{change}?plan=true");
+        let plan = web.call(&owner, &plan, json!({ "join_role_id": own })).await.is(200);
+        assert!(plan["change"]["warnings"][0].as_str().unwrap().contains("joins this team as Own"));
+        web.call(&owner, &change, json!({ "join_role_id": own })).await.is(200);
+        let admin = web.session(&team.admin).await;
+        web.call(&admin, &change, json!({ "join_role_id": ROLE_ADMIN }))
+            .await
+            .fails(403, "forbidden");
+
+        // The role got every right, or is gone, after it was chosen.
+        let path = format!("/roles/{}", own.as_str().unwrap());
+        let more = json!({ "permissions": ["*"] });
+        web.call(&owner, &format!("PATCH {path}"), more).await.is(200);
+        let new = || person("new", "new@team.example");
+        let page = Browser::default().sign_in(&web, &oidc, &id, new()).await;
+        assert_eq!(page.problem(), "unknown");
+        web.call(&owner, &format!("DELETE {path}"), Value::Null).await.is(200);
+        let page = Browser::default().sign_in(&web, &oidc, &id, new()).await;
+        assert_eq!(page.problem(), "unknown");
+        // It can still be switched off.
+        web.call(&owner, &change, json!({ "enabled": false })).await.is(200);
     })
     .await;
 }

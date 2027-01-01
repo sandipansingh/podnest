@@ -122,6 +122,15 @@ back together with its database, and after that until automatic deploys are resu
   the codes and removes the passkeys. Both need every right in the first team and in each team of
   that person, and a sign-in from the last 10 minutes. They are refused for Owners and for accounts
   that a company manages.
+- **Deleting an account:** `DELETE /me` deletes one's own, and `DELETE /people/{user_id}` one that is
+  in no team, as listed by `GET /people/without-team`. The second needs every right in the first
+  team. Both need a sign-in from the last 10 minutes and cannot be undone. They are refused for the
+  last Owner of a team and for accounts that a company manages. The history keeps what the person
+  did, and the event of the deletion keeps their name and email.
+- **Joining with a company login:** `join_role_id` of a company login is the role of people who sign
+  in there for the first time without an invite. It is empty at first, so they need one. Only an
+  email counts that the provider has checked, of one of its domains, and that has no account here.
+  It cannot be a role with every right, or a domain of a public mail service.
 - **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
   first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
   shows where it sends emails. It needs every right in the first team. If the settings of that target

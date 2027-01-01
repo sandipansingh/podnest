@@ -24,6 +24,19 @@ Create the connection, then paste your provider's metadata XML. Give the provide
 entity ID that Podnest shows. **Encrypted SAML answers are not supported**, so switch encryption off
 at the provider.
 
+## Let new people join without an invite
+
+Normally a person needs an invite, also with the company login. To change that, choose **Change** at
+the company login and pick a role under **People who are new here**. Somebody who signs in for the
+first time then joins the team with that role. It can be any role except Owner.
+
+- Only list domains that belong to your company. Podnest does not check that.
+- Let your provider decide who may use Podnest. With Google, set the app's user type to **Internal**.
+  Otherwise people who left, but still have a Google account with their old address, could join.
+- An email that already has an account here does not join by itself. So whoever you removed stays
+  out until you invite them again, unless you also delete their account.
+- This was tested with a stand-in for a provider, not with a real one.
+
 ## Company login only
 
 Switch this on to make people of the team use the company account. Owners can still get in another

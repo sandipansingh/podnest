@@ -46,6 +46,23 @@ test('a company login is added, changed, switched off and deleted', async ({ pag
   await form.getByRole('button', { name: 'Save company login' }).click()
   await expect(logins.getByRole('heading', { name: 'Acme Inc', exact: true })).toBeVisible()
 
+  // New people need an invite, unless the owner picks a role for them.
+  await logins.getByRole('button', { name: 'Change Acme Inc' }).click()
+  const newPeople = form.getByLabel('People who are new here')
+  await expect(newPeople).toHaveValue('')
+  await expect(newPeople.getByRole('option', { name: 'Join as Owner' })).toHaveCount(0)
+  await newPeople.selectOption({ label: 'Join as Member' })
+  await form.getByRole('button', { name: 'Save company login' }).click()
+  await expect(logins.getByText('New people join as Member')).toBeVisible()
+  await logins.getByRole('button', { name: 'Change Acme Inc' }).click()
+  await form.getByLabel('Email domains').fill('gmail.com')
+  await form.getByRole('button', { name: 'Save company login' }).click()
+  await expect(form.getByText('Anybody can get an email at gmail.com')).toBeVisible()
+  await newPeople.selectOption({ label: 'Need an invite' })
+  await form.getByLabel('Email domains').fill('acme.com')
+  await form.getByRole('button', { name: 'Save company login' }).click()
+  await expect(logins.getByText('New people join as')).toHaveCount(0)
+
   await logins.getByRole('button', { name: 'Switch Acme Inc off' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Switch off' }).click()
   await expect(logins.getByText('Off', { exact: true })).toBeVisible()
