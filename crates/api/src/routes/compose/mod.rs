@@ -10,10 +10,10 @@ use podnest_actions::{
     Ref,
     areas::{
         compose::{
-            ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
-            StackSettings, Web, address, databases_in,
+            ChangeCompose, CreateCompose, DeleteCompose, PartState, RestartCompose, ShowCompose,
+            Shown, Stack, StackSettings, UsedVolume, Web, address, databases_in, volumes_in,
         },
-        services::{BaseImage, Found, SourceSpec},
+        services::{BaseImage, BuildPlace, Found, SourceSpec},
         swarm,
     },
 };
@@ -42,7 +42,8 @@ pub struct NewCompose {
     pub source: Option<SourceSpec>,
     /// Where the file is in the repository. Empty means one of the usual names
     pub path: Option<String>,
-    /// Files next to a pasted Compose file, by path. `${NAME}` in them is filled in
+    /// Files next to the Compose file, by path. `${NAME}` in them is filled in. With Git they are used
+    /// together with those of the repository, in place of one with the same path
     #[serde(default)]
     #[schema(value_type = BTreeMap<String, String>)]
     pub files: BTreeMap<String, Secret>,
@@ -92,6 +93,8 @@ pub struct EditCompose {
     pub registries: Option<Vec<String>>,
     /// Replaces all of them
     pub base_images: Option<Vec<BaseImage>>,
+    /// Where its services with a `build` are built: `server` or `build_server`
+    pub build_on: Option<BuildPlace>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
 }
@@ -118,13 +121,28 @@ pub struct ComposeDatabase {
     pub engine: String,
 }
 
+/// A volume of a Compose project, in one of the services that use it
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ComposeVolume {
+    /// Its name in the Compose file
+    pub name: String,
+    /// The service in the file that uses it
+    pub service: String,
+    /// Where the service sees it, such as `/var/lib/postgresql/data`
+    pub path: String,
+    /// The service cannot write there
+    pub read_only: bool,
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(services))
         .read(routes!(databases))
+        .read(routes!(volumes))
         .change::<CreateCompose>(routes!(create))
         .change::<ChangeCompose>(routes!(change))
         .change::<DeleteCompose>(routes!(delete))
+        .change::<RestartCompose>(routes!(restart))
         .change::<ShowCompose>(routes!(show))
 }
 
@@ -209,6 +227,32 @@ async fn databases(
     Ok(Json(Page { items: found.map(show).collect(), next: None }))
 }
 
+/// The volumes of a Compose project, once for each service that uses one
+///
+/// Those of the live version, so there are none before the first deploy.
+#[utoipa::path(get, path = "/compose/{id}/volumes", operation_id = "list_compose_volumes",
+    params(("id" = String, Path)), responses((status = 200, body = Page<ComposeVolume>)))]
+async fn volumes(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Page<ComposeVolume>> {
+    let db = state.cx.db.read();
+    let Found { service, place } = Found::find_active(db, &id).await?;
+    caller.require("services.read", &place.target("service", &id))?;
+    if !matches!(service.kind, ServiceKind::Compose | ServiceKind::Template) {
+        return Err(Error::not_found("service").into());
+    }
+    let show = |UsedVolume { name, service, path, read_only }| ComposeVolume {
+        name,
+        service,
+        path,
+        read_only,
+    };
+    let items = volumes_in(&state.cx, db, &service).await?.into_iter().map(show).collect();
+    Ok(Json(Page { items, next: None }))
+}
+
 /// Create a Compose project. It runs with its first deploy
 #[utoipa::path(post, path = "/compose", operation_id = "create_compose",
     request_body = NewCompose, responses((status = 200, body = Changed<Id>)))]
@@ -240,6 +284,20 @@ async fn create(
     caller.change(&state, plan, action).await
 }
 
+/// Restart one service of a Compose project without a deploy. The others keep running
+#[utoipa::path(post, path = "/compose/{id}/services/{name}/restart",
+    operation_id = "restart_compose_service",
+    params(("id" = String, Path), ("name" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+async fn restart(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, name)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, RestartCompose { id, part: Some(name) }).await
+}
+
 /// Change a Compose project. The next deploy uses it
 #[utoipa::path(patch, path = "/compose/{id}", operation_id = "change_compose",
     params(("id" = String, Path)), request_body = EditCompose,
@@ -262,6 +320,7 @@ async fn change(
     action.server_folders = edit.server_folders;
     action.registries = edit.registries;
     action.base_images = edit.base_images;
+    action.build_on = edit.build_on;
     action.memory_mb = edit.memory_mb;
     action.timeout_seconds = edit.timeout_seconds;
     caller.change(&state, plan, action).await

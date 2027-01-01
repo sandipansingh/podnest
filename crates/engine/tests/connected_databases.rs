@@ -180,7 +180,7 @@ fn a_compose_project_gets_it_too() {
         // By itself, nothing restarts.
         podnest_engine::compose::repair(&world.engine).await.unwrap();
         shows(&world, "stack.apps.test", "first-password-1").await;
-        world.act(RestartCompose { id }).await;
+        world.act(RestartCompose::new(id)).await;
         world.finish().await;
         shows(&world, "stack.apps.test", "second-password-2").await;
     });
@@ -240,7 +240,7 @@ fn a_new_password_cannot_raise_what_a_project_may_use() {
         assert_eq!(saved().await["PASSWORD"].value.expose(), "00000064m");
 
         new_password(&world, &database, "00000064g").await;
-        world.act(RestartCompose { id: id.clone() }).await;
+        world.act(RestartCompose::new(&id)).await;
         world.finish().await;
         let jobs = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
         let errors: Vec<_> = jobs.into_iter().filter_map(|job| job.error).collect();
@@ -254,7 +254,7 @@ fn a_new_password_cannot_raise_what_a_project_may_use() {
 
         // Less is fine.
         new_password(&world, &database, "00000032m").await;
-        world.act(RestartCompose { id }).await;
+        world.act(RestartCompose::new(id)).await;
         world.finish().await;
         shows(&world, "stack.apps.test", "ok").await;
         assert_eq!(saved().await["PASSWORD"].value.expose(), "00000032m");

@@ -11,6 +11,7 @@ import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { GitPoll } from '../git-polls/GitPoll'
 import { GitFields } from '../projects/AppFields'
+import { BuildPlace } from '../projects/BuildPlace'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
@@ -47,9 +48,26 @@ export default function Settings({ service, project }: Props) {
     project_id: project.id,
     environment_id: service.environment_id,
   }
-  const { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds } =
-    settingsOf(service)
-  const chosen = { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds }
+  const {
+    path,
+    web,
+    open_ports,
+    server_folders,
+    registries,
+    build_on,
+    memory_mb,
+    timeout_seconds,
+  } = settingsOf(service)
+  const chosen = {
+    path,
+    web,
+    open_ports,
+    server_folders,
+    registries,
+    build_on,
+    memory_mb,
+    timeout_seconds,
+  }
   // New values from the server, for example after an undo, start the form again.
   const saved = JSON.stringify([service.name, service.source, chosen])
   const [changed, setChanged] = useState(false)
@@ -195,25 +213,28 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
               />
               <GitFields source={source} error={error} noun="project" />
               <PathField path={settings.path} error={error} />
+              {pasted && <Files git rows={files} change={changeFiles} />}
             </>
           )}
-          {!git && !moves && mayEdit && !pasted && (
+          {!moves && mayEdit && !pasted && (
             <div className="flex flex-col items-start gap-2">
-              <p>Compose file</p>
+              <p>{git ? 'Files of its own' : 'Compose file'}</p>
               <p className="text-muted">
-                It can hold passwords, so it is written to the history who opens it.
+                {git && 'They are used together with those from the repository. '}
+                {git ? 'They' : 'It'} can hold passwords, so it is written to the history who opens{' '}
+                {git ? 'them' : 'it'}.
               </p>
               <Button
                 look="plain"
                 disabled={show.isPending}
                 onClick={() => show.mutate({ params: { path: { id: service.id } } })}
               >
-                Open the Compose file
+                {git ? 'Open its files' : 'Open the Compose file'}
               </Button>
               <Problem error={show.error} />
             </div>
           )}
-          {pasted && !moves && (
+          {pasted && !git && !moves && (
             <>
               <TextArea
                 label="Compose file"
@@ -246,11 +267,18 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
           <Pages rows={pages} change={changePages} />
           <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
           <BaseImages teamId={project.team_id} saved={settings.base_images ?? []} />
+          <BuildPlace
+            saved={settings.build_on ?? 'server'}
+            github={false}
+            teamId={project.team_id}
+            runsOn={service.server_id}
+            error={error}
+          />
         </Card>
         <Card>
           <StackFields settings={settings} error={error} />
           <Problem error={problem ? new Error(problem) : undefined} />
-          <Problem error={error} fields={['name', ...own, ...shownSettings]} />
+          <Problem error={error} fields={['name', 'build_on', ...own, ...shownSettings]} />
           {mayEdit && (
             <Button type="submit" disabled={save.isPending} className="self-start">
               Save settings

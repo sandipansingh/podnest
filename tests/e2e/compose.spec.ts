@@ -228,6 +228,9 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await page.getByLabel('Name', { exact: true }).fill('Stack')
   await page.getByLabel('Git repository').check()
   await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/shop')
+  await page.getByRole('button', { name: 'Add file' }).click()
+  await page.getByLabel('Path', { exact: true }).fill('secret.conf')
+  await page.getByLabel('Content').fill('token=swordfish')
   await page.getByRole('button', { name: 'Create without deploying' }).click()
   await expect(page.getByText(/acme\/shop/)).toBeVisible()
   await expect(page.getByText('They are known after the first deploy.')).toBeVisible()
@@ -241,6 +244,16 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
   await tab(page, 'Overview').click()
   await expect(page.getByText(/acme\/shop · next/)).toBeVisible()
+
+  await tab(page, 'Settings').click()
+  const open = page.getByRole('button', { name: 'Open its files' })
+  await open.click()
+  const file = page.getByRole('group', { name: 'File 1' })
+  await expect(file.getByLabel('Content')).toHaveValue('token=swordfish')
+  await file.getByLabel('Content').fill('token=sesame')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await open.click()
+  await expect(file.getByLabel('Content')).toHaveValue('token=sesame')
 })
 
 test('a project moves from a pasted file to Git and back', async ({ page, podnest }) => {
@@ -301,6 +314,17 @@ test('each service has a state and a log, and the project is stopped and started
       },
     }),
   )
+  await page.route(/\/api\/v1\/compose\/\w+\/volumes$/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { name: 'data', service: 'db', path: '/var/lib/postgresql/data', read_only: false },
+          { name: 'data', service: 'web', path: '/backup', read_only: true },
+        ],
+        next: null,
+      },
+    }),
+  )
   const asked: string[] = []
   await page.route(/\/api\/v1\/services\/\w+\/logs\?/, (route) => {
     const name = new URL(route.request().url()).searchParams.get('service') ?? ''
@@ -326,6 +350,9 @@ test('each service has a state and a log, and the project is stopped and started
     'href',
     'https://stack.apps.test',
   )
+  const volumes = page.getByRole('table', { name: 'Volumes' }).getByRole('row')
+  await expect(volumes.nth(1)).toContainText('datadb/var/lib/postgresql/data')
+  await expect(volumes.nth(2)).toContainText('/backup (only reads)')
 
   await page.getByRole('link', { name: 'Log of db' }).click()
   await expect(page.getByText('hello from db')).toBeVisible()
@@ -344,5 +371,16 @@ test('each service has a state and a log, and the project is stopped and started
   await question.getByRole('button', { name: 'Stop project' }).click()
   await expect(page.getByText('It is stopped. Its data is still there.')).toBeVisible()
   await page.getByRole('button', { name: 'Start', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Restart' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Restart', exact: true })).toBeVisible()
+
+  let restarted = ''
+  await page.route(/\/api\/v1\/compose\/\w+\/services\/\w+\/restart$/, (route) => {
+    restarted = new URL(route.request().url()).pathname
+    return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'aud_1' } })
+  })
+  await page.getByRole('button', { name: 'Restart db' }).click()
+  const one = page.getByRole('dialog', { name: 'Restart db?' })
+  await one.getByRole('button', { name: 'Restart service' }).click()
+  await expect(one).toBeHidden()
+  expect(restarted).toContain('/services/db/restart')
 })

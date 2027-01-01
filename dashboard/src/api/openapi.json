@@ -2334,9 +2334,9 @@
       "Changed_Shown": {
         "allOf": [
           {
-            "description": "Empty if the project comes from Git.",
             "properties": {
               "compose": {
+                "description": "Empty if the project comes from Git. The files are then its own, next to those from there.",
                 "type": "string"
               },
               "files": {
@@ -2964,6 +2964,34 @@
           "name",
           "state",
           "restarts"
+        ],
+        "type": "object"
+      },
+      "ComposeVolume": {
+        "description": "A volume of a Compose project, in one of the services that use it",
+        "properties": {
+          "name": {
+            "description": "Its name in the Compose file",
+            "type": "string"
+          },
+          "path": {
+            "description": "Where the service sees it, such as `/var/lib/postgresql/data`",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "The service cannot write there",
+            "type": "boolean"
+          },
+          "service": {
+            "description": "The service in the file that uses it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "service",
+          "path",
+          "read_only"
         ],
         "type": "object"
       },
@@ -4472,6 +4500,17 @@
             "type": [
               "array",
               "null"
+            ]
+          },
+          "build_on": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BuildPlace",
+                "description": "Where its services with a `build` are built: `server` or `build_server`"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "compose": {
@@ -8206,7 +8245,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Files next to a pasted Compose file, by path. `${NAME}` in them is filled in",
+            "description": "Files next to the Compose file, by path. `${NAME}` in them is filled in. With Git they are used\ntogether with those of the repository, in place of one with the same path",
             "propertyNames": {
               "type": "string"
             },
@@ -10481,6 +10520,52 @@
                 "name",
                 "state",
                 "restarts"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_ComposeVolume": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A volume of a Compose project, in one of the services that use it",
+              "properties": {
+                "name": {
+                  "description": "Its name in the Compose file",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Where the service sees it, such as `/var/lib/postgresql/data`",
+                  "type": "string"
+                },
+                "read_only": {
+                  "description": "The service cannot write there",
+                  "type": "boolean"
+                },
+                "service": {
+                  "description": "The service in the file that uses it",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "service",
+                "path",
+                "read_only"
               ],
               "type": "object"
             },
@@ -16282,9 +16367,9 @@
         "type": "string"
       },
       "Shown": {
-        "description": "Empty if the project comes from Git.",
         "properties": {
           "compose": {
+            "description": "Empty if the project comes from Git. The files are then its own, next to those from there.",
             "type": "string"
           },
           "files": {
@@ -22169,6 +22254,96 @@
         "summary": "The services of a Compose project, and what each does now"
       }
     },
+    "/compose/{id}/services/{name}/restart": {
+      "post": {
+        "operationId": "restart_compose_service",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Restart one service of a Compose project without a deploy. The others keep running",
+        "x-podnest-action": "compose.restart",
+        "x-podnest-permission": "services.restart"
+      }
+    },
     "/compose/{id}/show": {
       "post": {
         "description": "They may hold passwords, so this is no plain read: it is written to the audit log.",
@@ -22250,6 +22425,34 @@
         "summary": "Show the pasted Compose file and its files, to edit them",
         "x-podnest-action": "compose.show",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/compose/{id}/volumes": {
+      "get": {
+        "description": "Those of the live version, so there are none before the first deploy.",
+        "operationId": "list_compose_volumes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ComposeVolume"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The volumes of a Compose project, once for each service that uses one"
       }
     },
     "/connections": {

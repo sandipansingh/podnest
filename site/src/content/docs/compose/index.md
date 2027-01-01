@@ -37,14 +37,16 @@ For a private repository, [connect your Git account](/docs/git/) first.
 Podnest gives a web address to the services that visitors should see. In **More settings** or the
 **Settings** tab, say which service and port each page uses. You can also set a health check path: a
 deploy goes live when it answers. Without any pages listed, Podnest takes the only service with an
-open port, if there is just one.
+open port, if there is just one. If that port does not speak HTTP, such as that of a game, the
+project goes live without a page.
 
 The first page is `name.` followed by your apps domain. Others are `name--service.` followed by it.
 You can add your own domain on the **Domains** tab.
 
 `ports` in the file are **not** opened on the server. Turn on **Open its ports on the server** only
 for things that are not websites, such as a game server. Everyone on the internet can then reach
-them. UDP ports are not supported.
+them. This includes UDP ports, such as `53:53/udp`. A project from before Podnest could do that opens
+them with its next deploy.
 
 Ports that the file keeps on the server stay there: `127.0.0.1:8080:80`, `[::1]:8080:80` or
 `host_ip: 127.0.0.1` answer only at `127.0.0.1` on the server, for example for an SSH tunnel. Any other
@@ -72,8 +74,14 @@ earlier deploy that worked. The data in the volumes does not go back with it.
 
 ## Stop, restart and delete
 
-You can stop, start and restart the whole project. Its data stays. Deleting it stops all services,
-and its addresses no longer answer. You can restore it from the bin for a while.
+You can stop, start and restart the whole project, or restart one of its services alone. Its data
+stays. Deleting it stops all services, and its addresses no longer answer. You can restore it from the
+bin for a while.
+
+## Volumes
+
+Once the project is live, its **Overview** lists its volumes, and for each one the service that uses
+it and the folder it has there.
 
 ## Backups
 
