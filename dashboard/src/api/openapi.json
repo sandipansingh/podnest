@@ -5511,6 +5511,18 @@
         ],
         "type": "object"
       },
+      "Feature": {
+        "enum": [
+          "move_app",
+          "move_data",
+          "several_servers",
+          "server_protection",
+          "crowdsec",
+          "system_updates",
+          "rent_server"
+        ],
+        "type": "string"
+      },
       "FileCron": {
         "properties": {
           "command": {
@@ -13503,6 +13515,21 @@
         },
         "required": [
           "at"
+        ],
+        "type": "object"
+      },
+      "PlannedFeatures": {
+        "properties": {
+          "planned": {
+            "description": "They are built, but not ready in this version. What already runs with them goes on",
+            "items": {
+              "$ref": "#/components/schemas/Feature"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "planned"
         ],
         "type": "object"
       },
@@ -43094,6 +43121,23 @@
           }
         },
         "summary": "Look whether other domains lead to this server, and which DNS records they need"
+      }
+    },
+    "/system/features": {
+      "get": {
+        "operationId": "read_planned_features",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlannedFeatures"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The features that this version of Podnest leaves out"
       }
     },
     "/system/health": {

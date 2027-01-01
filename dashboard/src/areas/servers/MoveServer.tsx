@@ -56,9 +56,7 @@ export function MoveServer({ service, team_id }: Props) {
         ) : (
           <>
             {move?.state === 'failed' && <Failed from={from} to={to} error={move.error} />}
-            {offered && (
-              <Choose service={service} from={from} targets={targets} moved={refresh} />
-            )}
+            {offered && <Choose service={service} from={from} targets={targets} moved={refresh} />}
           </>
         )}
       </Panel>

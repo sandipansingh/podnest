@@ -260,53 +260,53 @@ function Firewall({ report, busy, ask }: PartProps) {
   return (
     <Part title={`Firewall: ${firewall.on ? 'on' : 'off'}`}>
       {(firewall.on || has('server_protection')) && (
-      <>
-      <TextArea
-        label="Also open"
-        rows={2}
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        hint={
-          ports
-            ? 'SSH, 80 and 443 always stay open. Name others, such as 5432 or 51820/udp.'
-            : 'Write ports such as 5432 or 51820/udp, with a comma between them.'
-        }
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button
-          disabled={waits || !ports}
-          onClick={() =>
-            ports &&
-            ask({
-              title: firewall.on ? 'Change the firewall?' : 'Switch the firewall on?',
-              action: firewall.on ? 'Change it' : 'Switch it on',
-              look: firewall.on ? 'main' : 'go',
-              step: { what: 'firewall', on: true, ports },
-              done: 'The firewall is being changed.',
-            })
-          }
-        >
-          {firewall.on ? 'Change' : 'Switch on'}
-        </Button>
-        {firewall.on && (
-          <Button
-            look="warn-soft"
-            disabled={waits}
-            onClick={() =>
-              ask({
-                title: 'Switch the firewall off?',
-                action: 'Switch it off',
-                look: 'warn',
-                step: { what: 'firewall', on: false, ports: [] },
-                done: 'The firewall is being switched off.',
-              })
+        <>
+          <TextArea
+            label="Also open"
+            rows={2}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            hint={
+              ports
+                ? 'SSH, 80 and 443 always stay open. Name others, such as 5432 or 51820/udp.'
+                : 'Write ports such as 5432 or 51820/udp, with a comma between them.'
             }
-          >
-            Switch off
-          </Button>
-        )}
-      </div>
-      </>
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={waits || !ports}
+              onClick={() =>
+                ports &&
+                ask({
+                  title: firewall.on ? 'Change the firewall?' : 'Switch the firewall on?',
+                  action: firewall.on ? 'Change it' : 'Switch it on',
+                  look: firewall.on ? 'main' : 'go',
+                  step: { what: 'firewall', on: true, ports },
+                  done: 'The firewall is being changed.',
+                })
+              }
+            >
+              {firewall.on ? 'Change' : 'Switch on'}
+            </Button>
+            {firewall.on && (
+              <Button
+                look="warn-soft"
+                disabled={waits}
+                onClick={() =>
+                  ask({
+                    title: 'Switch the firewall off?',
+                    action: 'Switch it off',
+                    look: 'warn',
+                    step: { what: 'firewall', on: false, ports: [] },
+                    done: 'The firewall is being switched off.',
+                  })
+                }
+              >
+                Switch off
+              </Button>
+            )}
+          </div>
+        </>
       )}
     </Part>
   )
@@ -381,21 +381,21 @@ function Guard({ report, busy, ask }: PartProps) {
       <p className="text-muted">It blocks addresses that try many passwords.</p>
       <Blocked addresses={blocked} busy={busy} ask={ask} />
       {(on || has('server_protection')) && (
-      <Toggle
-        on={on}
-        disabled={busy || !report.can_update}
-        onClick={() =>
-          ask({
-            title: on ? 'Switch Fail2ban off?' : 'Switch Fail2ban on?',
-            action: on ? 'Switch it off' : 'Switch it on',
-            look: on ? 'warn' : 'go',
-            step: { what: 'guard', on: !on },
-            done: `Fail2ban is being switched ${on ? 'off' : 'on'}.`,
-          })
-        }
-      >
-        {on ? 'Switch off' : 'Switch on'}
-      </Toggle>
+        <Toggle
+          on={on}
+          disabled={busy || !report.can_update}
+          onClick={() =>
+            ask({
+              title: on ? 'Switch Fail2ban off?' : 'Switch Fail2ban on?',
+              action: on ? 'Switch it off' : 'Switch it on',
+              look: on ? 'warn' : 'go',
+              step: { what: 'guard', on: !on },
+              done: `Fail2ban is being switched ${on ? 'off' : 'on'}.`,
+            })
+          }
+        >
+          {on ? 'Switch off' : 'Switch on'}
+        </Toggle>
       )}
     </Part>
   )
@@ -418,21 +418,21 @@ function CrowdSec({ report, busy, ask }: PartProps) {
       </p>
       <Blocked addresses={blocked} busy={busy} ask={ask} />
       {(on || has('crowdsec')) && (
-      <Toggle
-        on={on}
-        disabled={busy || !report.can_update || Boolean(report.pending)}
-        onClick={() =>
-          ask({
-            title: on ? 'Switch CrowdSec off?' : 'Switch CrowdSec on?',
-            action: on ? 'Switch it off' : 'Switch it on',
-            look: on ? 'warn' : 'go',
-            step: { what: 'crowd_sec', on: !on },
-            done: `CrowdSec is being switched ${on ? 'off' : 'on'}.`,
-          })
-        }
-      >
-        {on ? 'Switch off' : 'Switch on'}
-      </Toggle>
+        <Toggle
+          on={on}
+          disabled={busy || !report.can_update || Boolean(report.pending)}
+          onClick={() =>
+            ask({
+              title: on ? 'Switch CrowdSec off?' : 'Switch CrowdSec on?',
+              action: on ? 'Switch it off' : 'Switch it on',
+              look: on ? 'warn' : 'go',
+              step: { what: 'crowd_sec', on: !on },
+              done: `CrowdSec is being switched ${on ? 'off' : 'on'}.`,
+            })
+          }
+        >
+          {on ? 'Switch off' : 'Switch on'}
+        </Toggle>
       )}
     </Part>
   )
@@ -514,22 +514,22 @@ function Updates({ report, busy, ask }: PartProps) {
           </Button>
         )}
         {(updates.automatic || offered) && (
-        <Toggle
-          on={updates.automatic}
-          disabled={busy || !report.can_update}
-          onClick={() => {
-            const on = !updates.automatic
-            ask({
-              title: on ? 'Install security updates by themselves?' : 'Stop automatic updates?',
-              action: on ? 'Switch on' : 'Switch off',
-              look: on ? 'go' : 'warn',
-              step: { what: 'automatic_updates', on },
-              done: `Automatic updates are being switched ${on ? 'on' : 'off'}.`,
-            })
-          }}
-        >
-          {updates.automatic ? 'Switch automatic updates off' : 'Switch automatic updates on'}
-        </Toggle>
+          <Toggle
+            on={updates.automatic}
+            disabled={busy || !report.can_update}
+            onClick={() => {
+              const on = !updates.automatic
+              ask({
+                title: on ? 'Install security updates by themselves?' : 'Stop automatic updates?',
+                action: on ? 'Switch on' : 'Switch off',
+                look: on ? 'go' : 'warn',
+                step: { what: 'automatic_updates', on },
+                done: `Automatic updates are being switched ${on ? 'on' : 'off'}.`,
+              })
+            }}
+          >
+            {updates.automatic ? 'Switch automatic updates off' : 'Switch automatic updates on'}
+          </Toggle>
         )}
       </div>
     </Part>
