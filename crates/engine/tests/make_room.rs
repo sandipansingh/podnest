@@ -220,6 +220,8 @@ fn two_apps_from_one_image_do_not_take_it_from_each_other() {
     run(async {
         let world = World::new().await;
         let base = "nginx:1.29-alpine";
+        // Somebody uses it on this server. Otherwise its own name goes as soon as an app has it.
+        docker(&["pull", "-q", base]);
         let apps = [world.image_app("one", base).await, world.image_app("two", base).await];
         let mut all = Vec::new();
         for app in &apps {
