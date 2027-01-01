@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 automod::dir!("src/git");
 
+pub use commit_page::{commit_page, public_commit_page};
 pub use github::{NewApp, finish_app};
 
 crate::integration!(Git, GitHost);
