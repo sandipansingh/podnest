@@ -71,6 +71,89 @@
         ],
         "type": "string"
       },
+      "AiApp": {
+        "properties": {
+          "name": {
+            "description": "What the app calls itself. Nobody checked it.",
+            "type": "string"
+          },
+          "on_this_computer": {
+            "description": "It runs on the person's own computer, where any program could say this.",
+            "type": "boolean"
+          },
+          "refuse_url": {
+            "description": "Where to go if the person says no.",
+            "type": "string"
+          },
+          "sends_to": {
+            "description": "The website that gets the access.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sends_to",
+          "on_this_computer",
+          "refuse_url"
+        ],
+        "type": "object"
+      },
+      "AiAsks": {
+        "description": "What an AI app asks for, as it stands in the address of the page.",
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "code_challenge": {
+            "type": "string"
+          },
+          "code_challenge_method": {
+            "description": "Only `S256`.",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "resource": {
+            "description": "The address that the app wants to use.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "The app gets it back as it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "client_id",
+          "redirect_uri",
+          "code_challenge",
+          "code_challenge_method"
+        ],
+        "type": "object"
+      },
+      "AiLetIn": {
+        "properties": {
+          "id": {
+            "description": "The key that was made for the app",
+            "type": "string"
+          },
+          "redirect_to": {
+            "description": "Where the browser goes now",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "redirect_to"
+        ],
+        "type": "object"
+      },
       "Alert": {
         "properties": {
           "closed_at": {
@@ -1470,6 +1553,40 @@
                 ]
               }
             },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_AiLetIn": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "description": "The key that was made for the app",
+                "type": "string"
+              },
+              "redirect_to": {
+                "description": "Where the browser goes now",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "redirect_to"
+            ],
             "type": "object"
           },
           {
@@ -7239,6 +7356,47 @@
           }
         },
         "type": "object"
+      },
+      "LetAiIn": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AiAsks"
+          },
+          {
+            "properties": {
+              "expires_at": {
+                "description": "Leave it out for access that does not end by itself.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "permissions": {
+                "description": "Such as `deploys.create`, `projects.*` or `*.read`. Only what you may do yourself.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "project_id": {
+                "description": "Leave it out for every project of the team.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "team_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "team_id",
+              "permissions"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Limit": {
         "description": "Empty means no limit.",
@@ -25586,6 +25744,159 @@
         "summary": "Choose how many earlier versions stay, and when Podnest makes room by itself",
         "x-podnest-action": "make_room.set",
         "x-podnest-permission": "settings.update"
+      }
+    },
+    "/mcp/sign-in": {
+      "get": {
+        "operationId": "read_ai_sign_in",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "redirect_uri",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app gets it back as it is.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only `S256`.",
+            "in": "query",
+            "name": "code_challenge_method",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The address that the app wants to use.",
+            "in": "query",
+            "name": "resource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiApp"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The AI app that wants to sign in"
+      },
+      "post": {
+        "description": "It gets a key for an AI, so its risky changes wait until a person approves them. Only a signed-in\nperson can do this, not a key.",
+        "operationId": "let_ai_in",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LetAiIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_AiLetIn"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let an AI app in",
+        "x-podnest-action": "api_keys.create",
+        "x-podnest-permission": "me.api_keys"
       }
     },
     "/me": {

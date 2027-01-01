@@ -8,7 +8,7 @@ use podnest_api::{EngineClient, app};
 use podnest_db::{
     Db,
     entities::{api_keys, projects},
-    sea_orm::EntityTrait,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
 };
 use reqwest::{Method, StatusCode, Url, header::WWW_AUTHENTICATE};
@@ -51,6 +51,12 @@ impl Cloud {
     async fn switch(&self, on: bool) {
         let body = json!({ "values": { "mcp.by_address": on } });
         self.web.call(&self.owner, "PATCH /settings", body).await.is(200);
+    }
+
+    /// The keys that AI apps got.
+    async fn keys(&self) -> Vec<api_keys::Model> {
+        let named = api_keys::Entity::find().filter(api_keys::Column::Name.eq("Cloud AI"));
+        named.all(self.web.cx.db.read()).await.unwrap()
     }
 
     async fn get(&self, path: &str) -> (StatusCode, Value) {
@@ -198,9 +204,18 @@ async fn an_ai_app_finds_its_way_from_the_address_alone() {
         assert_eq!(resource["authorization_servers"], json!([HOME]));
         let (_, server) = cloud.get("/.well-known/oauth-authorization-server").await;
         assert_eq!(server["issuer"], HOME);
-        assert_eq!(server["authorization_endpoint"], format!("{HOME}/connect-ai"));
+        assert_eq!(server["authorization_endpoint"], format!("{HOME}/mcp/authorize"));
         assert_eq!(server["code_challenge_methods_supported"], json!(["S256"]));
         assert_eq!(server["authorization_response_iss_parameter_supported"], true);
+
+        // The dashboard gets the question as one word, because its router changes odd values.
+        let question = "client_id=x&state=12345678901234567890";
+        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        let page = http.build().unwrap().get(format!("{}/mcp/authorize?{question}", cloud.url));
+        let page = page.send().await.unwrap();
+        assert_eq!(page.status(), 303);
+        let ask = BASE64_URL_SAFE_NO_PAD.encode(question);
+        assert_eq!(page.headers()["location"], format!("/connect-ai?ask={ask}"));
 
         let wrong = cloud.ask("pod_wrong", "initialize", json!({})).await;
         assert_eq!(wrong.status(), 401);
@@ -214,18 +229,16 @@ async fn it_signs_in_uses_tools_and_its_risky_change_waits() {
     both(async |db| {
         let cloud = Cloud::switched_on(db).await;
         let token = cloud.signed_in().await;
-        let keys = api_keys::Entity::find().all(cloud.web.cx.db.read()).await.unwrap();
+        let keys = cloud.keys().await;
         let [key] = &keys[..] else { panic!("one key, not {}", keys.len()) };
         assert!(key.for_ai);
         assert_eq!((&*key.name, &key.user_id), ("Cloud AI", &cloud.team.owner.id));
 
         let hello = json!({ "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": { "name": "cloud", "version": "1" } });
-        let hello: Value =
-            cloud.ask(&token, "initialize", hello).await.json().await.unwrap();
+        let hello: Value = cloud.ask(&token, "initialize", hello).await.json().await.unwrap();
         assert_eq!(hello["result"]["serverInfo"]["name"], "podnest", "{hello}");
-        let tools: Value =
-            cloud.ask(&token, "tools/list", json!({})).await.json().await.unwrap();
+        let tools: Value = cloud.ask(&token, "tools/list", json!({})).await.json().await.unwrap();
         assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 5, "{tools}");
 
         let new = json!({ "operation": "POST /projects",
@@ -312,7 +325,7 @@ async fn nobody_is_sent_to_an_address_that_was_not_registered() {
             let (status, answer) = cloud.as_owner("POST", "/mcp/sign-in", wrong.clone()).await;
             assert_eq!(status, 400, "{wrong} {answer}");
         }
-        assert!(api_keys::Entity::find().one(cloud.web.cx.db.read()).await.unwrap().is_none());
+        assert!(cloud.keys().await.is_empty());
 
         // A program on a person's own computer takes another port each time.
         let local = json!({ "client_name": "Local", "redirect_uris": ["http://localhost/back"] });

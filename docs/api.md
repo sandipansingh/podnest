@@ -11,6 +11,8 @@ server side is ready.
 
 - Base path `/api/v1`. JSON only. Field names in `snake_case`.
 - Sign in with a session cookie (dashboard) or `Authorization: Bearer <key>` (CLI, MCP, scripts).
+- AI apps that run elsewhere use `/mcp`, outside this API, when the setting `mcp.by_address` is on. They
+  sign in with OAuth and get an ordinary key for an AI (`crates/api/src/routes/ai_address`).
 - Lists take `?limit=` (up to 100) and `?after=<id>`, and answer `{ "items": [], "next": null }`.
 - Every change goes through the shared action function, which checks the permission and writes the
   audit record. Its action name is in the API description as `x-podnest-action`.

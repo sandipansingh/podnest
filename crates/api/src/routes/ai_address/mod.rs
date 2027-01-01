@@ -7,7 +7,7 @@
 //!
 //! 1. The app finds its way through the two pages under `/.well-known/`.
 //! 2. It registers. Nothing is saved: its ID holds all that was registered.
-//! 3. The browser opens `/connect-ai` in the dashboard. The person chooses what the app may do. This
+//! 3. The browser comes to the page `/connect-ai` of the dashboard. The person chooses what the app may do. This
 //!    makes the key and a code that works once, for a minute.
 //! 4. The app changes the code into the key. Only it knows the secret that belongs to the code.
 

@@ -15,7 +15,10 @@ use crate::Server;
 
 impl Server {
     /// Answers one request. Whoever calls this has checked the key already.
-    pub async fn answer<B>(self, request: Request<B>) -> Response<BoxBody<Bytes, std::convert::Infallible>>
+    pub async fn answer<B>(
+        self,
+        request: Request<B>,
+    ) -> Response<BoxBody<Bytes, std::convert::Infallible>>
     where
         B: Body + Send + 'static,
         B::Error: std::fmt::Display,

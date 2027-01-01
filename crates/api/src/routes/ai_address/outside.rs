@@ -4,11 +4,12 @@
 
 use axum::{
     Form, Json, Router,
-    extract::{FromRequestParts, Request, State},
+    extract::{FromRequestParts, RawQuery, Request, State},
     http::{HeaderName, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::{any, get, post},
 };
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use podnest_core::{Error, Secret};
 use podnest_db::{
     entities::api_keys,
@@ -28,6 +29,7 @@ pub fn outside(state: AppState) -> Router {
         .route(&format!("{RESOURCE}/mcp"), get(resource))
         .route("/.well-known/oauth-authorization-server", get(server))
         .route("/mcp", any(use_tools))
+        .route("/mcp/authorize", get(authorize))
         .route("/mcp/register", post(register))
         .route("/mcp/token", post(token))
         .with_state(state)
@@ -47,7 +49,7 @@ async fn server(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
     let home = home(&state).await?;
     Ok(Json(json!({
         "issuer": home,
-        "authorization_endpoint": format!("{home}/connect-ai"),
+        "authorization_endpoint": format!("{home}/mcp/authorize"),
         "token_endpoint": format!("{home}/mcp/token"),
         "registration_endpoint": format!("{home}/mcp/register"),
         "response_types_supported": ["code"],
@@ -56,6 +58,17 @@ async fn server(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
         "token_endpoint_auth_methods_supported": ["none"],
         "authorization_response_iss_parameter_supported": true,
     })))
+}
+
+/// Brings the browser to the page that asks the person. The question goes along as one word, because
+/// the dashboard's router reads `state=1e5` as a number and would change it.
+async fn authorize(
+    State(state): State<AppState>,
+    RawQuery(question): RawQuery,
+) -> Result<Redirect, ApiError> {
+    home(&state).await?;
+    let ask = BASE64_URL_SAFE_NO_PAD.encode(question.unwrap_or_default());
+    Ok(Redirect::to(&format!("/connect-ai?ask={ask}")))
 }
 
 /// An error as OAuth wants it.
@@ -79,7 +92,8 @@ async fn register(
 ) -> Result<Response, ApiError> {
     home(&state).await?;
     let Some(client) = Client::new(name_of(new.client_name), new.redirect_uris) else {
-        let message = "Podnest sends people back only to https:// addresses, or to their own computer.";
+        let message =
+            "Podnest sends people back only to https:// addresses, or to their own computer.";
         return Ok(wrong("invalid_redirect_uri", message));
     };
     let body = json!({
@@ -141,7 +155,9 @@ async fn use_tools(State(state): State<AppState>, request: Request) -> Result<Re
     let (Some(caller), Some(token)) = (caller, token.clone()) else {
         let about = if token.is_some() { "error=\"invalid_token\", " } else { "" };
         let about = format!("Bearer {about}resource_metadata=\"{home}{RESOURCE}/mcp\"");
-        return Ok(([(header::WWW_AUTHENTICATE, about)], ApiError(Error::SignedOut)).into_response());
+        return Ok(
+            ([(header::WWW_AUTHENTICATE, about)], ApiError(Error::SignedOut)).into_response()
+        );
     };
     let for_ai = api_keys::Entity::find_by_id(&caller.actor.id)
         .select_only()
@@ -150,7 +166,8 @@ async fn use_tools(State(state): State<AppState>, request: Request) -> Result<Re
         .one(state.cx.db.read())
         .await?;
     if for_ai != Some(true) {
-        let message = "This key was not made for an AI, so its changes would not wait for approval.";
+        let message =
+            "This key was not made for an AI, so its changes would not wait for approval.";
         let answer = crate::answer::error(403, "forbidden", message, None);
         return Ok(answer);
     }
