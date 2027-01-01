@@ -16,7 +16,7 @@ it. This does not work for databases and one-click services.
 
 Choose **Settings**, then **Connections**, then **New connection**. Pick the provider under
 **Secret stores**: Vault or OpenBao, Infisical, Doppler, Phase, AWS Secrets Manager or Parameter
-Store, Azure Key Vault or Scaleway. After version 0.1.5-preview.5 there is also
+Store, Azure Key Vault or Scaleway. From version 0.1.5-preview.6 there is also
 [1Password](#1password). Fill in the fields and save.
 
 **Give Podnest a token that reads only what your apps need.** Whoever may change env vars and use the

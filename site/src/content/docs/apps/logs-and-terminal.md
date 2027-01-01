@@ -36,6 +36,9 @@ what earlier versions wrote, and can search by text, time and output, and downlo
 - An image without a shell has no terminal.
 - Closing a terminal ends what runs in it. Somebody can still leave a program running on purpose, so
   after you take a role away from a person you do not trust, restart the app.
+- From version 0.1.5-preview.5, an app's terminal goes on for 2 minutes after you open another page, reload
+  or lose the internet, and is there when you come back in the same browser tab. **Close terminal** or
+  signing out ends it at once. Closing the browser tab leaves no way back.
 - File changes have no undo, and a file can be 5 MB at most.
 
 To run commands on the server itself, see [Server terminal](/docs/servers/terminal/).

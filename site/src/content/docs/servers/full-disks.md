@@ -9,7 +9,7 @@ Every deploy makes a new image, and images are what fills a server's disk. Podne
 ones, so that you can go back at once, and deletes the rest.
 
 :::note
-New after version 0.1.5-preview.4. Before that, Podnest always kept 10 versions, and only warned you when
+New in version 0.1.5-preview.6. Before that, Podnest always kept 10 versions, and only warned you when
 a disk was almost full.
 :::
 

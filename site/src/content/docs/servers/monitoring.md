@@ -19,3 +19,32 @@ switch **Site checks and usage** on under **What is checked**.
   down, an app that keeps crashing, a failed backup, a deploy that failed or went back by itself, a failed step back to an earlier deploy, a server
   that does not answer, a full disk or a lost tunnel. See the integrations pages for each kind.
 - **Prometheus:** switch it on under **Settings**, then **General**, and read `/api/v1/metrics` with an API key.
+
+## Memory and processor alerts
+
+From version 0.1.5-preview.6, with **Site checks and usage** on, Podnest sends a message when a server, app or
+database uses 90% of its memory for 10 minutes, or of its processor time for 30 minutes. It sends one
+more when it is below 80% again. The same message comes at most once an hour.
+
+An app is measured against its own limit. One without a processor limit is only seen as part of its
+server. Compose projects and one-click services are not covered.
+
+## The web server
+
+From version 0.1.5-preview.5, if Caddy, which receives all visitors, was stopped on a server, Podnest starts it
+again within about a minute and tells the team. If another program holds port 80 or 443, the message
+names the port, and Podnest tries again with longer pauses.
+
+To keep it stopped on purpose:
+
+```sh
+docker update --restart no podnest-caddy
+docker stop podnest-caddy
+```
+
+To start it again:
+
+```sh
+docker update --restart unless-stopped podnest-caddy
+docker start podnest-caddy
+```

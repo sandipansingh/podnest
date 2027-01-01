@@ -29,7 +29,7 @@ they were not tried with a real account.
 
 ## Hetzner and Hostinger
 
-After version 0.1.5-preview.5 you can connect these under DNS too. Both are **experimental**: neither
+From version 0.1.5-preview.6 you can connect these under DNS too. Both are **experimental**: neither
 was tried with a real account.
 
 - **Hetzner:** make a read and write token in the Cloud Console project that holds your zones. Tokens
@@ -38,6 +38,18 @@ was tried with a real account.
   registered at Hostinger. **The token can do everything in your account, also buy things.** Podnest
   only reads your domains and changes single DNS records. If a record is switched off in hPanel,
   Podnest cannot change records of the same name and type, because Hostinger would switch it on.
+
+## Messages about domains
+
+From version 0.1.5-preview.6, Podnest [tells your team](/docs/integrations/notifications/) when:
+
+- a certificate of your own ends in 14 days, and again in 3 days,
+- a domain has no certificate an hour after it went live, or its DNS has not led to your server for
+  an hour,
+- it cannot renew a certificate that it got itself, 14 days before the end. Often port 80 or 443 is
+  closed.
+
+The certificates of the dashboard and of the apps domain are not covered.
 
 ## A certificate of your own
 
