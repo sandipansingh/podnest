@@ -3,7 +3,7 @@
 
 use podnest_actions::areas::{
     autoscale::copies_now,
-    services::{copies, most_copies},
+    services::{copies, most_copies, only_jobs},
     spread::{copies_of, is_single},
 };
 use podnest_core::{ContainerSpec, Result};
@@ -34,9 +34,12 @@ pub(crate) fn name(deploy_id: &str, copy: u16) -> String {
 
 /// The containers that have to run when it starts now. The app may have got a volume or a port since
 /// its deploy, and several copies must never write to the same files. If the number follows how busy
-/// the app is, `autoscale` chose it.
+/// the app is, `autoscale` chose it. None for an app that only has scheduled jobs.
 pub(crate) async fn wanted(engine: &Engine, row: &deploys::Model) -> Result<Vec<String>> {
     let (db, id, settings) = (engine.cx.db.read(), &row.service_id, &row.settings.0);
+    if only_jobs(settings) {
+        return Ok(Vec::new());
+    }
     if most_copies(settings) == 1 {
         return Ok(up_to(row, 1));
     }

@@ -9,6 +9,7 @@ use axum::{
 use podnest_actions::{
     Ref,
     areas::{
+        base_domains::Bases,
         compose::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, RestartCompose, ShowCompose,
             Shown, Stack, StackSettings, UsedVolume, Web, databases_in, page_addresses, volumes_in,
@@ -173,6 +174,9 @@ async fn services(
         None => None,
     };
     let is_live = live.is_some();
+    let bases = Bases::load(db).await?;
+    let domain =
+        bases.of(&service).or(free_domain(state.config.apps_domain.as_deref(), &service.server_id));
     let settings = live.map_or(service.settings.0, |live| live.settings.0);
     let settings = StackSettings::read(&settings)?;
     let mut names = settings.names(&state.cx, &id)?;
@@ -190,7 +194,6 @@ async fn services(
         names.sort();
         names.dedup();
     }
-    let domain = free_domain(state.config.apps_domain.as_deref(), &service.server_id);
     let addresses = match domain.filter(|_| is_live) {
         Some(domain) => page_addresses(&service.slug, domain, &settings.web),
         None => Vec::new(),

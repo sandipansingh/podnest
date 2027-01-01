@@ -6,6 +6,10 @@ pub(crate) mod comment;
 pub mod data;
 pub mod mask;
 mod pulls;
+mod touched;
+mod vars;
+
+pub(crate) use vars::fill_vars;
 
 use podnest_actions::{
     Actor,
@@ -162,7 +166,7 @@ async fn own_volumes(
 }
 
 /// Closes the previews of apps that are gone, and cleans up again where it did not work.
-async fn look(engine: &Engine) -> Result<()> {
+pub async fn look(engine: &Engine) -> Result<()> {
     let db = engine.cx.db.read();
     let rows = previews::Entity::find().all(db).await?;
     let mut details = all_details(db, rows.iter().map(|row| &*row.id)).await?;
@@ -170,7 +174,8 @@ async fn look(engine: &Engine) -> Result<()> {
         let Some(details) = details.remove(&row.id) else { continue };
         if row.closed_at.is_none() {
             let there = Found::find_active(db, &row.service_id).await.is_ok();
-            if !there || !Wanted::read(db, &row.service_id).await?.keeps(&row) {
+            let over = details.until.is_some_and(|until| until <= engine.cx.clock.now_ms());
+            if !there || over || !Wanted::read(db, &row.service_id).await?.keeps(&row, &details) {
                 let close = ClosePreview { id: row.id, changed_at: None };
                 run(&engine.cx, &Actor::system("previews"), close).await?;
             }

@@ -9,6 +9,7 @@ mod local;
 pub(crate) mod logs;
 mod on_server;
 mod one_image;
+mod owner;
 pub mod registry;
 mod space;
 mod usage;
@@ -128,6 +129,10 @@ pub trait Host: Send + Sync {
     async fn run_beside(&self, _id: &str, _command: &[String]) -> Result<ExecOutput> {
         Err(Error::NotBuiltYet)
     }
+    /// The same with a `wget` that can speak every kind of HTTPS.
+    async fn run_beside_with_https(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.run_beside(id, command).await
+    }
     /// Runs a program in a container of its own, apart from all apps, and waits for it. It must end
     /// by itself.
     async fn run_apart(&self, _apart: &Apart) -> Result<ExecOutput> {
@@ -202,6 +207,10 @@ pub trait Host: Send + Sync {
     }
     /// Changes when the image behind this name does. `None` if the server has none.
     async fn image_id(&self, _name: &str) -> Result<Option<String>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Gives an image that is on the server a second name. Only for names that Podnest chose.
+    async fn name_image(&self, _image: &str, _name: &str) -> Result<()> {
         Err(Error::NotBuiltYet)
     }
     /// Removing a missing image is fine.
@@ -281,6 +290,8 @@ pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;
 pub struct ContainerState {
     pub id: String,
     pub name: String,
+    /// When it was made, by the clock of its server.
+    pub made_ms: i64,
     pub running: bool,
     /// It crashed, and Docker will start it again soon.
     pub restarting: bool,

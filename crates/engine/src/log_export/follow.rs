@@ -21,11 +21,7 @@ use tokio::{
 };
 
 use super::lock;
-use crate::{
-    deploy::DEPLOY,
-    hide::{Hidden, of_container},
-    host::Host,
-};
+use crate::{hide::Following, host::Host};
 
 /// One batch. A line is at most 256 KB, so a batch takes less than 1 MB.
 const MOST_LINES: usize = 1000;
@@ -151,7 +147,7 @@ impl Follow {
             std::future::ready(!known)
         });
         let mut log = log.fuse();
-        let mut hidden: Vec<Hidden> = Vec::new();
+        let mut following = Following::default();
         loop {
             let next = match &turn {
                 // A quiet app must not keep the turn.
@@ -178,14 +174,10 @@ impl Follow {
             let count = lines.len();
             lines.iter().for_each(|line| at.pass(line));
             let refused = |error| End::Refused { error, after: at, lines: count };
-            // Asked after the lines were read. So a password that is new in them is known here.
-            if hidden.is_empty() || !self.labels.contains_key(DEPLOY) {
-                match of_container(&self.cx, &self.labels).await {
-                    // The one before stays too, because lines can be older than a change.
-                    Ok(now) => hidden = hidden.pop().into_iter().chain([now]).collect(),
-                    Err(error) => return refused(error),
-                }
-            }
+            let hidden = match following.hidden(&self.cx, &self.labels).await {
+                Ok(hidden) => hidden,
+                Err(error) => return refused(error),
+            };
             // Taken away since, such as when the project went to another team. The next look at the
             // settings may be seconds away, and these lines are not for that target any more.
             match targets::of(self.cx.db.read(), &self.service_id).await {
@@ -195,9 +187,7 @@ impl Follow {
             }
             for line in &mut lines {
                 line.source.clone_from(&self.source);
-                for hidden in &hidden {
-                    line.text = hidden.hide(&line.text);
-                }
+                line.text = hidden.hide(&line.text);
             }
             let late = || Error::conflict("It did not answer in time.");
             let answer = timeout(self.longest_send, self.sink.open.send(&lines)).await;

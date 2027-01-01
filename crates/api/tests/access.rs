@@ -340,7 +340,8 @@ async fn no_role_can_do_more_than_it_may_on_any_route() {
 /// People see the record of what they tried themselves. It holds the ID that they sent.
 fn without_own_records(text: &str, person: &str) -> String {
     let Ok(mut answer) = serde_json::from_str::<Value>(text) else { return text.to_owned() };
-    if let Some(items) = answer["items"].as_array_mut() {
+    // Some answers are a plain list.
+    if let Some(items) = answer.get_mut("items").and_then(Value::as_array_mut) {
         items.retain(|item| item["actor_id"] != person);
     }
     answer.to_string()

@@ -140,7 +140,7 @@ pub async fn run(docker: &Docker, apart: &Apart, files: Option<String>) -> Resul
 }
 
 /// Docker answers before a container is gone if somebody else is removing it already.
-async fn forget(docker: &Docker, name: &str) -> Result<()> {
+pub(super) async fn forget(docker: &Docker, name: &str) -> Result<()> {
     for _ in 0..100 {
         remove(docker, name).await;
         if docker.inspect_container(name, None).await.is_err() {

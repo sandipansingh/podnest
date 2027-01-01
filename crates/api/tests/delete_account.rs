@@ -54,7 +54,7 @@ async fn somebody_deletes_their_own_account() {
             web.call(session, "GET /me", Value::Null).await.fails(401, "signed_out");
         }
         let keys = api_keys::Entity::find().all(web.cx.db.read()).await.unwrap();
-        assert!(keys.iter().all(|key| key.user_id != team.member.id));
+        assert!(keys.iter().all(|key| key.user_id.as_ref() != Some(&team.member.id)));
         assert!(members_of(&web).await.iter().all(|row| row.user_id != team.member.id));
         let open = web.call(&owner, "GET /invites", Value::Null).await.is(200);
         assert_eq!(open["items"], json!([]));

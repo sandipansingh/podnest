@@ -109,7 +109,7 @@ impl Shop {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(new_id("key")),
             team_id: Set(self.team.id.clone()),
-            user_id: Set(self.team.member.id.clone()),
+            user_id: Set(Some(self.team.member.id.clone())),
             project_id: Set(project.map(str::to_owned)),
             name: Set("CI".to_owned()),
             token_hash: Set(guard::hash_token(&token)),

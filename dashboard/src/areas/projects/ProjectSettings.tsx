@@ -11,10 +11,12 @@ import { focus } from '../../ui/fields'
 import { type Column, Table } from '../../ui/Table'
 import { Window } from '../../ui/Window'
 import { CopyEnvironment, ProjectCopies } from '../copies/ProjectCopies'
+import { VisitorAccess } from '../site-rules/VisitorAccess'
 import { MoveToTeam } from '../team-moves/MoveToTeam'
 import { useEnvironments, useRefresh, useServices } from './data'
 import { DeletePart } from './parts'
 import { countOf } from './words'
+import { BaseDomains } from '../domains/BaseDomains'
 
 export default function ProjectSettings({ project }: { project: Project }) {
   const can = useCan()
@@ -23,6 +25,8 @@ export default function ProjectSettings({ project }: { project: Project }) {
     <>
       {can('projects.update', place) && <Rename project={project} />}
       <Environments project={project} />
+      <BaseDomains project={project} />
+      <VisitorAccess project={project} />
       <ProjectCopies project={project} />
       {can('projects.delete', place) && (
         <>

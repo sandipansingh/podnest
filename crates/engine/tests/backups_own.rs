@@ -15,8 +15,8 @@ use podnest_actions::{
     Actor, Cx, LOCAL_SERVER, Outcome,
     areas::{
         backups::{
-            CreateBackup, CreatePlan, CreateStore, DeletePlan, Fields, OWN_FOLDER, PODNEST,
-            Recovery, Schedule, hold_data, recovery, store_problems,
+            ChangePlan, CreateBackup, CreatePlan, CreateStore, DeletePlan, Fields, OWN_FOLDER,
+            PODNEST, PlanEdit, Recovery, Schedule, hold_data, recovery, store_problems,
         },
         compose::{CreateCompose, Stack, StartCompose, StopCompose},
         databases::{CreateDatabase, NewDatabase},
@@ -56,6 +56,10 @@ use podnest_engine::{
 use serde_json::{Value, json};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{method, path},
+};
 use world::{World, docker, run, runs};
 
 /// A Compose project with one container.
@@ -669,6 +673,61 @@ async fn the_team_hears_once_that_planned_backups_fail_and_when_they_work_again(
             assert_eq!(notice["url"], "https://podnest.test/backups");
             assert_eq!(notice["facts"], json!([]), "it belongs to no project");
         }
+    })
+    .await;
+}
+
+/// Something outside waits for the call, and tells people when it does not come.
+#[tokio::test]
+async fn a_plan_calls_its_address_only_after_a_good_backup() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let install = Install::at(db, None).await;
+        let (cx, owner) = (install.cx(), &install.team.owner);
+        let outside = MockServer::start().await;
+        let calls = async || outside.received_requests().await.unwrap().len();
+        // The first connection is lost, and one that fails is tried again.
+        let lost = Mock::given(method("GET")).respond_with(ResponseTemplate::new(503));
+        lost.up_to_n_times(1).mount(&outside).await;
+        let good = Mock::given(method("GET")).and(path("/ping/token"));
+        good.respond_with(ResponseTemplate::new(200)).mount(&outside).await;
+
+        let url = |url: String| Some(Secret::from(url));
+        let plan = CreatePlan::new(
+            PODNEST.into(),
+            install.store.clone(),
+            "0 3 * * *".into(),
+            None,
+            None,
+            None,
+        )
+        .calling(url(format!("{}/ping/token", outside.uri())));
+        let plan = done(cx, owner, plan).await.id;
+        let backups = Backups::new(&install.engine);
+        let day = async || {
+            install.team.clock.advance(Duration::from_secs(24 * 60 * 60));
+            backups.start_due().await.unwrap();
+            let rows = backups::Entity::find().order_by_desc(backups::Column::Id);
+            let newest = rows.one(cx.db.read()).await.unwrap().unwrap();
+            backups.make(&newest.id, &CancellationToken::new()).await.is_ok()
+        };
+        assert!(day().await);
+        assert_eq!(calls().await, 2);
+
+        // By hand is not by the plan, and a failed one is not good.
+        install.backup().await;
+        let away = install.places.with_extension("away");
+        fs::rename(&install.places, &away).unwrap();
+        assert!(!day().await);
+        fs::rename(&away, &install.places).unwrap();
+        assert_eq!(calls().await, 2);
+
+        // Nobody is there, and the backup is good all the same.
+        let gone = "http://127.0.0.1:9/ping".to_owned();
+        let edit = PlanEdit { call_url: url(gone), ..Default::default() };
+        done(cx, owner, ChangePlan { id: plan, edit }).await;
+        assert!(day().await);
+        assert_eq!(calls().await, 2);
     })
     .await;
 }

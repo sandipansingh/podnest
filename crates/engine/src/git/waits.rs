@@ -42,11 +42,16 @@ pub async fn is_held(engine: &Engine, service_id: &str, commit: &str) -> Result<
     Ok(held.is_some_and(|held| held.commit == commit))
 }
 
+/// Nothing waits any more.
+pub async fn forget(engine: &Engine, service_id: &str) -> Result<()> {
+    save_held(&engine.cx, service_id, None).await
+}
+
 /// What waits is over if the host names another commit as the newest one.
 pub async fn forget_older(engine: &Engine, service_id: &str, newest: &str) -> Result<()> {
     match is_held(engine, service_id, newest).await? {
         true => Ok(()),
-        false => save_held(&engine.cx, service_id, None).await,
+        false => forget(engine, service_id).await,
     }
 }
 

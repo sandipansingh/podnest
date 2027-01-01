@@ -9,7 +9,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
     compose::{
         BuildSecret, Content, Dockerfile, From, MOST_BYTES, StackSettings, above, check_file,
-        missing_warning, project_path,
+        merge, missing_warning, project_path,
     },
     deploys::{DeployEnv, RUNNING, is_without_cache},
     previews::is_fork,
@@ -43,6 +43,8 @@ const USUAL_NAMES: [&str; 4] =
     ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 /// They are saved with every version.
 const MOST_FILES: usize = 1000;
+/// For one project.
+const MOST_COMPOSE_FILES: usize = 10;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
 
 /// A build takes no longer secret. `build::check_env` says so too, after the file was read.
@@ -80,8 +82,8 @@ pub(super) async fn prepare(
     if let Some(from) = &from {
         log.say("Getting the source code").await;
         let known = ran_before(engine, &row).await?;
-        let get =
-            source::get(engine, found, from, row.commit_sha.as_deref(), known, &[], code.path());
+        let way = source::Fetching { trusted: known, ..Default::default() };
+        let get = source::get(engine, found, from, row.commit_sha.as_deref(), way, code.path());
         let commit = until(stop, get).await?;
         for note in &commit.notes {
             log.say(note).await;
@@ -96,15 +98,11 @@ pub(super) async fn prepare(
         told.commit_sha = Some(commit.id.clone());
         change.commit_sha = Set(Some(commit.id));
         let root = folder(code.path(), &from.root_dir)?;
-        let (path, text) = compose_file(&root, settings.path.as_deref())?;
+        let (paths, text) = compose_files(&root, settings.path.as_deref())?;
+        let path = paths.first().cloned().unwrap_or_default();
         base = Base { root, folder: path.rsplit_once('/').map_or("", |(at, _)| at).to_owned() };
         let files = settings.own_files(&engine.cx, service_id)?;
-        if files.contains_key(path.rsplit('/').next().unwrap_or(&path)) {
-            return Err(Error::conflict(
-                "One of the project's own files has the name of the Compose file, which comes from \
-                 Git. Give it another name, or paste the Compose file in instead.",
-            ));
-        }
+        check_names(&paths, &base.folder, &files)?;
         content = Content { compose: text.into(), files, ..Default::default() };
         base.collect(".env", &mut content.raw)?;
     } else {
@@ -129,9 +127,17 @@ pub(super) async fn prepare(
     {
         log.say(&closed).await;
     }
+    learn::from_live(engine, found, &version.project, &mut settings).await;
+    if !settings.swarm {
+        // What is known as a task must not run next to itself.
+        let (copies, notes) = version.project.copies(settings.open_ports, &settings.run_once);
+        settings.copies = copies;
+        for note in notes {
+            log.say(&note).await;
+        }
+    }
     settings.count(Some(&version.project));
     count(engine, service_id, &settings).await?;
-    learn::from_live(engine, found, &version.project, &mut settings).await;
     if from.is_some() {
         // Over those from Git, so a Dockerfile sees them too.
         for path in content.files.keys() {
@@ -346,6 +352,38 @@ fn secret_of(base: &Path, path: &str) -> Result<Secret> {
     })
 }
 
+/// Fails if an own file would seem to take the place of one of the Compose files.
+fn check_names(compose: &[String], folder: &str, own: &BTreeMap<String, Secret>) -> Result<()> {
+    let is_own = |path: &&String| {
+        let inside = Path::new(path).strip_prefix(folder).ok().and_then(Path::to_str);
+        inside.is_some_and(|path| own.contains_key(path))
+    };
+    let Some(path) = compose.iter().find(is_own) else { return Ok(()) };
+    Err(Error::conflict(format!(
+        "One of the project's own files has the name of the Compose file {path}, which comes from \
+         Git. Give it another name, or paste the Compose file in instead."
+    )))
+}
+
+/// Several files have a colon between them, like in `COMPOSE_FILE` of Docker Compose. Paths in all
+/// of them start at the folder of the first one. Their paths are given back too.
+fn compose_files(root: &Path, path: Option<&str>) -> Result<(Vec<String>, String)> {
+    let all = path.filter(|path| path.contains(':') && !root.join(path).exists());
+    let Some(all) = all else {
+        let (path, text) = compose_file(root, path)?;
+        return Ok((vec![path], text));
+    };
+    let paths: Vec<_> = all.split(':').map(str::trim).filter(|path| !path.is_empty()).collect();
+    if paths.len() > MOST_COMPOSE_FILES {
+        let message = format!("More than {MOST_COMPOSE_FILES} Compose files are too many.");
+        return Err(Error::invalid("path", message));
+    }
+    let files: Vec<_> =
+        paths.into_iter().map(|path| compose_file(root, Some(path))).collect::<Result<_>>()?;
+    let text = merge(&files)?;
+    Ok((files.into_iter().map(|(path, _)| path).collect(), text))
+}
+
 fn compose_file(root: &Path, path: Option<&str>) -> Result<(String, String)> {
     let path = match path {
         Some(path) => path.trim_start_matches("./"),
@@ -495,6 +533,30 @@ fn closed_ports(ports: &BTreeSet<(u16, bool)>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_compose_files_are_named_with_colons() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| std::fs::write(root.path().join(path), text).unwrap();
+        std::fs::create_dir(root.path().join("deploy")).unwrap();
+        write("deploy/a.yaml", "services: { web: { image: a } }");
+        write("b.yaml", "services: { web: { image: b } }");
+        let read = |path: &str| compose_files(root.path(), Some(path));
+        let (paths, text) = read("./deploy/a.yaml: b.yaml").unwrap();
+        assert_eq!(paths, ["deploy/a.yaml", "b.yaml"]);
+        assert_eq!(text, r#"{"services":{"web":{"image":"b"}}}"#);
+        assert!(read("deploy/a.yaml:c.yaml").is_err());
+        assert!(read("deploy/a.yaml:../b.yaml").is_err());
+        // None of them can also be an own file, whose paths start at the folder of the first one.
+        let own = |path: &str| [(path.to_owned(), Secret::from("x"))].into();
+        let all = ["deploy/a.yaml", "deploy/more/b.yaml", "c.yaml"].map(str::to_owned);
+        for (path, is_fine) in [("a.yaml", false), ("more/b.yaml", false), ("c.yaml", true)] {
+            assert_eq!(check_names(&all, "deploy", &own(path)).is_ok(), is_fine, "{path}");
+        }
+        // One with such a name worked before.
+        write("a:b.yaml", "x");
+        assert_eq!(read("a:b.yaml").unwrap().1, "x");
+    }
 
     #[test]
     fn a_path_from_above_is_found_in_the_repository() {

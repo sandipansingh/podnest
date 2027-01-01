@@ -57,6 +57,9 @@ test('no field makes a phone zoom in, and people can still zoom', async ({ page,
 })
 
 test('the cabinet above the sign-in form is whole at its lower edge', async ({ page, podnest }) => {
+  // Firefox hangs when its size changes before there is a page.
+  await page.goto(`${podnest.url}/sign-in`)
+  await expect(page.locator('.cabinet')).toBeVisible()
   for (const width of [390, 820]) {
     await page.setViewportSize({ width, height: 844 })
     await page.goto(`${podnest.url}/sign-in`)
@@ -101,6 +104,7 @@ test('before signing in, the name, the title and the links stand in the middle',
 })
 
 test('on the narrowest phones, every word of the sign-in page fits in its place', async ({
+  browserName,
   page,
   podnest,
 }) => {
@@ -123,6 +127,8 @@ test('on the narrowest phones, every word of the sign-in page fits in its place'
       }),
     )
     expect(wrong, `at ${width} wide`).toEqual([])
+    // Playwright's WebKit has no passkeys, so there is only one button. Safari has them.
+    if (browserName === 'webkit') continue
     const button = page.getByRole('button', { name: 'Use company login' })
     const buttonWidth = await button.evaluate((element) => element.getBoundingClientRect().width)
     // Most phones show the two side by side. Only the narrow ones put them below each other.

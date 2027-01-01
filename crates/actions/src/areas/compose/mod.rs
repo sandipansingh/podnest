@@ -6,6 +6,7 @@ mod databases;
 mod env_file;
 mod file;
 mod fill;
+mod merge;
 mod power;
 mod stack;
 mod state;
@@ -34,7 +35,7 @@ use crate::{
     areas::{
         connections::{find_in_team, target_of},
         crons,
-        deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
+        deploys::{DeployEnv, EnvValue, current_env, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
         environments::Place,
         git_polls,
@@ -50,6 +51,7 @@ pub use databases::{UsedVolume, databases_in, volumes_in};
 pub use env_file::{read_env_file, read_old_env_file};
 pub use file::*;
 pub use fill::fill;
+pub use merge::merge;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
     Checked, Content, Shares, Stack, StackSettings, Web, check_file, check_server_folders,
@@ -536,6 +538,9 @@ impl Action for ChangeCompose {
                 check_file(text.expose(), web, folders, settings.open_ports, 0, &|_| None)?;
             after["images"] = json!(checked.images);
             after["source"] = json!(SourceSpec::of(SourceKind::Inline));
+            if !settings.swarm {
+                warnings.extend(checked.copies);
+            }
             // Its env vars are sealed, so it is not known here which are missing.
             warnings.extend(checked.warnings.into_iter().filter(|w| !w.contains("needs a value")));
         } else if self.server_folders.is_some() {
@@ -600,7 +605,11 @@ impl Action for ChangeCompose {
         if !self.only_name() {
             // A file from Git is not known here. The next deploy counts it.
             let content = settings.open(cx, &self.id)?;
-            settings.count_text(content.compose.expose(), &|_| None);
+            let env = current_env(cx, &**tx, &found).await?;
+            // What comes from a database or another place is only known in the deploy.
+            let known = env.into_iter().filter(|(_, v)| v.store.is_none() && v.database.is_none());
+            let known = known.map(|(name, value)| (name, value.value)).collect();
+            settings.count_content(&content, &known);
             if let Some(live) = live_settings(tx, &found.service).await? {
                 settings.count_at_least(&live);
             }
@@ -833,6 +842,7 @@ pub async fn save_version(
                 secret: true,
                 store: None,
                 database: None,
+                template: None,
             };
             (name.clone(), value)
         })

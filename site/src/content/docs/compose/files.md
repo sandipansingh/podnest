@@ -19,6 +19,11 @@ safe values.
 In a repository, a path may lead above the folder of the Compose file, as in `../conf`, but not out of
 the repository or out of the folder that you chose in it.
 
+A project from Git can have several Compose files. Write their paths with a colon between them, as in
+`compose.yaml:compose.prod.yaml`. A later one adds to those before it or changes them, by the rules of
+Docker Compose, and paths start at the folder of the first one. The tags `!reset` and `!override` are
+not supported. Podnest checks what comes out, like any other file.
+
 A project from Git can have files of its own, such as a `./secret.conf` that must not be in the
 repository. Write them in the form for a new project, or later under **Settings**, **Open its files**.
 `${NAME}` in them is filled in. They take the place of a file with the same path in the repository, in
@@ -45,8 +50,14 @@ A service in a profile is left out, unless the environment variable `COMPOSE_PRO
 profile. It can name several, as in `debug,mail`, or all with `*`.
 
 Some keys are left out with a note, because Podnest decides them or they make no difference. Examples
-are `logging`, `labels`, `dns`, `platform`, `pull_policy` and `scale`. Each service runs as one
-container.
+are `logging`, `labels`, `dns`, `platform`, `pull_policy` and `scale`.
+
+`deploy: { replicas: 3 }` runs three copies of a service on the same server, up to 10, and visitors are
+shared among them. Each copy may use the memory of its service, and all of them count in the limits of
+your team. A service that keeps data, opens a port of the server or is a task runs once, and the log of
+the deploy says so. After an update without a downtime, other services in the project reach only the
+first copy by the name of the service. If you only raise the number, the new copies get visitors as soon
+as they listen, also while they still warm up.
 
 ## Refused
 

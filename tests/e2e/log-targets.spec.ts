@@ -1,11 +1,7 @@
-import { expect, setUp, test } from './podnest.ts'
+import { expect, noErrors, setUp, test } from './podnest.ts'
 
 test.beforeEach(({ page }) => {
-  page.on('console', (message) => {
-    const expected = /Failed to load resource/.test(message.text())
-    expect.soft(message.type() === 'error' && !expected, message.text()).toBe(false)
-  })
-  page.on('pageerror', (error) => expect.soft(error, String(error)).toBeUndefined())
+  noErrors(page)
 })
 
 test('an app sends its log to a target', async ({ page, podnest }) => {

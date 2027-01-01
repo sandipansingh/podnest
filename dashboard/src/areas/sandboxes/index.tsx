@@ -6,6 +6,7 @@ export const area: Area = {
   path: '/sandboxes',
   title: 'Sandboxes',
   nav: 'settings',
+  needs: { right: 'sandboxes.read', in: 'team' },
   group: 'This Podnest',
   icon: FlaskConical,
   order: 66,

@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use chrono::DateTime;
 use chrono_tz::Tz;
-use podnest_core::{Clock, Error, OrInternal, Result, SystemClock, created_at_ms, new_id};
+use podnest_core::{Clock, Error, OrInternal, Result, Secret, SystemClock, created_at_ms, new_id};
 use podnest_db::{
     WriteTx,
     entities::{backup_plans, backup_stores, backups, settings},
@@ -11,14 +11,16 @@ use podnest_db::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, ModelTrait, QueryFilter,
     },
+    values::Sealed,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    ByTime, DAY_MS, Kept, PODNEST, Schedule, Thing, recovery::save, store_of_team, warnings_of,
+    ByTime, DAY_MS, Kept, PODNEST, Schedule, Thing, calls, recovery::save, store_of_team,
+    warnings_of,
 };
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
+use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, audit::mark, register_action};
 
 const MOST_KEPT: i64 = 10_000;
 
@@ -31,7 +33,8 @@ fn limit(field: &str, value: Option<i64>) -> Result<Option<i64>> {
     }
 }
 
-fn describe(plan: &backup_plans::Model, by_time: Option<ByTime>) -> Value {
+/// `calls` says which address it calls, without naming it.
+fn describe(plan: &backup_plans::Model, by_time: Option<ByTime>, calls: Option<String>) -> Value {
     let mut all = json!({
         "store_id": plan.store_id,
         "schedule": plan.schedule,
@@ -46,7 +49,17 @@ fn describe(plan: &backup_plans::Model, by_time: Option<ByTime>) -> Value {
         all["keep_weekly"] = weekly.into();
         all["keep_monthly"] = monthly.into();
     }
+    if let Some(calls) = calls {
+        all["call_url"] = calls.into();
+    }
     all
+}
+
+/// For an address that is not saved yet.
+const NEW_CALL: &str = "a new address";
+
+fn shown(sealed: &Option<Sealed>) -> Option<String> {
+    sealed.as_ref().map(mark)
 }
 
 fn changed_key(plan_id: &str) -> String {
@@ -71,7 +84,10 @@ pub(super) async fn forget<'a>(
 ) -> Result<()> {
     ByTime::forget(tx, plan_ids.clone()).await?;
     settings::Entity::delete_many()
-        .filter(settings::Column::Key.is_in(plan_ids.into_iter().map(changed_key)))
+        .filter(
+            settings::Column::Key
+                .is_in(plan_ids.into_iter().flat_map(|id| [changed_key(id), calls::key(id)])),
+        )
         .exec(&**tx)
         .await?;
     Ok(())
@@ -142,6 +158,26 @@ pub struct CreatePlan {
     row: backup_plan::Row,
     #[serde(default)]
     offline: bool,
+    /// What a person typed.
+    #[serde(default, with = "typed", skip_serializing_if = "Option::is_none")]
+    call_url: Option<Secret>,
+    /// What a deleted plan had. Only undo has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    call_sealed: Option<String>,
+}
+
+/// Keeps the real value. The arguments of an action are always sealed.
+mod typed {
+    use podnest_core::Secret;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(url: &Option<Secret>, to: S) -> Result<S::Ok, S::Error> {
+        url.as_ref().map(Secret::expose).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Secret>, D::Error> {
+        Option::deserialize(from)
+    }
 }
 
 /// The table's row, as it is saved for plans and undo.
@@ -205,12 +241,18 @@ impl CreatePlan {
             enabled: true,
             by_time: ByTime::default(),
         };
-        Self { row, offline: false }
+        Self { row, offline: false, call_url: None, call_sealed: None }
     }
 
     /// The newest of so many days, weeks and months, in place of a number or an age.
     pub fn by_time(mut self, by_time: ByTime) -> Self {
         self.row.by_time = by_time;
+        self
+    }
+
+    /// Calls this address after each good backup.
+    pub fn calling(mut self, url: Option<Secret>) -> Self {
+        self.call_url = url.filter(|url| !url.expose().trim().is_empty());
         self
     }
 
@@ -234,7 +276,11 @@ impl CreatePlan {
         thing.check_told(self.offline)?;
         let mut row = self.row.clone().into();
         let store = check(tx, &mut row, self.row.by_time, thing.team_id()).await?;
-        Ok((row, thing.warnings(&store)))
+        if let Some(url) = &self.call_url {
+            calls::check(&**tx, url, thing.team_id()).await?;
+        }
+        let warnings = thing.warnings(&**tx, &store).await?;
+        Ok((row, warnings))
     }
 
     /// For a service with files that is made together with this plan, so that it is not there yet.
@@ -246,7 +292,7 @@ impl CreatePlan {
     ) -> Result<(Value, Vec<String>)> {
         let mut row = self.row.clone().into();
         let store = check(tx, &mut row, self.row.by_time, team_id).await?;
-        Ok((describe(&row, self.row.by_time.any()), warnings_of(&store, false, true)))
+        Ok((describe(&row, self.row.by_time.any(), None), warnings_of(&store, false, true)))
     }
 }
 
@@ -274,16 +320,24 @@ impl Action for CreatePlan {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (row, warnings) = self.checked(tx).await?;
-        Ok(Change { after: describe(&row, self.row.by_time.any()), warnings, ..Default::default() })
+        let calls = self.call_url.is_some() || self.call_sealed.is_some();
+        let calls = calls.then(|| NEW_CALL.to_owned());
+        let after = describe(&row, self.row.by_time.any(), calls);
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (row, _) = self.checked(tx).await?;
         self.thing(tx).await?.check_part(cx, tx).await?;
         let by_time = self.row.by_time.any();
-        let expects = describe(&row, by_time);
+        let call = match &self.call_url {
+            Some(url) => Some(calls::seal(&cx.secrets, &self.row.id, url)?),
+            None => self.call_sealed.clone().map(Into::into),
+        };
+        let expects = describe(&row, by_time, shown(&call));
         backup_plans::Entity::insert(row.into_active_model()).exec_without_returning(&**tx).await?;
         ByTime::save(tx, &self.row.id, by_time).await?;
+        calls::save(tx, &self.row.id, call).await?;
         // Its ID may be much older: it waited for an approval, or comes back after it was deleted.
         save_changed(cx, tx, &self.row.id).await?;
         let args = json!({ "id": self.row.id });
@@ -338,6 +392,9 @@ pub struct PlanEdit {
     pub keep_weekly: Option<i64>,
     pub keep_monthly: Option<i64>,
     pub enabled: Option<bool>,
+    /// Called after each good backup. An empty text takes it away.
+    #[serde(default, with = "typed", skip_serializing_if = "Option::is_none")]
+    pub call_url: Option<Secret>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -348,6 +405,22 @@ pub struct ChangePlan {
 
 /// A plan with what it keeps by time.
 type Full = (backup_plans::Model, Option<ByTime>);
+
+impl PlanEdit {
+    /// What the plan calls after this change.
+    fn call(&self, cx: &Cx, id: &str, had: &Option<Sealed>) -> Result<Option<Sealed>> {
+        let Some(url) = &self.call_url else { return Ok(had.clone()) };
+        if url.expose().trim().is_empty() {
+            return Ok(None);
+        }
+        // The same address keeps its seal, so that the changes before this one can be undone.
+        let same = had.as_ref().filter(|old| {
+            let old = cx.secrets.open(old.as_str(), &calls::key(id));
+            old.is_ok_and(|old| old == url.expose().trim().as_bytes())
+        });
+        same.map_or_else(|| calls::seal(&cx.secrets, id, url), |old| Ok(old.clone())).map(Some)
+    }
+}
 
 impl ChangePlan {
     async fn rows(&self, tx: &WriteTx) -> Result<(Full, Full, Vec<String>)> {
@@ -372,8 +445,13 @@ impl ChangePlan {
             monthly: edit.keep_monthly.unwrap_or(before.monthly),
         };
         let store = check(tx, &mut new, keeps, thing.team_id()).await?;
+        if let Some(url) = &self.edit.call_url
+            && !url.expose().trim().is_empty()
+        {
+            calls::check(&**tx, url, thing.team_id()).await?;
+        }
         let moved = old.store_id != new.store_id;
-        let warnings = if moved { thing.warnings(&store) } else { Vec::new() };
+        let warnings = if moved { thing.warnings(&**tx, &store).await? } else { Vec::new() };
         Ok(((old, had), (new, keeps.any()), warnings))
     }
 }
@@ -403,7 +481,14 @@ impl Action for ChangePlan {
         if old.enabled && !new.enabled {
             warnings.push("No more backups are made until it is switched on again.".to_owned());
         }
-        Ok(Change { before: describe(&old, had), after: describe(&new, keeps), warnings })
+        let called = shown(&calls::saved(&**tx, &self.id).await?);
+        let calls = match &self.edit.call_url {
+            None => called.clone(),
+            Some(url) if url.expose().trim().is_empty() => None,
+            Some(_) => Some(NEW_CALL.to_owned()),
+        };
+        let (before, after) = (describe(&old, had, called), describe(&new, keeps, calls));
+        Ok(Change { before, after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -424,7 +509,11 @@ impl Action for ChangePlan {
         if runs(&old) != runs(&new) {
             save_changed(cx, tx, &self.id).await?;
         }
-        let expects = describe(&new, keeps);
+        let called = calls::saved(&**tx, &self.id).await?;
+        let calls = self.edit.call(cx, &self.id, &called)?;
+        let expects = describe(&new, keeps, shown(&calls));
+        let before = calls::call_url(&**tx, &cx.secrets, &self.id).await?;
+        calls::save(tx, &self.id, calls).await?;
         let row = new.into_active_model().reset_all();
         row.update(&**tx).await?;
         let had = had.unwrap_or_default();
@@ -438,6 +527,7 @@ impl Action for ChangePlan {
             keep_weekly: Some(had.weekly),
             keep_monthly: Some(had.monthly),
             enabled: Some(old.enabled),
+            call_url: self.edit.call_url.is_some().then(|| before.unwrap_or_default()),
         };
         let args = serde_json::to_value(Self { id: self.id.clone(), edit }).internal()?;
         Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
@@ -471,7 +561,8 @@ impl Action for DeletePlan {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let by_time = ByTime::of(&**tx, &self.id).await?;
         let (plan, _) = find(tx, &self.id).await?;
-        let before = describe(&plan, by_time);
+        let called = shown(&calls::saved(&**tx, &self.id).await?);
+        let before = describe(&plan, by_time, called);
         // Its place keeps the newest one only for a plan that is switched on.
         let off = backup_plans::Model { enabled: false, ..plan };
         let lost = Kept::load(&**tx).await?.lost(&off, by_time, SystemClock.now_ms());
@@ -497,7 +588,9 @@ impl Action for DeletePlan {
             by_time: ByTime::of(&**tx, &self.id).await?.unwrap_or_default(),
         };
         // It may have volumes by the time the plan comes back.
-        let again = PutBackPlan(CreatePlan { row, offline: true });
+        let called = calls::saved(&**tx, &self.id).await?;
+        let call_sealed = called.map(|sealed| sealed.as_str().to_owned());
+        let again = PutBackPlan(CreatePlan { row, offline: true, call_url: None, call_sealed });
         plan.delete(&**tx).await?;
         forget(tx, [&*self.id]).await?;
         let undo = Undo::Run {

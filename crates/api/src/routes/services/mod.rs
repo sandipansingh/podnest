@@ -2,6 +2,7 @@
 
 mod domains;
 mod logs;
+mod missing_env;
 pub mod trouble;
 mod usage;
 pub mod usage_history;
@@ -17,6 +18,7 @@ use axum::{
 use podnest_actions::{
     Ref, Target,
     areas::{
+        base_domains::Bases,
         compose::{
             ChangeCompose, DeleteCompose, RestartCompose, StackSettings, StartCompose, StopCompose,
         },
@@ -73,6 +75,8 @@ pub struct Service {
     /// The address that always shows the live deploy. Empty if visitors may not open
     /// it, and on another server, where it needs a domain of its own
     pub url: Option<String>,
+    /// The address below the base domain of its project or environment, next to `url`
+    pub base_url: Option<String>,
     /// Only for a database
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database: Option<DatabaseOverview>,
@@ -225,6 +229,7 @@ pub fn routes() -> Routes {
         .change::<StartDatabase>(routes!(start))
         .read(routes!(list_env_vars))
         .read(routes!(read_env_var))
+        .read(routes!(missing_env::read))
         .change::<CreateEnvVar>(routes!(create_env_var))
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
@@ -271,6 +276,7 @@ impl Service {
         };
         Self {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
+            base_url: None,
             url: domain
                 .filter(|_| service.kind != ServiceKind::Database)
                 .filter(|_| Reach::of(&service) == Reach::Public)
@@ -336,6 +342,7 @@ async fn list(
     let mut databases = overviews(db, &all).await?;
     let trouble = Trouble::load(db, &all, state.cx.clock.now_ms()).await?;
     let back = went_back(db, all).await?;
+    let bases = Bases::load(db).await?;
     let mut copies: HashMap<String, Vec<String>> = HashMap::new();
     for (service_id, server_id) in spread::all(db).await? {
         copies.entry(service_id).or_default().push(server_id);
@@ -345,8 +352,9 @@ async fn list(
         let source = SourceSpec::find(db, &found.service.id).await?;
         let database = databases.remove(&found.service.id);
         let copies_on = copies.remove(&found.service.id).unwrap_or_default();
+        let base_url = bases.address(&found.service).map(|host| format!("https://{host}"));
         let service = Service::new(&state, found, source, database, &stopped, &trouble, &back);
-        items.push(Service { copies_on, ..service });
+        items.push(Service { copies_on, base_url, ..service });
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -368,8 +376,10 @@ async fn read(
     let trouble = Trouble::load(db, &[&found.service], state.cx.clock.now_ms()).await?;
     let back = went_back(db, [&found.service]).await?;
     let copies_on = spread::copies_of(db, &id).await?;
+    let base_url = Bases::load(db).await?.address(&found.service);
+    let base_url = base_url.map(|host| format!("https://{host}"));
     let service = Service::new(&state, found, source, database, &stopped, &trouble, &back);
-    Ok(Json(Service { copies_on, ..service }))
+    Ok(Json(Service { copies_on, base_url, ..service }))
 }
 
 /// Create a service. Only apps and databases for now

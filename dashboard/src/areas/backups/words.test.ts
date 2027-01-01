@@ -3,6 +3,7 @@ import type { Backup, BackupPlan, Service } from '../../api/schema'
 import {
   backupStatus,
   canBeChecked,
+  canBeStopped,
   checkStatus,
   checkWarning,
   failures,
@@ -17,6 +18,7 @@ import {
   restoredText,
   restoreWarning,
   sizeText,
+  stopLines,
 } from './words'
 
 const at = Date.UTC(2026, 11, 31, 3, 0)
@@ -234,4 +236,20 @@ test('the next backup is the first of the plans that are on', () => {
   expect(nextPlan([])).toBeUndefined()
   expect(nextText(at + 5 * 3_600_000, at)).toBe('in 5 hours')
   expect(nextText(at, at)).toBe('now')
+})
+
+test('only a backup of its own that is not over can be stopped', () => {
+  expect(canBeStopped({ state: 'queued', reason: 'schedule' })).toBe(true)
+  expect(canBeStopped({ state: 'running', reason: 'manual' })).toBe(true)
+  expect(canBeStopped({ state: 'done', reason: 'manual' })).toBe(false)
+  expect(canBeStopped({ state: 'running', reason: 'before_restore' })).toBe(false)
+  expect(canBeStopped({ state: 'running', reason: 'upload' })).toBe(false)
+})
+
+test('the question before a stop says what happens to the app and the deploy', () => {
+  const app = { name: 'blog', kind: 'app' } as const
+  expect(stopLines({ reason: 'manual' }, service)).toHaveLength(1)
+  expect(stopLines({ reason: 'manual' }, { ...app, kind: 'compose', part: 'db' })).toHaveLength(1)
+  expect(stopLines({ reason: 'manual' }, app)[1]).toContain('blog is offline')
+  expect(stopLines({ reason: 'before_deploy' }, service)[1]).toContain('the live version stays')
 })

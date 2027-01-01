@@ -30,7 +30,7 @@ Before a server goes, you can move everything on it from one place:
    You can close it: the settings of each service say it too.
 
 Databases go first. Until both have moved, an app and its database cannot reach each other by name.
-This is newer than version 0.1.5-preview.7.
+This works from version 0.1.5-preview.11.
 
 ## Use the API
 

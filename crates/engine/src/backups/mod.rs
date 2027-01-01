@@ -5,6 +5,7 @@
 //! encryption, into the store: it is never written to this server's disk on the way.
 
 mod alert;
+mod call;
 mod check_store;
 pub mod download;
 mod feed;
@@ -14,6 +15,7 @@ mod keep;
 mod left_out;
 mod make;
 mod own;
+mod plain;
 mod project;
 mod recover;
 mod restore;

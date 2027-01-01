@@ -10,6 +10,7 @@ use utoipa::ToSchema;
 use super::{
     env_file::{read_env_file, read_old_env_file},
     file::{From as Source, PROFILES, Project, project_path, server_folder, shown_path},
+    fill::needed,
 };
 use crate::{
     Cx,
@@ -30,6 +31,9 @@ pub struct Web {
     pub service: String,
     /// The port it listens on
     pub port: u16,
+    /// It speaks only HTTPS there. Its certificate is not checked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub https: bool,
     /// Which of the project's own domains leads here. The domain itself is added like any other.
     /// Without one, the page has an address below the apps domain
     #[serde(default)]
@@ -67,7 +71,14 @@ fn start_page() -> String {
 
 impl Web {
     pub fn new(service: impl Into<String>, port: u16) -> Self {
-        Self { service: service.into(), port, host: None, path: start_page(), shares: None }
+        Self {
+            service: service.into(),
+            port,
+            https: false,
+            host: None,
+            path: start_page(),
+            shares: None,
+        }
     }
 }
 
@@ -187,6 +198,7 @@ impl Stack {
         let comes_with = |path: &String| {
             path.strip_prefix("./").is_some_and(|path| self.files.contains_key(path))
         };
+        checked.warnings.append(&mut checked.copies);
         checked.data.retain(|path| !comes_with(path));
         // Like in Docker Compose, the file .env next to it has values too.
         let beside = self.files.get(".env");
@@ -221,9 +233,7 @@ impl Stack {
         let (compose, files) = (self.compose.clone(), self.files.clone());
         let content = Content { compose, files, raw: BTreeMap::new() };
         settings.seal(cx, service_id, &content)?;
-        settings.count_text(self.compose.expose(), &|name| {
-            self.env.get(name).map(|value| value.expose().to_owned())
-        });
+        settings.count_content(&content, &self.env);
         Ok(settings)
     }
 }
@@ -236,6 +246,9 @@ pub struct Checked {
     /// What holds its data: its volumes, and the folders of the project that it can write.
     pub data: BTreeSet<String>,
     pub warnings: Vec<String>,
+    /// Which services run several times, and which do not although the file asks for it. Only for a
+    /// project without Docker Swarm.
+    pub copies: Vec<String>,
     /// The variables without a value.
     pub missing: BTreeSet<String>,
 }
@@ -296,6 +309,7 @@ pub fn check_file(
                 .to_owned(),
         );
     }
+    let copies = project.copies(open_ports, &BTreeSet::new()).1;
     warnings.extend(project.notes);
     let images = project
         .services
@@ -311,7 +325,7 @@ pub fn check_file(
         Source::Project(path) => Some(shown_path(path)),
         Source::Server(_) => None,
     });
-    Ok(Checked { images, data: data.collect(), warnings, missing: project.missing })
+    Ok(Checked { images, data: data.collect(), warnings, copies, missing: project.missing })
 }
 
 /// Fails if a folder has a wrong path, or lies in another one that the app can write.
@@ -453,6 +467,10 @@ pub struct StackSettings {
     /// and have no images for them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reads_profiles: bool,
+    /// Only in a deploy: the services that run more than once, and how often. Versions from before
+    /// run each once.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub copies: BTreeMap<String, u32>,
     /// The network name by which visitors reach a service that replaced another without a stop.
     /// The others have the name of their container.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -493,6 +511,7 @@ impl Default for StackSettings {
             not_a_website: None,
             run_once: BTreeSet::new(),
             reads_profiles: false,
+            copies: BTreeMap::new(),
             doors: BTreeMap::new(),
         }
     }
@@ -545,7 +564,8 @@ impl StackSettings {
 
     /// Saves what the services of a file may use together, or that this is not known.
     pub fn count(&mut self, project: Option<&Project>) {
-        let totals = project.map(|project| project.totals(self.memory_mb, self.swarm));
+        let totals =
+            project.map(|project| project.totals(self.memory_mb, self.swarm, &self.copies));
         self.total_memory_mb = totals.map(|(memory, _)| memory);
         self.total_cpu_milli = totals.and_then(|(_, cpu)| cpu);
     }
@@ -576,9 +596,21 @@ impl StackSettings {
     }
 
     /// The same before a deploy, when some values may still be missing. The deploy counts again.
-    pub fn count_text(&mut self, text: &str, env: &dyn Fn(&str) -> Option<String>) {
-        let env = |name: &str| env(name).or_else(|| Some("1".to_owned()));
-        self.count(Project::read(text, &env).ok().as_ref());
+    /// Values in the file `.env` next to it count too, like in Docker Compose.
+    pub fn count_content(&mut self, content: &Content, env: &BTreeMap<String, Secret>) {
+        let beside = content.files.get(".env");
+        let beside = beside.and_then(|text| read_env_file(text.expose(), env).ok());
+        let beside = beside.unwrap_or_default();
+        let env = |name: &str| {
+            env.get(name).or_else(|| beside.get(name)).map(|value| value.expose().to_owned())
+        };
+        let text = content.compose.expose();
+        // A made-up value must not take the place of the one that the file names for this case.
+        let needed = needed(text, &env);
+        let made_up =
+            |name: &str| env(name).or_else(|| needed.contains(name).then(|| "1".to_owned()));
+        let project = Project::read(text, &env).or_else(|_| Project::read(text, &made_up));
+        self.count(project.ok().as_ref());
     }
 
     pub fn check(&self) -> Result<()> {

@@ -39,7 +39,7 @@ Choose **Make a plan** on the same tab, or on the **Backups** page. A plan sets:
 - **Where to keep it.**
 - **How often:** every hour, day, week or month, or your own schedule in five cron fields.
 - **The time zone.** The times of the plan are read in this zone.
-- **Which ones to keep.** Either the newest ones, or, after version 0.1.5-preview.6, some by day,
+- **Which ones to keep.** Either the newest ones, or, from version 0.1.5-preview.7, some by day,
   week and month.
 
 With **The newest ones** you set how many to keep, and how many days to keep them. Older ones are
@@ -69,9 +69,27 @@ If a planned backup fails, Podnest tries again after 10 minutes, then after 1 ho
 4 hours. An app or project goes offline for its backup, so there it tries only once more, and not if
 the first try took over 10 minutes.
 
+**To stop a backup** that waits or runs, choose **Stop** in its row (from version
+0.1.5-preview.11). What was copied so far is removed,
+and an app or project that was offline for it runs again after a few seconds. Podnest does not try a
+stopped backup again, and a plan goes on at its next time. The copy from right before a restore cannot
+be stopped.
+
 Your team is told once that a plan fails, and again when this plan works. Another plan or a backup by
 hand does not count.
 Set up notifications to get that message.
+
+### Hear of it when the whole server is down
+
+If the server itself is down, Podnest cannot tell you that backups stopped. Another service can. From
+version 0.1.5-preview.11:
+
+1. Make a check at a service such as healthchecks.io, Cronitor or Uptime Kuma, and copy its address.
+2. Open the plan and paste it under **Address to call after each good backup**.
+
+Podnest then calls this address with a GET request after each good backup of this plan. If a call is
+missing, the other service tells you. Podnest tries the call three times. If it does not get through,
+the backup is still good. Podnest keeps the address like a password and never shows it again.
 
 ## Before each new version of an app
 
@@ -96,7 +114,11 @@ the project builds from a Dockerfile.
 - Accounts and their passwords stay as they are now. PostgreSQL gets a missing account back without a
   password. The others do not get it back.
 - MySQL, MariaDB and MongoDB are empty for a moment during a restore.
-- These backups cannot be downloaded.
+- You can load a file of `pg_dump`, `mysqldump` or `mongodump` into it with **Load a file**, from version
+  0.1.5-preview.11. Podnest reads it in a separate container and makes a backup of it. Restore that backup
+  to use it. If the server holds several databases, say which one. Everything in the file then belongs to
+  the account that the database belongs to now.
+- You can [download](/docs/databases/restore/#download-a-backup) them, from version 0.1.5-preview.11.
 - A plan for only the database does not back up the project's other files.
 - After a [lost server](/docs/operate/lost-server/), restore them yourself once the project runs.
 

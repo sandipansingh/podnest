@@ -3,10 +3,11 @@
 import { useNavigate } from '@tanstack/react-router'
 import { CornerDownLeft, Search } from 'lucide-react'
 import { type KeyboardEvent, useId, useRef, useState } from 'react'
-import { areas } from '../areas'
+import { areas, isUseful } from '../areas'
 import { screenOf } from '../areas/map/facts'
 import { AppTile } from '../areas/notes/AppTile'
 import { useProjects, useServices } from '../areas/projects/data'
+import { api } from '../api/client'
 import { find } from './find'
 import { useModal } from './modal'
 
@@ -22,6 +23,7 @@ export function Jump({ close }: { close: () => void }) {
   const [at, setAt] = useState(0)
   const projects = useProjects().data ?? []
   const services = useServices().data ?? []
+  const roles = api.useQuery('get', '/me').data?.teams ?? []
 
   const names = new Map(projects.map(({ id, name }) => [id, name]))
   const places: Place[] = [
@@ -38,7 +40,7 @@ export function Jump({ close }: { close: () => void }) {
       return [{ key: id, title: name, about: names.get(project_id) ?? '', to, of }]
     }),
     ...areas
-      .filter(({ nav }) => nav !== 'none')
+      .filter((area) => area.nav !== 'none' && isUseful(area, roles))
       .map(({ path, title }) => ({ key: path, title, about: 'Page', to: path })),
   ]
   const found = find(places, text, MOST)

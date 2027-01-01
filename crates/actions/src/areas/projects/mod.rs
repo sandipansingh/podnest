@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id, slug};
 use podnest_db::{
     WriteTx,
-    entities::{environments, projects, services, volumes},
-    kinds::EnvironmentKind,
+    entities::{deploys, environments, jobs, projects, services, volumes},
+    kinds::{DeployState, EnvironmentKind, JobState},
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait,
@@ -18,7 +18,14 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, areas::teams::limits, register_action};
+use crate::{
+    Action, Change, Cx, Ref, Risk, Target, Undo,
+    areas::{
+        deploys::{RUNNING, deploy_group},
+        teams::limits,
+    },
+    register_action,
+};
 
 /// Creates a project with one environment, "production".
 #[derive(Serialize, Deserialize)]
@@ -331,7 +338,8 @@ pub(crate) fn services_in<'a>(environments: impl IntoIterator<Item = &'a str>) -
         .into_query()
 }
 
-/// Moves services and their volumes into or out of the bin.
+/// Moves services and their volumes into or out of the bin. What is still being built of them stops,
+/// because nobody could stop it there, and the next app waits for its place.
 pub(crate) async fn move_services(
     cx: &Cx,
     tx: &WriteTx,
@@ -347,6 +355,17 @@ pub(crate) async fn move_services(
         .into_tuple()
         .all(&**tx)
         .await?;
+    if to.is_some() {
+        let moved: Vec<String> = services::Entity::find()
+            .select_only()
+            .column(services::Column::Id)
+            .filter(services::Column::Id.in_subquery(ids.clone()))
+            .filter(same_time(services::Column::DeletedAt, from))
+            .into_tuple()
+            .all(&**tx)
+            .await?;
+        stop_deploys(tx, &moved, "It was deleted before this deploy was over.").await?;
+    }
     volumes::Entity::update_many()
         .col_expr(volumes::Column::DeletedAt, Expr::value(to))
         .filter(volumes::Column::ServiceId.in_subquery(ids.clone()))
@@ -362,6 +381,25 @@ pub(crate) async fn move_services(
     for server in servers {
         repair(cx, tx, server).await?;
     }
+    Ok(())
+}
+
+/// Stops all deploys of these services that are not over.
+pub(crate) async fn stop_deploys(tx: &WriteTx, ids: &[String], reason: &str) -> Result<()> {
+    deploys::Entity::update_many()
+        .col_expr(deploys::Column::State, Expr::value(DeployState::Canceled))
+        .col_expr(deploys::Column::Reason, Expr::value(reason))
+        .filter(deploys::Column::ServiceId.is_in(ids))
+        .filter(deploys::Column::State.is_in(RUNNING))
+        .exec(&**tx)
+        .await?;
+    // A running build learns it with its next heartbeat, and removes what it made.
+    jobs::Entity::update_many()
+        .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
+        .filter(jobs::Column::GroupKey.is_in(ids.iter().map(|id| deploy_group(id))))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .exec(&**tx)
+        .await?;
     Ok(())
 }
 

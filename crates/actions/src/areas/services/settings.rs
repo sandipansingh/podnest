@@ -58,8 +58,29 @@ pub struct AppSettings {
     /// Runs once in each new version before it goes live, such as database migrations. If it fails,
     /// the old version stays. It runs in a shell, with the app's env vars and network.
     pub before_live_command: Option<String>,
+    /// After how many minutes `before_live_command` is stopped and the deploy fails, 1 to 1440. Empty
+    /// means 60.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_live_minutes: Option<u32>,
+    /// Runs once in each new version right after it went live, such as to fill a cache. If it fails,
+    /// the version stays live and its deploy says so. Not when going back. It runs in a shell inside
+    /// the app's container.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_live_command: Option<String>,
+    /// A new push also stops a build of this app that an older push started. Off, the older one still
+    /// goes live first. A deploy whose image is finished always goes on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub newest_build_only: bool,
+    /// Leaves the folder `.git` in the code for a build from a Dockerfile, such as for `git rev-parse
+    /// HEAD`. It holds only the commit that is deployed, and no sign-in.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_git: bool,
     /// The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.
     pub port: Option<u16>,
+    /// The app speaks only HTTPS at its port, so Podnest asks it over HTTPS too. Its certificate is
+    /// not checked, because nobody outside of the server can come between the two. Only with one copy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub https_inside: bool,
     /// A deploy goes live when this address answers with anything below 500.
     pub health_path: String,
     pub health_timeout_seconds: u32,
@@ -83,9 +104,16 @@ pub struct AppSettings {
     /// database that it runs in the same environment. With another one, leave this off if new
     /// versions change the structure.
     pub undo_on_errors: bool,
+    /// Nothing of it runs but its scheduled jobs, each in a container of its own made from the live
+    /// version. A deploy then only builds the new version. Needs `reach` to be `nobody`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_jobs: bool,
     /// Stops the live version before a new one starts, for an app that locks its files or may run only
     /// once. The app is offline meanwhile. If the new version does not work, the live one starts again.
     pub stop_first: bool,
+    /// Nothing that is pushed starts a deploy, and Podnest does not look for new commits. A person,
+    /// the API and deploy hooks still deploy. Previews go on.
+    pub deploy_by_hand: bool,
     #[serde(skip_serializing_if = "is_usual")]
     pub docker: Box<DockerOptions>,
 }
@@ -244,7 +272,12 @@ impl Default for AppSettings {
             start_command: None,
             start_arguments: None,
             before_live_command: None,
+            before_live_minutes: None,
+            after_live_command: None,
+            newest_build_only: false,
+            keep_git: false,
             port: None,
+            https_inside: false,
             health_path: "/".to_owned(),
             health_timeout_seconds: 60,
             memory_mb: 512,
@@ -254,7 +287,9 @@ impl Default for AppSettings {
             save_database: false,
             docker: Box::default(),
             undo_on_errors: false,
+            only_jobs: false,
             stop_first: false,
+            deploy_by_hand: false,
         }
     }
 }
@@ -285,6 +320,19 @@ impl AppSettings {
         json!(Self { dockerfile: None, ..self.clone() })
     }
 
+    fn check_https(&self) -> Result<()> {
+        let several = self.copies > 1 || self.most_copies.is_some_and(|most| most > 1);
+        let files = self.output_dir.is_some() || matches!(self.build, BuildMethod::Static { .. });
+        let why = match (several, files) {
+            (true, _) => "It works only with one copy of the app.",
+            (_, true) => {
+                "Podnest serves the finished files of a website itself, without HTTPS inside."
+            }
+            _ => return Ok(()),
+        };
+        Err(wrong("https_inside", why))
+    }
+
     fn check(&self) -> Result<()> {
         if self.port == Some(0) {
             return Err(wrong("port", "It must be between 1 and 65535."));
@@ -310,6 +358,9 @@ impl AppSettings {
             let why = format!("It must be between the number of copies and {MOST_COPIES}.");
             return Err(wrong("most_copies", &why));
         }
+        if self.https_inside {
+            self.check_https()?;
+        }
         self.docker.check(self.memory_mb)?;
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("start_command", "It is empty. Remove it to use the default."));
@@ -328,6 +379,15 @@ impl AppSettings {
         if self.before_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("before_live_command", "It is empty. Remove it to run nothing."));
         }
+        if self.before_live_minutes.is_some_and(|minutes| !(1..=1440).contains(&minutes)) {
+            return Err(wrong(
+                "before_live_minutes",
+                "It must be between 1 and 1440, which is a day.",
+            ));
+        }
+        if self.after_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
+            return Err(wrong("after_live_command", "It is empty. Remove it to run nothing."));
+        }
         if self.patch.as_deref().is_some_and(|patch| patch.trim().is_empty()) {
             return Err(wrong("patch", "It is empty. Remove it to change nothing."));
         }
@@ -339,6 +399,9 @@ impl AppSettings {
                 "reach",
                 "A folder of finished files is a website, so it needs visitors.",
             ));
+        }
+        if self.only_jobs && self.reach != Reach::Nobody {
+            return Err(wrong("only_jobs", "Nobody can open an app that only has scheduled jobs."));
         }
         BaseImage::check(&self.base_images)?;
         PrivateSubmodule::check(&self.submodules)?;
@@ -490,7 +553,16 @@ pub fn copies(settings: &Value) -> u16 {
     copies.unwrap_or(1).clamp(1, MOST_COPIES)
 }
 
+/// Whether nothing of an app runs but its scheduled jobs.
+pub fn only_jobs(settings: &Value) -> bool {
+    settings["only_jobs"] == true
+}
+
 /// How many there can be while the app is busy.
+pub fn is_by_hand(service: &services::Model) -> bool {
+    service.kind == ServiceKind::App && service.settings.0["deploy_by_hand"] == true
+}
+
 pub fn most_copies(settings: &Value) -> u16 {
     let most = settings["most_copies"].as_u64().and_then(|most| most.try_into().ok());
     most.unwrap_or(1).clamp(copies(settings), MOST_COPIES)
@@ -510,6 +582,21 @@ mod tests {
             let all = json!({ "build": { "method": method }, "build_on": "build_server" });
             assert_eq!(AppSettings::read(&all).unwrap().build_on, BuildPlace::BuildServer);
         }
+    }
+
+    #[test]
+    fn https_inside_is_only_for_one_copy_of_a_program() {
+        let with = |more: Value| {
+            let mut all = json!({ "https_inside": true });
+            all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            AppSettings::read(&all)
+        };
+        assert!(with(json!({})).unwrap().https_inside);
+        assert!(with(json!({ "copies": 2 })).is_err());
+        assert!(with(json!({ "most_copies": 2 })).is_err());
+        assert!(with(json!({ "output_dir": "dist" })).is_err());
+        // Apps from before keep the settings that they have.
+        assert!(!AppSettings::default().shown().to_string().contains("https_inside"));
     }
 
     #[test]

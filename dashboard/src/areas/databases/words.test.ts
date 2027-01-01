@@ -1,6 +1,14 @@
 import { expect, test } from 'vitest'
 import type { Database, Engine, Place } from './data'
-import { find, inOrder, memoryText, ownComputer, processorText, versionsText } from './words'
+import {
+  find,
+  inOrder,
+  memoryText,
+  newDatabaseWith,
+  ownComputer,
+  processorText,
+  versionsText,
+} from './words'
 
 test('memory reads as a person says it', () => {
   expect(memoryText(undefined)).toBe('1 GB')
@@ -65,4 +73,9 @@ test('the kinds that most people look for come first', () => {
 test('the version to take is named', () => {
   expect(versionsText(['18', '19', '17'])).toBe('18 recommended, also 19, 17')
   expect(versionsText(['latest'])).toBe('Version latest')
+})
+
+test('the new database for moved data has the version of the image', () => {
+  expect(newDatabaseWith('17')).toBe('with version 17 and the same image')
+  expect(newDatabaseWith(null)).toContain('made from the official one')
 })

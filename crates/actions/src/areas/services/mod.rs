@@ -34,8 +34,8 @@ use crate::{
         previews::open_copies,
         projects::move_services,
         servers::check_place,
-        spread::{copies_of, refuse_servers, refuse_several},
-        teams::limits,
+        spread::{copies_of, refuse_servers, refuse_servers_with_https, refuse_several},
+        teams::{app_defaults::AppDefaults, limits},
         volumes::beside_folders,
     },
     mark, register_action,
@@ -47,7 +47,7 @@ pub use dockerfile::{FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_
 pub(crate) use dockerfile::{refused_dockerfile, seal_dockerfile};
 pub use settings::{
     AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, PrivateSubmodule, Reach, copies,
-    free_domain, most_copies,
+    free_domain, is_by_hand, most_copies, only_jobs,
 };
 pub use source::SourceSpec;
 pub use start::start_line;
@@ -123,6 +123,15 @@ impl CreateService {
         let pasted = || self.dockerfile.as_ref().map(|_| SourceSpec::of(SourceKind::Inline));
         self.source.clone().or_else(pasted)
     }
+
+    /// What was asked for, and for the rest what the team wants for new apps.
+    async fn settings(&self, tx: &WriteTx, team_id: &str) -> Result<Value> {
+        let defaults = AppDefaults::of(&**tx, team_id).await?;
+        // `null` says that the app shall have the usual one.
+        let defaults = defaults.settings().filter(|(name, _)| !self.settings.contains_key(*name));
+        let defaults: Value = defaults.collect();
+        Ok(merge(&defaults, &self.settings))
+    }
 }
 
 register_action!(CreateService);
@@ -161,7 +170,7 @@ impl Action for CreateService {
             source.check(tx, &team_id).await?;
         }
         let name = clean_name(&self.name)?;
-        let settings = merge(&json!({}), &self.settings);
+        let settings = self.settings(tx, &team_id).await?;
         let read = AppSettings::read(&settings)?;
         check_pasted(source.as_ref(), &read, &self.settings, self.dockerfile.as_ref())?;
         BaseImage::check_connections(&read.base_images, tx, &team_id).await?;
@@ -184,7 +193,8 @@ impl Action for CreateService {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let name = clean_name(&self.name)?;
-        let mut settings = merge(&json!({}), &self.settings);
+        let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+        let mut settings = self.settings(tx, &team_id).await?;
         if let Some(text) = &self.dockerfile {
             settings[dockerfile::KEY] = json!(seal_dockerfile(cx, &self.id, text)?);
         }
@@ -354,6 +364,9 @@ impl Action for ChangeService {
             }
             if most_copies(&merged) > most_copies(&found.service.settings.0) {
                 refuse_several(tx, &self.id).await?;
+            }
+            if settings.https_inside {
+                refuse_servers_with_https(tx, &self.id).await?;
             }
             if settings.most_copies.is_some() {
                 refuse_servers(tx, &self.id).await?;

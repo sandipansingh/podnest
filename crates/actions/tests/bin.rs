@@ -6,7 +6,10 @@ use podnest_actions::{
     Cx, Outcome,
     areas::{
         audit::{BinKind, KEPT_MS, PurgeItem, Removed, empty_bin, empty_now},
+        deploys::CreateDeploy,
+        environments::DeleteEnvironment,
         projects::{CreateProject, DeleteProject, RestoreProject},
+        services::{DeleteService, RestoreService},
     },
     run,
     testing::Team,
@@ -15,7 +18,8 @@ use podnest_actions::{
 use podnest_db::{
     Db,
     entities::*,
-    kinds::JobKind,
+    kinds::{DeployState, JobKind, JobState},
+    queue,
     sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder},
     testing::both,
 };
@@ -431,4 +435,76 @@ async fn only_an_owner_or_podnest_itself_removes_something_for_good() {
         assert_eq!(project_ids(&db).await, Vec::<String>::new());
     })
     .await;
+}
+
+#[tokio::test]
+async fn what_is_deleted_during_its_build_does_not_hold_up_other_apps() {
+    for what in ["app", "environment", "project"] {
+        both(|db| async move {
+            let (cx, team) = Team::new(db.clone()).await;
+            let gone = project(&cx, &team, "gone").await;
+            project(&cx, &team, "next").await;
+            let source = "INSERT INTO sources (id, service_id, kind, repo) VALUES \
+                          ('src_1', 'svc_gone', 'image', 'nginx'), \
+                          ('src_2', 'svc_next', 'image', 'nginx')";
+            sql(&db, source).await;
+            // Their values are not really sealed.
+            sql(&db, "DELETE FROM env_vars").await;
+            let deploy = async |app: &str| {
+                let new = CreateDeploy::new(app, None);
+                let done = run(&cx, &team.owner, new).await.unwrap();
+                let Outcome::Done { value, .. } = done else { panic!("it waits") };
+                value.id
+            };
+            let claim = async || {
+                let clock = &*cx.clock;
+                let kind = JobKind::Deploy;
+                queue::claim(&db, clock, "worker", "srv_local", kind, 1).await.unwrap()
+            };
+            let build = deploy("svc_gone").await;
+            let job = claim().await.unwrap();
+            sql(&db, &format!("UPDATE deploys SET state = 'building' WHERE id = '{build}'")).await;
+            let next = deploy("svc_next").await;
+            assert!(claim().await.is_none(), "one is built at a time");
+
+            let environment = environments::Entity::find()
+                .filter(environments::Column::ProjectId.eq(&gone))
+                .one(db.read())
+                .await
+                .unwrap()
+                .unwrap();
+            match what {
+                "app" => {
+                    run(&cx, &team.owner, DeleteService { id: "svc_gone".into() }).await.map(drop)
+                }
+                "environment" => {
+                    sql(&db, "UPDATE environments SET kind = 'standard'").await;
+                    run(&cx, &team.owner, DeleteEnvironment { id: environment.id }).await.map(drop)
+                }
+                _ => run(&cx, &team.owner, DeleteProject { id: gone }).await.map(drop),
+            }
+            .unwrap();
+            let state = async |id: &str| {
+                let row = deploys::Entity::find_by_id(id).one(db.read()).await.unwrap().unwrap();
+                (row.state, row.reason)
+            };
+            let (now, reason) = state(&build).await;
+            assert_eq!(now, DeployState::Canceled, "{what}");
+            assert!(reason.unwrap().contains("deleted"), "{what}");
+            let job = jobs::Entity::find_by_id(job.id).one(db.read()).await.unwrap().unwrap();
+            assert_eq!(job.state, JobState::Canceled, "{what}");
+            // The version that was live is there again when the app comes back.
+            assert_eq!(state("dep_gone").await.0, DeployState::Ready, "{what}");
+            assert_eq!(claim().await.unwrap().payload["deploy_id"], next, "{what}");
+
+            if what == "app" {
+                // Coming back stops nothing.
+                sql(&db, "UPDATE deploys SET state = 'building' WHERE service_id = 'svc_next'")
+                    .await;
+                run(&cx, &team.owner, RestoreService { id: "svc_gone".into() }).await.unwrap();
+                assert_eq!(state(&next).await.0, DeployState::Building);
+            }
+        })
+        .await;
+    }
 }

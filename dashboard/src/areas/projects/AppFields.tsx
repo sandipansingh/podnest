@@ -6,7 +6,7 @@ import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
 import { PastedBuild } from './PastedDockerfile'
 import { PrivateSubmodules } from './PrivateSubmodules'
-import { type Reach, ReachChoice } from './Reach'
+import { type Reach, ReachChoice, choiceOf } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
 import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
@@ -22,6 +22,8 @@ export const SETTINGS = [
   'reach',
   'start_command',
   'before_live_command',
+  'before_live_minutes',
+  'after_live_command',
   'port',
   'health_path',
   'health_timeout_seconds',
@@ -48,7 +50,9 @@ type Props = {
 /** How an app is built and run. `settingsOf` reads what was written. */
 export function AppFields({ settings = {}, error, builds, pasted, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
-  const [reach, setReach] = useState(settings.reach ?? 'public')
+  const [choice, setChoice] = useState(choiceOf(settings))
+  const reach = choice === 'jobs' ? 'nobody' : choice
+  const only_jobs = choice === 'jobs'
   return (
     <>
       {builds && (
@@ -76,21 +80,36 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
         </FieldGroup>
       )}
       <FieldGroup title="Start" about="What runs, and when a new version may go live.">
-        <ReachChoice saved={settings.reach} value={reach} choose={setReach} error={error} />
-        <Field
-          label="Start command"
-          name="start_command"
-          defaultValue={settings.start_command ?? ''}
-          hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}. With several commands joined by ; write exec before the last one. Then the app can finish its work when it is stopped.`}
+        <ReachChoice
+          saved={app && choiceOf(settings)}
+          value={choice}
+          choose={setChoice}
           error={error}
         />
-        <Field
-          label="Arguments for the image’s own program"
-          name="start_arguments"
-          defaultValue={settings.start_arguments ?? ''}
-          hint="Instead of a start command, such as tunnel run. Also works for images without a shell. Names of env vars such as $PORT are not replaced here."
-          error={error}
-        />
+        {only_jobs ? (
+          // They mean nothing now, and stay for a later change of mind.
+          <>
+            <input type="hidden" name="start_command" value={settings.start_command ?? ''} />
+            <input type="hidden" name="start_arguments" value={settings.start_arguments ?? ''} />
+          </>
+        ) : (
+          <>
+            <Field
+              label="Start command"
+              name="start_command"
+              defaultValue={settings.start_command ?? ''}
+              hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}. With several commands joined by ; write exec before the last one. Then the app can finish its work when it is stopped.`}
+              error={error}
+            />
+            <Field
+              label="Arguments for the image’s own program"
+              name="start_arguments"
+              defaultValue={settings.start_arguments ?? ''}
+              hint="Instead of a start command, such as tunnel run. Also works for images without a shell. Names of env vars such as $PORT are not replaced here."
+              error={error}
+            />
+          </>
+        )}
         <Field
           label="Command before going live"
           name="before_live_command"
@@ -98,11 +117,29 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
           error={error}
         />
+        <Field
+          label="Minutes the command before going live may take"
+          name="before_live_minutes"
+          type="number"
+          min={1}
+          max={1440}
+          defaultValue={settings.before_live_minutes ?? ''}
+          hint="Empty means 60. At the limit it is stopped, and the old version stays."
+          error={error}
+        />
+        <Field
+          label="Command after going live"
+          name="after_live_command"
+          defaultValue={settings.after_live_command ?? ''}
+          hint="Runs once inside each new version after visitors see it, such as to fill a cache. If it fails, the version stays live and the deploy says so. Not when going back."
+          error={error}
+        />
         {reach === 'nobody' ? (
           <>
             {/* They mean nothing now, and stay for a later change of mind. */}
             <input type="hidden" name="port" value={settings.port ?? ''} />
             <input type="hidden" name="health_path" value={settings.health_path ?? '/'} />
+            {settings.https_inside && <input type="hidden" name="https_inside" value="on" />}
           </>
         ) : (
           <>
@@ -130,31 +167,61 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
             />
           </>
         )}
-        <Field
-          label={
-            reach === 'nobody'
-              ? 'Seconds to wait until it keeps running'
-              : 'Seconds to wait for the health check'
-          }
-          name="health_timeout_seconds"
-          type="number"
-          required
-          min={1}
-          max={3600}
-          defaultValue={settings.health_timeout_seconds ?? 60}
-          error={error}
-        />
+        {only_jobs ? (
+          <input
+            type="hidden"
+            name="health_timeout_seconds"
+            value={settings.health_timeout_seconds ?? 60}
+          />
+        ) : (
+          <Field
+            label={
+              reach === 'nobody'
+                ? 'Seconds to wait until it keeps running'
+                : 'Seconds to wait for the health check'
+            }
+            name="health_timeout_seconds"
+            type="number"
+            required
+            min={1}
+            max={3600}
+            defaultValue={settings.health_timeout_seconds ?? 60}
+            error={error}
+          />
+        )}
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
         <div className="@xl:col-span-2">
           <Check
-            label="Stop the old version first"
-            name="stop_first"
-            defaultChecked={settings.stop_first ?? false}
-            hint="For an app that locks its data folder, or that may run only once, such as a chat bot. It is offline until the new version works. If that one fails, the old version starts again."
+            label="Build only the newest push"
+            name="newest_build_only"
+            defaultChecked={settings.newest_build_only ?? false}
+            hint="A new push stops a build that an older push started. If you push more often than a build takes, no version goes live until you pause."
           />
         </div>
+        {only_jobs ? (
+          settings.stop_first && <input type="hidden" name="stop_first" value="on" />
+        ) : (
+          <div className="@xl:col-span-2">
+            <Check
+              label="Stop the old version first"
+              name="stop_first"
+              defaultChecked={settings.stop_first ?? false}
+              hint="For an app that locks its data folder, or that may run only once, such as a chat bot. It is offline until the new version works. If that one fails, the old version starts again."
+            />
+          </div>
+        )}
+        {reach !== 'nobody' && (
+          <div className="@xl:col-span-2">
+            <Check
+              label="The app speaks only HTTPS inside"
+              name="https_inside"
+              defaultChecked={settings.https_inside ?? false}
+              hint="For a program that refuses plain HTTP at its port. Its own certificate is not checked. Works with one copy of the app."
+            />
+          </div>
+        )}
         {reach === 'public' ? (
           <div className="@xl:col-span-2">
             <UndoOnErrors settings={settings} app={app} />
@@ -172,7 +239,7 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           required
           min={16}
           defaultValue={settings.memory_mb ?? 512}
-          hint="An app that uses more is restarted."
+          hint={only_jobs ? 'Each job may use this much.' : 'An app that uses more is restarted.'}
           error={error}
         />
         <Field
@@ -185,7 +252,8 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           hint="Such as 0.5. Empty means no limit."
           error={error}
         />
-        <Copies settings={settings} reach={reach} error={error} app={app} />
+        {/* Without its fields, the number of copies stays as it is. */}
+        {!only_jobs && <Copies settings={settings} reach={reach} error={error} app={app} />}
       </FieldGroup>
     </>
   )
@@ -299,6 +367,14 @@ function Build({ settings, error }: { settings: Partial<AppSettings>; error: unk
           />
         </>
       )}
+      {['auto', 'dockerfile'].includes(method) && (
+        <Check
+          name="keep_git"
+          defaultChecked={settings.keep_git ?? false}
+          label="Keep the Git folder for the build"
+          hint="Only with a Dockerfile, such as for git rev-parse HEAD. It holds one commit and no history. Do not copy it into a folder that visitors can see."
+        />
+      )}
       {method === 'static' && (
         <>
           <Field
@@ -373,16 +449,17 @@ export function GitFields({ source, error, branches = [], noun = 'app' }: GitPro
         name="root_dir"
         autoCapitalize="none"
         defaultValue={source?.root_dir ?? ''}
-        hint={`For a repository with several ${noun}s, such as ${noun}s/web.`}
+        hint={`For a repository with several ${noun}s, such as ${noun}s/web.${noun === 'app' ? ' The build gets only this folder.' : ''}`}
         error={error}
       />
     </>
   )
 }
 
-/** What of a repository deploys the app by itself. */
-export function DeployWhen({ source, error }: { source: SourceSpec; error: unknown }) {
-  const [on, setOn] = useState(source.tag_pattern ? 'tag' : 'push')
+/** What of a repository deploys the app by itself. Without `byHand`, "nothing" is no choice. */
+export function DeployWhen(props: { source: SourceSpec; byHand?: boolean; error: unknown }) {
+  const { source, byHand, error } = props
+  const [on, setOn] = useState(byHand ? 'hand' : source.tag_pattern ? 'tag' : 'push')
   return (
     <>
       <Select
@@ -390,12 +467,17 @@ export function DeployWhen({ source, error }: { source: SourceSpec; error: unkno
         name="deploy_on"
         value={on}
         onChange={(event) => setOn(event.target.value)}
-        hint={`Needs a connection to the Git host, with its messages switched on, or the choice under “Without a webhook”.${on === 'push' ? ' A commit with [skip ci], [no ci] or [skip deploy] in its message is not deployed.' : ''}`}
+        hint={
+          on === 'hand'
+            ? 'Only “Deploy” in Podnest, the API and deploy hooks start one. Previews go on.'
+            : `Needs a connection to the Git host, with its messages switched on, or the choice under “Without a webhook”.${on === 'push' ? ' A commit with [skip ci], [no ci] or [skip deploy] in its message is not deployed.' : ''}`
+        }
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>
+        {byHand !== undefined && <option value="hand">Nothing, only when I press Deploy</option>}
       </Select>
-      {on === 'tag' ? (
+      {on === 'hand' ? null : on === 'tag' ? (
         <Field
           label="Tags that deploy"
           name="tag_pattern"

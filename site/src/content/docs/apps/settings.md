@@ -11,10 +11,12 @@ Open an app and choose **Settings**. The next deploy uses what you save.
 |---|---|
 | **Start command** | Empty means the one that the build finds. See [Stopping well](#stopping-well) |
 | **Arguments for the image's own program** | Instead of a start command, such as `tunnel run` for an image that has no shell. Env vars such as `$PORT` are not replaced here |
-| **Command before going live** | Runs once in each new version, such as database migrations. If it fails, the old version stays |
+| **Command before going live** | Runs once in each new version, such as database migrations. If it fails, the old version stays. After 60 minutes it is stopped, or after the limit you set, up to 1440 minutes |
+| **Command after going live** | Runs once inside each new version after visitors see it, such as to fill a cache. If it fails, the version stays live and the deploy says why. It does not run when you go back, and it needs `/bin/sh` in the image. After an hour it is stopped |
 | **Port** | Also given to the app as `PORT`. Empty means the variable `PORT`, then the image's port, then 8080 |
 | **Health check path** | A new version goes live when this answers without a server error. The default is `/` |
 | **Seconds to wait for the health check** | The default is 60 |
+| **The app speaks only HTTPS inside** | For a program that refuses plain HTTP at its port. Podnest then asks it over HTTPS and does not check its own certificate. Off by default, and only for an app with one copy. It counts from the next deploy. A domain that leads to another port of the app uses plain HTTP |
 | **Memory in MB** | The default is 512. An app that uses more is restarted |
 | **Processor cores** | Such as `0.5`. Empty means no limit |
 
@@ -46,7 +48,7 @@ health_path = "/healthz"
 before_live_command = "npm run migrate"
 ```
 
-The file may set `build`, `install_command`, `build_command`, `output_dir`, `start_command`, `before_live_command`, `port`, `health_path`,
+The file may set `build`, `install_command`, `build_command`, `output_dir`, `start_command`, `before_live_command`, `after_live_command`, `port`, `health_path`,
 `health_timeout_seconds`, `memory_mb` and `cpu_milli` (1000 is one core). It cannot raise memory or
 cores above what is saved in Podnest, and it cannot set env vars.
 

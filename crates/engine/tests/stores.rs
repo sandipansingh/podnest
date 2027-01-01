@@ -135,6 +135,39 @@ fn an_app_gets_the_value_of_each_deploy() {
 }
 
 #[test]
+fn a_value_can_use_others() {
+    run(async {
+        let world = World::new().await;
+        let vault = Vault::new(&world).await;
+        let app = world.app("shop").await;
+        app.push(&[("Dockerfile", SHOWS)]);
+        vault.holds("first-value-1 ${{REGION}}").await;
+        world.act(vault.var(ScopeType::Environment, &world.environment, "KEY")).await;
+        let typed = "${{REGION}}: ${{KEY}} ${REGION}";
+        let mut var = CreateEnvVar::new(ScopeType::Service, &app.id, "API_KEY", typed.into());
+        var.secret = false;
+        world.act(var).await;
+
+        // The reason says what to do.
+        let failed = app.deploy().await;
+        assert_eq!(failed.state, DeployState::Failed);
+        let reason = failed.reason.unwrap();
+        assert!(reason.contains("API_KEY uses ${{REGION}}, but"), "{reason}");
+
+        let mut region = CreateEnvVar::new(ScopeType::Service, &app.id, "REGION", "europe".into());
+        region.secret = false;
+        world.act(region).await;
+        let first = app.deploy().await;
+        assert_eq!((first.state, first.reason.as_deref()), (DeployState::Ready, None));
+        // What a store gives is not read again.
+        let text = "europe: first-value-1 ${{REGION}} ${REGION}";
+        assert_eq!(app.visit("/").await, shown(text));
+        let hidden = hidden_of_deploy(&world.cx, &first.id).await.unwrap();
+        assert_eq!(hidden.hide(text), "***");
+    });
+}
+
+#[test]
 fn a_store_that_does_not_answer_can_be_given_up() {
     run(async {
         let world = World::new().await;

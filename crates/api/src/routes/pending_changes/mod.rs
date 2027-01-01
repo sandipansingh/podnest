@@ -15,6 +15,7 @@ use podnest_actions::{
 };
 use podnest_db::{
     entities::{api_keys, users},
+    kinds::ServiceKind,
     sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
 };
 use serde::Serialize;
@@ -43,6 +44,8 @@ pub struct PendingChanges {
     pub complete: bool,
     /// Whether a deploy that is not over yet has all of these changes
     pub on_its_way: bool,
+    /// Whether `POST /services/{id}/apply-env` can bring them to visitors without a new build
+    pub without_build: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -83,6 +86,7 @@ async fn read(
     let db = state.cx.db.read();
     let found = Found::find_active(db, &id).await?;
     caller.require("services.read", &found.target())?;
+    let is_app = found.service.kind == ServiceKind::App;
     let mut all = pending_changes::find(&state.cx, db, &found).await?;
 
     let may = |permission: &str, kind| {
@@ -123,6 +127,7 @@ async fn read(
         not_compared: all.not_compared,
         complete: all.complete,
         on_its_way: all.on_its_way,
+        without_build: is_app && all.needs_build.is_none(),
     }))
 }
 

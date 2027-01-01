@@ -1,4 +1,7 @@
-use super::cloud::Rented;
+use super::{
+    cloud::Rented,
+    new_key::{NextKey, OldKey},
+};
 use anyhow::{Context, anyhow};
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, secret::for_sealing};
 use podnest_db::{entities::servers, values::Sealed};
@@ -22,6 +25,12 @@ pub struct Credentials {
     /// If Podnest ordered it from a cloud.
     #[serde(default)]
     pub rented: Option<Rented>,
+    /// The key that takes the place of this one at the next check.
+    #[serde(default)]
+    pub next: Option<NextKey>,
+    /// Keys from before that `engine` still has to take off the server.
+    #[serde(default)]
+    pub retired: Vec<OldKey>,
 }
 
 impl Credentials {
@@ -57,6 +66,8 @@ impl Credentials {
             host_key: None,
             confirmed: None,
             rented: None,
+            next: None,
+            retired: Vec::new(),
         })
     }
 

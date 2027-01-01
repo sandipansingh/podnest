@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { choose, pack, type Picked, withoutTop } from './pack'
+import { choose, mayMissHidden, pack, type Picked, withoutTop } from './pack'
 
 const picked = (path: string, text = 'x'): Picked => ({ path, file: new File([text], 'a') })
 const paths = (all: Picked[]) => all.map(({ path }) => path)
@@ -110,4 +110,13 @@ test('the archive holds the files, with long names and which ones are programs',
     { path: 'start.sh', mode: '0000755', content: '#!/bin/sh\n' },
     { path: long, mode: '0000644', content: 'y'.repeat(600) },
   ])
+})
+
+test('a folder from Safari may miss its hidden files, unless one is there', () => {
+  const apple = 'Apple Computer, Inc.'
+  expect(mayMissHidden([picked('shop/a.txt')], apple)).toBe(true)
+  expect(mayMissHidden([picked('shop/a.txt')], 'Google Inc.')).toBe(false)
+  expect(mayMissHidden([picked('shop/a.txt'), picked('shop/.gitignore')], apple)).toBe(false)
+  // Files that were chosen one by one are all there.
+  expect(mayMissHidden([picked('a.txt')], apple)).toBe(false)
 })

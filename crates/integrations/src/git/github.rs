@@ -29,6 +29,7 @@ use serde::{
 use serde_json::{Value, json};
 use url::Url;
 
+use super::LabelAnswer;
 use super::{
     Branch, Comment, CommitState, CommitStatus, CommitTest, GitHost, HookEvent, JobHost,
     PullAnswer, PullRequest, PullState, Push, PushTarget, Repo, ShownPreview, StartWorkflow,
@@ -225,6 +226,7 @@ struct PushMessage {
 #[derive(Deserialize)]
 struct Named {
     full_name: String,
+    default_branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -262,6 +264,8 @@ struct PullRequestAnswer {
     base: End,
     user: Option<User>,
     updated_at: Option<String>,
+    #[serde(default)]
+    labels: Vec<LabelAnswer>,
 }
 
 #[derive(Deserialize)]
@@ -356,17 +360,20 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         "opened" | "reopened" | "synchronize" | "closed" => true,
         // Another branch to merge into. GitHub does it too, when that branch was merged itself.
         "edited" => message.changes.is_some_and(|changes| changes.base.is_some()),
-        // Such as a new label. It changes nothing that is built.
+        "labeled" | "unlabeled" => true,
+        // Such as a new reviewer. It changes nothing that is built.
         _ => false,
     };
     if !counts {
         return Ok(None);
     }
-    let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
+    let relabeled = matches!(message.action.as_str(), "labeled" | "unlabeled");
+    let PullRequestAnswer { title, state, head, base, user, updated_at, labels } =
+        message.pull_request;
     if !is_commit(&head.sha) {
         return Err(unclear());
     }
-    let repo = message.repository.full_name;
+    let Named { full_name: repo, default_branch: main } = message.repository;
     let from_repo = head.repo.map(|head| head.full_name);
     Ok(Some(HookEvent::PullRequest(PullRequest {
         from_fork: from_repo.as_ref() != Some(&repo),
@@ -380,6 +387,9 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         author: user.map(|user| user.login),
         from_repo,
         changed_at: moment(updated_at.as_deref()),
+        labels: Some(labels.into_iter().map(|label| label.name).collect()),
+        relabeled,
+        main,
     })))
 }
 
@@ -461,15 +471,16 @@ impl GitHub {
     ) -> Result<Vec<I>> {
         let mut all = Vec::new();
         // The end is a guard against a server that ignores the page number.
-        for page in 1..=1000 {
+        for number in 1..=1000 {
             let request = self
                 .request(Method::GET, path, token)?
-                .query(&[("per_page", "100".to_owned()), ("page", page.to_string())]);
+                .query(&[("per_page", "100".to_owned()), ("page", number.to_string())]);
             let page = items(self.http.json(request).await?);
             if page.is_empty() {
                 break;
             }
             all.extend(page);
+            self.http.check_shown(number, all.len())?;
         }
         Ok(all)
     }
@@ -512,6 +523,11 @@ impl GitHub {
     }
 }
 
+#[derive(Deserialize)]
+struct RepoId {
+    id: u64,
+}
+
 #[async_trait]
 impl GitHost for GitHub {
     async fn repos(&self) -> Result<Vec<Repo>> {
@@ -532,6 +548,7 @@ impl GitHost for GitHub {
             match found.await {
                 Ok(found) => {
                     repos.extend(found);
+                    self.http.check_shown(1, repos.len())?;
                     works = true;
                 }
                 // One account says nothing about the others.
@@ -563,6 +580,13 @@ impl GitHost for GitHub {
         let mut url = join(&self.place.web, [owner, &format!("{name}.git")])?;
         set_login(&mut url, "x-access-token", &token)?;
         Ok(Secret::from(String::from(url)))
+    }
+
+    async fn repo_id(&self, repo: &str) -> Result<Option<String>> {
+        let (owner, name) = split(repo)?;
+        let token = self.token_for(owner, name, json!({ "metadata": "read" })).await?;
+        let request = self.request(Method::GET, &["repos", owner, name], &token)?;
+        Ok(Some(self.http.json::<RepoId>(request).await?.id.to_string()))
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {
@@ -844,6 +868,27 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_list_of_short_items_has_an_end() {
+        let server = stand_in(json!({ "permissions": { "metadata": "read" } })).await;
+        for (page, body) in [("1", json!(vec![json!({ "id": 7 }); 9])), ("2", json!([]))] {
+            Mock::given(path("/api/v3/app/installations"))
+                .and(query_param("page", page))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        // Each account has an end, but all of them together are too many.
+        let many = vec![json!({ "full_name": "" }); 20_000];
+        let list = vec![json!({ "repositories": many }), json!({ "repositories": [] })];
+        pages(&server, "/api/v3/installation/repositories", list).await;
+        let error = github(Some(&server.uri())).repos().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+        let asked = server.received_requests().await.unwrap();
+        let tokens = asked.iter().filter(|asked| asked.url.path().ends_with("access_tokens"));
+        assert_eq!(tokens.count(), 3);
+    }
+
+    #[tokio::test]
     async fn an_account_that_refuses_does_not_hide_the_others() {
         let paused = json!({ "id": 8, "suspended_at": "2026-12-01T00:00:00Z" });
         let works = json!({ "id": 7, "suspended_at": null });
@@ -1086,7 +1131,7 @@ pub(super) mod tests {
                 "head": { "ref": "search", "sha": NEXT, "repo": head_repo },
                 "base": { "ref": "main", "sha": MAIN, "repo": { "full_name": "acme/shop" } },
             },
-            "repository": { "full_name": "acme/shop" },
+            "repository": { "full_name": "acme/shop", "default_branch": "trunk" },
         })
     }
 
@@ -1106,6 +1151,9 @@ pub(super) mod tests {
                 author: Some("ada".into()),
                 from_repo: from_repo.map(str::to_owned),
                 changed_at: Some(1_798_675_201_000),
+                labels: Some(Vec::new()),
+                relabeled: false,
+                main: Some("trunk".into()),
             }))
         };
         // A deleted fork has no repository any more.
@@ -1115,10 +1163,23 @@ pub(super) mod tests {
             ("closed", "closed", own, expected(Some("acme/shop"), false)),
             ("opened", "open", fork, expected(Some("eve/shop"), true)),
             ("opened", "open", json!(null), expected(None, true)),
-            ("labeled", "open", json!(null), None),
+            ("assigned", "open", json!(null), None),
         ] {
             let body = pull_request(action, state, head);
             assert_eq!(signed("pull_request", &body).await.unwrap(), read, "{action}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_about_a_label_names_all_of_them() {
+        let mut body = pull_request("labeled", "open", json!({ "full_name": "acme/shop" }));
+        body["pull_request"]["labels"] = json!([{ "id": 1, "name": "bug" }, { "name": "preview" }]);
+        for (action, relabeled) in [("labeled", true), ("unlabeled", true), ("opened", false)] {
+            body["action"] = json!(action);
+            let read = signed("pull_request", &body).await.unwrap();
+            let Some(HookEvent::PullRequest(pull)) = read else { panic!("not read: {body}") };
+            assert_eq!(pull.relabeled, relabeled, "{action}");
+            assert_eq!(pull.labels.unwrap(), ["bug", "preview"]);
         }
     }
 

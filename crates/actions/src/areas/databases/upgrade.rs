@@ -1,4 +1,4 @@
-//! Another version of a database's program, and the way back.
+//! Another version of a database's program, an empty database, and the way back from both.
 //!
 //! A new main version cannot read the files of an old one. So `engine` copies the data into a new
 //! volume with the new version, and changes nothing if that does not work. Then the new volume
@@ -210,6 +210,43 @@ async fn exchange(
     row.password_sealed = Set(knows);
     row.update(&**tx).await?;
     Ok(old_id)
+}
+
+/// Fails while something else works with the volume of a database.
+async fn check_free(tx: &WriteTx, id: &str) -> Result<()> {
+    let jobs = backups::open_jobs(&**tx).await?;
+    if jobs.iter().any(|job| job["handler"] == UPGRADE && job["service_id"] == *id) {
+        return Err(Error::conflict("An update of this database is still running."));
+    }
+    if is_moving(&**tx, id).await? {
+        return Err(Error::conflict(MOVING));
+    }
+    // Otherwise a backup would go into the other volume, or hold other data than people believe.
+    let others = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(id))
+        .filter(jobs::Column::Kind.is_in([JobKind::Restore, JobKind::Backup]))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .all(&**tx)
+        .await?;
+    if others.iter().any(|job| job.kind == JobKind::Restore) {
+        return Err(Error::conflict("Wait until its backup is restored."));
+    }
+    if others.iter().any(|job| job.payload.0["handler"] == backups::MAKE) {
+        return Err(Error::conflict("Wait until its backup is made."));
+    }
+    Ok(())
+}
+
+/// Starts it again with what is saved now, also if `engine` would see no difference, such as another
+/// volume or certificate.
+pub(super) async fn start_again(cx: &Cx, tx: &WriteTx, id: &str) -> Result<()> {
+    let service = find_active(&**tx, id).await?.service;
+    let mut settings = Settings::read(&service)?;
+    // `engine` only sees that it must restart if this is another time than before.
+    let after_last = settings.restarted_at.map_or(0, |last| last + 1);
+    settings.restarted_at = Some(cx.clock.now_ms().max(after_last));
+    let service = settings.save(tx, service).await?;
+    apply_later(cx, tx, &service).await
 }
 
 /// Updates a database to a newer version, through a fresh backup.
@@ -478,21 +515,7 @@ impl Action for GoBackToVersion {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (Found { service, database, .. }, row, before) = self.find(tx).await?;
-        let jobs = backups::open_jobs(&**tx).await?;
-        if jobs.iter().any(|job| job["handler"] == UPGRADE && job["service_id"] == *self.id) {
-            return Err(Error::conflict("An update of this database is still running."));
-        }
-        if is_moving(&**tx, &self.id).await? {
-            return Err(Error::conflict(MOVING));
-        }
-        // Otherwise the backup would go into the other volume.
-        let restore = jobs::Entity::find()
-            .filter(jobs::Column::GroupKey.eq(&self.id))
-            .filter(jobs::Column::Kind.eq(JobKind::Restore))
-            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
-        if restore.one(&**tx).await?.is_some() {
-            return Err(Error::conflict("Wait until its backup is restored."));
-        }
+        check_free(tx, &self.id).await?;
         Ok(Change {
             before: json!({
                 "version": database.version,
@@ -504,8 +527,8 @@ impl Action for GoBackToVersion {
                 "data_from": row.deleted_at,
             }),
             warnings: vec![
-                "All data goes back to how it was before that change of the version. What was saved \
-                 later is not in it, but Podnest keeps it for 7 days."
+                "All data goes back to how it was before that change. What was saved later \
+                 is not in it, but Podnest keeps it for 7 days."
                     .to_owned(),
                 "The database restarts, so apps lose it for a moment.".to_owned(),
             ],
@@ -516,10 +539,97 @@ impl Action for GoBackToVersion {
         let (Found { service, database, .. }, row, before) = self.find(tx).await?;
         let expects = json!({ "version": before.version, "image": before.image });
         let volume_id = exchange(cx, tx, service, database, row, before).await?;
-        let service = find_active(&**tx, &self.id).await?.service;
-        apply_later(cx, tx, &service).await?;
+        start_again(cx, tx, &self.id).await?;
         let args = json!({ "id": self.id, "volume_id": volume_id });
         Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
+    }
+}
+
+/// Gives a database a new, empty volume. The one of now goes into the bin, so this can be undone.
+#[derive(Serialize, Deserialize)]
+pub struct EmptyDatabase {
+    pub id: String,
+    volume_id: String,
+}
+
+impl EmptyDatabase {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into(), volume_id: new_id("vol") }
+    }
+}
+
+register_action!(EmptyDatabase);
+
+#[async_trait]
+impl Action for EmptyDatabase {
+    const NAME: &'static str = "databases.empty";
+    // Apps lose all their data, as if the database was deleted.
+    const PERMISSION: &'static str = "databases.delete";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(find_active(&**tx, &self.id).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let Found { service, database, .. } = find_active(&**tx, &self.id).await?;
+        folder::must_be_a_server(&database, "emptied. Delete its tables from an app")?;
+        check_free(tx, &self.id).await?;
+        // Also right after it was emptied. A second time would hide the data behind an empty volume.
+        let volume = volume_in_use(&**tx, &service).await?;
+        if volume.marker_id.is_none() {
+            return Err(Error::conflict(
+                "This database has not started yet, so it is still empty.",
+            ));
+        }
+        let mut warnings = vec![
+            "All its data is gone for the apps, also users, extensions and other databases that \
+             somebody made in it. Its address, password and settings stay."
+                .to_owned(),
+            "You can bring the data back for 7 days. Until then it still takes space on the server."
+                .to_owned(),
+            "The database restarts, so apps lose it for a moment. Many apps make their tables only \
+             when they start, so restart them afterwards."
+                .to_owned(),
+        ];
+        warnings.extend(apps::warning(tx, &self.id, "These are connected to it:").await?);
+        Ok(Change {
+            before: json!({ "volume_id": volume.id }),
+            after: json!({ "volume_id": self.volume_id }),
+            warnings,
+        })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let Found { service, database, .. } = find_active(&**tx, &self.id).await?;
+        let old = volume_in_use(&**tx, &service).await?;
+        let empty = volumes::ActiveModel {
+            id: Set(self.volume_id.clone()),
+            service_id: Set(service.id.clone()),
+            name: Set(old.name),
+            mount_path: Set(old.mount_path),
+            kind: Set(VolumeKind::Volume),
+            // Only one can be in use, so it takes its place in `exchange`.
+            deleted_at: Set(Some(cx.clock.now_ms())),
+            ..Default::default()
+        };
+        let empty = empty.insert(&**tx).await?;
+        let limits = Settings::read(&service)?.limits;
+        let expects = json!({ "version": database.version, "image": limits.image });
+        let same = Before {
+            version: database.version.clone(),
+            image: limits.image,
+            options: limits.options,
+            password: sealed_password(&database),
+        };
+        let volume_id = exchange(cx, tx, service, database, empty, same).await?;
+        start_again(cx, tx, &self.id).await?;
+        let args = json!({ "id": self.id, "volume_id": volume_id });
+        Ok((
+            Ref { id: self.id.clone() },
+            Undo::Run { action: GoBackToVersion::NAME, args, expects },
+        ))
     }
 }
 

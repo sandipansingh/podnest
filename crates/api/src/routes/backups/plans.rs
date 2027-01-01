@@ -6,10 +6,10 @@ use podnest_actions::{
     Ref,
     areas::backups::{
         ByTime, ChangePlan, CreatePlan, DeletePlan, PODNEST, PlanEdit, Schedule, Thing,
-        goes_offline,
+        goes_offline, plans_that_call,
     },
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::{backup_plans, backups},
     kinds::BackupState,
@@ -64,6 +64,9 @@ pub struct BackupPlan {
     // Always sent. Optional in the description, so that older programs still fit.
     #[schema(required = false)]
     pub left_out: Vec<String>,
+    /// Whether it calls an address after each good backup. The address itself is never shown
+    #[schema(required = false)]
+    pub calls: bool,
 }
 
 impl BackupPlan {
@@ -86,11 +89,16 @@ impl BackupPlan {
             keep_monthly: some(by_time.monthly),
             enabled: row.enabled,
             left_out: Vec::new(),
+            calls: false,
         }
     }
 }
 
-async fn add_left_out(db: &impl ConnectionTrait, plans: &mut [BackupPlan]) -> Result<()> {
+async fn add_more(db: &impl ConnectionTrait, plans: &mut [BackupPlan]) -> Result<()> {
+    let calls = plans_that_call(db).await?;
+    for plan in plans.iter_mut() {
+        plan.calls = calls.contains(&plan.id);
+    }
     for plan in plans.iter_mut().filter(|plan| plan.service_id.is_some() && plan.part.is_none()) {
         let newest = backups::Entity::find()
             .filter(backups::Column::PlanId.eq(&plan.id))
@@ -142,7 +150,7 @@ async fn list_plans(
     };
     let id = backup_plans::Column::Id;
     let mut page = page.read(db, rows, id, Order::OldestFirst, id_of, show).await?;
-    add_left_out(db, &mut page.items).await?;
+    add_more(db, &mut page.items).await?;
     Ok(Json(page))
 }
 
@@ -161,7 +169,7 @@ async fn read_plan(
     caller.require("backups.read", &thing.target("backup plan", &id))?;
     let by_time = ByTime::of(db, &id).await?;
     let mut plan = [BackupPlan::show(row, by_time, state.cx.clock.now_ms())];
-    add_left_out(db, &mut plan).await?;
+    add_more(db, &mut plan).await?;
     let [plan] = plan;
     Ok(Json(plan))
 }
@@ -185,6 +193,10 @@ pub struct NewBackupPlan {
     pub keep_weekly: Option<i64>,
     /// The newest backup of so many months
     pub keep_monthly: Option<i64>,
+    /// Called with GET after each good backup, such as the address of a check at healthchecks.io. It
+    /// is kept like a password
+    #[schema(value_type = Option<String>)]
+    pub call_url: Option<Secret>,
 }
 
 /// Back up regularly
@@ -210,6 +222,7 @@ async fn create_plan(
         weekly: new.keep_weekly.unwrap_or(0),
         monthly: new.keep_monthly.unwrap_or(0),
     })
+    .calling(new.call_url)
     .only(new.part)
     .offline(offline);
     caller.change(&state, plan, action).await
@@ -231,6 +244,10 @@ pub struct EditBackupPlan {
     /// `0` keeps none by month
     pub keep_monthly: Option<i64>,
     pub enabled: Option<bool>,
+    /// Called with GET after each good backup, such as the address of a check at healthchecks.io. It
+    /// is kept like a password. An empty text takes it away
+    #[schema(value_type = Option<String>)]
+    pub call_url: Option<Secret>,
 }
 
 /// Change a backup plan
@@ -254,6 +271,7 @@ async fn change_plan(
         keep_weekly: edit.keep_weekly,
         keep_monthly: edit.keep_monthly,
         enabled: edit.enabled,
+        call_url: edit.call_url,
     };
     caller.change(&state, plan, ChangePlan { id, edit }).await
 }

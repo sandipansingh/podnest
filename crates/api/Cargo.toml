@@ -29,7 +29,7 @@ podnest-actions = { path = "../actions" }
 podnest-core = { path = "../core" }
 podnest-db = { path = "../db" }
 podnest-integrations = { path = "../integrations" }
-podnest-mcp = { path = "../mcp" }
+podnest-mcp = { path = "../mcp", features = ["http"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 regex = "1"
 reqwest = { version = "0.13", features = ["json"] }

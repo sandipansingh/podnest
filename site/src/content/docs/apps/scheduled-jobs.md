@@ -13,19 +13,33 @@ Open the app and choose **Scheduled jobs**. A job has:
 - a time zone;
 - a time limit in minutes.
 
-From version 0.1.5-preview.7, a job can have a **User**, such as `www-data` or `33`, for a program that
+From version 0.1.5-preview.11, a job can have a **User**, such as `www-data` or `33`, for a program that
 refuses to run as root. Without one it runs as the user of the container.
 
+Some images have no `/bin/sh`, such as SurrealDB or a small image of a Go program. From version
+0.1.5-preview.11, choose **Run without a shell** for them. The command is then a program with its
+arguments, such as `/app report --all`. It starts in a new container with the env vars, volumes and
+limits of the app or service, which is removed when it ends. Names such as `$PORT` are not replaced, and
+it reaches the service itself by its name, not by `localhost`. It does not work for databases, servers and
+Docker Swarm.
+
+A job runs in the container of the app, so a deploy cuts it off. From version 0.1.5-preview.11, choose
+**Run in a fresh copy** to give it a new container, with the env vars, volumes and limits of the app. It
+goes on while you deploy. What it writes outside of a volume is gone when it ends.
+
 You can also run it late if it was missed while Podnest was off, and let up to 4 runs go at once.
+
+A repository of scripts does not need a program that runs all the time: see
+[an app that only has scheduled jobs](/docs/apps/private-apps/#nobody-it-only-has-scheduled-jobs).
 
 For a Compose project, open the project, choose **Scheduled jobs** and pick the **Service** that runs
 the command. This is experimental.
 
-From version 0.1.5-preview.7, **Runs** shows what a job writes while it runs, and **Stop** ends a run.
+From version 0.1.5-preview.11, **Runs** shows what a job writes while it runs, and **Stop** ends a run.
 What it did until then stays, nobody gets a message, and the job runs again at its next time.
 
 All jobs that you can see, of every app and server, stand under **Settings > Scheduled jobs**, the next
-one first (also from version 0.1.5-preview.7).
+one first (also from version 0.1.5-preview.11).
 
 Everyone who may see the app can read the command, so put secrets in an env var.
 

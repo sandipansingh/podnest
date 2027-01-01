@@ -5,8 +5,9 @@ Previews are off until you switch them on for an app, on its **Previews** tab. T
 open previews, and is where a person approves one from a fork.
 
 - A push to the pull request updates its preview. Closing the pull request removes it.
-- A preview has the settings, the login gate and the env vars of the app. They are copied with each
-  push. What you set on the preview itself wins.
+- A preview has the settings, the login gate, the env vars and the config files of the app. They are
+  copied with each push. What you set on the preview itself wins. Volumes and folders of the server
+  are never copied. A pull request from a fork gets no env vars and no config files.
 - **A preview can change live data**, unless you give it a copy (see below). It gets the same
   `DATABASE_URL` as the app. It cannot reach a private database in another environment of Podnest,
   but it can reach one that is open to the internet or hosted elsewhere.
@@ -21,9 +22,86 @@ open previews, and is where a person approves one from a fork.
   nothing if the host does not answer or refuses. It cannot ask Azure DevOps, so close the preview by hand there.
 - An app can have 10 previews at once, those of branches too. 10 more pull requests from forks can wait for an approval.
   Previews count for the limits of the team and the project.
+- A pull request that got no preview is named on the **Previews** tab for 7 days, with the reason, such
+  as that 10 are open. Its next push tries again.
+- With `[skip preview]`, `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip cd]` or `[skip deploy]` in its title, a pull
+  request gets no preview, and an open one keeps its version. In the message of its newest commit, the
+  same words count for that commit: nothing is built until one without them. The entry on the tab still
+  takes a place then. A branch with such a newest commit gets none.
 
+## Only for pull requests that touch the app
+
+Several apps can come from one repository. With the tick **Only for pull requests that change what this
+app watches**, one gets a preview only if it changes something under **Only if one of these changed** in
+the app's settings. The tick is off at first, because a frontend may need the preview of its backend.
+
+- Podnest compares the newest commit with the place where the pull request began. What others changed
+  in the target branch since does not count.
+- A later push that touches the app brings the preview. One that is open stays and follows each push as
+  before.
+- If Podnest cannot compare them, it makes the preview.
+- Branches without a pull request are not compared.
 - The state of a preview is shown next to its commit as `podnest/<project>/<environment>/<app>/preview`, with
   the app's own environment. It is the same for every pull request, so GitHub can require it before a merge.
+
+## Pull requests into other branches
+
+An app gets previews of the pull requests into its own branch. If it has no branch, that is the main one
+of the repository. Bitbucket and Azure DevOps do not say which one that is, so there an app without a
+branch takes all pull requests.
+
+With the tick **Also pull requests into other branches** (`any_base`), it takes those into every branch.
+That is for stacked pull requests, where one goes into the branch of another. The tick is off at first.
+Apps without a branch that had previews before this choice existed took all of them, so it is on for them
+until somebody changes the preview settings.
+
+## Only when somebody asks for one
+
+- **A label.** With a text in **Only with this label**, a pull request gets its preview when it gets that
+  label, and loses it with the label. Upper and lower case do not matter. The field is empty at first,
+  which means every pull request. Previews that are open when you fill it in stay until something changes
+  on their pull request. GitHub, GitLab, Gitea and Forgejo tell Podnest about labels; Bitbucket and
+  Azure DevOps do not, so the field is refused there. At Gitea and Forgejo, the webhook must also send
+  the events of labels.
+- **A button.** **Make a preview** makes one of a branch, also while previews are off. It follows each
+  push until the branch is deleted or somebody removes it. If the branch gets a pull request, the preview
+  goes on with that one and ends with it. If it cannot be made, the tab says why.
+- **The API.** `POST /services/{id}/previews` with `{ "branch": "feature/search" }` does the same. It needs the
+  rights to make services and to deploy.
+
+A pull request from a fork still waits for an approval, with the label too.
+
+## Previews of a finished image
+
+An app that runs a finished image has no pull requests of its own. A CI job builds and pushes the image,
+then asks for the preview:
+
+- `POST /services/{id}/previews` with `{ "tag": "pr-12", "pull_request": 12, "days": 14 }`. The answer
+  holds the ID of the preview. The same number again deploys it again, also with the same tag, because
+  the image behind it can be newer.
+- `DELETE /services/{id}/previews/pull-requests/12` closes it. Without that, it is closed after `days`
+  without another call: 1 to 90, and 14 if it is left out.
+- Only the tag can be chosen. The name of the image always stays the app's own (`with_tag`).
+- The API key needs the rights to make services and to deploy. For a private registry it must also be allowed to read
+  that connection, as for changing the image by hand.
+- Such a preview gets the env vars of the app, and nobody approves it: whoever can push the image and has
+  the key decides what runs. So the CI job must not run for forks.
+- Podnest writes no comment, because it does not know which repository the image comes from.
+- Compose projects cannot do this, because their images are named in the file.
+
+## Env vars only for previews
+
+Under **Env vars only for previews** on the **Previews** tab, a preview gets other values than the app, such
+as the key of a test account. The list is empty at first.
+
+- They go before those of the app. What you set on one preview itself goes before both.
+- `${PODNEST_URL}` in such a value becomes the address of each preview, with `https://`. It is what the
+  preview gets in `PODNEST_URL`, and it is empty if visitors cannot open the preview.
+  `${PODNEST_PULL_REQUEST}` becomes the number, and is empty for a branch. Both are known before the
+  first build. In the app's own env vars they stay as they are written.
+- An open preview gets a change with its next push.
+- A pull request from a fork never gets them.
+- Everyone who can push to the repository can read them in a preview.
 
 ## The number of the pull request
 
@@ -160,6 +238,8 @@ Good to know:
 - Tables in which frameworks note their migrations stay. So do the names of tables and columns,
   comments, and the code of functions, triggers and views.
 - Pull requests from forks never get a copy.
+- The preview gets no config files of the app, because a file can hold the login of the real database.
+  Add what it needs on the preview itself.
 - Env vars from a secret store are read at each deploy, so Podnest cannot see where they lead. While the
   app, its environment, its project or its team has one, such previews do not run.
 - To switch it on, a person needs the right to restore backups and to change the real database.

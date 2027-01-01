@@ -8,6 +8,7 @@ mod door;
 mod gate;
 mod host;
 mod link;
+mod new_key;
 pub(crate) mod processor;
 mod rent;
 mod set_up;
@@ -41,6 +42,7 @@ pub use host::SshHost;
 pub use link::{Login, first_contact};
 pub(crate) use link::{Shell, quote};
 #[doc(hidden)]
+pub(crate) use set_up::IMAGE as CADDY_IMAGE;
 pub use set_up::Places;
 
 use crate::{host::Host, monitoring::Hosts, routes::Caddy};
@@ -227,6 +229,7 @@ impl Servers {
             }
             row = now;
         }
+        row = self.change_key(row).await?;
         let host = self.remote(&row)?.context("an SSH server")?;
         let front = self.front_image().await;
         host.set_up(front.as_deref()).await?;
@@ -236,7 +239,9 @@ impl Servers {
         lock(&self.next_check)?.insert(row.id.clone(), NEVER);
         host.disk().await?;
         lock(&self.misses)?.remove(server_id);
-        self.save(&row, ONLINE).await
+        self.save(&row, ONLINE).await?;
+        // Last, because an old key that stays is no reason to do without the server.
+        self.remove_old_keys(&row).await
     }
 
     /// Looks at every server and saves whether it answers. Call it every `LOOK_EVERY`, and not

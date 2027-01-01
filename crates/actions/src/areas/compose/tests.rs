@@ -422,6 +422,52 @@ async fn a_stranger_cannot_tell_that_a_service_exists() {
 }
 
 #[tokio::test]
+async fn a_limit_from_a_variable_counts_as_what_it_will_be() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (cx, team) = (&shop.cx, &shop.team);
+        let counts = async |id: &str| {
+            let now = StackSettings::read(&shop.service(id).await.settings.0).unwrap();
+            now.total_memory_mb
+        };
+        let file = |more: &str| {
+            format!("services: {{ a: {{ image: x, mem_limit: '${{SIZE:-2g}}'{more} }} }}")
+        };
+        let change = async |id: &str, text: String| {
+            let mut change = ChangeCompose::new(id);
+            change.compose = Some(text.into());
+            done(run(cx, &team.admin, change).await);
+        };
+        let id = done(run(cx, &team.admin, shop.create(Stack::new(file("")))).await).0;
+        assert_eq!(counts(&id).await, Some(2048));
+        // Another value that is still missing changes nothing about it.
+        change(&id, file(", command: '${WORD:?}', cpus: '${CPUS}'")).await;
+        assert_eq!(counts(&id).await, Some(2048));
+
+        // The value of the project wins, and a near one over one of the team.
+        for (scope, scope_id, size) in
+            [(ScopeType::Team, &team.id, "5g"), (ScopeType::Service, &id, "3g")]
+        {
+            let var = CreateEnvVar::new(scope, scope_id, "SIZE", size.into());
+            done(run(cx, &team.admin, var).await);
+            change(&id, file("")).await;
+            let size: u64 = size[..1].parse().unwrap();
+            assert_eq!(counts(&id).await, Some(size * 1024));
+        }
+
+        // So does one that is there from the start, also in the file beside it.
+        let mut stack = Stack::new(file(""));
+        stack.files.insert(".env".into(), "SIZE=4g".into());
+        let id = done(run(cx, &team.admin, shop.create(stack.clone())).await).0;
+        assert_eq!(counts(&id).await, Some(4096));
+        stack.env.insert("SIZE".into(), "6g".into());
+        let id = done(run(cx, &team.admin, shop.create(stack)).await).0;
+        assert_eq!(counts(&id).await, Some(6144));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_project_counts_in_the_limits_with_its_whole_file() {
     both(|db| async move {
         let shop = Shop::new(db).await;

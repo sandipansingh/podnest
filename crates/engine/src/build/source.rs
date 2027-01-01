@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use podnest_actions::areas::git::SKIP;
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_integrations::network::{Reach, Unreachable};
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -281,19 +282,43 @@ pub async fn differ<'a>(
         .map_err(|_| Error::invalid("source", "Comparing two commits took over 15 minutes."))?
 }
 
-/// What a commit's message holds, in any case, if a push of it is not to be deployed.
-const SKIP: [&str; 5] = [
-    "--grep=[skip ci]",
-    "--grep=[ci skip]",
-    "--grep=[no ci]",
-    "--grep=[skip cd]",
-    "--grep=[skip deploy]",
-];
+/// The newest commit that two others have in common, from where each went its own way.
+pub async fn common<'a>(
+    url: impl Into<At<'a>>,
+    one: &str,
+    other: &str,
+    reach: Reach,
+) -> Result<String> {
+    let remote = Remote::at(url.into())?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let steps = async {
+        empty(&git, one).await?;
+        // Only the commits and no files, where the Git server can do that.
+        let args = ["fetch", "-q", "--no-tags", "--filter=tree:0", "origin", one, other];
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        Ok::<_, Error>(git.run(&["merge-base", one, other]).await?)
+    };
+    tokio::time::timeout(LONGEST_FETCH, steps).await.map_err(|_| {
+        Error::invalid("source", "Reading the history of the branch took over 15 minutes.")
+    })?
+}
 
 /// Whether a commit says that it is not to be deployed.
+pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -> Result<bool> {
+    says(url, commit, &SKIP, reach).await
+}
+
+/// Whether the message of a commit has one of these words, in any case.
 ///
 /// Git looks for that itself, because whoever can push decides how long a message is.
-pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -> Result<bool> {
+pub async fn says<'a>(
+    url: impl Into<At<'a>>,
+    commit: &str,
+    words: &[&str],
+    reach: Reach,
+) -> Result<bool> {
+    let words: Vec<String> = words.iter().map(|word| format!("--grep={word}")).collect();
     let remote = Remote::at(url.into())?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
@@ -303,7 +328,8 @@ pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -
         let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=tree:0", "origin", commit];
         git.run(&args).await.map_err(|failure| failure.explain(None))?;
         let args = ["log", "--no-walk", "-i", "-F", "--format=%H"];
-        let args = [&args[..], &SKIP, &["FETCH_HEAD"]].concat();
+        let words = words.iter().map(String::as_str);
+        let args: Vec<_> = args.into_iter().chain(words).chain(["FETCH_HEAD"]).collect();
         Ok::<_, Error>(!git.run(&args).await?.is_empty())
     };
     // It only looks at one commit, and holds up the deploy meanwhile.
@@ -341,6 +367,19 @@ pub async fn fetch<'a>(
     reach: Reach,
     private: &[Secret],
 ) -> Result<Commit> {
+    fetch_with(url, commit, into, reach, private, false).await
+}
+
+/// As [`fetch`]. With `keep_git`, the folder `.git` stays, with this one commit and nothing about how
+/// Podnest got it.
+pub async fn fetch_with<'a>(
+    url: impl Into<At<'a>>,
+    commit: &str,
+    into: &Path,
+    reach: Reach,
+    private: &[Secret],
+    keep_git: bool,
+) -> Result<Commit> {
     if !matches!(commit.len(), 40 | 64) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::invalid("commit", "The commit must be a full commit hash."));
     }
@@ -351,19 +390,56 @@ pub async fn fetch<'a>(
         let tries = get_commit(&git, commit).await?;
         let from_lfs = add_submodules(&remote, into, reach, private).await?;
         let message = git.run(&["log", "-1", "--format=%s"]).await?;
+        if keep_git {
+            clean_git(&git, into, commit).await?;
+        }
         Ok::<_, Error>((message, from_lfs, tries))
     };
     let (message, from_lfs, tries) = tokio::time::timeout(LONGEST_FETCH, steps)
         .await
         .map_err(|_| Error::invalid("source", "Getting the source code took over 15 minutes."))??;
-    // Builds do not need it, and it would end up in many images.
-    tokio::fs::remove_dir_all(into.join(".git")).await?;
+    if !keep_git {
+        // Few builds need it, and it would end up in many images.
+        tokio::fs::remove_dir_all(into.join(".git")).await?;
+    }
     let (mut notes, in_lfs) = (from_lfs.notes(), !from_lfs.is_empty());
     if tries > 1 {
         let note = format!("The connection to the Git server broke. Try {tries} worked");
         notes.insert(0, note);
     }
     Ok(Commit { id: commit.to_owned(), message, notes, in_lfs, ..Default::default() })
+}
+
+/// Leaves only what Git needs to read the commit: no addresses, and nothing of the submodules.
+async fn clean_git(git: &Git<'_>, top: &Path, commit: &str) -> Result<()> {
+    // Each has a file that leads into the folder of the code above it. Without it, Git takes the
+    // submodule for one that was not fetched. With it, Git would fail everywhere.
+    let all = git.run(&["ls-files", "-s", "-z"]).await?;
+    for line in all.split('\0').filter(|line| line.starts_with("160000 ")) {
+        let Some((_, path)) = line.split_once('\t') else { continue };
+        match tokio::fs::remove_file(top.join(path).join(".git")).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    let folder = top.join(".git");
+    let mut entries = tokio::fs::read_dir(&folder).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        if ["HEAD", "index", "objects", "refs", "shallow"].iter().any(|n| entry.file_name() == *n) {
+            continue;
+        }
+        if entry.file_type().await?.is_dir() {
+            tokio::fs::remove_dir_all(entry.path()).await?;
+        } else {
+            tokio::fs::remove_file(entry.path()).await?;
+        }
+    }
+    let format = match commit.len() {
+        64 => "\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n",
+        _ => "\trepositoryformatversion = 0\n",
+    };
+    tokio::fs::write(folder.join("config"), format!("[core]\n\tbare = false\n{format}")).await?;
+    Ok(())
 }
 
 /// The files of one repository.

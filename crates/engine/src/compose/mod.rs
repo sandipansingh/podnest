@@ -46,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     build_servers::Turn,
+    commands,
     deploy::{
         advance, alert, find, log, stopped,
         switch::{self, Who},
@@ -451,6 +452,8 @@ pub async fn stop(engine: &Engine, service_id: &str) -> Result<()> {
     swarm::stop(engine, &service).await?;
     let host = engine.host(&service.server_id).await?;
     let own = run::containers(&*host).await?.remove(service_id).unwrap_or_default();
+    // Its jobs use the same volumes.
+    commands::make_way(engine, &*host, service_id, &host.list().await?).await?;
     run::remove(&*host, own.into_iter().map(|c| (c.name, Vec::new())).collect(), None).await
 }
 

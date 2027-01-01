@@ -54,8 +54,10 @@ test('a scheduled job is made, changed, started, deleted and brought back', asyn
   await page.getByRole('button', { name: 'Change Send mails' }).click()
   await page.getByLabel('Switched on').uncheck()
   await page.getByLabel('User (optional)').fill('www-data')
+  await page.getByLabel('Run in a fresh copy').check()
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('As www-data · ')).toBeVisible()
+  await expect(page.getByText('In a fresh copy · ')).toBeVisible()
   await expect(page.getByText('Switched off')).toBeVisible()
 
   await page.getByRole('button', { name: 'Delete Send mails' }).click()

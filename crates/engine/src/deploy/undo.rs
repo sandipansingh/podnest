@@ -11,7 +11,7 @@ use podnest_actions::{
     Actor,
     areas::{
         backups::is_going_back,
-        deploys::{UNDO, UndoDeploy, can_open, is_stopped, switch_group},
+        deploys::{AFTER_FAILED, UNDO, UndoDeploy, can_open, is_stopped, switch_group},
         environments::Place,
         moves::is_moving,
         request_logs,
@@ -25,7 +25,7 @@ use podnest_db::{
     kinds::{DeployState, JobState, ServiceKind},
     queue::{Job, JobKind},
     sea_orm::{
-        ActiveValue::Set, ColumnTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder,
+        ActiveValue::Set, ColumnTrait, Condition, EntityTrait, ExprTrait, QueryFilter, QueryOrder,
         QuerySelect, sea_query::Expr,
     },
 };
@@ -171,7 +171,7 @@ pub async fn watch(engine: &Engine) -> Result<()> {
         .filter(deploys::Column::LiveAt.gt(now - WATCH_MS))
         .filter(deploys::Column::State.eq(DeployState::Ready))
         // Once something was said about it, it is over.
-        .filter(deploys::Column::Reason.is_null())
+        .filter(not_told())
         // One that went live later was chosen by somebody, or is the one that Podnest went back to.
         .filter(Expr::col(deploys::Column::LiveAt).equals(deploys::Column::ReadyAt));
     for row in young.all(engine.cx.db.read()).await? {
@@ -352,6 +352,13 @@ async fn stays(
     tell(engine, bad, place, ("deploy.errors", Level::Error, "gives more errors"), text).await
 }
 
+/// Nothing was said about its errors yet. That its command failed is another matter.
+fn not_told() -> Condition {
+    Condition::any()
+        .add(deploys::Column::Reason.is_null())
+        .add(deploys::Column::Reason.starts_with(AFTER_FAILED))
+}
+
 /// Once for each deploy: as its reason, in its log, and to the team.
 async fn tell(
     engine: &Engine,
@@ -364,7 +371,7 @@ async fn tell(
     let first = deploys::Entity::update_many()
         .set(deploys::ActiveModel { reason: Set(Some(text.clone())), ..Default::default() })
         .filter(deploys::Column::Id.eq(&bad.id))
-        .filter(deploys::Column::Reason.is_null())
+        .filter(not_told())
         .exec(&*tx)
         .await?;
     if first.rows_affected == 0 {

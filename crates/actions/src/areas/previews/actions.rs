@@ -4,10 +4,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, env_vars as vars, environments, jobs, previews, services, sources},
-    kinds::{
-        DeployState, DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind, SourceKind,
-    },
+    entities::{connections, env_vars as vars, environments, jobs, previews, services, sources},
+    kinds::{DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
         QueryFilter, sea_query::Expr,
@@ -20,17 +18,22 @@ use serde_json::json;
 use super::{
     MOST_OPEN, Pull,
     data::{self, Swap},
+    files,
+    pulls::running,
+    refused,
     state::{Branches, Details, OF_BRANCH, Wanted, all_details, clean_later},
+    vars::preview_vars,
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         compose::StackSettings,
         deploy_keys,
-        deploys::{CreateDeploy, RUNNING, deploy_group, switch_group},
+        deploys::{CreateDeploy, switch_group, with_tag},
         env_vars, gate,
         git::{PushJob, enqueue},
-        projects::{move_services, services_in},
+        projects::{move_services, services_in, stop_deploys},
+        repo_ids,
         services::{Found, SourceSpec, free_slug},
         site_rules,
         teams::limits,
@@ -43,6 +46,9 @@ pub struct PreviewsState {
     pub on: bool,
     pub branches: Branches,
     pub comments: bool,
+    pub only_touched: bool,
+    pub label: Option<String>,
+    pub any_base: bool,
 }
 
 /// Says what of a service gets previews. What is empty stays as it is. Open previews that are no
@@ -56,21 +62,64 @@ pub struct SetPreviews {
     /// Whether a comment on each pull request says where its preview is.
     #[serde(default)]
     pub comments: Option<bool>,
+    /// Whether a pull request has to change something in the folders that the app watches.
+    #[serde(default)]
+    pub only_touched: Option<bool>,
+    /// Only pull requests with this label. An empty text means all of them.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Also pull requests into other branches than the one of the app.
+    #[serde(default)]
+    pub any_base: Option<bool>,
 }
 
 impl SetPreviews {
     pub fn of_pulls(service_id: impl Into<String>, on: bool) -> Self {
-        Self { service_id: service_id.into(), on: Some(on), branches: None, comments: None }
+        Self { on: Some(on), ..Self::none(service_id) }
     }
 
     pub fn of_branches(service_id: impl Into<String>, branches: Branches) -> Self {
-        Self { service_id: service_id.into(), on: None, branches: Some(branches), comments: None }
+        Self { branches: Some(branches), ..Self::none(service_id) }
+    }
+
+    pub fn of_touched(service_id: impl Into<String>, only_touched: bool) -> Self {
+        Self { only_touched: Some(only_touched), ..Self::none(service_id) }
+    }
+
+    pub fn of_label(service_id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self { label: Some(label.into()), ..Self::none(service_id) }
+    }
+
+    pub fn of_any_base(service_id: impl Into<String>, any_base: bool) -> Self {
+        Self { any_base: Some(any_base), ..Self::none(service_id) }
+    }
+
+    fn none(service_id: impl Into<String>) -> Self {
+        Self {
+            service_id: service_id.into(),
+            on: None,
+            branches: None,
+            comments: None,
+            only_touched: None,
+            label: None,
+            any_base: None,
+        }
     }
 
     fn after(&self, before: &Wanted) -> Result<Wanted> {
         let mut after = before.clone();
         after.pulls = self.on.unwrap_or(before.pulls);
         after.comments = self.comments.unwrap_or(before.comments);
+        after.only_touched = self.only_touched.unwrap_or(before.only_touched);
+        after.any_base = self.any_base.unwrap_or(before.any_base);
+        if let Some(label) = &self.label {
+            let label = label.trim();
+            if label.chars().count() > LONGEST_LABEL || label.chars().any(char::is_control) {
+                let message = "A label has at most 255 characters, in one line.";
+                return Err(Error::invalid("label", message));
+            }
+            after.label = (!label.is_empty()).then(|| label.to_owned());
+        }
         if let Some(new) = &self.branches {
             after.branches = new.clone();
             for name in &mut after.branches.names {
@@ -93,8 +142,12 @@ impl SetPreviews {
     }
 }
 
+/// Nothing is wrong then, and nobody has to do anything.
+pub(super) const OLD_NEWS: &str = "A newer message about it was already here.";
 const MOST_PATTERNS: usize = 20;
 const LONGEST_PATTERN: usize = 200;
+/// As at GitLab. Other hosts allow less.
+const LONGEST_LABEL: usize = 255;
 
 register_action!(SetPreviews);
 
@@ -121,17 +174,29 @@ impl Action for SetPreviews {
         let mut warnings = Vec::new();
         if (after.pulls && !before.pulls) || (after.branches.on && !before.branches.on) {
             warnings.push(
-                "Everyone who can push to the repository can run code with the env vars of this \
-                 app, on its real database too if the internet can reach that one. Set other \
+                "Everyone who can push to the repository can run code with the env vars and \
+                 config files of this app, on its real database too if the internet can reach that one. Set other \
                  values on the preview itself to prevent it. Pull requests from other repositories \
                  get none, and wait for your yes."
                     .to_owned(),
             );
         }
-        let open = open_ones(tx, &self.service_id).await?;
-        let gone = open.iter().filter(|row| !after.keeps(row)).count();
+        let open = open_with_details(tx, &self.service_id).await?;
+        let gone = open.iter().filter(|(row, details)| !after.keeps(row, details)).count();
         if gone > 0 {
             warnings.push(format!("Open previews that are removed: {gone}."));
+        }
+        if after.label.is_some() && after.label != before.label {
+            if no_labels(tx, &self.service_id).await? {
+                return Err(Error::conflict(
+                    "This Git host does not tell Podnest about labels. GitHub, GitLab, Gitea and \
+                     Forgejo do.",
+                ));
+            }
+            if !open.is_empty() {
+                let message = "Open previews stay until something changes on their pull request.";
+                warnings.push(message.to_owned());
+            }
         }
         Ok(Change { before: json!(before), after: json!(after), warnings })
     }
@@ -140,8 +205,8 @@ impl Action for SetPreviews {
         let before = Wanted::read(&**tx, &self.service_id).await?;
         let after = self.after(&before)?;
         after.save(tx, &self.service_id).await?;
-        for row in open_ones(tx, &self.service_id).await? {
-            if !after.keeps(&row) {
+        for (row, details) in open_with_details(tx, &self.service_id).await? {
+            if !after.keeps(&row, &details) {
                 close(cx, tx, row, None).await?;
             }
         }
@@ -150,10 +215,16 @@ impl Action for SetPreviews {
             on: Some(before.pulls),
             branches: Some(before.branches),
             comments: Some(before.comments),
+            only_touched: Some(before.only_touched),
+            label: Some(before.label.unwrap_or_default()),
+            any_base: Some(before.any_base),
         };
         let undo = Undo::Run { action: Self::NAME, args: json!(back), expects: json!(after) };
-        let Wanted { pulls: on, branches, comments } = after;
-        Ok((PreviewsState { on, branches, comments }, undo))
+        if !after.pulls {
+            refused::forget_all(tx, &self.service_id).await?;
+        }
+        let Wanted { pulls: on, branches, comments, only_touched, label, any_base } = after;
+        Ok((PreviewsState { on, branches, comments, only_touched, label, any_base }, undo))
     }
 }
 
@@ -167,6 +238,17 @@ pub struct UpdatePreview {
     service_id: String,
     provider: String,
     pull: Pull,
+    /// Whether a person asked for it.
+    #[serde(default)]
+    asked: bool,
+    /// See [`Details::tag`] and [`Details::until`].
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    until: Option<i64>,
+    /// The job that looked at it before. What arrived since then wins.
+    #[serde(default)]
+    look: Option<String>,
 }
 
 impl UpdatePreview {
@@ -178,7 +260,22 @@ impl UpdatePreview {
             service_id: service_id.into(),
             provider: provider.to_owned(),
             pull,
+            asked: false,
+            tag: None,
+            until: None,
+            look: None,
         }
+    }
+
+    /// For an image that was made from a pull request.
+    pub(super) fn of_image(service_id: &str, tag: &str, number: u64, until: i64) -> Self {
+        let mut update = Self::of_branch(service_id, "", "", "", tag);
+        update.pull.number = number;
+        Self { tag: Some(tag.to_owned()), until: Some(until), ..update }.asked(true)
+    }
+
+    pub(super) fn after_look(self, job_id: &str) -> Self {
+        Self { look: Some(job_id.to_owned()), ..self }
     }
 
     /// For a branch without a pull request. `title` is the message of its newest commit.
@@ -201,9 +298,19 @@ impl UpdatePreview {
             author: None,
             from_repo: None,
             changed_at: None,
+            labels: None,
+            relabeled: false,
+            main: None,
         };
         // The host matters only for forks.
         Self::new(service_id, "", pull)
+    }
+
+    /// It is made and stays although the app wants no previews like it.
+    #[must_use]
+    pub fn asked(mut self, asked: bool) -> Self {
+        self.asked = asked;
+        self
     }
 
     /// The row of this pull request or branch, open or not.
@@ -240,6 +347,16 @@ impl UpdatePreview {
         let mut found = Vec::new();
         for row in previews::Entity::find().filter(same).all(&**tx).await? {
             let details = Details::find(&**tx, &row.id).await?;
+            if self.tag.is_some() && details.from_fork {
+                // From before the app ran an image. Once a fork, always a fork.
+                if row.closed_at.is_none() {
+                    return Err(Error::conflict(
+                        "This pull request has a preview of code from another repository. Remove \
+                         that one first.",
+                    ));
+                }
+                continue;
+            }
             // Nothing of a fork may come near the env vars, so it is no other one's preview, and
             // what was a fork once stays one.
             if !details.from_fork || row.pull_request == number {
@@ -297,29 +414,35 @@ impl Action for UpdatePreview {
         if found.place.environment.kind == EnvironmentKind::Preview {
             return Err(Error::conflict("This is a preview itself."));
         }
+        if let Some(job_id) = &self.look
+            && running(tx, job_id).await?.is_none()
+        {
+            return Err(Error::conflict(OLD_NEWS));
+        }
         let wanted = Wanted::read(&**tx, &self.service_id).await?;
         let (number, branch) = (self.number()?, &self.pull.branch);
         let of_branch = number == OF_BRANCH;
-        if !if of_branch { wanted.branches.take(branch) } else { wanted.pulls } {
+        let existing = self.existing(tx).await?;
+        let is_open = existing.as_ref().is_some_and(Existing::is_open);
+        let asked = self.asked || (is_open && existing.as_ref().is_some_and(|it| it.details.asked));
+        if !asked && !if of_branch { wanted.branches.take(branch) } else { wanted.pulls } {
             return Err(Error::conflict("Previews are switched off for this app."));
         }
         if of_branch && of_same_code(tx, &self.service_id, branch, false).await?.is_some() {
             return Err(Error::conflict("Its pull request already has a preview."));
         }
-        let existing = self.existing(tx).await?;
-        let is_open = existing.as_ref().is_some_and(Existing::is_open);
         let mut before = None;
         if let Some(Existing { details, .. }) = existing {
             // The host's messages can arrive in the wrong order.
             let old = |(last, now)| now < last || (now == last && !is_open);
             if details.changed_at.zip(self.pull.changed_at).is_some_and(old) {
-                return Err(Error::conflict("A newer message about it was already here."));
+                return Err(Error::conflict(OLD_NEWS));
             }
             before = is_open.then_some(details.commit);
         }
         if !is_open {
             // Strangers have places of their own, so they cannot take those of the team.
-            let most = of_branch.then_some(wanted.branches.most);
+            let most = (of_branch && !asked).then_some(wanted.branches.most);
             let own = |row: &previews::Model| row.pull_request == number && !of_branch;
             free_place(tx, &self.service_id, own, self.pull.from_fork, most).await?;
         }
@@ -332,6 +455,7 @@ impl Action for UpdatePreview {
                 "branch": self.pull.branch,
                 "commit": self.pull.commit,
                 "from_fork": self.pull.from_fork,
+                "tag": self.tag,
             }),
             warnings: Vec::new(),
         })
@@ -352,6 +476,9 @@ impl Action for UpdatePreview {
         };
         // Once a fork, always a fork.
         details.from_fork |= self.pull.from_fork;
+        details.asked |= self.asked;
+        details.tag.clone_from(&self.tag);
+        details.until = self.until;
         details.title = short(&self.pull.title);
         details.commit.clone_from(&self.pull.commit);
         details.author = self.pull.author.as_deref().map(short);
@@ -382,8 +509,9 @@ impl Action for UpdatePreview {
             // Nothing is built until a person approves it.
         } else if !ready {
             // It is deployed when its data is there.
-        } else if again {
-            // Its old versions are gone, so it is built also if nothing has changed.
+        } else if again || self.tag.is_some() {
+            // Its old versions are gone, or the same tag can be a newer image. So it is deployed also
+            // if nothing has changed.
             deploy(cx, tx, &details.copy_id).await?;
         } else {
             let push = PushJob {
@@ -587,8 +715,13 @@ impl Action for ClosePreview {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (row, _) = find(tx, &self.id).await?;
         let what = if row.pull_request == OF_BRANCH { "branch" } else { "pull request" };
+        let of_image = Details::find(&**tx, &row.id).await?.tag.is_some();
         close(cx, tx, row, self.changed_at).await?;
-        let reason = format!("The next push to the {what} makes it again.");
+        let reason = if of_image {
+            "Asking for the preview again makes it again.".to_owned()
+        } else {
+            format!("The next push to the {what} makes it again.")
+        };
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
 }
@@ -599,6 +732,27 @@ async fn find(tx: &WriteTx, id: &str) -> Result<(previews::Model, Found)> {
     let row = previews::Entity::find_by_id(id).one(&**tx).await?.ok_or_else(missing)?;
     let found = Found::find(&**tx, &row.service_id).await.map_err(|_| missing())?;
     Ok((row, found))
+}
+
+async fn open_with_details(
+    tx: &WriteTx,
+    service_id: &str,
+) -> Result<Vec<(previews::Model, Details)>> {
+    let rows = open_ones(tx, service_id).await?;
+    let mut details = all_details(&**tx, rows.iter().map(|row| &*row.id)).await?;
+    let with = |row: previews::Model| {
+        let details = details.remove(&row.id).unwrap_or_default();
+        (row, details)
+    };
+    Ok(rows.into_iter().map(with).collect())
+}
+
+/// Whether the messages of this app's Git host never say which labels there are.
+async fn no_labels(tx: &WriteTx, service_id: &str) -> Result<bool> {
+    let source = SourceSpec::find(&**tx, service_id).await?;
+    let Some(id) = source.and_then(|source| source.connection_id) else { return Ok(false) };
+    let row = connections::Entity::find_by_id(id).one(&**tx).await?;
+    Ok(row.is_some_and(|row| ["bitbucket", "azure_devops"].contains(&&*row.provider)))
 }
 
 async fn open_ones(tx: &WriteTx, service_id: &str) -> Result<Vec<previews::Model>> {
@@ -656,21 +810,10 @@ async fn close(cx: &Cx, tx: &WriteTx, row: previews::Model, changed_at: Option<i
     let now = cx.clock.now_ms();
     let mut details = Details::find(&**tx, &row.id).await?;
     let copy = &details.copy_id;
-    deploys::Entity::update_many()
-        .col_expr(deploys::Column::State, Expr::value(DeployState::Canceled))
-        .col_expr(deploys::Column::Reason, Expr::value("The preview was closed."))
-        .filter(deploys::Column::ServiceId.eq(copy))
-        .filter(deploys::Column::State.is_in(RUNNING))
-        .exec(&**tx)
-        .await?;
-    // A running build learns it with its next heartbeat, and removes what it made.
+    stop_deploys(tx, std::slice::from_ref(copy), "The preview was closed.").await?;
     jobs::Entity::update_many()
         .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
-        .filter(jobs::Column::GroupKey.is_in([
-            deploy_group(copy),
-            switch_group(copy),
-            data::group(copy),
-        ]))
+        .filter(jobs::Column::GroupKey.is_in([switch_group(copy), data::group(copy)]))
         .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
         .exec(&**tx)
         .await?;
@@ -691,6 +834,7 @@ async fn close(cx: &Cx, tx: &WriteTx, row: previews::Model, changed_at: Option<i
     details.changed_at = changed_at.or(details.changed_at);
     // Or a stranger could undo what a person closed, by opening the pull request again.
     details.approved = None;
+    details.asked = false;
     details.save(tx, &row.id).await?;
     let mut row = row.into_active_model();
     row.closed_at = Set(Some(now));
@@ -719,7 +863,7 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
 }
 
 /// Fails for what cannot have previews. A Compose project that was pasted in has no pull requests.
-async fn can_have(tx: &WriteTx, service: &services::Model) -> Result<()> {
+pub(super) async fn can_have(tx: &WriteTx, service: &services::Model) -> Result<()> {
     match service.kind {
         ServiceKind::App => Ok(()),
         ServiceKind::Compose => {
@@ -745,6 +889,8 @@ fn for_preview(settings: &Json) -> Json {
     }
     if let Some(settings) = settings.0.as_object_mut() {
         settings.remove("most_copies");
+        // It gets the new commits of its branch, whatever its app does.
+        settings.remove("deploy_by_hand");
     }
     settings
 }
@@ -777,8 +923,8 @@ fn settings_of(
     Ok(Json(settings.to_json()))
 }
 
-/// Gives the copy what its original has now: source, settings, login gate, site rules and env vars. Says
-/// whether it may use more than before.
+/// Gives the copy what its original has now: source, settings, login gate, site rules, config
+/// files and env vars. Says whether it may use more than before.
 async fn follow(
     cx: &Cx,
     tx: &WriteTx,
@@ -795,7 +941,7 @@ async fn follow(
     service.update(&**tx).await?;
 
     // Never off by itself: a person may have switched it on only for the preview.
-    if gate::is_on(&**tx, &from.id).await? {
+    if gate::is_own_on(&**tx, &from.id).await? {
         gate::save(tx, &copy.service.id, true).await?;
     }
     site_rules::copy(cx, tx, &from.id, &copy.service.id).await?;
@@ -814,12 +960,21 @@ async fn follow(
     source.service_id = Set(copy.service.id.clone());
     source.branch = Set(Some(branch.to_owned()));
     source.tag_pattern = Set(None);
+    if let Some(tag) = &details.tag {
+        // Only the tag changes, so no preview runs an image that the app does not have.
+        let own = SourceSpec::find(&**tx, &from.id).await?;
+        let own = own.ok_or_else(|| Error::conflict("The app has no source any more."))?;
+        source.repo = Set(with_tag(&own, tag)?.repo);
+        source.branch = Set(None);
+    }
     sources::Entity::insert(source).exec_without_returning(&**tx).await?;
+    repo_ids::copy(tx, &from.id, &copy.service.id).await?;
     // The code of a fork is somebody else's repository.
     if !details.from_fork {
         deploy_keys::copy(cx, tx, &from.id, &copy.service.id).await?;
     }
 
+    files::follow(cx, tx, original, details).await?;
     copy_vars(cx, tx, original, details).await?;
     Ok(grows)
 }
@@ -874,6 +1029,25 @@ pub(super) async fn copy_vars(
         let mut above = swap.lead_there_from_above(cx, tx, original).await?;
         above.retain(|var| all.iter().all(|own| own.name != var.name));
         all.extend(above);
+    }
+    // What the app has only for its previews goes before what it has itself.
+    for var in preview_vars(cx, &**tx, &original.service.id).await? {
+        all.retain(|own| own.name != var.name);
+        let id = new_id("var");
+        let sealed = cx.secrets.seal(var.value.expose().as_bytes(), &env_vars::place(&id))?;
+        all.push(vars::Model {
+            id,
+            scope_type: ScopeType::Environment,
+            scope_id: environment_id.clone(),
+            name: var.name,
+            value_sealed: sealed.into(),
+            secret: var.secret,
+            build_time: var.build_time,
+            connection_id: None,
+            store_path: None,
+            database_id: None,
+            database_part: None,
+        });
     }
     for var in all {
         let id = new_id("var");
@@ -956,6 +1130,6 @@ async fn free_name(
 }
 
 /// Text that a stranger wrote.
-fn short(text: &str) -> String {
+pub(super) fn short(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(200).collect()
 }
