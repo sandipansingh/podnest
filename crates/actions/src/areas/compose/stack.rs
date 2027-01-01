@@ -11,7 +11,13 @@ use super::{
     env_file::{read_env_file, read_old_env_file},
     file::{From as Source, PROFILES, Project, project_path, server_folder, shown_path},
 };
-use crate::{Cx, areas::{domains::read_name, services::{BaseImage, BuildPlace}}};
+use crate::{
+    Cx,
+    areas::{
+        domains::read_name,
+        services::{BaseImage, BuildPlace},
+    },
+};
 
 const MOST_FILES: usize = 200;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
@@ -163,6 +169,8 @@ impl Stack {
         for name in beside.unwrap_or_default().keys() {
             checked.missing.remove(name);
         }
+        // Each deploy gets it from Podnest.
+        checked.missing.remove("PODNEST_URL");
         Ok(checked)
     }
 
@@ -390,6 +398,10 @@ pub struct StackSettings {
     /// still the same keeps running.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub image_ids: BTreeMap<String, String>,
+    /// Only in a deploy: what Podnest tells about it, such as `PODNEST_COMMIT`. Only for places that
+    /// name it, or every deploy would restart everything.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, String>,
     /// Only in a deploy: the values in its env files are filled in. Versions from before this was
     /// so keep what they started with.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -448,6 +460,7 @@ impl Default for StackSettings {
             parts_restarted_at: BTreeMap::new(),
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
+            facts: BTreeMap::new(),
             fills_env_files: false,
             opens_all_ports: false,
             own_volumes: false,

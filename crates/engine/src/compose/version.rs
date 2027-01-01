@@ -39,6 +39,8 @@ pub(crate) struct Version {
     pub parts_restarted_at: BTreeMap<String, i64>,
     /// The values for `${NAME}`.
     pub env: BTreeMap<String, Secret>,
+    /// Those in `env` that come from Podnest. No container or build gets them without naming them.
+    pub facts: BTreeMap<String, String>,
 }
 
 impl Version {
@@ -93,9 +95,15 @@ impl Version {
         let mut pasted = content.files.clone();
         pasted.retain(|_, _| settings.fills_env_files);
         let env = env_text(&pasted, &files, ".env");
-        let env = env.map(|text| settings.read_env_file(&text, &own)).transpose()?;
+        let secret = |(name, value): (&String, &String)| (name.clone(), Secret::from(&**value));
+        let mut known: BTreeMap<String, Secret> = settings.facts.iter().map(secret).collect();
+        known.extend(own.clone());
+        let env = env.map(|text| settings.read_env_file(&text, &known)).transpose()?;
         let mut env = env.unwrap_or_default();
         env.extend(own);
+        let mut facts = settings.facts.clone();
+        facts.retain(|name, _| !env.contains_key(name));
+        env.extend(facts.iter().map(secret));
         let get = |name: &str| {
             let value = env.get(name).filter(|_| settings.reads(name));
             value.map(|value| value.expose().to_owned())
@@ -119,6 +127,7 @@ impl Version {
             files,
             pasted,
             env,
+            facts,
             restarted_at: None,
             parts_restarted_at,
         })
@@ -165,7 +174,10 @@ impl Version {
         for file in &service.env_files {
             match env_text(&self.pasted, &self.files, &file.path) {
                 // These are the env vars of the project here.
-                _ if file.path == ".env" => all.extend(self.env.clone()),
+                _ if file.path == ".env" => {
+                    all.extend(self.env.clone());
+                    all.retain(|name, _| !self.facts.contains_key(name));
+                }
                 Some(text) => all.extend(self.settings.read_env_file(&text, &self.env)?),
                 None if !file.required => {}
                 None => {
@@ -269,6 +281,35 @@ mod tests {
         assert_eq!(of(true), ["db:a$b/shop-a$b", "a$b"]);
         // A running database must not get another password.
         assert_eq!(of(false), ["db:a$b/$NAME", "$PASSWORD"]);
+    }
+
+    #[test]
+    fn what_podnest_tells_is_only_where_it_is_named() {
+        let compose = "services:\n  web: { image: a, env_file: .env, environment: [\"V=$PODNEST_COMMIT\"] }\n  \
+                       db: { image: a, env_file: [.env, app.env] }";
+        let mut content = Content { compose: compose.into(), ..Default::default() };
+        content.files.insert(".env".into(), "FROM=${PODNEST_BRANCH}".into());
+        content.files.insert("app.env".into(), "AT=$PODNEST_URL".into());
+        let fact = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let facts = [
+            fact("PODNEST_COMMIT", "abc"),
+            fact("PODNEST_BRANCH", "main"),
+            fact("PODNEST_URL", "https://a.test"),
+        ];
+        let settings =
+            StackSettings { facts: facts.into(), fills_env_files: true, ..Default::default() };
+        let env = |service: &str, own: &[(&str, &str)]| {
+            let own = own.iter().map(|(name, value)| ((*name).to_owned(), Secret::from(*value)));
+            let version =
+                Version::read("dep_1", settings.clone(), &content, own.collect()).unwrap();
+            let env = version.env_of(service).unwrap().into_iter();
+            env.map(|(name, value)| format!("{name}={}", value.expose())).collect::<Vec<_>>()
+        };
+        assert_eq!(env("web", &[]), ["FROM=main", "V=abc"]);
+        assert_eq!(env("db", &[]), ["AT=https://a.test", "FROM=main"]);
+        // The person's own goes first.
+        let own = [("PODNEST_COMMIT", "mine")];
+        assert_eq!(env("web", &own), ["FROM=main", "PODNEST_COMMIT=mine", "V=mine"]);
     }
 
     #[test]
