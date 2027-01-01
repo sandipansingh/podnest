@@ -66,6 +66,7 @@ pub(super) async fn prepare(
     tokio::fs::create_dir_all(&builds).await?;
     let code = tempfile::tempdir_in(&builds)?;
     let mut settings = StackSettings::read(&row.settings.0)?;
+    settings.reads_profiles = true;
     let from = SourceSpec::find(engine.cx.db.read(), service_id).await?;
     let from = from.filter(|from| from.kind != SourceKind::Inline);
 

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::file::{
-    From as Source, Project, project_path, read_env_file, server_folder, shown_path,
+    From as Source, PROFILES, Project, project_path, read_env_file, server_folder, shown_path,
 };
 use crate::{Cx, areas::services::BaseImage};
 
@@ -351,6 +351,10 @@ pub struct StackSettings {
     /// still the same keeps running.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub image_ids: BTreeMap<String, String>,
+    /// Only in a deploy: `COMPOSE_PROFILES` chooses services. Versions from before run without them,
+    /// and have no images for them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reads_profiles: bool,
     /// The network name by which visitors reach a service that replaced another without a stop.
     /// The others have the name of their container.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -377,6 +381,7 @@ impl Default for StackSettings {
             restarted_at: None,
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
+            reads_profiles: false,
             doors: BTreeMap::new(),
         }
     }
@@ -499,6 +504,11 @@ impl StackSettings {
         let bytes = serde_json::to_vec(content).internal()?;
         self.sealed = Some(cx.secrets.seal(&bytes, &place(service_id))?);
         Ok(())
+    }
+
+    /// Whether this version fills in the variable.
+    pub fn reads(&self, name: &str) -> bool {
+        self.reads_profiles || name != PROFILES
     }
 
     /// Empty if the file comes from Git and was not fetched yet.
