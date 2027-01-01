@@ -344,12 +344,7 @@ impl Action for RenewCertificate {
         let found = find_active(&**tx, &self.id).await?;
         let names = self.names(tx, &found).await?;
         make_certificate(cx, tx, &found, names).await?;
-        let mut settings = Settings::read(&found.service)?;
-        // `engine` only sees that it must restart if this is another time than before.
-        let after_last = settings.restarted_at.map_or(0, |last| last + 1);
-        settings.restarted_at = Some(cx.clock.now_ms().max(after_last));
-        let service = settings.save(tx, found.service).await?;
-        apply_later(cx, tx, &service).await?;
+        upgrade::start_again(cx, tx, &self.id).await?;
         let reason = "The old certificate is gone. Make a new one again instead.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
