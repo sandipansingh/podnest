@@ -3,7 +3,7 @@
 mod ssh_git;
 mod world;
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 use podnest_actions::areas::{
     deploy_keys::{CreateDeployKey, DeployKey, ForgetHostKey, of},
@@ -18,7 +18,7 @@ use podnest_db::{
 };
 use podnest_engine::build::{Repository, SshKey, fetch, host_key, newest};
 use podnest_integrations::network::{Reach, allow_this_machine};
-use ssh_git::SshGit;
+use ssh_git::{SILENT, SshGit};
 use world::{App, World, git, run};
 
 /// A key and its public half.
@@ -131,6 +131,58 @@ fn a_first_look_stays_out_of_the_servers_own_network() {
         let message = refused(host_key(&url, Reach::new(true)).await);
         assert!(message.contains("does not speak SSH"), "{message}");
         assert!(!message.contains("HTTP"), "{message}");
+    });
+}
+
+/// The programs that still talk to this server, with their numbers.
+fn left(server: &SshGit) -> Vec<String> {
+    let port = format!("Port={}", server.port);
+    let all = fs::read_dir("/proc").unwrap().flatten().filter_map(|entry| {
+        let line = fs::read(entry.path().join("cmdline")).ok()?;
+        let line = String::from_utf8_lossy(&line).replace('\0', " ");
+        line.contains(&port).then(|| format!("{}: {line}", entry.file_name().display()))
+    });
+    all.collect()
+}
+
+/// Git starts `ssh` through `sh`. Both would stay for as long as the server wants.
+#[test]
+fn no_ssh_is_left_when_the_time_is_over() {
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let server = SshGit::start(dir.path()).await;
+        let (key, public) = new_key(&server);
+        server.allow(&public);
+        let shop = at(server.url(SILENT), &key);
+        let commit = "a".repeat(40);
+        let into = tempfile::tempdir().unwrap();
+        for what in ["list", "fetch"] {
+            let reach = Reach::new(true);
+            let asked = async {
+                if what == "list" {
+                    newest(&shop, None, reach).await.map(drop)
+                } else {
+                    fetch(&shop, &commit, into.path(), reach, &[]).await.map(drop)
+                }
+            };
+            let waits = async {
+                while server.seen().commands.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                assert!(!left(&server).is_empty(), "{what} uses another ssh");
+            };
+            tokio::select! {
+                done = asked => panic!("{what} ended: {done:?}"),
+                () = waits => {}
+            }
+            for _ in 0..50 {
+                if left(&server).is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(left(&server), Vec::<String>::new(), "after {what}");
+        }
     });
 }
 

@@ -38,13 +38,31 @@ pub struct SshKey {
 
 /// The key that the Git server of an SSH address shows. It does not sign in there.
 pub async fn host_key(url: &Secret, reach: Reach) -> Result<String> {
+    host_key_within(url, reach, LONGEST_GREETING).await
+}
+
+async fn host_key_within(url: &Secret, reach: Reach, longest: Duration) -> Result<String> {
     let no_ssh = || Error::invalid("source", "This is not an SSH address.");
     let (host, port) = Remote::parse(url)?.ssh.ok_or_else(no_ssh)?;
-    let stream = gate::connect(reach, &host, port).await.map_err(unreachable)?;
+    let mut stream = gate::connect(reach, &host, port).await.map_err(unreachable)?;
     let seen = Arc::new(Mutex::new(None));
-    let greeting = client::connect_stream(Arc::default(), stream, Meet(seen.clone()));
+    // `russh` goes on in a task of its own when nobody waits for it any more, for as long as the
+    // server wants. So it gets only a pipe, and the connection itself closes here.
+    let (pipe, mut other_end) = tokio::io::duplex(64 << 10);
+    let carry = async move {
+        let _ = tokio::io::copy_bidirectional(&mut stream, &mut other_end).await;
+    };
+    let greeting = async {
+        let greeting = client::connect_stream(Arc::default(), pipe, Meet(seen.clone()));
+        tokio::pin!(greeting);
+        tokio::select! {
+            _ = &mut greeting => {}
+            // The server hung up, but what it said before still counts.
+            () = carry => drop(greeting.await),
+        }
+    };
     // It always ends with an error, because `Meet` accepts no key.
-    let _ = tokio::time::timeout(LONGEST_GREETING, greeting).await;
+    let _ = tokio::time::timeout(longest, greeting).await;
     let seen = seen.lock().unwrap_or_else(PoisonError::into_inner).take();
     let mut key = seen.ok_or_else(|| {
         Error::invalid("source", "The Git server does not speak SSH there. Check the address.")
@@ -125,7 +143,30 @@ pub(super) fn explain(text: &str) -> Option<Error> {
 
 #[cfg(test)]
 mod tests {
+    use podnest_integrations::network::allow_this_machine;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_server_that_falls_silent_is_left_at_the_time_limit() {
+        allow_this_machine();
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ssh://git@{}/a.git", server.local_addr().unwrap()).into();
+        let serve = async {
+            let (mut stream, _) = server.accept().await.unwrap();
+            stream.write_all(b"SSH-2.0-silent\r\n").await.unwrap();
+            // Until Podnest hangs up.
+            stream.read_to_end(&mut Vec::new()).await.ok();
+        };
+        let limit = Duration::from_millis(300);
+        let all = async { tokio::join!(serve, host_key_within(&url, Reach::new(true), limit)).1 };
+        let result = tokio::time::timeout(Duration::from_secs(5), all).await;
+        result.expect("the connection stays open").unwrap_err();
+    }
 
     #[test]
     fn ssh_goes_only_to_the_address_that_was_checked() {

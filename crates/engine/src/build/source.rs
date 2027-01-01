@@ -15,8 +15,12 @@ use anyhow::{Context, anyhow};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_integrations::network::{Reach, Unreachable};
+use rustix::process::{Pid, Signal, kill_process_group};
 use sha2::{Digest, Sha256};
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, Command},
+};
 use url::Url;
 
 use super::{
@@ -793,6 +797,25 @@ impl Remote {
     }
 }
 
+/// Git and every program that it started, such as `ssh`. They stop when this is dropped. On its own,
+/// `ssh` would stay for as long as the server at its other end wants.
+struct Group(Option<Pid>);
+
+impl Group {
+    fn of(child: &Child) -> Self {
+        Self(child.id().and_then(|id| Pid::from_raw(id.try_into().ok()?)))
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(leader) = self.0 {
+            // It fails if all of them ended, which is the usual case.
+            let _ = kill_process_group(leader, Signal::KILL);
+        }
+    }
+}
+
 struct Git<'a> {
     config: tempfile::NamedTempFile,
     folder: &'a Path,
@@ -855,6 +878,7 @@ impl<'a> Git<'a> {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
+            .process_group(0)
             .kill_on_drop(true);
         command
     }
@@ -865,7 +889,11 @@ impl<'a> Git<'a> {
 
     /// As it is, for the names of files, which can have any bytes.
     async fn output(&self, args: &[&str]) -> Result<Vec<u8>, GitFailure> {
-        let out = self.command(args).output().await.map_err(|error| self.no_start(&error))?;
+        let mut command = self.command(args);
+        let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = command.spawn().map_err(|error| self.no_start(&error))?;
+        let _group = Group::of(&child);
+        let out = child.wait_with_output().await.map_err(|error| self.no_start(&error))?;
         if out.status.success() { Ok(out.stdout) } else { Err(self.refused(&out.stderr)) }
     }
 
@@ -886,6 +914,7 @@ impl<'a> Git<'a> {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| self.no_start(&error))?;
+        let mut group = Some(Group::of(&child));
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let (mut out, mut errors) = (Vec::new(), Vec::new());
         let answer = async {
@@ -893,7 +922,7 @@ impl<'a> Git<'a> {
                 stdout.take(most as u64).read_to_end(&mut out).await?;
             }
             if out.len() >= most {
-                child.start_kill()?;
+                group.take();
             }
             Ok::<_, std::io::Error>(())
         };

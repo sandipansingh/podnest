@@ -21,6 +21,9 @@ use tokio::{
     process::Command,
 };
 
+/// The name of a repository that the server never sends.
+pub const SILENT: &str = "silent";
+
 #[derive(Default)]
 pub struct Seen {
     pub connections: usize,
@@ -175,6 +178,10 @@ impl server::Handler for Person {
         let command = String::from_utf8_lossy(command).into_owned();
         self.state.seen.lock().unwrap().commands.push(command.clone());
         session.channel_success(id)?;
+        // The connection stays open, and nothing ever comes.
+        if command.contains(SILENT) {
+            return Ok(());
+        }
         let path = command.strip_prefix("git-upload-pack '").and_then(|all| all.strip_suffix('\''));
         let (Some(path), Some(channel)) = (path, self.channel.take()) else { return Ok(()) };
         let folder = self.state.root.join(path.trim_start_matches('/'));

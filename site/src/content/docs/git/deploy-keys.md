@@ -51,6 +51,7 @@ A deploy key only reads. To deploy new commits, let the app
   submodule, name it under [private submodules](/docs/git/#private-submodules).
 - A copy of the app and the previews of its branches use the same key. Previews of forks do not.
 - Moving the project to another team removes the key. An export does not hold it.
-- After you remove a key, remove it at the Git host too.
+- After you remove a key, remove it at the Git host too. A preview that is open keeps the key until
+  its next push, or until you close it.
 - Your Git server must be reachable like any other Git address. Only the first team may use one in a
   private network.
