@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { memo, useDeferredValue, useMemo, useState } from 'react'
 import type { TeamTemplate, Template } from '../../api/schema'
 import { buttonLook, Empty, Load, Problem, Screen } from '../../ui'
 import { Card, Cards, Section } from '../../ui/Card'
@@ -48,8 +48,16 @@ const OWN = 'own'
 function Found({ all, own }: { all: Template[]; own: TeamTemplate[] }) {
   const [words, setWords] = useState('')
   const [group, setGroup] = useState('')
-  const found = group === OWN ? [] : find(all, words, group)
-  const ours = group === '' || group === OWN ? findOwn(own, words) : []
+  // The field and the choices answer at once. The cards follow, and a newer letter stops them.
+  const [lateWords, lateGroup] = [useDeferredValue(words), useDeferredValue(group)]
+  const found = useMemo(
+    () => (lateGroup === OWN ? [] : find(all, lateWords, lateGroup)),
+    [all, lateWords, lateGroup],
+  )
+  const ours = useMemo(
+    () => (lateGroup === '' || lateGroup === OWN ? findOwn(own, lateWords) : []),
+    [own, lateWords, lateGroup],
+  )
   const count = found.length + ours.length
   return (
     <>
@@ -90,22 +98,31 @@ function Found({ all, own }: { all: Template[]; own: TeamTemplate[] }) {
         <h2 className="mt-3 -mb-1 font-medium">From Podnest's list</h2>
       )}
       {count === 0 && <Empty>Nothing fits this search.</Empty>}
-      {found.length > 0 && (
-        <Cards label="Services">
-          {found.map((one) => (
-            <Card
-              key={one.slug}
-              to={`/templates/${one.slug}`}
-              title={one.name}
-              icon={<Tile mark={markFor(one.slug)} name={one.name} />}
-              about={<span className="line-clamp-2">{one.description}</span>}
-            >
-              <span>{groupOf(one)}</span>
-              <span className="max-w-1/2 truncate tabular-nums">{one.version}</span>
-            </Card>
-          ))}
-        </Cards>
-      )}
+      {found.length > 0 && <Services found={found} />}
     </>
   )
 }
+
+/** Up to all of Podnest's list. A browser draws only the cards that are near the screen. */
+const Services = memo(({ found }: { found: Template[] }) => (
+  <div className="contents [&_li]:[contain-intrinsic-height:auto_7.5rem] [&_li]:[content-visibility:auto]">
+    <Cards label="Services">
+      {found.map((one) => (
+        <Service key={one.slug} one={one} />
+      ))}
+    </Cards>
+  </div>
+))
+
+/** One that stays in the list while somebody types is not made again. */
+const Service = memo(({ one }: { one: Template }) => (
+  <Card
+    to={`/templates/${one.slug}`}
+    title={one.name}
+    icon={<Tile mark={markFor(one.slug)} name={one.name} />}
+    about={<span className="line-clamp-2">{one.description}</span>}
+  >
+    <span>{groupOf(one)}</span>
+    <span className="max-w-1/2 truncate tabular-nums">{one.version}</span>
+  </Card>
+))
