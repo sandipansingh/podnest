@@ -88,6 +88,9 @@ export const needsSecrets = (fields: ProviderField[], changed: Values) =>
 const clean = (field: ProviderField, value: string | null | undefined) =>
   field.secret ? (value ?? '') : (value ?? '').trim()
 
+/** Whether Podnest can ask the provider something that changes nothing there. */
+export const canTest = (kind: ConnectionKind) => kind !== 'secrets' && kind !== 'logs'
+
 /** What to say about a connection's status. */
 export function statusOf(status: string): { text: string; look: Look } {
   if (status === 'ok') return { text: 'Works', look: 'live' }

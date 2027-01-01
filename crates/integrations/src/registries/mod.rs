@@ -10,6 +10,8 @@ use podnest_core::{Error, Result, Secret};
 automod::dir!("src/registries");
 crate::integration!(Registries, ImageRegistry);
 
+pub use ask::{check_login, newest, tags};
+
 const DOCKER_HUB: &str = "docker.io";
 
 #[async_trait]

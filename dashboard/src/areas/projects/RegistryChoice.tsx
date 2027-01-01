@@ -1,10 +1,16 @@
 import { Link } from '@tanstack/react-router'
+import { useState } from 'react'
 import { useCan } from '../../api/access'
+import { api } from '../../api/client'
 import type { BaseImage, Connection } from '../../api/schema'
-import { Load } from '../../ui'
+import { Button, Field, Load } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
 import { useConnections } from '../connections/data'
 import { BASE_IMAGES } from './settings'
+import { withVersion } from './versions'
+
+/** So many fit without a second bar to scroll. */
+const SHOWN = 12
 
 type Props = {
   teamId: string
@@ -39,30 +45,114 @@ function NoRegistry({ teamId, children }: { teamId: string; children: string }) 
 }
 
 function Choice({ teamId, saved, error, connections }: Props & { connections: Connection[] }) {
+  const [chosen, setChosen] = useState(saved ?? '')
   const usable = registriesOf(connections, teamId)
   if (usable.length === 0 && !saved) {
     return (
       <NoRegistry teamId={teamId}>A private image needs a connection to its registry.</NoRegistry>
     )
   }
+  const known = usable.find((one) => one.id === chosen)
   return (
-    <Select
-      label="Download it with"
-      name="connection_id"
-      defaultValue={saved ?? ''}
-      hint="A private image needs a connection to its own registry."
-      error={error}
-    >
-      <option value="">None, the image is public</option>
-      {saved && !usable.some((one) => one.id === saved) && (
-        <option value={saved}>A connection that you cannot see</option>
-      )}
-      {usable.map((one) => (
-        <option key={one.id} value={one.id}>
-          {one.name}
-        </option>
-      ))}
-    </Select>
+    <div className="flex min-w-0 flex-col gap-3">
+      <Select
+        label="Download it with"
+        name="connection_id"
+        value={chosen}
+        onChange={(event) => setChosen(event.target.value)}
+        hint="A private image needs a connection to its own registry."
+        error={error}
+      >
+        <option value="">None, the image is public</option>
+        {saved && !usable.some((one) => one.id === saved) && (
+          <option value={saved}>A connection that you cannot see</option>
+        )}
+        {usable.map((one) => (
+          <option key={one.id} value={one.id}>
+            {one.name}
+          </option>
+        ))}
+      </Select>
+      {known && <Versions key={known.id} connectionId={known.id} />}
+    </div>
+  )
+}
+
+/** Helps to choose one of the versions that the registry has of the image typed above. */
+function Versions({ connectionId }: { connectionId: string }) {
+  const [image, setImage] = useState<string>()
+  const [wanted, setWanted] = useState('')
+  const field = (element: HTMLElement) =>
+    element.closest('form')?.elements.namedItem('repo') as HTMLInputElement | null
+  const query = api.useQuery(
+    'get',
+    '/connections/{id}/image-tags',
+    { params: { path: { id: connectionId }, query: { image: image ?? '' } } },
+    { enabled: Boolean(image), retry: false, refetchOnWindowFocus: false },
+  )
+  const choose = (element: HTMLElement, tag: string) => {
+    const input = field(element)
+    if (!input || !image) return
+    // The page hears of it as if someone had typed it.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+      input,
+      withVersion(image, tag),
+    )
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    setImage(undefined)
+  }
+  if (!image)
+    return (
+      <div>
+        <Button
+          look="plain"
+          onClick={(event) => {
+            const input = field(event.currentTarget)
+            if (input?.reportValidity()) setImage(input.value.trim())
+          }}
+        >
+          Choose a version
+        </Button>
+      </div>
+    )
+  return (
+    <Load query={query}>
+      {({ tags }) => {
+        const text = wanted.trim().toLowerCase()
+        const found = tags.filter((tag) => tag.toLowerCase().includes(text))
+        return (
+          <div className="flex flex-col gap-3">
+            {/* Without a name, so the form does not send it. */}
+            <Field
+              label="Find a version"
+              value={wanted}
+              autoCapitalize="none"
+              autoComplete="off"
+              onChange={(event) => setWanted(event.target.value)}
+              onKeyDown={(event) => event.key === 'Enter' && event.preventDefault()}
+            />
+            {found.length === 0 ? (
+              <p className="text-muted">The registry has no such version of this image.</p>
+            ) : (
+              <ul aria-label="Versions" className="flex flex-wrap gap-2">
+                {found.slice(0, SHOWN).map((tag) => (
+                  <li key={tag}>
+                    <Button look="plain" onClick={(event) => choose(event.currentTarget, tag)}>
+                      {tag}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {found.length > SHOWN && (
+              <p className="text-muted">
+                And {found.length - SHOWN} more. Write a part of the version to find one.
+              </p>
+            )}
+          </div>
+        )
+      }}
+    </Load>
   )
 }
 
