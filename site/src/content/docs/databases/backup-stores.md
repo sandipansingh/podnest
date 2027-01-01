@@ -61,7 +61,7 @@ In Nextcloud the address looks like
 
 ## Azure Blob Storage
 
-Newer than 0.1.5-preview.4.
+From version 0.1.5-preview.5.
 
 | Field | What to enter |
 |---|---|
@@ -73,7 +73,7 @@ Newer than 0.1.5-preview.4.
 
 ## Google Drive
 
-Newer than 0.1.5-preview.4. Use one of these two ways.
+From version 0.1.5-preview.5. Use one of these two ways.
 
 **Your own Drive.** In Google Cloud, switch on the Drive API, publish your app and make a
 "Web application" client. Make a refresh token for it with the scope

@@ -29,7 +29,7 @@ they were not tried with a real account.
 
 ## Hetzner and Hostinger
 
-After version 0.1.5-preview.5 you can connect these under DNS too. Both are **experimental**: neither
+From version 0.1.5-preview.6 you can connect these under DNS too. Both are **experimental**: neither
 was tried with a real account.
 
 - **Hetzner:** make a read and write token in the Cloud Console project that holds your zones. Tokens
