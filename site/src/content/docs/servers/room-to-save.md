@@ -8,7 +8,7 @@ sidebar:
 A server fills up with old tests and apps that nobody opens any more. Podnest can name them. It changes
 nothing by itself.
 
-It comes after version 0.1.5-preview.8, and is **experimental**. Choose **Settings**, then **Room to
+It comes with version 0.1.5-preview.11, and is **experimental**. Choose **Settings**, then **Room to
 save**.
 
 ## Apps that nobody visits
