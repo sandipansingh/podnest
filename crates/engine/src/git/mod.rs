@@ -14,7 +14,7 @@ use podnest_actions::{
         deploys::CreateDeploy,
         git::{HANDLER, PushJob, TAGS, enqueue},
         git_polls,
-        services::{Found, SourceSpec},
+        services::{Found, SourceSpec, is_by_hand},
     },
     run,
 };
@@ -68,6 +68,10 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
     let db = engine.cx.db.read();
     // It may be gone or changed since the push.
     let Ok(found) = Found::find_active(db, &push.service_id).await else { return Ok(()) };
+    // Also if somebody chose that only after the push.
+    if is_by_hand(&found.service) {
+        return waits::forget(engine, &push.service_id).await;
+    }
     let Some(source) = SourceSpec::find(db, &push.service_id).await? else { return Ok(()) };
     let tag = push.branch.as_ref().and_then(|branch| branch.strip_prefix(TAGS));
     if source.tag_pattern.is_some() {
@@ -270,6 +274,9 @@ async fn look_for_missed(engine: &Engine) -> Result<()> {
                 continue;
             }
             let Ok(found) = Found::find_active(db, &source.service_id).await else { continue };
+            if is_by_hand(&found.service) {
+                continue;
+            }
             let push = PushJob {
                 service_id: source.service_id,
                 branch: source.branch,

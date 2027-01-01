@@ -46,7 +46,7 @@ pub use dockerfile::{FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_
 pub(crate) use dockerfile::{refused_dockerfile, seal_dockerfile};
 pub use settings::{
     AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, PrivateSubmodule, Reach, copies,
-    most_copies,
+    is_by_hand, most_copies,
 };
 pub use source::SourceSpec;
 pub use start::start_line;

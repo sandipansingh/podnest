@@ -133,7 +133,13 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
             </div>
           )}
           {git && <GitFields source={app.source ?? undefined} error={error} />}
-          {git && app.source && <DeployWhen source={app.source} error={error} />}
+          {git && app.source && (
+            <DeployWhen
+              source={app.source}
+              byHand={settings.deploy_by_hand ?? false}
+              error={error}
+            />
+          )}
           {kind !== 'image' && (
             <BuildPlace
               saved={settings.build_on ?? 'server'}

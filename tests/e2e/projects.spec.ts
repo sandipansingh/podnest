@@ -171,9 +171,7 @@ test('an app can come from a Docker image', async ({ page, podnest }) => {
   await expect(page.getByText('Not deployed', { exact: true })).toBeVisible()
   await tab(page, 'Settings').click()
   await expect(page.getByLabel('Port', { exact: true })).toHaveValue('80')
-  await expect(
-    page.getByText('Empty means the one of the image.', { exact: true }).first(),
-  ).toBeVisible()
+  await expect(page.getByText(/^Empty means the one of the image\./).first()).toBeVisible()
 })
 
 test('the settings of an app are checked, saved and put back', async ({ page, podnest }) => {
@@ -222,6 +220,17 @@ test('chosen folders or tags deploy an app', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
   await page.reload()
+  await expect(page.getByLabel('Tags that deploy')).toHaveValue('release-*')
+
+  const when = page.getByLabel('Deploy when someone pushes')
+  await when.selectOption('Nothing, only when I press Deploy')
+  await expect(page.getByLabel('Tags that deploy')).toBeHidden()
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Podnest does not look now', { exact: false })).toBeVisible()
+  await page.reload()
+  await expect(when).toHaveValue('hand')
+  // The rule for tags is still there.
+  await when.selectOption('A new tag')
   await expect(page.getByLabel('Tags that deploy')).toHaveValue('release-*')
 })
 

@@ -400,8 +400,9 @@ export function GitFields({ source, error, branches = [], noun = 'app' }: GitPro
 }
 
 /** What of a repository deploys the app by itself. */
-export function DeployWhen({ source, error }: { source: SourceSpec; error: unknown }) {
-  const [on, setOn] = useState(source.tag_pattern ? 'tag' : 'push')
+export function DeployWhen(props: { source: SourceSpec; byHand: boolean; error: unknown }) {
+  const { source, byHand, error } = props
+  const [on, setOn] = useState(byHand ? 'hand' : source.tag_pattern ? 'tag' : 'push')
   return (
     <>
       <Select
@@ -409,12 +410,17 @@ export function DeployWhen({ source, error }: { source: SourceSpec; error: unkno
         name="deploy_on"
         value={on}
         onChange={(event) => setOn(event.target.value)}
-        hint={`Needs a connection to the Git host, with its messages switched on, or the choice under “Without a webhook”.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`}
+        hint={
+          on === 'hand'
+            ? 'Only “Deploy” in Podnest, the API and deploy hooks start one. Previews go on.'
+            : `Needs a connection to the Git host, with its messages switched on, or the choice under “Without a webhook”.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`
+        }
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>
+        <option value="hand">Nothing, only when I press Deploy</option>
       </Select>
-      {on === 'tag' ? (
+      {on === 'hand' ? null : on === 'tag' ? (
         <Field
           label="Tags that deploy"
           name="tag_pattern"

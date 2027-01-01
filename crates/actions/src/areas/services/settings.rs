@@ -95,6 +95,9 @@ pub struct AppSettings {
     /// Stops the live version before a new one starts, for an app that locks its files or may run only
     /// once. The app is offline meanwhile. If the new version does not work, the live one starts again.
     pub stop_first: bool,
+    /// Nothing that is pushed starts a deploy, and Podnest does not look for new commits. A person,
+    /// the API and deploy hooks still deploy. Previews go on.
+    pub deploy_by_hand: bool,
     #[serde(skip_serializing_if = "is_usual")]
     pub docker: Box<DockerOptions>,
 }
@@ -259,6 +262,7 @@ impl Default for AppSettings {
             docker: Box::default(),
             undo_on_errors: false,
             stop_first: false,
+            deploy_by_hand: false,
         }
     }
 }
@@ -504,6 +508,10 @@ pub fn copies(settings: &Value) -> u16 {
 }
 
 /// How many there can be while the app is busy.
+pub fn is_by_hand(service: &services::Model) -> bool {
+    service.kind == ServiceKind::App && service.settings.0["deploy_by_hand"] == true
+}
+
 pub fn most_copies(settings: &Value) -> u16 {
     let most = settings["most_copies"].as_u64().and_then(|most| most.try_into().ok());
     most.unwrap_or(1).clamp(copies(settings), MOST_COPIES)

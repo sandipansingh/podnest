@@ -79,6 +79,9 @@ export function settingsOf(form: Form) {
     memory_mb: number(form.memory_mb),
     save_database: form.save_database ? true : null,
     stop_first: form.stop_first ? true : null,
+    ...(form.deploy_on !== undefined && {
+      deploy_by_hand: form.deploy_on === 'hand' ? true : null,
+    }),
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
@@ -86,7 +89,13 @@ export function settingsOf(form: Form) {
     [
       name in Exclude<
         keyof AppSettings,
-        'base_images' | 'submodules' | 'copies' | 'most_copies' | 'reach' | 'docker'
+        | 'base_images'
+        | 'submodules'
+        | 'copies'
+        | 'most_copies'
+        | 'reach'
+        | 'deploy_by_hand'
+        | 'docker'
       >
     ]: unknown
   }
@@ -159,7 +168,8 @@ function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
   if (form.connection_id !== undefined) next.connection_id = form.connection_id || null
   if (form.branch !== undefined) next.branch = form.branch || null
   if (form.root_dir !== undefined) next.root_dir = form.root_dir
-  if (form.deploy_on !== undefined) {
+  // By hand, the rest stays for when somebody changes it back.
+  if (form.deploy_on !== undefined && form.deploy_on !== 'hand') {
     next.tag_pattern = form.deploy_on === 'tag' ? form.tag_pattern || null : null
   }
   if (form.watch_paths !== undefined) {

@@ -745,6 +745,8 @@ fn for_preview(settings: &Json) -> Json {
     }
     if let Some(settings) = settings.0.as_object_mut() {
         settings.remove("most_copies");
+        // It gets the new commits of its branch, whatever its app does.
+        settings.remove("deploy_by_hand");
     }
     settings
 }

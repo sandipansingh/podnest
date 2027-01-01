@@ -256,6 +256,18 @@ test('the folders that deploy are one on each line', () => {
   expect(editOf({ ...app, source: every }, { ...git, watch_paths: '' })).toBeUndefined()
 })
 
+test('an app can be deployed only by hand, and keeps its rules for later', () => {
+  const tags = { ...app, source: { ...app.source!, tag_pattern: 'v*' } }
+  const hand = { ...form, deploy_on: 'hand' }
+  expect(editOf(tags, hand)).toEqual({ settings: { deploy_by_hand: true } })
+  const byHand = { ...tags, settings: { ...(app.settings as object), deploy_by_hand: true } }
+  expect(editOf(byHand, hand)).toBeUndefined()
+  expect(editOf(byHand, { ...form, deploy_on: 'tag', tag_pattern: 'v*' })).toEqual({
+    settings: { deploy_by_hand: null },
+  })
+  expect(editOf(byHand, form)).toBeUndefined()
+})
+
 test('tags deploy instead of commits, and back', () => {
   const tags = { ...app.source!, tag_pattern: 'v*' }
   expect(editOf(app, { ...form, deploy_on: 'tag', tag_pattern: 'v*' })).toEqual({ source: tags })
