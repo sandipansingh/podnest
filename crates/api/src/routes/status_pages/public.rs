@@ -132,7 +132,7 @@ pub async fn read(
 }
 
 /// All visitors get the same bytes, so slow ones cost no memory.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct Answer {
     pub state: PageState,
     body: Bytes,
