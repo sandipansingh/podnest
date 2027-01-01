@@ -10,6 +10,7 @@ type End = { line: Line; box: Box; other: Box; side: Side; at: number }
 
 const GAP = 28
 const MOST_APART = 28
+const CURVE = 40
 
 export const placesOf = (boxes: Box[]): Places =>
   Object.fromEntries(boxes.map(({ key, x, y }) => [key, [x, y]]))
@@ -75,8 +76,9 @@ function sides(from: Box, to: Box, size: Layout['size']): [Side, Side] {
   const down = to.y - (from.y + size.height)
   const up = from.y - (to.y + size.height)
   const most = Math.max(right, left, down, up)
-  if (most === right) return ['right', 'left']
-  if (most === left) return ['left', 'right']
+  // The map reads from side to side, as long as a line has room for its curve there.
+  if (right >= CURVE || most === right) return ['right', 'left']
+  if (left >= CURVE || most === left) return ['left', 'right']
   return most === down ? ['bottom', 'top'] : ['top', 'bottom']
 }
 

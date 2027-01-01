@@ -55,6 +55,11 @@ test('a line leaves and enters at the sides that face each other', () => {
     [0, height / 2],
     [-600 + width, height / 2],
   ])
+  // Side to side wins, even when it is further up or down.
+  expect(put(300, 900)).toEqual([
+    [width, height / 2],
+    [300, 900 + height / 2],
+  ])
   expect(put(0, 500)).toEqual([
     [width / 2, height],
     [width / 2, 500],
