@@ -1,11 +1,10 @@
 //! Runs a scheduled job in a container of its own, made from the live version of its app.
 //!
 //! A person can choose it, so that a deploy does not cut the job off. It is also for apps that only
-//! have scheduled jobs, because nothing of them runs in between, and for
-//! images without a shell, where nothing could find or stop a command in the container that runs, and
-//! there it can be a service of a Compose project too. The container has
-//! the ID of the run as its name and goes on when this program ends, so after a restart it is found
-//! again, and a command never starts twice.
+//! have scheduled jobs, because nothing of them runs in between, and for images without a shell, where
+//! nothing could find or stop a command in the container that runs. It can be a service of a Compose
+//! project too. The container has the ID of the run as its name and goes on when this program ends, so
+//! after a restart it is found again, and a command never starts twice.
 
 use std::{collections::BTreeMap, time::Duration};
 
