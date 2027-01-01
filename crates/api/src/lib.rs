@@ -17,7 +17,7 @@ pub mod routes {
 }
 pub mod state;
 
-use axum::{Router, middleware, routing::get};
+use axum::{Router, middleware};
 use podnest_actions::{Action, Cx};
 use podnest_core::Config;
 use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder, Server, path::Operation};
