@@ -173,9 +173,13 @@ async fn a_template_is_installed_and_updated() {
         let app = json!({ "environment_id": environment, "kind": "app", "name": "App",
             "source": git });
         let app = web.call(&admin, "POST /services", app).await.is(200);
-        for (method, end) in
-            [("PATCH", ""), ("DELETE", ""), ("POST", "/update"), ("PUT", "/registries"), ("PUT", "/memory")]
-        {
+        for (method, end) in [
+            ("PATCH", ""),
+            ("DELETE", ""),
+            ("POST", "/update"),
+            ("PUT", "/registries"),
+            ("PUT", "/memory"),
+        ] {
             let mut answers = Vec::new();
             for id in [id, app["id"].as_str().unwrap(), "svc_none"] {
                 let line = format!("{method} /services/{id}{end}");

@@ -11,8 +11,8 @@ use axum::{
 use podnest_actions::{
     ActorKind, Ref,
     areas::templates::{
-        self, ChangeTeamTemplate, ChangeTemplateMemory, ChangeTemplateRegistries, CreateTeamTemplate, Definition,
-        DeleteTeamTemplate, UpdateTemplateService,
+        self, ChangeTeamTemplate, ChangeTemplateMemory, ChangeTemplateRegistries,
+        CreateTeamTemplate, Definition, DeleteTeamTemplate, UpdateTemplateService,
     },
 };
 use podnest_core::{Error, Secret};

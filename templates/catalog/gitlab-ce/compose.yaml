@@ -18,6 +18,7 @@ services:
       - gitlab_config:/etc/gitlab
       - gitlab_logs:/var/log/gitlab
       - gitlab_data:/var/opt/gitlab
+    mem_limit: 6g
 volumes:
   gitlab_config: null
   gitlab_logs: null

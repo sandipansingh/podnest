@@ -24,8 +24,8 @@ use crate::{
     areas::{
         backups::CreatePlan,
         compose::{
-            Checked, StackSettings, check_registries, count_version, for_sealing_map, read_connection,
-            save_version,
+            Checked, StackSettings, check_registries, count_version, for_sealing_map,
+            read_connection, save_version,
         },
         deploys::deploy_group,
         env_vars::CreateEnvVar,
