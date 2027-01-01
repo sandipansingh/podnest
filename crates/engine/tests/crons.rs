@@ -488,6 +488,41 @@ fn a_command_ends_whatever_it_did_to_its_user_and_env_vars() {
 }
 
 #[test]
+fn what_a_command_writes_is_there_while_it_runs() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.env("API_KEY", "hunter2-hunter2").await;
+        let service = app.id.clone();
+        let live = deploy(&app).await;
+        let command = "echo key $API_KEY; echo x >> /tmp/ran; printf half; sleep 300";
+        let cron = world.cron(&service, hourly(command)).await;
+        world.start_now(&cron, &live).await;
+        let start = Instant::now();
+        let run = loop {
+            let run = world.last(&cron).await;
+            if run.output.is_some() {
+                break run;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "nothing is saved: {run:?}");
+            sleep(Duration::from_millis(200)).await;
+        };
+        assert_eq!(run.state, CronState::Running);
+        assert_eq!(run.output.as_deref(), Some("key ***"));
+
+        // It is still there when nobody can read the rest any more.
+        world.work.kill();
+        world.restart_engine();
+        world.team.clock.advance(Duration::from_secs(3601));
+        queue::recover(&world.cx.db, &*world.cx.clock, LOCAL_SERVER).await.unwrap();
+        world.finish().await;
+        // The next one is due by now.
+        let run = world.runs(&cron).await.remove(0);
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Failed, Some("key ***")));
+    }));
+}
+
+#[test]
 fn a_job_runs_as_the_chosen_user_and_is_still_found() {
     run(both(|db| async move {
         let mut world = World::on(db).await;

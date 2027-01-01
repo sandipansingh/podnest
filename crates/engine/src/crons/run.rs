@@ -1,6 +1,6 @@
 //! One run, from its place in the queue to its end.
 
-use std::time::Duration;
+use std::{pin::pin, time::Duration};
 
 use podnest_actions::areas::crons::{OPEN, Owner, RUN};
 use podnest_core::{Error, Result};
@@ -12,7 +12,7 @@ use podnest_db::{
 };
 use tokio::{
     io::AsyncReadExt,
-    time::{Instant, sleep},
+    time::{Instant, MissedTickBehavior, interval, sleep},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -24,6 +24,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(5);
 const LOOK_EVERY_ON_SERVER: Duration = Duration::from_secs(30);
 /// How soon a run ends after somebody asked for it.
 const LOOK_FOR_STOP: Duration = Duration::from_secs(1);
+/// What a command writes is saved this often at first, because somebody may watch, and later less.
+const SAVE_EVERY: Duration = Duration::from_secs(2);
+const SAVE_LATER: Duration = Duration::from_secs(10);
+const AT_FIRST: Duration = Duration::from_secs(5 * 60);
 /// After a restart of the server, an app needs a moment to be there again.
 const APP_COMES_BACK: Duration = Duration::from_secs(120);
 
@@ -97,6 +101,18 @@ pub(super) async fn begin(engine: &Engine, run: &cron_runs::Model) -> Result<boo
     Ok(begun.rows_affected == 1)
 }
 
+/// Saves what a command wrote so far.
+async fn save(engine: &Engine, run: &cron_runs::Model, text: String) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
+    cron_runs::Entity::update_many()
+        .col_expr(cron_runs::Column::Output, Expr::value(text))
+        .filter(cron_runs::Column::Id.eq(&run.id))
+        .filter(cron_runs::Column::State.is_in(OPEN))
+        .exec(&*tx)
+        .await?;
+    tx.commit().await
+}
+
 /// A person who asks for a run gets the answer at once. Otherwise it waits for an app that was live.
 async fn find(
     engine: &Engine,
@@ -137,35 +153,51 @@ async fn first_time(
     let mut output = Output::new(&run.id);
     let limit = limit_of(cron);
     let mut reader = place.start(&run.id, &cron.command).await?;
-    let read = async {
-        let mut buffer = vec![0; 16 * 1024];
-        loop {
-            match reader.read(&mut buffer).await {
-                Ok(0) => return None,
+    let mut buffer = vec![0; 16 * 1024];
+    let mut too_late = pin!(sleep(limit));
+    // Not at once, because a command that is just starting would not be found.
+    let mut asked = pin!(async {
+        sleep(LOOK_FOR_STOP).await;
+        asked_to_stop(engine, run).await;
+    });
+    let (begun, mut saved) = (Instant::now(), Instant::now());
+    let mut look = interval(SAVE_EVERY);
+    look.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let code = loop {
+        tokio::select! {
+            count = reader.read(&mut buffer) => match count {
+                Ok(0) => break None,
                 Ok(count) => {
                     if let Some(code) = output.push(&buffer[..count]) {
-                        return Some(code);
+                        break Some(code);
                     }
                 }
                 Err(error) => {
                     tracing::warn!("the output of the run {} broke off: {error}", run.id);
-                    return None;
+                    break None;
+                }
+            },
+            _ = look.tick() => {
+                let every = if begun.elapsed() < AT_FIRST { SAVE_EVERY } else { SAVE_LATER };
+                // A short command writes only once, at its end.
+                if saved.elapsed() >= every && let Some(text) = output.so_far(&hidden) {
+                    // It is only for who watches. The whole of it is saved at the end.
+                    if let Err(error) = save(engine, run, text).await {
+                        tracing::warn!("saving what the run {} wrote: {error}", run.id);
+                    }
+                    saved = Instant::now();
                 }
             }
-        }
-    };
-    let code = tokio::select! {
-        code = read => code,
-        () = stop.cancelled() => return canceled(engine, &place, run).await,
-        // Not at once, because a command that is just starting would not be found.
-        () = async { sleep(LOOK_FOR_STOP).await; asked_to_stop(engine, run).await } => {
-            place.stop(&run.id).await?;
-            return Ok(Some(Ended::stopped(Some(output.finish(&hidden)))));
-        }
-        () = sleep(limit) => {
-            place.stop(&run.id).await?;
-            let output = Some(output.finish(&hidden));
-            return Ok(Some(Ended { message: Some(too_long(cron)), output, ..Ended::failed() }));
+            () = stop.cancelled() => return canceled(engine, &place, run).await,
+            () = &mut asked => {
+                place.stop(&run.id).await?;
+                return Ok(Some(Ended::stopped(Some(output.finish(&hidden)))));
+            }
+            () = &mut too_late => {
+                place.stop(&run.id).await?;
+                let output = Some(output.finish(&hidden));
+                return Ok(Some(Ended { message: Some(too_long(cron)), output, ..Ended::failed() }));
+            }
         }
     };
     let output = Some(output.finish(&hidden));

@@ -24,8 +24,8 @@ A repository of scripts does not need a program that runs all the time: see
 For a Compose project, open the project, choose **Scheduled jobs** and pick the **Service** that runs
 the command. This is experimental.
 
-From version 0.1.5-preview.7, to end a run that goes on, open **Runs** and press **Stop**. What it did
-until then stays, nobody gets a message, and the job runs again at its next time.
+From version 0.1.5-preview.7, **Runs** shows what a job writes while it runs, and **Stop** ends a run.
+What it did until then stays, nobody gets a message, and the job runs again at its next time.
 
 All jobs that you can see, of every app and server, stand under **Settings > Scheduled jobs**, the next
 one first (also from version 0.1.5-preview.7).
