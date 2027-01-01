@@ -226,6 +226,7 @@ impl Domain {
             (true, false, false) => "waiting_for_certificate",
             (true, false, true) => "failed",
         };
+        let parts = parts_of(&row);
         Self {
             id: row.id,
             host: row.host,
@@ -238,7 +239,7 @@ impl Domain {
             access_rules: row.access_rules.0,
             status: status.to_owned(),
             is_off: row.is_off,
-            parts: parts_of(&row),
+            parts,
             problem: check.problem,
             proof_record: check.proof,
             dns_record: check.record.filter(|_| !through_tunnel),
