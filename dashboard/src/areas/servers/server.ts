@@ -42,6 +42,11 @@ export function editOf(server: Server, form: Form): EditServer | undefined {
   if (form.port && Number(form.port) !== server.port) edit.port = Number(form.port)
   const builds = Number(form.builds_at_once)
   if (builds && builds !== server.builds_at_once) edit.builds_at_once = builds
+  for (const name of ['build_memory_mb', 'build_minutes'] as const) {
+    if (form[name] === undefined) continue
+    const limit = form[name] ? Number(form[name]) : null
+    if (limit !== (server[name] ?? null)) edit[name] = limit
+  }
   // A box without a tick is not in the form. So a form that has the boxes says so.
   if (form.has_roles) {
     const roles = ['run', 'build'].filter((role) => form[`role_${role}`])

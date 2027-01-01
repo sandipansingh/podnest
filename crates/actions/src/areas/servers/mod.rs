@@ -32,7 +32,9 @@ use serde_json::{Value, json};
 use cloud::Order;
 
 use crate::{
-    Action, Change, Cx, Risk, Target, Undo, areas::moves::left_on, instance_team, register_action,
+    Action, Change, Cx, Risk, Target, Undo,
+    areas::{moves::left_on, teams::given},
+    instance_team, register_action,
 };
 
 use credentials::check_fingerprint;
@@ -49,6 +51,9 @@ pub const RUN: &str = "run";
 /// Such a server may build the images of apps that run elsewhere.
 pub const BUILD: &str = "build";
 const ROLES: [&str; 2] = [RUN, BUILD];
+/// The least and the most that a server may have in its settings.
+const BUILD_MEMORY_MB: (i64, i64) = (256, 1_048_576);
+const BUILD_MINUTES: (i64, i64) = (1, 24 * 60);
 const MOST_BUILDS: i64 = 100;
 
 #[derive(Debug, Serialize)]
@@ -69,6 +74,11 @@ pub struct AddServer {
     pub username: String,
     pub roles: Vec<String>,
     pub builds_at_once: i64,
+    /// Only for one that comes back.
+    #[serde(default)]
+    build_memory_mb: Option<i64>,
+    #[serde(default)]
+    build_minutes: Option<i64>,
     credentials: Credentials,
 }
 
@@ -92,6 +102,8 @@ impl AddServer {
             username: username.into(),
             roles: ROLES.map(str::to_owned).to_vec(),
             builds_at_once: 1,
+            build_memory_mb: None,
+            build_minutes: None,
             credentials: match private_key {
                 Some(key) => Credentials::from_private_key(&key)?,
                 None => Credentials::generate()?,
@@ -159,6 +171,8 @@ impl Action for AddServer {
             key_sealed: Set(Some(self.credentials.seal(&cx.secrets, &self.id)?)),
             roles: Set(Json(json!(self.roles))),
             builds_at_once: Set(self.builds_at_once),
+            build_memory_mb: Set(self.build_memory_mb),
+            build_minutes: Set(self.build_minutes),
             status: Set(WAITING.to_owned()),
             ..Default::default()
         })
@@ -184,6 +198,12 @@ pub struct UpdateServer {
     pub username: Option<String>,
     pub roles: Option<Vec<String>>,
     pub builds_at_once: Option<i64>,
+    /// `Some(None)` goes back to half of the server's memory.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub build_memory_mb: Option<Option<i64>>,
+    /// `Some(None)` goes back to an hour.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub build_minutes: Option<Option<i64>>,
 }
 
 register_action!(UpdateServer);
@@ -221,6 +241,14 @@ impl UpdateServer {
         }
         if let Some(count) = self.builds_at_once {
             set("builds_at_once", json!(server.builds_at_once), json!(check_builds(count)?));
+        }
+        if let Some(memory) = self.build_memory_mb {
+            check_limit("build_memory_mb", memory, BUILD_MEMORY_MB)?;
+            set("build_memory_mb", json!(server.build_memory_mb), json!(memory));
+        }
+        if let Some(minutes) = self.build_minutes {
+            check_limit("build_minutes", minutes, BUILD_MINUTES)?;
+            set("build_minutes", json!(server.build_minutes), json!(minutes));
         }
         // A server that is still being ordered has no address yet.
         let host = self.host.as_deref().map(check_host).transpose()?.or(server.host.clone());
@@ -273,6 +301,12 @@ impl Action for UpdateServer {
         }
         if let Some(count) = self.builds_at_once {
             row.builds_at_once = Set(count);
+        }
+        if let Some(memory) = self.build_memory_mb {
+            row.build_memory_mb = Set(memory);
+        }
+        if let Some(minutes) = self.build_minutes {
+            row.build_minutes = Set(minutes);
         }
         if moved {
             let credentials = Credentials::open(&cx.secrets, &server)?;
@@ -369,6 +403,8 @@ impl Action for DeleteServer {
             username: server.username.clone().unwrap_or_default(),
             roles,
             builds_at_once: server.builds_at_once,
+            build_memory_mb: server.build_memory_mb,
+            build_minutes: server.build_minutes,
             credentials,
         });
         servers::Entity::delete_by_id(&self.id).exec(&**tx).await?;
@@ -691,6 +727,13 @@ fn check_roles(roles: &[String]) -> Result<()> {
         return Ok(());
     }
     Err(Error::invalid("roles", "Choose \"run\", \"build\" or both."))
+}
+
+fn check_limit(field: &str, value: Option<i64>, (least, most): (i64, i64)) -> Result<()> {
+    if value.is_none_or(|value| (least..=most).contains(&value)) {
+        return Ok(());
+    }
+    Err(Error::invalid(field, format!("It must be between {least} and {most}, or empty.")))
 }
 
 fn check_builds(count: i64) -> Result<i64> {

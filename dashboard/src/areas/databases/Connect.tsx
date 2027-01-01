@@ -44,7 +44,7 @@ export function Connect({ database, place }: { database: Database; place: Place 
       </Section>
       {place && can('databases.update', targetOf(place)) && (
         <>
-          <OwnComputer />
+          <OwnComputer slug={database.slug} />
           <Password id={database.id} name={database.name} />
         </>
       )}
@@ -52,9 +52,9 @@ export function Connect({ database, place }: { database: Database; place: Place 
   )
 }
 
-/** The way in for a person who writes an app, without opening the database to the internet. */
-function OwnComputer() {
-  const { signIn, run } = ownComputer(window.location)
+/** The way in for a person, without opening the database to the internet. */
+function OwnComputer({ slug }: { slug: string }) {
+  const { signIn, open, run } = ownComputer(window.location, slug)
   return (
     <Section
       title="From your own computer"
@@ -64,12 +64,14 @@ function OwnComputer() {
         <Values
           of={[
             ['Sign in, once', signIn],
-            ['Open the tunnel', run],
+            ['Open this database', open],
+            ['Or run an app with it', run],
           ]}
         />
         <p className="mt-5 border-t border-line pt-4 text-muted">
-          Run the second one in the folder of an app that uses this database. It starts the app on
-          your computer and shows the address of the database there, for as long as it runs.
+          The second one shows the address for a program such as TablePlus or DBeaver, and keeps it
+          open until you press Ctrl+C. Run the third one in the folder of an app that uses this
+          database. It starts the app on your computer.
         </p>
       </Panel>
     </Section>

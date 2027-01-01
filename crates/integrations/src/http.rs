@@ -1,17 +1,24 @@
 //! How providers talk to the outside.
 
-use std::time::Duration;
+pub(crate) mod trust;
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::{Bytes, BytesMut};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use podnest_core::{Error, Result, Secret};
-use reqwest::{Client, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
+use reqwest::{
+    Client, IntoUrl, Method, RequestBuilder, Response, StatusCode,
+    header::{HeaderMap, RETRY_AFTER},
+    redirect::Policy,
+};
 use serde::de::DeserializeOwned;
 use url::Url;
 
 use crate::{
     Settings,
     network::{Reach, Unreachable},
+    settings::Read,
 };
 
 /// The longest answer that is read, in bytes, unless a caller sets another limit.
@@ -34,6 +41,20 @@ pub(crate) struct Http {
 
 impl Http {
     pub(crate) fn new(provider: &'static str, settings: &Settings) -> Result<Self> {
+        Self::build(provider, settings, None)
+    }
+
+    /// Like `new`, for a provider with the field `trust::FIELD`: a server of a person's own, whose
+    /// certificate no public authority signed.
+    pub(crate) fn trusting(provider: &'static str, settings: &Settings) -> Result<Self> {
+        Self::build(provider, settings, settings.optional(trust::FIELD))
+    }
+
+    fn build(
+        provider: &'static str,
+        settings: &Settings,
+        certificate: Option<Secret>,
+    ) -> Result<Self> {
         let reach = settings.reach;
         let client = Client::builder()
             .user_agent(concat!("Podnest/", env!("CARGO_PKG_VERSION")))
@@ -42,6 +63,10 @@ impl Http {
             .timeout(Duration::from_secs(30))
             // Following one could hand a token to somebody else, or lead into this network.
             .redirect(Policy::none());
+        let client = match certificate {
+            Some(pem) => trust::add(client, pem.expose())?,
+            None => client,
+        };
         let client = reach.guard(client).build().map_err(|error| Error::Internal(error.into()))?;
         let mut settings: Vec<_> = settings.values().cloned().collect();
         // The longest first, in case one is a part of another.
@@ -79,11 +104,27 @@ impl Http {
 
     pub(crate) async fn execute(&self, request: reqwest::Request) -> Result<Response> {
         let answer = self.ask(request).await?;
+        self.checked(answer).await
+    }
+
+    /// Any answer but a 2xx is an error. For an answer of `ask`.
+    pub(crate) async fn checked(&self, answer: Response) -> Result<Response> {
         let status = answer.status();
         if status.is_success() {
             return Ok(answer);
         }
+        // GitHub says it with a 403, which otherwise means a wrong key.
+        let is_limited = status == StatusCode::TOO_MANY_REQUESTS
+            || status == StatusCode::FORBIDDEN && says_limit(answer.headers());
         Err(match status {
+            _ if is_limited => {
+                let when = match minutes_to_wait(answer.headers()) {
+                    Some(1) => "in 1 minute".to_owned(),
+                    Some(minutes) => format!("in {minutes} minutes"),
+                    None => "later".to_owned(),
+                };
+                self.error(&format!("wants fewer requests. Try again {when}."))
+            }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::invalid(
                 "connection",
                 format!(
@@ -92,7 +133,6 @@ impl Http {
                 ),
             ),
             StatusCode::NOT_FOUND => Error::not_found(format!("item at {}", self.provider)),
-            StatusCode::TOO_MANY_REQUESTS => self.error("wants fewer requests. Try again later."),
             _ if status.is_redirection() => {
                 self.error("sent Podnest to another address. Enter the final address instead.")
             }
@@ -105,6 +145,12 @@ impl Http {
 
     pub(crate) async fn json<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
         let answer = self.send(request).await?;
+        self.read(answer).await
+    }
+
+    /// Like `json`, for an answer of `ask`.
+    pub(crate) async fn read<T: DeserializeOwned>(&self, answer: Response) -> Result<T> {
+        let answer = self.checked(answer).await?;
         let bytes = self.body(answer).await?;
         // The error of serde can quote the answer, so it is left out.
         serde_json::from_slice(&bytes)
@@ -172,6 +218,8 @@ impl Http {
             refusal
         } else if error.is_timeout() {
             self.error("did not answer in time.")
+        } else if trust::is_cause_of(&error) {
+            self.error("has a certificate that Podnest does not trust.")
         } else if error.is_connect() {
             self.error("could not be reached. Check the address and the network.")
         } else {
@@ -214,6 +262,21 @@ impl Http {
         let values = self.settings.iter().map(Secret::expose).filter(|value| !value.is_empty());
         values.fold(text.to_owned(), |text, value| text.replace(value, "***"))
     }
+}
+
+fn says_limit(headers: &HeaderMap) -> bool {
+    headers.contains_key(RETRY_AFTER)
+        || headers.get("x-ratelimit-remaining").is_some_and(|left| left == "0")
+}
+
+/// As the provider says, if it makes sense.
+fn minutes_to_wait(headers: &HeaderMap) -> Option<u64> {
+    let number = |name: &str| headers.get(name)?.to_str().ok()?.trim().parse::<u64>().ok();
+    let seconds = number("retry-after").or_else(|| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        number("x-ratelimit-reset")?.checked_sub(now)
+    })?;
+    (1..=24 * 60 * 60).contains(&seconds).then(|| seconds.div_ceil(60))
 }
 
 /// The error text of S3, Route 53 and others that answer in XML.
@@ -279,6 +342,37 @@ mod tests {
             assert_eq!(error.code(), "invalid");
             assert!(error.public_message().contains("Acme DNS"));
             assert!(!format!("{error:?}").contains("hunter2"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_limit_is_not_taken_for_a_wrong_key() {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let (soon, never) = ((now + 10 * 60).to_string(), "99999999999999".to_owned());
+        let none = ("x-ratelimit-remaining", "0");
+        for (status, headers, words) in [
+            (403, vec![none], "fewer requests. Try again later."),
+            (
+                403,
+                vec![none, ("x-ratelimit-reset", &*soon)],
+                "fewer requests. Try again in 10 minutes.",
+            ),
+            (403, vec![none, ("x-ratelimit-reset", &*never)], "fewer requests. Try again later."),
+            (403, vec![("retry-after", "20")], "fewer requests. Try again in 1 minute."),
+            (429, vec![("retry-after", "61")], "fewer requests. Try again in 2 minutes."),
+            (429, vec![("retry-after", "Fri, 01 Jan 2027 10:00:00 GMT")], "Try again later."),
+            (403, vec![("x-ratelimit-remaining", "12")], "refused the sign-in details"),
+        ] {
+            let server = MockServer::start().await;
+            let answer = headers.iter().fold(ResponseTemplate::new(status), |it, (name, value)| {
+                it.insert_header(*name, *value)
+            });
+            Mock::given(any()).respond_with(answer).mount(&server).await;
+            let http = http();
+            let error = http.send(http.get(server.uri())).await.err().unwrap();
+            assert!(error.public_message().contains(words), "{headers:?}: {error}");
+            let code = if words.starts_with("refused") { "invalid" } else { "conflict" };
+            assert_eq!(error.code(), code, "{headers:?}");
         }
     }
 

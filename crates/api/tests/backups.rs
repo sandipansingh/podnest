@@ -6,7 +6,7 @@ use common::Web;
 use podnest_actions::{LOCAL_SERVER, areas::backups::CheckStore, run, testing::Team};
 use podnest_db::{
     entities::{backups, environments, jobs, services},
-    kinds::{BackupState, JobKind, JobState, ServiceKind},
+    kinds::{BackupReason, BackupState, JobKind, JobState, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
@@ -191,6 +191,37 @@ async fn a_plan_says_when_it_runs_next() {
         assert_eq!(shown["keep_weekly"], Value::Null);
         let list = web.call(&owner, "GET /backup-plans", Value::Null).await.is(200);
         assert_eq!(list["items"], json!([shown]));
+
+        // What its newest finished backup leaves out.
+        assert_eq!(shown["left_out"], json!([]));
+        let names = json!(["the database reports"]);
+        let plan_id = done["id"].as_str().unwrap();
+        let tx = web.cx.db.begin_write().await.unwrap();
+        for (id, state, left_out) in [
+            ("bak_1", BackupState::Done, Some(json!([]))),
+            ("bak_2", BackupState::Done, Some(names.clone())),
+            ("bak_3", BackupState::Failed, None),
+        ] {
+            let row = backups::ActiveModel {
+                id: Set(id.into()),
+                plan_id: Set(Some(plan_id.to_owned())),
+                service_id: Set(Some(service.clone())),
+                store_id: Set(store.clone()),
+                state: Set(state),
+                reason: Set(BackupReason::Schedule),
+                left_out: Set(left_out.map(Json)),
+                ..Default::default()
+            };
+            backups::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        assert_eq!(read().await["left_out"], names);
+        let list = web.call(&owner, "GET /backup-plans", Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["left_out"], names);
+        for (id, shows) in [("bak_1", json!([])), ("bak_2", names), ("bak_3", Value::Null)] {
+            let backup = web.call(&owner, &format!("GET /backups/{id}"), Value::Null).await;
+            assert_eq!(backup.is(200)["left_out"], shows, "{id}");
+        }
         let done = web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
         web.call(&owner, &format!("GET {one}"), Value::Null).await.fails(404, "not_found");
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());

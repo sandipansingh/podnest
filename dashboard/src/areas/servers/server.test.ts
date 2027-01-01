@@ -62,6 +62,13 @@ test('only what changed is sent', () => {
   expect(editOf(server, { ...same, port: '2222' })).toEqual({ port: 2222 })
   expect(editOf(server, { ...same, builds_at_once: '1' })).toBeUndefined()
   expect(editOf(server, { ...same, builds_at_once: '3' })).toEqual({ builds_at_once: 3 })
+  const limits = { ...server, build_memory_mb: 3000 }
+  expect(editOf(limits, { ...same, build_memory_mb: '3000', build_minutes: '' })).toBeUndefined()
+  // An empty field goes back to what Podnest chooses.
+  expect(editOf(limits, { ...same, build_memory_mb: '', build_minutes: '90' })).toEqual({
+    build_memory_mb: null,
+    build_minutes: 90,
+  })
   // Podnest's own server has only a name in the form.
   expect(editOf({ ...server, host: null }, { name: 'Home' })).toEqual({ name: 'Home' })
 })

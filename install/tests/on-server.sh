@@ -9,6 +9,8 @@
 #   install/tests/on-server.sh damaged-database    # puts a copy of the database back
 #   install/tests/on-server.sh lost-server         # fills a new install from a recovery file
 #   install/tests/on-server.sh change-domain       # gives Podnest other domains, and goes back
+#   install/tests/on-server.sh broken-updates      # breaks a step in the middle of updates. "sqlite" or "postgres" after it: only there
+#   install/tests/on-server.sh automatic-updates   # updates that nobody asked for
 #   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
@@ -42,9 +44,9 @@ mode() { stat -c %a "$1"; }
 id_of() { docker inspect -f '{{.Id}}' "$1"; }
 
 run_dir=/var/lib/podnest/run/engine
-ask_for_update() { # version, seconds to wait. What engine does when someone presses "Update" in the dashboard
+ask_for_update() { # version, seconds to wait, "automatic" if nobody asked. What engine does when someone presses "Update" in the dashboard
   rm -f $run_dir/update-status.json
-  docker exec podnest-engine sh -c 'echo "$1" >'$run_dir/update-request sh "$1" || return 1
+  docker exec podnest-engine sh -c 'printf "%s\n" "$@" >'$run_dir/update-new' && mv '$run_dir/update-new' '$run_dir/update-request sh "$1" ${3:+"$3"} || return 1
   if [ -d /run/systemd/system ]; then
     for _ in $(seq "${2:-120}"); do grep -Eqs 'done|failed' $run_dir/update-status.json && break; sleep 1; done
   else podnest-admin requested-update >/dev/null 2>&1 </dev/null; fi
@@ -664,6 +666,148 @@ stopped_sites() {
   remove_all
 }
 
+breaks() { # breaks "a command line that fails" command... Only the first time, or each time with ALWAYS=1. KILL=1 kills who ran it
+  local pattern=$1 program; shift
+  mkdir -p "$work/breaks"; rm -f "$work/broke"
+  for program in docker cp; do
+    printf '#!/bin/bash\nif [[ "%s $*" == %s ]] && { [ -n "${ALWAYS:-}" ] || [ ! -e %q ]; }; then : >%q; echo "%s: broken on purpose" >&2; [ -z "${KILL:-}" ] || kill -9 $PPID; exit 1; fi\nexec %q "$@"\n' \
+      $program "$pattern" "$work/broke" "$work/broke" $program "$(command -v $program)" >"$work/breaks/$program"
+  done
+  chmod +x "$work"/breaks/*
+  PATH="$work/breaks:$PATH" "$@"
+}
+really_broke() { [ -e "$work/broke" ]; }
+all_is_well() { # version, notes. Podnest answers, and nothing of the update is left
+  is "$(version) $(notes)" "$1 $2" && is "$(ls /var/lib/podnest/updates/in-progress /opt/podnest/files.new 2>/dev/null)" ""
+}
+broken_updates() {
+  local db=$1 copy="cp\\ -a\\ -t\\ *updates/*/data/*"
+  [ "$db" = sqlite ] || copy="docker\\ *pg_dump*"
+  echo; echo "== $db: updates that break half way"
+  newest 0.1.0; forget
+  check "installs" install_podnest --database "$db"
+  site $domain "/test/add?note=first" >/dev/null
+  hosted_app; check "a hosted app answers" app_answers
+  newest 0.2.0
+
+  visit & visitor=$!
+  check "a copy of the database that fails is reported" no breaks "$copy" admin update
+  check "it did fail there" really_broke
+  check "says that Podnest is back" said "^Error: .*Podnest is back on version 0.1.0"
+  check "and it is" all_is_well 0.1.0 '["first"]'
+  check "no half copy is left" is "$(ls /var/lib/podnest/updates)" ""
+  check "new files that cannot be put in place are reported" no breaks "cp\\ -a\\ *files.next*" admin update
+  check "it did fail there" really_broke
+  check "and the old version is back" all_is_well 0.1.0 '["first"]'
+  check "hosted sites miss no visit" all_visits_good
+
+  rm -f $run_dir/update-status.json
+  echo 0.2.0 >$run_dir/update-request
+  check "the same, asked for in the dashboard" no breaks "$copy" podnest-admin requested-update
+  check "the dashboard hears that it failed" grep '"state":"failed","version":"0.1.0".*Podnest is back on version 0.1.0' $run_dir/update-status.json
+  check "and can show it" all_is_well 0.1.0 '["first"]'
+
+  newest 0.3.0
+  check "a version that does not start, and a first try to go back that fails" no breaks "cp\\ -a\\ */updates/*/data/.*" admin update
+  check "it did fail there" really_broke
+  check "goes back with the second try" all_is_well 0.1.0 '["first"]'
+
+  check "a step that fails each time" no env ALWAYS=1 bash -c "$(declare -f breaks); work='$work' breaks 'docker\\ compose\\ *up\\ -d\\ --no-deps\\ web\\ engine' podnest-admin update"
+  check "keeps the note" test -s /var/lib/podnest/updates/in-progress
+  check "so that this repairs it later" admin recover
+  check "really" all_is_well 0.1.0 '["first"]'
+
+  # It gives up at once, but Podnest comes up a moment later and people go on working.
+  check "an old version that starts too slowly" no env PODNEST_HEALTH_SECONDS=0 podnest-admin update
+  for _ in $(seq 60); do version >/dev/null 2>&1 && [ "$(status $domain /test/notes)" = 200 ] && break; sleep 0.5; done
+  check "keeps the note too" test -s /var/lib/podnest/updates/in-progress
+  site $domain "/test/add?note=later" >/dev/null
+  check "a repair after that" admin recover
+  check "never undoes what people did since" all_is_well 0.1.0 '["first", "later"]'
+  site $domain "/test/remove?note=later" >/dev/null
+
+  newest 0.2.0
+  KILL=1 breaks "cp\\ -a\\ *files.next*" podnest-admin update >/dev/null 2>&1 </dev/null
+  check "an update that was killed" really_broke
+  : >/opt/podnest/compose.yml; sleep 1
+  check "is repaired within a minute, also with a damaged Compose file" /opt/podnest/files/podnest-room
+  check "really" all_is_well 0.1.0 '["first"]'
+
+  podnest-admin update 2>&1 </dev/null | head -n 1 >/dev/null
+  check "a terminal that is gone leaves nothing half done" is "$(notes)$(ls /var/lib/podnest/updates/in-progress 2>/dev/null)" '["first"]'
+  admin update
+  check "updates when nothing breaks" is "$(version)" 0.2.0
+  site $domain "/test/add?note=second" >/dev/null
+  check "going back that breaks is reported" no breaks "$copy" admin back --yes
+  check "it did fail there" really_broke
+  check "and changes nothing" all_is_well 0.2.0 '["first", "second"]'
+  check "goes back when nothing breaks" admin back --yes
+  check "really" all_is_well 0.1.0 '["first"]'
+  if [ "$db" = sqlite ]; then
+    check "a move to PostgreSQL that breaks is reported" no breaks "$copy" admin use-postgres --yes
+    check "it did fail there" really_broke
+    check "and stays on SQLite" all_is_well 0.1.0 '["first"]'
+  fi
+  remove_all
+}
+
+automatic_updates() { # what the server does when engine asks by itself, once a day
+  local before copies undone
+  echo; echo "== automatic updates"
+  newest 0.1.0; forget
+  check "installs" install_podnest
+  newest 0.2.0; ask_for_update latest 120 automatic
+  check "update to a new version" said '"state":"done","version":"0\.2\.0","tried":"0\.2\.0"'
+  newest 0.3.0; mkdir -p "$work/full"
+  printf '#!/bin/bash\n[ -e /var/lib/podnest/updates/in-progress ] || exec %q "$@"\nprintf "disk\\nx 9 9 50 99%%%% /\\n"\n' "$(command -v df)" >"$work/full/df"; chmod +x "$work/full/df"
+  check "a version that does not start on a full disk" no env PATH="$work/full:$PATH" podnest-admin update
+  check "is not left out later" test ! -e /var/lib/podnest/updates/left-out
+  ask_for_update latest 120 automatic
+  check "say when it does not start" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*update to 0\.3\.0 failed'
+  before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine) copies=$(ls /var/lib/podnest/updates)
+  ask_for_update latest 120 automatic
+  check "leave it out the next day" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*did not start before'
+  check "without stopping anything" is "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine) $(ls /var/lib/podnest/updates)" "$before $copies"
+  if [ -d /run/systemd/system ]; then check "which is no failure for systemd" is "$(systemctl show -p Result --value podnest-update.service)" success; fi
+  docker stop podnest-test-registry >/dev/null; ask_for_update latest 120 automatic
+  check "say when there is no internet" said '"state":"failed","version":"0\.2\.0","tried":"".*Could not download'
+  docker start podnest-test-registry >/dev/null; sleep 1
+  ask_for_update latest 120 automatic
+  check "still leave that version out" is "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine)" "$before"
+  newest 0.1.0; ask_for_update latest 120 automatic
+  check "find nothing to do when this one is newer than the newest release" said '"state":"done","version":"0\.2\.0"'
+  newest 0.3.0; ask_for_update latest
+  check "a person may try that version again" said '"state":"failed","version":"0\.2\.0".*update to 0\.3\.0 failed'
+  newest 0.5.0; ask_for_update latest 120 automatic
+  check "go on with the version after it" said '"state":"done","version":"0\.5\.0","tried":"0\.5\.0"'
+  check "and forget the one before" test ! -e /var/lib/podnest/updates/left-out
+
+  check "going back from it" admin back --yes
+  undone=$(basename /var/lib/podnest/updates/*_undone)
+  before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine)
+  ask_for_update latest 120 automatic
+  check "automatic updates do not install it again" said '"state":"done","version":"0\.2\.0".*went back from 0\.5\.0'
+  check "without stopping anything" is "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine)" "$before"
+  check "going back once more" admin back --yes
+  ask_for_update latest 120 automatic
+  check "does not bring it back either" said '"state":"done","version":"0\.1\.0".*went back from 0\.5\.0'
+  newest 0.2.0; ask_for_update latest 120 automatic
+  check "another version is installed" said '"state":"done","version":"0\.2\.0","tried":"0\.2\.0"'
+  newest 0.5.0
+  check "a person may install it again" admin update
+  check "really" is "$(version)" 0.5.0
+  check "then it is not left out any more" test ! -e /var/lib/podnest/updates/left-out
+  admin back --yes; undone=$(basename /var/lib/podnest/updates/*_undone)
+  check "nor after going back was undone" admin back --yes --to "$undone"
+  check "really" is "$(version) $(ls /var/lib/podnest/updates/left-out 2>/dev/null)" "0.5.0 "
+
+  # Going back to a version that does not know all this. Its engine stops at a failed update.
+  sed -i 's/left-out/left-0ut/g' /var/lib/podnest/updates/*_update/files/podnest-admin
+  check "going back to a version from before this" admin back --yes
+  check "keeps its engine from updating again too" grep '"state":"failed","version":"0.1.0","tried":"0.5.0","message":"Somebody went back' $run_dir/update-status.json
+  remove_all
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -737,6 +881,16 @@ case ${1:-all} in
     prepare
     change_domain
     ;;
+  broken-updates)
+    trap cleanup EXIT
+    prepare
+    for db in ${2:-sqlite postgres}; do broken_updates "$db"; done
+    ;;
+  automatic-updates)
+    trap cleanup EXIT
+    prepare
+    automatic_updates
+    ;;
   stopped-sites)
     trap cleanup EXIT
     prepare
@@ -747,7 +901,7 @@ case ${1:-all} in
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

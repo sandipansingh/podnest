@@ -295,6 +295,8 @@ impl Shop {
             kind: ServerKind::Local,
             roles: Json(json!(["run"])),
             builds_at_once: 1,
+            build_memory_mb: None,
+            build_minutes: None,
             status: "ok".into(),
         });
         insert!(projects {

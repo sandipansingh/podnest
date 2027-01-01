@@ -539,6 +539,8 @@ async fn a_commit_can_say_that_it_is_not_deployed(provider: &'static str) {
     shop.pushed(&says("one", "Begin [skip ci]")).await;
     shop.shows("/", "one").await;
     shop.pushed(&says("two", "Fix a word [skip ci]")).await;
+    shop.pushed(&says("two b", "Fix a word [no ci]")).await;
+    shop.pushed(&says("two c", "Fix a word [skip cd]")).await;
     shop.pushed(&says("three", "Fix a word\n\nNot now: [Skip Deploy]")).await;
     // The search for missed pushes does not bring it back.
     let tx = world.cx.db.begin_write().await.unwrap();

@@ -417,8 +417,8 @@ function Setting(props: {
     value,
     error,
   }
-  // A key file has several lines, and a password field would join them.
-  if (field.id === 'private_key') {
+  // These have several lines, and a field of one line would join them.
+  if (field.id === 'private_key' || field.id === 'certificate') {
     return <TextArea {...common} onChange={(event) => change(event.target.value)} />
   }
   return (

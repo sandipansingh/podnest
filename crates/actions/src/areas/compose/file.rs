@@ -374,6 +374,16 @@ impl Project {
         Ok(project)
     }
 
+    /// The service that builds the image of this one, if it has no `build` of its own. Both then run
+    /// the same image, like with Docker Compose, and nobody is asked for it.
+    pub fn built_by(&self, name: &str) -> Option<&str> {
+        let service = self.services.get(name).filter(|service| service.build.is_none())?;
+        let image = whole_name(service.image.as_deref()?);
+        let mut builders = self.services.iter().filter(|(_, other)| other.build.is_some());
+        let same = |other: &Service| other.image.as_deref().is_some_and(|i| whole_name(i) == image);
+        builders.find(|(_, other)| same(other)).map(|(name, _)| name.as_str())
+    }
+
     /// The folders of the server that it uses, apart from harmless ones. One that is only read ends
     /// with `:ro`.
     pub fn server_folders(&self) -> Vec<String> {
@@ -1352,6 +1362,15 @@ pub fn project_path(path: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+/// An image by a name that two ways to write it share, such as `shop` and `docker.io/shop:latest`.
+fn whole_name(image: &str) -> String {
+    let hub = ["docker.io/", "index.docker.io/"];
+    let name = hub.iter().find_map(|hub| image.strip_prefix(hub)).unwrap_or(image);
+    let name = name.strip_prefix("library/").unwrap_or(name);
+    let last = name.rsplit('/').next().unwrap_or(name);
+    format!("{name}{}", if last.contains([':', '@']) { "" } else { ":latest" })
 }
 
 /// Docker gets this as an argument.

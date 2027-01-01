@@ -36,7 +36,7 @@ adding them later would hurt; those places are named below.
 
 ## Goals
 
-1. One command installs Podnest on a fresh Ubuntu 22.04/24.04 or Debian 12 server
+1. One command installs Podnest on a fresh Ubuntu 22.04/24.04/26.04 or Debian 12/13 server
    (x86-64 or ARM64). 1 GB RAM is enough for small apps built on GitHub. 4 GB is
    recommended for building on the server.
 2. From an empty dashboard to a live HTTPS site: connect GitHub, pick a repo, click Deploy.
@@ -242,20 +242,20 @@ are styled.
    tag that was pushed last, so a fix for an old version does not replace a newer one. With a
    branch as well, only tags on that branch count. A service can also watch some folders. Then a
    push only deploys if one of them changed since the live version. A newest commit with `[skip ci]`,
-   `[ci skip]` or `[skip deploy]` in its message is not deployed either; the next one without it
-   brings its changes along. Tags always deploy.
+   `[ci skip]`, `[no ci]`, `[skip cd]` or `[skip deploy]` in its message is not deployed either; the
+   next one without it brings its changes along. Tags always deploy.
    With a connection, the Git host shows next to a commit how its deploy went. Everyone who can
    read the repository then sees the names of the project, environment and app, and the address of
    the dashboard. Why a deploy failed is not sent.
 2. **Queue.** One build at a time by default **(call)**, because small servers run out of
-   memory. A newer push cancels older deploys of the same app that are still queued. Users
-   can also stop a running build. A deploy that only waits for its app to answer gives its place
-   to the next one, so an app that hangs does not stop the others. The deploys of one app still
-   run one after the other. If 3 deploys of one team wait for their apps on a server (or as
-   many as it builds at once, if that is more), its next ones wait too, so one team cannot take
-   all places **(call)**. A waiting deploy says what it
-   waits for, and names only what its reader may see. After a crash a deploy starts over and
-   needs a place again.
+   memory. A newer push cancels older deploys of the same app that are still queued. Users can
+   also stop a running build, and after an hour (a setting of the server) Podnest stops it. A
+   deploy that only waits for its app to answer gives its place to the next one, so an app that
+   hangs does not stop the others. The deploys of one app still run one after the other. If 3
+   deploys of one team wait for their apps on a server (or as many as it builds at once, if
+   that is more), its next ones wait too, so one team cannot take all places **(call)**. A
+   waiting deploy says what it waits for, and names only what its reader may see. After a crash
+   a deploy starts over and needs a place again.
 3. **Build.** On this server or on GitHub (see Where builds run). On this server, builds run
    in a BuildKit container with its own memory limit, so a build that runs out of memory
    fails alone and cannot take down a live site. It starts for a build and stops when the
@@ -263,7 +263,8 @@ are styled.
    Dockerfile if there is one, otherwise Railpack. Env vars are passed as build secrets, so they are
    not stored in image layers. Frameworks still put public ones (such as `NEXT_PUBLIC_*`)
    in the browser code, as designed. Dockerfile builds receive secrets only where the
-   Dockerfile asks for them, which the docs must explain.
+   Dockerfile asks for them, which the docs explain. Env vars that are not secret also reach its
+   `ARG` lines; for a secret one, the build log says what to write instead.
 4. **Start.** Run the image in a new container next to the current one, with `PORT` set.
 5. **Check.** Wait up to 60 seconds for the port to open and for `GET /` to answer with
    anything below 500. The path, port and timeout can be changed; the default needs no

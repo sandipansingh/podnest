@@ -129,3 +129,24 @@ test('on the narrowest phones, every word of the sign-in page fits in its place'
     expect(buttonWidth < width / 2, `side by side at ${width} wide`).toBe(width === 390)
   }
 })
+
+test('the dashboard can be installed as an app', async ({ page, podnest }) => {
+  await page.goto(`${podnest.url}/sign-in`)
+  const browser = await page.context().newCDPSession(page)
+  const { url, errors, data } = await browser.send('Page.getAppManifest')
+  expect(new URL(url).pathname).toBe('/manifest.webmanifest')
+  expect(errors).toEqual([])
+  const manifest = JSON.parse(data!) as { icons: { src: string; sizes: string }[] }
+  for (const { src, sizes } of manifest.icons) {
+    const size = await page.evaluate(async (src) => {
+      const icon = new Image()
+      icon.src = src
+      await icon.decode()
+      return `${icon.naturalWidth}x${icon.naturalHeight}`
+    }, src)
+    expect(size, src).toBe(sizes)
+  }
+  // What Chrome itself misses before it offers "Install".
+  const { installabilityErrors } = await browser.send('Page.getInstallabilityErrors')
+  expect(installabilityErrors.map(({ errorId }) => errorId)).toEqual([])
+})

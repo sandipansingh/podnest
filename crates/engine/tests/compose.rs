@@ -24,6 +24,7 @@ use podnest_actions::{
         },
         copies::DuplicateService,
         deploys::{CreateDeploy, Rollback},
+        env_vars::CreateEnvVar,
         gate,
         services::{BaseImage, SourceSpec},
         site_rules::ChangeSiteRules,
@@ -32,7 +33,7 @@ use podnest_actions::{
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
     entities::{deploys, domains, services, volumes},
-    kinds::{DeployState, ServiceKind, SourceKind},
+    kinds::{DeployState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -161,6 +162,18 @@ impl<'a> Shop<'a> {
         let (status, text) = answer.unwrap();
         self.answered.set(true);
         (status, text.trim().to_owned())
+    }
+
+    /// A repair only starts the containers, so a program may need a moment until it answers.
+    async fn visit_soon(&self, path: &str) -> (u16, String) {
+        for _ in 0..100 {
+            let answer = self.visit(path).await;
+            if answer.0 != 502 {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        self.visit(path).await
     }
 
     /// What `web` is told about it.
@@ -369,16 +382,19 @@ services:
 "#;
         let dockerfile = "FROM busybox:1.37\nARG WORD\nCOPY . /www\nRUN echo $WORD > /www/word\n\
                           CMD echo $GREETING > /www/greeting; exec httpd -f -h /www\n";
-        let push = |page: &str, conf: &str| {
-            repo.push(&[
+        let push = |page: &str, conf: &str, more: &[(&str, &str)]| {
+            let files = [
                 ("deploy/compose.yaml", file),
                 ("deploy/app/Dockerfile", dockerfile),
                 ("deploy/app/index.html", page),
                 ("deploy/conf/a", conf),
                 ("deploy/conf/b", "b1 $HOME ${WORD}"),
-            ])
+            ];
+            repo.push(&[&files, more].concat())
         };
-        let commit = push("one", "a1");
+        let more =
+            ["old", "deep/old", "changed", "turns"].map(|path| format!("deploy/conf/{path}"));
+        let commit = push("one", "a1", &more.each_ref().map(|path| (path.as_str(), "first")));
         let mut stack = Stack::new("");
         stack.path = Some("deploy/compose.yaml".into());
         stack.env.insert("WORD".into(), "built".into());
@@ -398,10 +414,13 @@ services:
         assert_eq!(shop.visit("/word").await, ok("built"));
         assert_eq!(shop.visit("/greeting").await, ok("hello"));
         assert_eq!(shop.sh("web", "cat /conf/a /conf/b"), "a1b1 $HOME ${WORD}");
-        shop.sh("web", "echo mine > /conf/b; echo kept > /data/x");
+        shop.sh("web", "echo mine > /conf/b; echo mine > /conf/changed; echo kept > /data/x");
 
-        push("two", "a2");
+        // What is deleted there goes here too, unless the app changed it.
+        push("two", "a2", &[("deploy/conf/turns/inside", "second")]);
         shop.works().await;
+        let all = "./a ./b ./changed ./turns/inside";
+        assert_eq!(shop.sh("web", "cd /conf; find . -type f | sort | xargs"), all);
         assert_eq!(shop.visit("/").await, ok("two"));
         assert_eq!(shop.sh("web", "cat /conf/a /conf/b /data/x"), "a2mine\nkept");
 
@@ -412,6 +431,111 @@ services:
         assert_eq!(shop.live().await, Some(first.id));
         assert_eq!(shop.visit("/").await, ok("one"));
         assert_eq!(shop.sh("web", "cat /conf/a /conf/b /data/x"), "a1mine\nkept");
+        assert_eq!(
+            shop.sh("web", "cat /conf/old /conf/deep/old /conf/turns /conf/changed"),
+            "firstfirstfirstmine"
+        );
+    });
+}
+
+/// Somebody else has an image with the same name in the registry.
+#[test]
+fn services_share_the_image_that_one_of_them_builds() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let image = registry.publish("acme/shop:1", "a stranger");
+        let file = format!(
+            "services:\n  web: {{ build: ., image: '{image}', expose: [3000] }}\n  \
+             another: {{ image: '{image}' }}\n"
+        );
+        let mut stack = Stack::new(file);
+        let dockerfile = "FROM busybox:1.37\nRUN mkdir /www && echo ours > /www/index.html\n\
+                          CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]\n";
+        stack.files.insert("Dockerfile".into(), dockerfile.into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        let deploy = shop.works().await;
+        let log = world.log(&deploy.id).await.join("\n");
+        assert!(log.contains("another uses the image that web builds"), "{log}");
+        assert!(!log.contains("Downloading"), "{log}");
+        let id = |name: &str| docker(&["inspect", "-f", "{{.Image}}", &shop.container(name)]);
+        assert_eq!(id("web"), id("another"));
+        assert_eq!(shop.visit("/").await, ok("ours"));
+        assert_eq!(shop.sh("another", "cat /www/index.html"), "ours");
+
+        // It is not downloaded later either.
+        docker(&["rm", "-f", &shop.container("web"), &shop.container("another")]);
+        docker(&["rmi", "-f", &format!("podnest-app/{}:{}-web", shop.id, deploy.id)]);
+        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&shop.container("another")), None);
+    });
+}
+
+#[test]
+fn a_build_gets_only_the_env_vars_that_are_for_it() {
+    run(async {
+        let world = World::new().await;
+        let file = "services: { web: { build: { context: ., args: [CHOSEN] }, expose: [80], \
+                    environment: [RUNS] } }";
+        let mut stack = Stack::new(file);
+        let dockerfile = "FROM busybox:1.37\nARG CHOSEN\n\
+            RUN --mount=type=secret,id=BUILDS --mount=type=secret,id=RUNS \
+            --mount=type=secret,id=FILE mkdir /www; cd /run/secrets; \
+            echo $(ls) ${#CHOSEN} > /www/index.html\n\
+            CMD echo $RUNS > /www/runs; exec httpd -f -h /www\n";
+        stack.files.insert("Dockerfile".into(), dockerfile.into());
+        stack.files.insert(".env".into(), "FILE=from a file\n".into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        for (name, build_time) in [("BUILDS", true), ("RUNS", false), ("CHOSEN", false)] {
+            let value = Secret::from(format!("value-of-{name}"));
+            let mut var = CreateEnvVar::new(ScopeType::Service, &shop.id, name, value);
+            var.build_time = build_time;
+            world.act(var).await;
+        }
+        shop.works().await;
+        // The file itself passes one on, so that one arrives.
+        assert_eq!(shop.visit("/").await, ok("BUILDS FILE 15"));
+        assert_eq!(shop.visit("/runs").await, ok("value-of-RUNS"));
+    });
+}
+
+#[test]
+fn a_service_gets_the_time_to_stop_that_it_asks_for() {
+    run(async {
+        let world = World::new().await;
+        let file = r#"
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    stop_grace_period: 40s
+    environment: { ROUND: "${ROUND}" }
+    command:
+      - sh
+      - -c
+      - |
+        trap 'kill $$!; sleep 12; echo $$ROUND >> /data/ended; exit' TERM
+        touch /data/ready
+        httpd -f -p 80 -h /data & wait
+    expose: [80]
+    volumes: [ "data:/data" ]
+volumes: { data: {} }
+"#;
+        let mut stack = Stack::new(file);
+        stack.env.insert("ROUND".into(), "one".into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        shop.works().await;
+        assert!(shop.visit("/ready").await.0 == 200);
+        // Each way to end a container gives it the time.
+        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.sh("web", "cat /data/ended"), "one");
+        world.act(StopCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        world.act(StartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.sh("web", "cat /data/ended"), "one\none");
     });
 }
 
@@ -629,7 +753,7 @@ fn repair_follows_the_database() {
         docker(&["rm", "-f", &shop.container("extra")]);
         repair(&world.engine).await.unwrap();
         compose::repair(&world.engine).await.unwrap();
-        assert_eq!(shop.visit("/").await, ok("page"));
+        assert_eq!(shop.visit_soon("/").await, ok("page"));
         assert_eq!(shop.visit("/starts").await, ok("1"));
         assert_eq!((shop.docker_id("db"), shop.docker_id("setup")), (database, task));
 
@@ -723,7 +847,7 @@ fn a_stopped_project_stays_stopped_until_it_is_started() {
         shop.works().await;
         assert_eq!(world.told_of("deploy.live").await.len(), 1);
         compose::repair(&world.engine).await.unwrap();
-        assert_eq!(shop.visit("/").await, ok("three"));
+        assert_eq!(shop.visit_soon("/").await, ok("three"));
     });
 }
 
@@ -969,7 +1093,7 @@ fn a_copy_runs_next_to_its_original_with_data_of_its_own() {
         assert_eq!(shop.visit("/starts").await, ok("2"));
 
         let id = world.act(DuplicateService::new(&shop.id, "second")).await.id;
-        let copy = Shop { world: &world, id, slug: "shop-2".into(), answered: Cell::new(false) };
+        let copy = Shop { world: &world, id, slug: "second".into(), answered: Cell::new(false) };
         copy.works().await;
         assert_eq!(copy.visit("/").await, ok("the shop"));
         assert_eq!(copy.visit("/starts").await, ok("1"));

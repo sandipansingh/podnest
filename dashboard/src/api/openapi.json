@@ -689,6 +689,16 @@
           "id": {
             "type": "string"
           },
+          "left_out": {
+            "description": "What else the database's server held that is not in this backup, each in words, such as `the\ndatabase reports`. An empty list means that nothing is missing. Empty if that is not known",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "made_from": {
             "description": "The address of the service it was made from, also after that is gone. Empty until the\nbackup starts",
             "type": [
@@ -819,6 +829,13 @@
               "integer",
               "null"
             ]
+          },
+          "left_out": {
+            "description": "What its newest backup does not hold of the database's server, each in words",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "next_run_at": {
             "description": "Empty while it is switched off",
@@ -4975,6 +4992,22 @@
       },
       "EditServer": {
         "properties": {
+          "build_memory_mb": {
+            "description": "Between 256 and 1048576. `null` goes back to half of the server's memory",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "build_minutes": {
+            "description": "Between 1 and 1440. `null` goes back to an hour",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "builds_at_once": {
             "format": "int64",
             "type": [
@@ -9903,6 +9936,16 @@
                 "id": {
                   "type": "string"
                 },
+                "left_out": {
+                  "description": "What else the database's server held that is not in this backup, each in words, such as `the\ndatabase reports`. An empty list means that nothing is missing. Empty if that is not known",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                },
                 "made_from": {
                   "description": "The address of the service it was made from, also after that is gone. Empty until the\nbackup starts",
                   "type": [
@@ -10051,6 +10094,13 @@
                     "integer",
                     "null"
                   ]
+                },
+                "left_out": {
+                  "description": "What its newest backup does not hold of the database's server, each in words",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "next_run_at": {
                   "description": "Empty while it is switched off",
@@ -12516,8 +12566,24 @@
         "properties": {
           "items": {
             "items": {
-              "description": "Other teams see a shared server too, but its address stays empty for them.",
+              "description": "Other teams see a shared server too, and so does everyone who can make something on it, but its\naddress stays empty for them.",
               "properties": {
+                "build_memory_mb": {
+                  "description": "Memory for one build. Empty means half of the server's, at least 1024 and at most 8192.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "build_minutes": {
+                  "description": "After this, a build is stopped. Empty means 60.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "builds_at_once": {
                   "format": "int64",
                   "type": "integer"
@@ -15597,8 +15663,24 @@
         "type": "object"
       },
       "Server": {
-        "description": "Other teams see a shared server too, but its address stays empty for them.",
+        "description": "Other teams see a shared server too, and so does everyone who can make something on it, but its\naddress stays empty for them.",
         "properties": {
+          "build_memory_mb": {
+            "description": "Memory for one build. Empty means half of the server's, at least 1024 and at most 8192.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "build_minutes": {
+            "description": "After this, a build is stopped. Empty means 60.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "builds_at_once": {
             "format": "int64",
             "type": "integer"

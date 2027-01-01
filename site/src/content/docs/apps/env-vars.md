@@ -13,7 +13,31 @@ paste the text of a `.env` file. The next deploy uses what you change.
 - **Who gets them:** one app, or a wider group so several apps share them: an environment, a project
   or a team. A closer value with the same name wins.
 
+A name has letters, digits, `_`, `.` and `-`, and starts with a letter or `_`. Use a dot or a dash
+only if your app asks for it, as Elasticsearch does with `discovery.type`. Many shells drop such
+names, so an app with its own start command, or a scheduled job, may not get them. A build may leave
+them out too.
+
 Live logs hide the values of secrets.
+
+## In a Dockerfile
+
+Railpack and the other ways to build see env vars by themselves. A Dockerfile has to ask for each:
+
+```dockerfile
+# Not a secret, such as an address that visitors see anyway:
+ARG NEXT_PUBLIC_API_URL
+# A secret, only for this one step:
+RUN --mount=type=secret,id=NPM_TOKEN,env=NPM_TOKEN npm ci
+RUN npm run build
+```
+
+- Write `ARG` after `FROM`, before the step that needs the value. With several stages, write it in each
+  stage that needs it.
+- `ARG` works only for env vars that are **not** marked as **Secret**, because the image keeps such
+  values in its history. For a secret one, the build log says what to do.
+- Your value goes before one that stands in the Dockerfile, such as `ARG API_URL=http://localhost`.
+- Compose projects name their arguments in the Compose file, under `args`.
 
 For a database that Podnest runs, you do not have to copy anything:
 [connect it](/docs/databases/connect/#connect-a-database-to-an-app) with **Connect a database**.

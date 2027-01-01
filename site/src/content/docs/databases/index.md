@@ -47,6 +47,13 @@ password it made only once, so copy it.
 
 A database gets 1 GB of memory unless you choose another limit.
 
+PostgreSQL can have **Extras**, also under **More choices**: pgvector for vector search, or PostGIS for
+maps. Podnest picks the image that fits the version. Then run `CREATE EXTENSION vector` or
+`CREATE EXTENSION postgis` once in the database. There is no PostGIS image for ARM servers.
+
+Before you take an extra away, run `DROP EXTENSION` for it, or backups fail. Podnest shows the exact
+command when you change it. An update to version 19 with PostGIS also needs one, which Podnest shows.
+
 ## What you can do with one
 
 | Page | For |

@@ -1,6 +1,6 @@
 //! What an app and its build get from Podnest as env vars, next to those of the person.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use podnest_actions::areas::{
     deploys::DeployEnv,
@@ -9,7 +9,7 @@ use podnest_actions::areas::{
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 
 use super::log::Writer;
@@ -29,7 +29,12 @@ pub(crate) async fn of(
     env: &DeployEnv,
 ) -> Result<BTreeMap<String, String>> {
     let known = [
-        (URL, address(engine, found).await?.map(|host| format!("https://{host}"))),
+        (
+            URL,
+            address(engine, engine.cx.db.read(), found)
+                .await?
+                .map(|host| format!("https://{host}")),
+        ),
         (COMMIT, row.commit_sha.clone()),
         (BRANCH, row.branch.clone()),
     ];
@@ -38,6 +43,12 @@ pub(crate) async fn of(
         .filter(|(name, _)| !env.contains_key(*name))
         .filter_map(|(name, value)| Some((name.to_owned(), value?)))
         .collect())
+}
+
+/// The names of the env vars that the build sees and that are not secret.
+pub(crate) fn open(env: &DeployEnv) -> BTreeSet<String> {
+    let open = env.iter().filter(|(_, var)| var.build_time && !var.secret);
+    open.map(|(name, _)| name.clone()).collect()
 }
 
 /// The commands and the folder from the settings, under the names that Railpack or Nixpacks know.
@@ -94,7 +105,11 @@ fn commands_among(
 
 /// The app's oldest own domain, or else the address that every app has.
 /// None if visitors cannot open it.
-async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
+pub(super) async fn address(
+    engine: &Engine,
+    db: &impl ConnectionTrait,
+    found: &Found,
+) -> Result<Option<String>> {
     if Reach::of(&found.service) != Reach::Public {
         return Ok(None);
     }
@@ -107,7 +122,7 @@ async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
         // Such as `*.shop.com`, which nobody can open.
         .filter(domains::Column::Host.not_like("*.%"))
         .order_by_asc(domains::Column::Id)
-        .one(engine.cx.db.read())
+        .one(db)
         .await?;
     let every = engine.config.apps_domain.as_ref();
     Ok(own

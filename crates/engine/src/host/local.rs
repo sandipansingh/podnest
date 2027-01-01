@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -62,8 +62,6 @@ pub(crate) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
-/// A registry that sends very slowly must not block a server's deploys.
-const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 /// Docker answers only after it has read a whole image.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Stops an app that starts processes without end. Real apps stay far below.
@@ -716,9 +714,7 @@ impl Host for LocalHost {
     }
 
     async fn platform(&self) -> Result<Option<String>> {
-        let docker = self.docker().await?.version().await;
-        let docker = docker.map_err(|error| explain(error, "server"))?;
-        Ok(docker.os.zip(docker.arch).map(|(os, arch)| format!("{os}/{arch}")))
+        platform_of(self.docker().await?).await
     }
 
     async fn gpus(&self) -> Result<ServerGpus> {
@@ -727,19 +723,17 @@ impl Host for LocalHost {
     }
 
     async fn disk(&self) -> Result<DiskSpace> {
+        let images = self.image_disk().await?;
+        let Some(data_dir) = self.data_dir.ancestors().find(|dir| dir.exists()) else {
+            return Ok(images);
+        };
+        let data = space_of(data_dir)?;
+        Ok(if data.free_bytes < images.free_bytes { data } else { images })
+    }
+
+    async fn image_disk(&self) -> Result<DiskSpace> {
         let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
-        // Inside a container, only the data folder is a folder of the server itself.
-        let docker_dir = info.docker_root_dir.map(PathBuf::from).filter(|dir| dir.exists());
-        let data_dir = self.data_dir.ancestors().find(|dir| dir.exists()).map(PathBuf::from);
-        let disks = docker_dir.into_iter().chain(data_dir).map(|dir| {
-            let disk = rustix::fs::statvfs(&dir).internal()?;
-            Ok(DiskSpace {
-                total_bytes: disk.f_blocks * disk.f_frsize,
-                free_bytes: disk.f_bavail * disk.f_frsize,
-            })
-        });
-        let disks = disks.collect::<Result<Vec<_>>>()?;
-        Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
+        space_of(seen(info.docker_root_dir.as_deref().map(Path::new)))
     }
 
     async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
@@ -969,7 +963,8 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
     let running = state.running == Some(true) && state.restarting != Some(true);
     // Docker writes the year 1 for "never".
     let started = state.started_at.as_ref().is_some_and(|time| !time.starts_with("0001-"));
-    let labels = found.config.and_then(|config| config.labels).unwrap_or_default();
+    let config = found.config.unwrap_or_default();
+    let labels = config.labels.unwrap_or_default();
     ContainerState {
         id: found.id.unwrap_or_default(),
         name: found.name.unwrap_or_default().trim_start_matches('/').to_owned(),
@@ -987,6 +982,7 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
             },
         ),
         labels: labels.into_iter().collect::<BTreeMap<_, _>>(),
+        stop_seconds: config.stop_timeout.and_then(|seconds| seconds.try_into().ok()),
     }
 }
 
@@ -1034,6 +1030,20 @@ fn explain(error: DockerError, what: &str) -> Error {
     }
 }
 
+/// Docker's folder if it can be seen. It is hidden inside a container, but what the container itself
+/// writes lies there, so its own root tells how full that disk is.
+fn seen(docker_dir: Option<&Path>) -> &Path {
+    docker_dir.filter(|dir| dir.exists()).unwrap_or(Path::new("/"))
+}
+
+fn space_of(dir: &Path) -> Result<DiskSpace> {
+    let disk = rustix::fs::statvfs(dir).internal()?;
+    Ok(DiskSpace {
+        total_bytes: disk.f_blocks * disk.f_frsize,
+        free_bytes: disk.f_bavail * disk.f_frsize,
+    })
+}
+
 /// The images of apps have names that only Podnest may use. Otherwise a team could start the app of
 /// another one, or a download could replace it.
 fn not_ours(image: &str) -> Result<()> {
@@ -1064,6 +1074,11 @@ async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
     }
 }
 
+async fn platform_of(docker: &Docker) -> Result<Option<String>> {
+    let version = docker.version().await.map_err(|error| explain(error, "server"))?;
+    Ok(version.os.zip(version.arch).map(|(os, arch)| format!("{os}/{arch}")))
+}
+
 /// Downloads an image, even if there is one with this name already.
 async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
     let has_login = login.is_some();
@@ -1092,7 +1107,7 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
             }
         }
     };
-    let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
+    let Ok(result) = tokio::time::timeout(registry::LONGEST_DOWNLOAD, progress).await else {
         return Err(refused(image, "could not be downloaded within 30 minutes."));
     };
     let Err(error) = result else { return Ok(()) };
@@ -1103,6 +1118,10 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
     if registry::is_limit(&reason) {
         tracing::warn!("{image} could not be downloaded: {reason}");
         return Err(registry::limited(image, has_login));
+    }
+    if registry::is_for_others(&reason) {
+        let platform = platform_of(docker).await.unwrap_or_default();
+        return Err(registry::for_others(image, platform.as_deref()));
     }
     // Docker 28 says the last one when a private registry of one's own gets no login.
     let unknown = ["not found", "pull access denied", "no basic auth credentials"]
@@ -1122,6 +1141,14 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_folder_of_docker_is_measured_from_inside() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(seen(Some(folder.path())), folder.path());
+        assert_eq!(seen(Some(&folder.path().join("hidden"))), Path::new("/"));
+        assert_eq!(seen(None), Path::new("/"));
+    }
 
     #[test]
     fn a_taken_port_is_found_in_what_docker_says() {

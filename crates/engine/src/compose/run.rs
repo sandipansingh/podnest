@@ -39,6 +39,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 const CRASHES_ALLOWED: u32 = 10;
 /// How long everything must work without a crash.
 const STEADY: Duration = Duration::from_secs(2);
+/// For a container without a `stop_grace_period`.
 const STOP_SECONDS: u32 = 10;
 /// How long the page before may finish its requests after the last visitor was led to it.
 const LAST_REQUESTS: Duration = Duration::from_secs(5);
@@ -92,13 +93,14 @@ fn now_at(found: &Found, beside: &Beside, name: &str) -> String {
     }
 }
 
-/// Makes the containers what the version says. What is right already keeps running.
+/// Makes the containers what the version says. What is right already keeps running. `end` moves on by
+/// the time that the old ones take to stop, because the new ones cannot start before.
 pub(super) async fn apply(
     engine: &Engine,
     found: &Found,
     version: &Version,
     mode: Mode,
-    end: Instant,
+    end: &mut Instant,
     log: Option<&log::Writer>,
 ) -> Result<Beside> {
     if let Some(log) = log {
@@ -113,12 +115,12 @@ async fn change(
     found: &Found,
     version: &Version,
     mode: Mode,
-    end: Instant,
+    end: &mut Instant,
     log: Option<&log::Writer>,
 ) -> Result<Beside> {
     if version.settings.swarm {
         // It replaces one copy after the other by itself.
-        swarm::apply(engine, found, version, mode, end, log).await?;
+        swarm::apply(engine, found, version, mode, *end, log).await?;
         return Ok(Beside::new());
     }
     // Two containers must never use one volume, so what is on a Swarm goes first.
@@ -159,7 +161,9 @@ async fn change(
                 continue;
             }
             let service = version.project.services.get(&plan.name);
-            let from = service.filter(|service| service.build.is_none());
+            // Under the name of one that is built, a registry may have the image of a stranger.
+            let is_built = version.project.built_by(&plan.name).is_some();
+            let from = service.filter(|service| service.build.is_none() && !is_built);
             let Some(image) = from.and_then(|service| service.image.as_deref()) else {
                 return Err(Error::conflict(format!(
                     "The image of {} is not on the server any more. Please deploy it again.",
@@ -183,7 +187,9 @@ async fn change(
     };
     let old = there.iter().filter(|state| !stay.contains(&state.name));
     let old = old.map(|state| (state.name.clone(), after(state))).collect();
+    let before = Instant::now();
     remove(&*host, old, log).await?;
+    *end += before.elapsed();
 
     if start.contains(&true)
         && let Some(folder) = volumes.get(files::FOLDER)
@@ -195,7 +201,7 @@ async fn change(
             continue;
         }
         for (name, after) in &plan.after {
-            wait_for(&*host, (found, &beside), version, name, *after, end).await?;
+            wait_for(&*host, (found, &beside), version, name, *after, *end).await?;
         }
         say_of(log, "Starting", &plan.name).await;
         host.start(&plan.spec).await.map_err(|error| about(&plan.name, error))?;
@@ -283,7 +289,9 @@ pub(crate) async fn remove(
             say_of(log, "Stopping", name.split_once('-').map_or(&**name, |n| n.1)).await;
         }
         let gone = now.iter().map(async |(name, _)| {
-            match host.stop(name, Duration::from_secs(STOP_SECONDS.into())).await {
+            let Some(state) = host.state(name).await? else { return Ok(()) };
+            let seconds = state.stop_seconds.unwrap_or(STOP_SECONDS);
+            match host.stop(name, Duration::from_secs(seconds.into())).await {
                 Err(Error::NotFound { .. }) => return Ok(()),
                 // It is removed anyway.
                 Err(error) => tracing::warn!("{name} did not stop: {error}"),

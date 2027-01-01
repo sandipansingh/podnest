@@ -205,17 +205,19 @@ test('a role is made, changed and deleted', async ({ page, podnest }) => {
   await form.getByLabel('Other permissions').fill('not a permission')
   await form.getByRole('button', { name: 'Save role' }).click()
   await expect(form.getByRole('alert')).toContainText('A permission looks like')
-  await form.getByLabel('Other permissions').fill('servers.mount')
+  await form.getByLabel('Other permissions').fill('')
+  const servers = form.getByRole('group', { name: 'Servers' })
+  await servers.getByLabel('use its folders (full control)').check()
   await form.getByRole('button', { name: 'Save role' }).click()
   await expect(
-    roles.getByText('Read everything, Deploys: everything, Servers: mount'),
+    roles.getByText('Read everything, Deploys: everything, Servers: use its folders (full control)'),
   ).toBeVisible()
 
   await roles.getByRole('button', { name: 'Show what Tester may do' }).click()
   await expect(form.getByRole('listitem')).toHaveText([
     'Read everything',
     'Deployseverything',
-    'Serversmount',
+    'Serversuse its folders (full control)',
   ])
   await form.getByRole('button', { name: 'Close' }).click()
 

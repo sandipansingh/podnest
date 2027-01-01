@@ -17,7 +17,11 @@ export function ServerChoice({ teamId, visited = true, error, ...props }: Props)
   const servers = choicesFor(useServers().data ?? [], teamId)
   const [chosen, setChosen] = useState('')
   const now = servers.find(({ id }) => id === chosen) ?? servers.find(({ off }) => !off)
-  if (servers.length < 2 || !now) return null
+  if (!now) return null
+  if (servers.length === 1) {
+    // The API takes Podnest's own server if none is named, also if that one runs no apps.
+    return now.own ? null : <input type="hidden" name="server_id" value={now.id} />
+  }
   const hint = props.hint ?? 'Apps and databases reach each other by name only on the same server.'
   return (
     <Select

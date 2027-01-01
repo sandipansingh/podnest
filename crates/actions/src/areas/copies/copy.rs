@@ -224,7 +224,9 @@ impl Copy {
         name: &str,
         environment_id: &str,
     ) -> Result<()> {
-        let slug = free_slug(tx, &old.slug).await?;
+        // A new name shows in the address too. Without one, the old address gets a number.
+        let wanted = if name == old.name { &old.slug } else { name };
+        let slug = free_slug(tx, wanted).await?;
         self.renamed.add(&old.slug, &slug);
         let mut settings = old.settings.clone();
         let mut own = BTreeSet::new();

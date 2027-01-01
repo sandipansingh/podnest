@@ -69,5 +69,6 @@
   "also": {
     "collection": "coolify",
     "path": "templates/compose/checkmate.yaml"
-  }
+  },
+  "fixed": true
 }

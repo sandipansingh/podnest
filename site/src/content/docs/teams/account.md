@@ -37,6 +37,17 @@ Add a passkey to sign in with your fingerprint, face or security key. A passkey 
 dashboard address only, so it stops working if you change the domain. Passkeys have not been tried
 with a real phone or security key yet, or in Safari or Firefox.
 
+## Podnest as an app on your phone
+
+After version 0.1.5-preview.6, you can put the dashboard on your phone's home screen. It then opens
+in its own window, without the browser's bars. It needs the internet, as the page does.
+
+- **Android, in Chrome:** open the menu and choose **Add to home screen**, then **Install**.
+- **iPhone, in Safari:** tap **Share**, then **Add to Home Screen**.
+
+On a computer, Chrome and Edge show an install button in the address bar. Tried with Chrome on a
+computer so far, not with a real phone.
+
 ## Where you are signed in
 
 See your sessions and end the ones you do not know.

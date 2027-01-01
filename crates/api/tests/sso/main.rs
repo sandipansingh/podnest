@@ -597,7 +597,7 @@ async fn an_answer_must_fit_the_browser_the_connection_and_the_time() {
         );
         victim.get(&web, &start).await;
         let page = victim.get(&web, &format!("/sso/{id}/callback?{back}")).await;
-        assert_eq!(page.problem(), "refused", "it has another state");
+        assert_eq!(page.problem(), "expired", "it has another state");
 
         let browser = Browser::default();
         let page = browser.get(&web, &start).await;
@@ -611,6 +611,66 @@ async fn an_answer_must_fit_the_browser_the_connection_and_the_time() {
         let page = browser.get(&web, &format!("/sso/{id}/callback?{back}")).await;
         assert_eq!(page.problem(), "expired");
         assert_eq!(browser.me(&web).await, None);
+    })
+    .await;
+}
+
+/// Both tabs share one cookie, and it belongs to the newer one.
+#[tokio::test]
+async fn an_older_tab_does_not_end_the_newer_one() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db).await;
+        let other = create(&web, &team, new_oidc(&team, &oidc.issuer)).await;
+        let browser = Browser::default();
+        let callback = format!("/sso/{id}/callback");
+        let older = browser.get(&web, &format!("/sso/{id}/start")).await;
+        let newer = browser.get(&web, &format!("/sso/{id}/start")).await;
+        let kept = browser.cookies.borrow().clone();
+
+        let back = oidc.sign_in(&older.location, person("u1", MEMBER));
+        assert_eq!(browser.get(&web, &format!("{callback}?{back}")).await.problem(), "expired");
+        assert_eq!(*browser.cookies.borrow(), kept, "the newer tab still needs it");
+        // Any website can send the browser here, without a state, with a made-up one, as another
+        // kind of company login, or to another connection.
+        for query in ["", "code=x", "state=", "error=access_denied", "code=x&state=made-up"] {
+            let page = browser.get(&web, &format!("{callback}?{query}")).await;
+            assert_eq!(page.problem(), "expired", "{query}");
+        }
+        assert_eq!(browser.post_answer(&web, &id, &json!("x")).await.problem(), "expired");
+        let back = oidc.sign_in(&newer.location, person("u1", MEMBER));
+        let page = browser.get(&web, &format!("/sso/{other}/callback?{back}")).await;
+        assert_eq!(page.problem(), "expired");
+        assert_eq!(*browser.cookies.borrow(), kept);
+        assert_eq!(browser.me(&web).await, None);
+
+        let back = oidc.sign_in(&newer.location, person("u1", MEMBER));
+        browser.get(&web, &format!("{callback}?{back}")).await.signed_in();
+        assert_eq!(browser.me(&web).await.as_deref(), Some(MEMBER));
+        assert!(!browser.cookies.borrow().contains_key("__Host-podnest_sso"));
+        // The right state counts once, also for a browser that kept the cookie.
+        let thief = Browser { cookies: kept.into(), ..Default::default() };
+        let back = oidc.sign_in(&newer.location, person("u1", MEMBER));
+        assert_eq!(thief.get(&web, &format!("{callback}?{back}")).await.problem(), "expired");
+    })
+    .await;
+}
+
+/// The right state is used up, whatever becomes of the answer.
+#[tokio::test]
+async fn a_no_with_the_right_state_ends_the_sign_in() {
+    both(|db| async move {
+        let (web, _team, oidc, id) = with_oidc(db).await;
+        let browser = Browser::default();
+        let page = browser.get(&web, &format!("/sso/{id}/start")).await;
+        let kept = browser.cookies.borrow().clone();
+        let back = oidc.sign_in(&page.location, person("u1", MEMBER));
+        let state = back.split('&').find(|part| part.starts_with("state=")).unwrap();
+        let no = format!("/sso/{id}/callback?error=access_denied&{state}");
+        assert_eq!(browser.get(&web, &no).await.problem(), "refused");
+        assert!(browser.cookies.borrow().is_empty());
+        let thief = Browser { cookies: kept.into(), ..Default::default() };
+        let back = format!("/sso/{id}/callback?{back}");
+        assert_eq!(thief.get(&web, &back).await.problem(), "expired");
     })
     .await;
 }

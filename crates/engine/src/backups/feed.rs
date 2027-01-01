@@ -16,7 +16,8 @@ use std::{
     time::Duration,
 };
 
-use futures_util::TryStreamExt;
+use bytes::Bytes;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use podnest_core::{ContainerCommand, Error, Result};
 use tokio::{
     io::{copy, sink},
@@ -31,6 +32,12 @@ use crate::host::Host;
 /// itself now and then.
 const IDLE_PERCENT: u128 = 2;
 
+/// The count of `counted_to_end` after the last byte.
+const ALL: u64 = u64::MAX;
+/// Once everything was read, only the place for backups works. Some need half an hour to put a large
+/// file together, and nobody sees that from here, so that many times as long may pass.
+const LOOKS_AT_THE_END: u32 = 3;
+
 #[derive(Clone, Copy)]
 pub(super) struct Limits {
     /// How long nothing may move.
@@ -42,7 +49,7 @@ pub(super) struct Limits {
 /// container must restart it first.
 pub(super) struct Overdue {
     pub error: Error,
-    /// It did nothing, and was not just slow.
+    /// The container did nothing, and it was not just slow or waiting for the place for backups.
     pub still: bool,
 }
 
@@ -62,10 +69,11 @@ impl Limits {
     ) -> Result<T, Overdue> {
         tokio::select! {
             done = work => Ok(done),
-            () = nothing_moves(host, container, moved, self.still) => {
-                let minutes = self.still.as_secs().div_ceil(60);
+            looks = nothing_moves(host, container, moved, self.still) => {
+                let minutes = (self.still * looks).as_secs().div_ceil(60);
                 let error = format!("Nothing moved for {minutes} minutes, so it was ended.");
-                Err(Overdue { error: Error::conflict(error), still: true })
+                let still = moved.load(Ordering::Relaxed) != ALL;
+                Err(Overdue { error: Error::conflict(error), still })
             }
             () = sleep(self.longest) => Err(Overdue { error: self.too_long(), still: false }),
         }
@@ -104,10 +112,30 @@ pub(super) fn counted(data: BoxRead, moved: Arc<AtomicU64>) -> BoxRead {
     Box::pin(StreamReader::new(data))
 }
 
-/// Returns when neither the data nor the container did anything between two looks.
-async fn nothing_moves(host: &dyn Host, container: &str, moved: &AtomicU64, still: Duration) {
+/// Like `counted`, for data that goes into a place for backups. It notes when all was read.
+pub(super) fn counted_to_end(data: BoxRead, moved: Arc<AtomicU64>) -> BoxRead {
+    let end = stream::once({
+        let moved = moved.clone();
+        async move {
+            moved.store(ALL, Ordering::Relaxed);
+            Ok(Bytes::new())
+        }
+    });
+    let data = ReaderStream::with_capacity(counted(data, moved), 64 * 1024);
+    Box::pin(StreamReader::new(data.chain(end)))
+}
+
+/// Returns when neither the data nor the container did anything between two looks, or between more
+/// of them at the end. Says how many.
+async fn nothing_moves(
+    host: &dyn Host,
+    container: &str,
+    moved: &AtomicU64,
+    still: Duration,
+) -> u32 {
     let look = async || (Instant::now(), moved.load(Ordering::Relaxed), cpu(host, container).await);
     let mut before = look().await;
+    let mut looks = 0;
     loop {
         sleep(still).await;
         let now = look().await;
@@ -118,7 +146,12 @@ async fn nothing_moves(host: &dyn Host, container: &str, moved: &AtomicU64, stil
             && now.1 == before.1
             && u128::from(worked) * 100 < (now.0 - before.0).as_nanos() * IDLE_PERCENT
         {
-            return;
+            looks += 1;
+            if now.1 != ALL || looks == LOOKS_AT_THE_END {
+                return looks;
+            }
+        } else {
+            looks = 0;
         }
         before = now;
     }

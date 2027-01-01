@@ -18,7 +18,7 @@ use podnest_integrations::{
     network::Reach,
     registries::{ImageRegistry, Login, login_for, registry_of},
 };
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -142,7 +142,15 @@ async fn take_from(
 ) -> Result<Option<u16>> {
     match registry::check(image, reach).await? {
         Way::Docker => host.take_image(image, login, name).await,
-        Way::Builder => take_with_builder(&engine.builder, host, image, login, name).await,
+        Way::Builder => {
+            // Dropping the download ends it.
+            let taken = take_with_builder(&engine.builder, host, image, login, name);
+            timeout(registry::LONGEST_DOWNLOAD, taken).await.unwrap_or_else(|_| {
+                let message =
+                    format!("The image \"{image}\" could not be downloaded within 30 minutes.");
+                Err(Error::invalid("image", message))
+            })
+        }
     }
 }
 
@@ -173,8 +181,9 @@ pub async fn take_with_builder(
         return Err(Error::invalid("image", message));
     }
     // The builder is on Podnest's own server, and the app may run on another kind of server.
-    let platform = host.platform().await?.map(|platform| format!("--platform={platform} "));
-    let dockerfile = format!("FROM {}{image}\n", platform.unwrap_or_default());
+    let platform = host.platform().await?;
+    let flag = platform.as_ref().map(|platform| format!("--platform={platform} "));
+    let dockerfile = format!("FROM {}{image}\n", flag.unwrap_or_default());
     let folder = tempfile::tempdir()?;
     tokio::fs::write(folder.path().join("Dockerfile"), dockerfile).await?;
     let request = BuildRequest {
@@ -183,6 +192,7 @@ pub async fn take_with_builder(
         method: Method::Dockerfile { path: "Dockerfile".into(), stage: None },
         args: BTreeMap::new(),
         env: BTreeMap::new(),
+        open: None,
         facts: BTreeMap::new(),
         no_cache: false,
         login: login.map(|login| Access { login: login.clone(), image: image.to_owned() }),
@@ -196,6 +206,9 @@ pub async fn take_with_builder(
     let built = built.map_err(|error| match error {
         // It is about this image, because the build has no other.
         Error::Invalid { field, .. } if field == LIMIT => registry::limited(image, login.is_some()),
+        Error::Invalid { message, .. } if registry::is_for_others(&message) => {
+            registry::for_others(image, platform.as_deref())
+        }
         Error::Invalid { message, .. } => {
             let why = message.trim_start_matches("The build failed: ");
             Error::conflict(format!("The image {image} could not be downloaded: {why}"))

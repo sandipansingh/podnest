@@ -202,7 +202,7 @@ function Automatic({ on }: { on: boolean }) {
               <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>
             </span>
           }
-          about="Podnest looks for a new version and installs it. One that did not start is not tried again."
+          about="Podnest looks for a new version and installs it. One that did not start, or that you went back from, is left out, and the next one is tried."
         >
           {can('settings.update') && (
             <Button

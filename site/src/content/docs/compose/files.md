@@ -15,6 +15,12 @@ control over the server. A key it does not know is refused too, and the message 
 `read_only`, `stop_signal`, `stop_grace_period`, `cap_drop` and `profiles`. Some of them accept only
 safe values.
 
+A service without `build` whose `image` another service builds runs that same image. It is never
+downloaded then. A build gets only the environment variables that **The build sees it too** is on for,
+and what `args` names.
+
+When a container has to end, it gets 10 seconds, or its `stop_grace_period` of up to 10 minutes.
+
 A service in a profile is left out.
 
 Some keys are left out with a note, because Podnest decides them or they make no difference. Examples

@@ -6,10 +6,7 @@ use podnest_db::{
     Db, WriteTx,
     entities::{alerts, servers, teams},
     kinds::{AlertState, ServiceKind},
-    sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QueryOrder,
-    },
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use podnest_integrations::notifications::{Fact, Level, Notice};
 
@@ -122,7 +119,8 @@ pub async fn open(
     tx.commit().await
 }
 
-/// Without a notice, the team is not told.
+/// Without a notice, the team is not told. Another look may have closed it since it was read. Then
+/// the team knows already.
 pub async fn close(
     db: &Db,
     clock: &dyn Clock,
@@ -131,10 +129,19 @@ pub async fn close(
     notice: Option<&Notice>,
 ) -> Result<()> {
     let tx = db.begin_write().await?;
-    let mut row = alert.clone().into_active_model();
-    row.state = Set(AlertState::Closed);
-    row.closed_at = Set(Some(clock.now_ms()));
-    row.update(&*tx).await?;
+    let closed = alerts::Entity::update_many()
+        .set(alerts::ActiveModel {
+            state: Set(AlertState::Closed),
+            closed_at: Set(Some(clock.now_ms())),
+            ..Default::default()
+        })
+        .filter(alerts::Column::Id.eq(&alert.id))
+        .filter(alerts::Column::State.eq(AlertState::Open))
+        .exec(&*tx)
+        .await?;
+    if closed.rows_affected == 0 {
+        return Ok(());
+    }
     if let Some(notice) = notice {
         let about = (alert.service_id.as_deref(), alert.server_id.as_deref());
         tell(&tx, clock, dashboard, &alert.team_id, about, notice).await?;
@@ -216,4 +223,66 @@ pub async fn team_of(watch: &Watch<'_>, server: &servers::Model) -> Result<Optio
     }
     let first = teams::Entity::find().order_by_asc(teams::Column::Id).one(watch.db.read()).await?;
     Ok(first.map(|team| team.id))
+}
+
+#[cfg(test)]
+mod tests {
+    use podnest_actions::testing::Team;
+    use podnest_db::{
+        entities::{jobs, notification_targets},
+        sea_orm::ActiveModelTrait,
+        testing::both,
+        values::Json,
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    /// Two looks can run side by side, and both found the alert open.
+    #[tokio::test]
+    async fn the_end_of_an_alert_is_told_once() {
+        both(async |db| {
+            let (cx, team) = Team::new(db).await;
+            let tx = cx.db.begin_write().await.unwrap();
+            notification_targets::ActiveModel {
+                id: Set(new_id("ntt")),
+                team_id: Set(team.id.clone()),
+                provider: Set("webhook".into()),
+                name: Set("Hook".into()),
+                settings_sealed: Set(String::new().into()),
+                events: Set(Json(json!(["*"]))),
+            }
+            .insert(&*tx)
+            .await
+            .unwrap();
+            let alert = alerts::ActiveModel {
+                id: Set(new_id("alr")),
+                team_id: Set(team.id.clone()),
+                service_id: Set(None),
+                server_id: Set(None),
+                rule: Set("site.down".into()),
+                state: Set(AlertState::Open),
+                opened_at: Set(1),
+                closed_at: Set(None),
+            };
+            let alert = alert.insert(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let notice = Notice {
+                event: "site.up".into(),
+                level: Level::Success,
+                title: "shop answers again".into(),
+                text: String::new(),
+                facts: Vec::new(),
+                url: None,
+                at_ms: 2,
+            };
+            for _ in 0..2 {
+                close(&cx.db, &*cx.clock, None, &alert, Some(&notice)).await.unwrap();
+            }
+            let row = alerts::Entity::find_by_id(&alert.id).one(cx.db.read()).await.unwrap();
+            assert_eq!(row.unwrap().state, AlertState::Closed);
+            assert_eq!(jobs::Entity::find().all(cx.db.read()).await.unwrap().len(), 1);
+        })
+        .await;
+    }
 }

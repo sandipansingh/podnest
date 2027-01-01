@@ -14,13 +14,14 @@ description: Get a message by email, chat or webhook when something goes wrong.
 | Email | An SMTP server, the sender and one or more addresses |
 | Resend | An API key, a verified sender and addresses |
 | Slack | An incoming webhook address |
-| Discord | A channel's webhook address |
-| Telegram | A bot token from @BotFather and the chat ID. A topic ID for groups with topics |
+| Discord | A channel's webhook address. With a role ID, errors and warnings ping that role |
+| Telegram | A bot token from @BotFather and the chat ID. A topic ID for groups with topics. An address only for your own bot server, which then gets the bot token |
 | Microsoft Teams | The webhook address of a channel's workflow |
 | Google Chat | The webhook address of a space |
 | Mattermost | A webhook address |
 | Lark | A custom bot's webhook address, and its signing secret if signature checks are on |
 | ntfy | A topic, and your server's address if you run your own |
+| Matrix | Your homeserver's address, an access token and the ID of a room that is not encrypted |
 | Gotify | Your server's address and an application token |
 | Pushover | An API token and a user or group key |
 | Webhook | Any address. Podnest sends JSON with `POST`. With a signing secret, the header `X-Podnest-Signature` holds `sha256=` and the HMAC of the body |
@@ -48,7 +49,7 @@ With **Only what I choose**, tick what the place gets:
 |---|---|---|
 | A site is down, or back | `site.*` | Needs [site checks](/docs/servers/monitoring/) on |
 | An app keeps crashing, hangs, takes too much disk space or has a new security hole, or is fine again | `app.*` | Crashes are always watched. [Self-repair](/docs/apps/self-repair/), [disk space](/docs/apps/disk-space/) and [security holes](/docs/servers/security-holes/) need to be switched on |
-| A backup failed or cannot be restored, or works again | `backup.*` | |
+| A backup failed, leaves something out or cannot be restored, or works again | `backup.*` | |
 | A [scheduled job](/docs/apps/scheduled-jobs/) failed, or works again | `cron.*` | From version 0.1.5-preview.5 |
 | A domain's certificate or DNS needs a look | `domain.*` | From version 0.1.5-preview.6 |
 | A deploy failed or went back, or an image has a newer version | `deploy.*` | [Newer versions](/docs/apps/image-updates/) need to be switched on |
@@ -60,10 +61,15 @@ With **Only what I choose**, tick what the place gets:
 it. A message about a failed deploy gives no reason, because logs can hold secrets. The deploy's page
 has it.
 
+A message about a deploy names the commit, or the image. For a preview it names the pull request too.
+When a deploy worked, it says the app's address if visitors can open it. This is not in a released
+version yet.
+
 From version 0.1.5-preview.6, `server.*` and `app.*` also tell you when
 [memory or processor time runs out](/docs/servers/monitoring/#memory-and-processor-alerts). From
 version 0.1.5-preview.5, `server.*` also tells you when Podnest had to
-[start its web server again](/docs/servers/monitoring/#the-web-server).
+[start its web server again](/docs/servers/monitoring/#the-web-server). From version 0.1.5-preview.10,
+`server.*` also tells the first team when an [update of Podnest](/docs/operate/update/) failed.
 
 ## Alerts for some apps only
 

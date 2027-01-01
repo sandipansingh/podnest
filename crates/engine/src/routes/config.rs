@@ -295,6 +295,9 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     if let SiteTarget::App { .. } | SiteTarget::Deploys = site.to {
         handle.push(keep_apart());
     }
+    if let SiteTarget::App { .. } = site.to {
+        handle.push(ask_again());
+    }
     if let SiteTarget::Dashboard = site.to {
         handle.push(compress_files());
     }
@@ -486,6 +489,23 @@ fn keep_apart() -> Value {
             "replace": { "Set-Cookie": [
                 { "search_regexp": r"(?i)^[\s=]*(__(Host|Secure)-)?podnest_.*", "replace": "" }
             ]}
+        }
+    })
+}
+
+/// Without a word from the app, browsers reuse a page for a tenth of its age, and the files of an app
+/// have made-up dates that are years old, see `build::source`. So they would show the old page long
+/// after a deploy. Now they ask each time, and download only what changed.
+fn ask_again() -> Value {
+    json!({
+        "handler": "headers",
+        "response": {
+            "deferred": true,
+            // `null` stands for a header that is not there.
+            "require": { "headers": {
+                "Last-Modified": ["*"], "Cache-Control": null, "Expires": null
+            } },
+            "set": { "Cache-Control": ["no-cache"] }
         }
     })
 }
