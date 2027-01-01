@@ -54,6 +54,7 @@ russh = { version = "0.67", default-features = false, features = [
     "key-rsa",
 ] }
 russh-sftp = "4"
+rustix = { version = "1", features = ["fs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
