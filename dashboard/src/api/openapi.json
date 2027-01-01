@@ -7733,6 +7733,29 @@
         ],
         "type": "object"
       },
+      "MissingEnvVars": {
+        "description": "What the code names in its example file, such as `.env.example`, and what is not set",
+        "properties": {
+          "file": {
+            "description": "The name of the example file. Empty if the code has none, or if no deploy read it yet",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "names": {
+            "description": "In the order of the file. Only a hint: the app may work without them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "type": "object"
+      },
       "MoveService": {
         "properties": {
           "old_server_hours": {
@@ -38428,6 +38451,34 @@
         "summary": "Choose how much memory a one-click service may use",
         "x-podnest-action": "templates.change_memory",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/missing-env-vars": {
+      "get": {
+        "description": "It is the file of the newest deploy that read the code. Values in it are never kept.",
+        "operationId": "list_missing_env_vars",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingEnvVars"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The env vars in the example file of an app that are not set"
       }
     },
     "/services/{id}/move": {
