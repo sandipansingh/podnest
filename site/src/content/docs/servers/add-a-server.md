@@ -32,6 +32,9 @@ key stays in use and the server's page says why.
 **As long as the old key is on the server, it still opens it.** Tick **Take the old key off the server**
 if it leaked. Leave it if you or other programs sign in with it.
 
+Podnest then tries whether the old key still opens the server. If it does, each check of the server says so
+and names the key, until it is gone.
+
 If Podnest cannot sign in any more at all, change the key too: the server's page then shows a line to add
 to `.ssh/authorized_keys` there. Check the server again after that.
 

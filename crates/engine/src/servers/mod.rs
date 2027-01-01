@@ -217,7 +217,9 @@ impl Servers {
         lock(&self.next_check)?.insert(row.id.clone(), NEVER);
         host.disk().await?;
         lock(&self.misses)?.remove(server_id);
-        self.save(&row, ONLINE).await
+        self.save(&row, ONLINE).await?;
+        // Last, because an old key that stays is no reason to do without the server.
+        self.remove_old_keys(&row).await
     }
 
     /// Looks at every server and saves whether it answers. Call it every `LOOK_EVERY`, and not

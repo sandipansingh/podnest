@@ -4,8 +4,8 @@ use crate::{
     Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome,
     areas::servers::{
         AddServer, ChangeServerKey, CheckServer, Credentials, DeleteServer, KeyStep, OFFLINE,
-        ONLINE, RestoreServer, SaveHostKey, SaveKeyStep, ServerRef, TrustNewKey, UpdateServer,
-        WAITING, check_place, fingerprint,
+        ONLINE, RestoreServer, SaveHostKey, SaveKeyStep, ServerRef, Tried, TrustNewKey,
+        UpdateServer, WAITING, check_place, fingerprint,
     },
     preview, run,
     testing::Team,
@@ -362,12 +362,26 @@ async fn a_change_of_the_key_waits_for_the_check_and_shows_no_secret() {
             id: id.clone(),
             step,
             public_key: public_key.clone(),
+            tried: Some(Tried {
+                host: "a.com".into(),
+                port: 22,
+                username: "root".into(),
+                host_key: first.host_key.clone().unwrap(),
+            }),
         };
         let engine = Actor::system("engine");
         run(&cx, &engine, step(KeyStep::Use, &first.public_key)).await.unwrap_err();
+        // It signed in at another address than the one that is there now.
+        let mut elsewhere = step(KeyStep::Use, &next);
+        elsewhere.tried.as_mut().unwrap().host = "b.com".into();
+        run(&cx, &engine, elsewhere).await.unwrap_err();
         done(run(&cx, &engine, step(KeyStep::Use, &next)).await);
         let now = open().await;
-        assert!(now.public_key == next && now.retired == [first.public_key.clone()]);
+        assert_eq!(now.public_key, next);
+        // Its private half is needed to see that it no longer opens the server.
+        assert_eq!(now.retired.len(), 1);
+        assert_eq!(now.retired[0].public_key, first.public_key);
+        assert_eq!(now.retired[0].private_key.expose(), first.private_key.expose());
         assert_eq!(now.host_key, first.host_key);
         done(run(&cx, &engine, step(KeyStep::Removed, &first.public_key)).await);
         assert!(open().await.retired.is_empty());

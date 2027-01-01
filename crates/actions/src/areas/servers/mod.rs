@@ -40,7 +40,7 @@ use crate::{
 
 use credentials::check_fingerprint;
 pub use credentials::{Credentials, fingerprint};
-pub use new_key::{ChangeServerKey, KeyStep, NextKey, SaveKeyStep};
+pub use new_key::{ChangeServerKey, KeyStep, NextKey, OldKey, SaveKeyStep, Tried};
 
 /// Added or changed, but Podnest has not connected to it since.
 pub const WAITING: &str = "waiting";
