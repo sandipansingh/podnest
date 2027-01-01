@@ -307,3 +307,49 @@ async fn it_takes_the_right_to_deploy_and_is_recorded_once() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn stopping_all_and_an_undo_leave_what_was_stopped_before() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, api, old) = (shop.git("Web").await, shop.git("API").await, shop.git("Old").await);
+        for id in [&web, &api, &old] {
+            shop.live(id, false).await;
+        }
+        shop.git("Never live").await;
+        let file = "services: { web: { image: nginx } }";
+        let blog = CreateCompose::new(&shop.environment, "Blog", Stack::new(file));
+        let blog = shop.act(blog).await.id;
+        shop.act(StopApp { id: old.clone() }).await;
+        let stopped = async || {
+            let mut all = Vec::new();
+            for id in [&web, &api, &old, &blog] {
+                let row = services::Entity::find_by_id(id).one(shop.cx.db.read()).await;
+                let in_settings = row.unwrap().unwrap().settings.0["stopped"] == true;
+                all.push(in_settings || is_stopped(shop.cx.db.read(), id).await.unwrap());
+            }
+            all
+        };
+        assert_eq!(stopped().await, [false, false, true, false]);
+
+        let all = || StopAll { environment_id: shop.environment.clone(), only: None };
+        assert!(run(&shop.cx, &shop.team.member, all()).await.is_err());
+        let Outcome::Done { value, audit_event_id } =
+            run(&shop.cx, &shop.team.owner, all()).await.unwrap()
+        else {
+            panic!("it waits")
+        };
+        assert_eq!(value.services, [web.clone(), api.clone(), blog.clone()]);
+        assert_eq!(stopped().await, [true; 4]);
+        assert!(run(&shop.cx, &shop.team.owner, all()).await.is_err(), "nothing runs any more");
+
+        // Somebody was faster with one of them.
+        shop.act(StartApp { id: web.clone() }).await;
+        crate::undo(&shop.cx, &shop.team.owner, &audit_event_id).await.unwrap();
+        assert_eq!(stopped().await, [false, false, true, false]);
+
+        shop.act(StartAll { environment_id: shop.environment.clone(), only: None }).await;
+        assert_eq!(stopped().await, [false; 4]);
+    })
+    .await;
+}

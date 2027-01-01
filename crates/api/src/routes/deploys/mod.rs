@@ -2,6 +2,7 @@
 
 mod all;
 mod logs;
+mod power_all;
 pub(super) mod upload;
 mod waits;
 
@@ -16,7 +17,8 @@ use podnest_actions::{
     areas::{
         backups::GoBackWithDatabase,
         deploys::{
-            Addresses, CancelDeploy, CreateDeploy, DeployAll, ResumeDeploys, Rollback, UploadDeploy,
+            Addresses, CancelDeploy, CreateDeploy, DeployAll, ResumeDeploys, Rollback, StartAll,
+            StopAll, UploadDeploy,
         },
         services::Found,
     },
@@ -98,6 +100,8 @@ pub fn routes() -> Routes {
         .read(routes!(logs::logs))
         .change::<CreateDeploy>(routes!(create))
         .change::<DeployAll>(routes!(all::create_all))
+        .change::<StopAll>(routes!(power_all::stop_all))
+        .change::<StartAll>(routes!(power_all::start_all))
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))
