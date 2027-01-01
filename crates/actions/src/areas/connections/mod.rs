@@ -86,6 +86,13 @@ pub fn read_settings(secrets: &SecretBox, row: &connections::Model) -> Result<Se
     serde_json::from_slice(&plain).internal()
 }
 
+/// Whether it is for github.com, and not for a company's own GitHub. A repository of the same name there
+/// is another one, so only such a connection says anything about a public repository.
+pub fn is_github_com(secrets: &SecretBox, row: &connections::Model) -> bool {
+    row.provider == "github"
+        && read_settings(secrets, row).is_ok_and(|settings| !settings.contains_key("url"))
+}
+
 /// Describes a provider. `None` if there is none of this name.
 pub fn provider(kind: ConnectionKind, id: &str) -> Option<ProviderInfo> {
     let kind = kind_of(kind);

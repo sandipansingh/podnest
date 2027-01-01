@@ -6,7 +6,7 @@ use std::{collections::HashSet, time::Duration};
 use podnest_actions::{
     Actor,
     areas::{
-        connections::read_settings,
+        connections::is_github_com,
         previews::{ClosePreview, Details, OF_BRANCH, all_details},
         services::{Found, SourceSpec},
     },
@@ -147,8 +147,7 @@ async fn state(
         .filter(connections::Column::Provider.eq("github"));
     let mut answer = Ok(None);
     for connection in all.all(db).await? {
-        // A GitHub of their own may have a repository of the same name, with other pull requests.
-        if read_settings(&engine.cx.secrets, &connection)?.contains_key("url") {
+        if !is_github_com(&engine.cx.secrets, &connection) {
             continue;
         }
         answer = match host(engine, team_id, &connection.id).await {
