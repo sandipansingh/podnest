@@ -5,7 +5,7 @@ import { useCan } from '../../api/access'
 import { buttonLook, Empty, Load, Screen } from '../../ui'
 import { useNow } from '../../ui/now'
 import { type Column, Table, Tools } from '../../ui/Table'
-import { Tile } from '../../ui/Tile'
+import { AppTile } from '../notes/AppTile'
 import { ago } from '../deploys/words'
 import { type Database, nameOf, type Place, targetOf, useDatabases, usePlaces } from './data'
 import { StateLabel } from './parts'
@@ -86,7 +86,7 @@ function columnsOf(places: Place[], now: number): Column<Database>[] {
       title: 'Name',
       cell: ({ id, name, database }) => (
         <span className="flex items-center gap-3">
-          <Tile size="small" of={[database.engine, 'database']} />
+          <AppTile id={id} size="small" of={[database.engine, 'database']} />
           <Link to="/databases/$serviceId" params={{ serviceId: id }} className="hover:underline">
             {name}
           </Link>
