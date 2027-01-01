@@ -70,7 +70,7 @@ use crate::{
 };
 
 pub use before::BeforeCommand;
-pub(crate) use before::end_forgotten;
+pub(crate) use before::{LONGEST, end_forgotten};
 pub(crate) use podnest_actions::areas::deploys::port;
 pub(crate) use ports::is_busy;
 pub use rollback::rollback;

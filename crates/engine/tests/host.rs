@@ -568,6 +568,32 @@ async fn an_offline_container_reaches_nothing() {
 }
 
 #[tokio::test]
+async fn two_offline_containers_can_be_alone_together() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let web = host.start(&env.web("web")).await.unwrap();
+    let address = inspect(&web, "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}");
+    let offline = |spec: ContainerSpec| ContainerSpec { offline: true, aliases: vec![], ..spec };
+    let first = offline(env.web("first"));
+    host.start(&first).await.unwrap();
+    let second = offline(env.spec("second", "sleep 300"));
+    let id = host.start_beside(&second, &first.name).await.unwrap();
+    let ask = "wget -q -T 2 -O - http://127.0.0.1:8080";
+    eventually("the first one answers", 10, async || sh(&host, &id, ask).await.exit_code == 0)
+        .await;
+    let ask = format!("wget -q -T 2 -O - http://{address}:8080");
+    assert_ne!(sh(&host, &id, &ask).await.exit_code, 0);
+    assert_eq!(sh(&host, &id, "ls /sys/class/net").await.out, b"lo\n");
+
+    // Never beside one with a network, and never one that asks for its own.
+    let third = offline(env.spec("third", "sleep 300"));
+    assert!(host.start_beside(&third, &web).await.is_err());
+    let third = env.spec("third", "sleep 300");
+    assert!(host.start_beside(&third, &first.name).await.is_err());
+    assert!(host.state(&third.name).await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn a_volume_podnest_did_not_make_is_refused() {
     let host = local();
     let env = Env::new(&host).await;

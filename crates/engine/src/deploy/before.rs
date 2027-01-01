@@ -33,7 +33,7 @@ const BEFORE: &str = "dev.podnest.before";
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// A command that waits for an answer nobody gives must not block all later deploys. The time starts
 /// again when engine does.
-const LONGEST: Duration = Duration::from_secs(60 * 60);
+pub(crate) const LONGEST: Duration = Duration::from_secs(60 * 60);
 /// Time to end well after it was asked to stop.
 const GRACE: Duration = Duration::from_secs(20);
 /// Docker or the way to the server may be gone for a moment.
@@ -92,6 +92,7 @@ pub(super) async fn run(
                 log.say(&text).await;
             }
         }
+        crate::rehearsal::before(engine, found, &row.id, log, stop).await?;
         network::ensure(&engine.cx.db, host, &found.service.environment_id).await?;
         // Not before the copy of the database: that is a job, and could wait behind a backup of this
         // app that waits for the lock.

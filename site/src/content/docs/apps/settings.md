@@ -17,6 +17,22 @@ Open an app and choose **Settings**. The next deploy uses what you save.
 | **Memory in MB** | The default is 512. An app that uses more is restarted |
 | **Processor cores** | Such as `0.5`. Empty means no limit |
 
+## Try database changes on a copy first
+
+This is experimental and off by default. An app with a command before going live has the setting
+**Try the command before going live on a copy of the database first**. Then each deploy restores the
+newest good backup of the database into a copy, and runs the command there. If it fails, the deploy
+stops, and your real database is not touched.
+
+- It works with PostgreSQL, MySQL and MariaDB databases that Podnest runs in the same environment
+  and on the same server as the app.
+- The database needs a backup. Without one, the deploy stops.
+- The command reaches only the copy. If it also needs another service, the internet, or files of the
+  app, it fails there.
+- It can use less memory than the app may, if the server has too little free memory.
+- If the command fails, its last 10 lines are in the log and the messages of the deploy, as for the
+  real command. They can contain data of your database, so let it write as little as possible.
+
 ## podnest.toml
 
 You can keep settings in a file `podnest.toml` in the app's folder. They count before the saved

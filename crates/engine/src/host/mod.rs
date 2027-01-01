@@ -74,6 +74,12 @@ pub trait Host: Send + Sync {
     /// `Error::Conflict` for a volume of another environment. Labels that start with `com.docker.`
     /// or `dev.podnest.part` are dropped, and an image that has the second kind is refused.
     async fn start(&self, spec: &ContainerSpec) -> Result<String>;
+    /// Like `start`, but this container shares the network of a running one, whose ports it finds at
+    /// 127.0.0.1. That one must be `offline`, and so must this, so together they reach nothing else
+    /// and nothing reaches them.
+    async fn start_beside(&self, _spec: &ContainerSpec, _id: &str) -> Result<String> {
+        Err(Error::NotBuiltYet)
+    }
     /// Asks a container to stop, and kills it after `grace`. Stopping a stopped one is fine.
     async fn stop(&self, id: &str, grace: Duration) -> Result<()>;
     /// Stops a running container like `stop` and starts the same one again, with all that it has

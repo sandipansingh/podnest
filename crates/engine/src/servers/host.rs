@@ -185,6 +185,10 @@ impl Host for SshHost {
         self.there(self.calls.start(spec)).await
     }
 
+    async fn start_beside(&self, spec: &ContainerSpec, id: &str) -> Result<String> {
+        self.there(self.calls.start_beside(spec, id)).await
+    }
+
     async fn stop(&self, id: &str, grace: Duration) -> Result<()> {
         self.there(self.calls.stop(id, grace)).await
     }

@@ -36,6 +36,7 @@ pub mod old_logs;
 mod patches;
 pub mod previews;
 pub mod purge;
+mod rehearsal;
 pub mod repair;
 mod repo_settings;
 mod request_logs;

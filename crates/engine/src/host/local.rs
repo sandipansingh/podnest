@@ -256,6 +256,68 @@ impl LocalHost {
         )))
     }
 
+    /// `beside` is the ID of the container whose network it shares.
+    async fn launch(&self, spec: &ContainerSpec, beside: Option<&str>) -> Result<String> {
+        check(spec, &self.private)?;
+        let docker = self.docker().await?;
+        let network = network_name(&spec.environment_id);
+        // Docker's own message would only come after the container is made.
+        if !spec.offline {
+            docker
+                .inspect_network(&network, None::<InspectNetworkOptions>)
+                .await
+                .map_err(|error| explain(error, "environment's network"))?;
+        }
+        let image = docker
+            .inspect_image(&spec.image, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        let image_labels = image.config.and_then(|config| config.labels).unwrap_or_default();
+        let mut all_labels = check_labels(&spec.labels, &image_labels)?;
+        // Podnest's own labels win, so that nobody can hide a container from it.
+        all_labels.extend(labels(&spec.environment_id));
+        let named = spec.mounts.iter().map(|mount| &mount.source);
+        let named = named.filter(|source| !source.starts_with('/'));
+        for volume in named.chain(spec.extras.parts.iter().map(|part| &part.volume)) {
+            self.ensure_volume(volume, &spec.environment_id, spec.labels.get(CHECK)).await?;
+        }
+
+        let info = docker.info().await.map_err(|error| explain(error, "server"))?;
+        let runtime = runtime(info.default_runtime.as_deref());
+
+        let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
+        let mut body = body(spec, network, all_labels, runtime);
+        if let (Some(id), Some(host)) = (beside, &mut body.host_config) {
+            host.network_mode = Some(format!("container:{id}"));
+        }
+        let created = docker
+            .create_container(Some(options), body)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        if let Err(error) = docker.start_container(&created.id, None).await {
+            // Otherwise its name would be taken at the next try.
+            if let Err(error) = self.remove(&created.id).await {
+                tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
+            }
+            let reason = message(&error);
+            if let Some(port) = taken_port(&reason, &spec.ports) {
+                return Err(Error::conflict(format!(
+                    "The server's port {} is already in use. Please choose another one.",
+                    port.server
+                )));
+            }
+            return Err(match status(&error) {
+                // A program that is missing in the image, a wrong folder and the like. The person
+                // can fix these, so they see Docker's reason.
+                Some(400 | 404 | 500) => {
+                    Error::conflict(format!("The container could not start: {reason}"))
+                }
+                _ => explain(error, "container"),
+            });
+        }
+        Ok(created.id)
+    }
+
     /// `true` if the network exists as asked.
     async fn has_network(&self, name: &str, subnet: &str) -> Result<bool> {
         let docker = self.docker().await?;
@@ -302,60 +364,20 @@ impl Host for LocalHost {
     }
 
     async fn start(&self, spec: &ContainerSpec) -> Result<String> {
-        check(spec, &self.private)?;
-        let docker = self.docker().await?;
-        let network = network_name(&spec.environment_id);
-        // Docker's own message would only come after the container is made.
-        if !spec.offline {
-            docker
-                .inspect_network(&network, None::<InspectNetworkOptions>)
-                .await
-                .map_err(|error| explain(error, "environment's network"))?;
-        }
-        let image = docker
-            .inspect_image(&spec.image, None::<InspectImageOptions>)
-            .await
-            .map_err(|error| explain(error, "image"))?;
-        let image_labels = image.config.and_then(|config| config.labels).unwrap_or_default();
-        let mut all_labels = check_labels(&spec.labels, &image_labels)?;
-        // Podnest's own labels win, so that nobody can hide a container from it.
-        all_labels.extend(labels(&spec.environment_id));
-        let named = spec.mounts.iter().map(|mount| &mount.source);
-        let named = named.filter(|source| !source.starts_with('/'));
-        for volume in named.chain(spec.extras.parts.iter().map(|part| &part.volume)) {
-            self.ensure_volume(volume, &spec.environment_id, spec.labels.get(CHECK)).await?;
-        }
+        self.launch(spec, None).await
+    }
 
-        let info = docker.info().await.map_err(|error| explain(error, "server"))?;
-        let runtime = runtime(info.default_runtime.as_deref());
-
-        let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
-        let created = docker
-            .create_container(Some(options), body(spec, network, all_labels, runtime))
-            .await
-            .map_err(|error| explain(error, "image"))?;
-        if let Err(error) = docker.start_container(&created.id, None).await {
-            // Otherwise its name would be taken at the next try.
-            if let Err(error) = self.remove(&created.id).await {
-                tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
-            }
-            let reason = message(&error);
-            if let Some(port) = taken_port(&reason, &spec.ports) {
-                return Err(Error::conflict(format!(
-                    "The server's port {} is already in use. Please choose another one.",
-                    port.server
-                )));
-            }
-            return Err(match status(&error) {
-                // A program that is missing in the image, a wrong folder and the like. The person
-                // can fix these, so they see Docker's reason.
-                Some(400 | 404 | 500) => {
-                    Error::conflict(format!("The container could not start: {reason}"))
-                }
-                _ => explain(error, "container"),
-            });
-        }
-        Ok(created.id)
+    async fn start_beside(&self, spec: &ContainerSpec, id: &str) -> Result<String> {
+        let other = self.find(id).await?.ok_or_else(|| Error::not_found("container"))?;
+        let network = other.host_config.and_then(|config| config.network_mode);
+        let Some(id) = other.id.filter(|_| network.as_deref() == Some("none") && spec.offline)
+        else {
+            return Err(Error::invalid(
+                "offline",
+                "Only two containers without a network can be alone together.",
+            ));
+        };
+        self.launch(spec, Some(&id)).await
     }
 
     async fn stop(&self, id: &str, grace: Duration) -> Result<()> {
