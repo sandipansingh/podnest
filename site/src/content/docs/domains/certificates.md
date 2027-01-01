@@ -27,6 +27,18 @@ This was tried with a real Cloudflare account and Let's Encrypt, on 0.1.5-previe
 tried yet: the first one is due around 1 March 2027. Other DNS providers are experimental, as
 they were not tried with a real account.
 
+## Hetzner and Hostinger
+
+After version 0.1.5-preview.4 you can connect these under DNS too. Both are **experimental**: neither
+was tried with a real account.
+
+- **Hetzner:** make a read and write token in the Cloud Console project that holds your zones. Tokens
+  of the old DNS Console do not work.
+- **Hostinger:** make a token in hPanel under **Account**, **API**. It only works for domains that are
+  registered at Hostinger. **The token can do everything in your account, also buy things.** Podnest
+  only reads your domains and changes single DNS records. If a record is switched off in hPanel,
+  Podnest cannot change records of the same name and type, because Hostinger would switch it on.
+
 ## A certificate of your own
 
 Add your own only if you need a certain one, for example from your company.
