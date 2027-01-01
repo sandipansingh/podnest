@@ -137,11 +137,7 @@ async fn start(
     let id = &found.service.id;
     // A copy of the files of the app, or a move, must not find a new writer in the middle.
     let _held = compose::lock_soon(id).await?;
-    let stopped = match found.service.kind {
-        ServiceKind::App => is_stopped(engine.cx.db.read(), id).await?,
-        _ => StackSettings::read(&found.service.settings.0)?.stopped,
-    };
-    if stopped {
+    if is_off(engine, found).await? {
         return Err(Error::conflict("It is stopped, so its jobs do not run."));
     }
     let (found, live) = commands::live_version(engine, id, &found.service.server_id).await?;
@@ -196,6 +192,8 @@ enum Why {
     Asked,
     /// Its app is in the bin.
     NoApp,
+    /// A person stopped its app. What runs in the container of the app ends with it too.
+    AppStopped,
 }
 
 async fn follow(
@@ -237,6 +235,7 @@ async fn follow(
     let message = match why {
         Some(Why::Asked) => return Ok(Some(Ended::stopped(output))),
         Some(Why::NoApp) => "It was stopped, because its app was deleted.".to_owned(),
+        Some(Why::AppStopped) => "It was stopped, because its app was stopped.".to_owned(),
         None => too_long(cron),
     };
     Ok(Some(Ended { message: Some(message), output, ..Ended::failed() }))
@@ -259,6 +258,14 @@ async fn hidden(
     Ok(values.into_iter().enumerate().map(|(at, value)| (at.to_string(), value)).collect())
 }
 
+/// Whether a person stopped the app or the project.
+async fn is_off(engine: &Engine, found: &Found) -> Result<bool> {
+    match found.service.kind {
+        ServiceKind::App => is_stopped(engine.cx.db.read(), &found.service.id).await,
+        _ => Ok(StackSettings::read(&found.service.settings.0)?.stopped),
+    }
+}
+
 /// Comes back once the command has to end.
 async fn has_to_end(engine: &Engine, cron: &crons::Model, run: &cron_runs::Model) -> Why {
     let look = async || {
@@ -267,7 +274,7 @@ async fn has_to_end(engine: &Engine, cron: &crons::Model, run: &cron_runs::Model
         }
         let id = cron.service_id.as_deref().unwrap_or_default();
         match Found::find_active(engine.cx.db.read(), id).await {
-            Ok(_) => Ok(None),
+            Ok(found) => Ok(is_off(engine, &found).await?.then_some(Why::AppStopped)),
             Err(Error::NotFound { .. }) => Ok(Some(Why::NoApp)),
             Err(error) => Err(error),
         }
