@@ -478,7 +478,11 @@ async fn connecting_github_starts_with_a_form() {
         assert_eq!(manifest["public"], false);
         assert_eq!(manifest["default_permissions"]["contents"], "read");
         assert_eq!(manifest["default_permissions"]["pull_requests"], "write");
-        assert!(manifest["name"].as_str().unwrap().len() <= 34);
+        let name = manifest["name"].as_str().unwrap();
+        assert!(name.starts_with("Podnest acme-inc ") && name.len() <= 34, "{name}");
+        // GitHub takes each name only once, also after the first app is gone.
+        let (_, again) = start(&web, &owner, &team).await;
+        assert_ne!(again["name"], manifest["name"]);
 
         let member = web.session(&team.member).await;
         let line = format!("GET /git/github/new?team_id={}", team.id);
