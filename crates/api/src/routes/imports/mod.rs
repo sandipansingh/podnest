@@ -118,7 +118,8 @@ pub struct ImportItem {
     pub address: Option<String>,
     /// Only the names
     pub env_vars: Vec<String>,
-    /// All of them, with the whole command. They are switched off.
+    /// All of them, with the whole command. They are switched off. Empty for who may not read
+    /// services, and then a note says how many there are.
     #[serde(default)]
     pub scheduled_jobs: Vec<ImportedJob>,
     /// Who gets into its site, and what is different there
@@ -177,7 +178,8 @@ async fn read(
     let missing = || Error::not_found("import");
     let made = events.iter().find(|event| event.action.starts_with("imports.run"));
     let made = made.ok_or_else(missing)?;
-    caller.require("projects.read", &team_target(made.team_id.as_deref().ok_or_else(missing)?))?;
+    let team = team_target(made.team_id.as_deref().ok_or_else(missing)?);
+    caller.require("projects.read", &team)?;
     let state = match events[0].action.as_str() {
         "imports.run.waiting" => plan_state(&state, &id).await?,
         "imports.remove" => "undone",
@@ -189,7 +191,14 @@ async fn read(
         items: Vec<ImportItem>,
     }
     let after = made.after.as_ref().ok_or_else(missing)?;
-    let Saved { from, items } = serde_json::from_value(after.0.clone()).internal()?;
+    let Saved { from, mut items } = serde_json::from_value(after.0.clone()).internal()?;
+    // A command can hold a password, so it takes what reading the job itself takes.
+    if !caller.access.allows("services.read", &team) {
+        for item in items.iter_mut().filter(|item| !item.scheduled_jobs.is_empty()) {
+            let count = std::mem::take(&mut item.scheduled_jobs).len();
+            item.notes.push(format!("You may not see its scheduled jobs: {count}."));
+        }
+    }
     Ok(Json(Import { id, state: state.to_owned(), from, items }))
 }
 
