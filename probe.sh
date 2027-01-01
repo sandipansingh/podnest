@@ -7,5 +7,5 @@ docker version -f '{{.Server.Version}}'; docker compose version
 ip -6 addr; ip -6 route; cat /proc/sys/net/ipv6/conf/all/forwarding
 taken=$(ss -Hltnp '( sport = :80 or sport = :443 )'); [ -z "$taken" ] || { echo "PORT TAKEN: $taken"; exit 9; }
 export PODNEST_THROWAWAY=yes
-bash install/tests/on-server.sh ipv6-visitors; result=$?
+bash install/tests/on-server.sh broken-updates sqlite; result=$?
 ip -6 route; exit $result
