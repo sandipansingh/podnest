@@ -1,7 +1,10 @@
 //! Apps that nobody visits any more, and apps with a far higher memory limit than they need. It only
 //! reads what monitoring and the visitor counts saved.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use axum::{Json, extract::State};
 use podnest_actions::areas::{
@@ -11,7 +14,7 @@ use podnest_actions::areas::{
     services::Reach,
     spread,
 };
-use podnest_core::{OrInternal, Result, created_at_ms};
+use podnest_core::{Error, OrInternal, Result, created_at_ms};
 use podnest_db::{
     entities::{deploys, services, settings, usage_samples, visitor_counts},
     kinds::ServiceKind,
@@ -21,7 +24,10 @@ use podnest_db::{
     },
 };
 use serde::Serialize;
-use tokio::sync::Semaphore;
+use tokio::{
+    sync::{Semaphore, SemaphorePermit},
+    time::timeout,
+};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
@@ -40,6 +46,8 @@ const MB: i64 = 1024 * 1024;
 
 /// It reads many numbers, so only one at a time.
 static ONE: Semaphore = Semaphore::const_new(1);
+/// Who waits longer is told to try again, so that a large team does not hold up everybody.
+const LONGEST_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RoomToSave {
@@ -115,7 +123,7 @@ async fn read(State(state): State<AppState>, caller: Caller) -> Answer<RoomToSav
     let (stopped, asleep) = (stopped_apps(db).await?, asleep_apps(db).await?);
     apps.retain(|app| !stopped.contains(&app.id) && !asleep.contains(&app.id));
 
-    let _place = ONE.acquire().await.internal()?;
+    let _turn = turn(&ONE, LONGEST_WAIT).await?;
     let of: Vec<_> = apps.iter().map(|app| app.id.clone()).collect();
     let used = used(state.cx.db.usage(), &of, now).await?;
     let on = counted_since(db).await?;
@@ -152,8 +160,8 @@ async fn read(State(state): State<AppState>, caller: Caller) -> Answer<RoomToSav
                 let days = days.min(DAYS);
                 let first = now.div_euclid(DAY_MS) - days;
                 let sum = |kind: &str| {
-                    let of = counts.iter().filter(|row| row.service_id == app.id);
-                    of.filter(|row| row.kind == kind && row.day >= first).map(|row| row.count).sum()
+                    let of = counts.get(&app.id).into_iter().flatten();
+                    of.filter(|(of, day, _)| of == kind && *day >= first).map(|(.., n)| n).sum()
                 };
                 let (views, requests): (i64, i64) = (sum(VIEWS), sum(REQUESTS));
                 let memory_bytes = used.map(|used| used.average);
@@ -239,27 +247,42 @@ async fn used(
 
 /// Since when the visitors of each app are counted. Switching it off and on starts again.
 async fn counted_since(db: &impl ConnectionTrait) -> Result<HashMap<String, i64>> {
-    let on = request_logs::all_on(db).await?;
-    let keys = on.iter().map(|id| request_logs::key(id));
-    let rows = settings::Entity::find().filter(settings::Column::Key.is_in(keys)).all(db).await?;
+    let all = request_logs::key("");
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(&all));
+    let rows = rows.all(db).await?;
     let since = |row: settings::Model| {
-        let id = on.iter().find(|id| request_logs::key(id) == row.key)?;
-        Some((id.clone(), created_at_ms(&row.id)?))
+        Some((row.key.strip_prefix(&all)?.to_owned(), created_at_ms(&row.id)?))
     };
     Ok(rows.into_iter().filter_map(since).collect())
 }
 
+/// For each app the kind, the day and how many.
 async fn counts(
     db: &impl ConnectionTrait,
     ids: &[String],
     now: i64,
-) -> Result<Vec<visitor_counts::Model>> {
-    Ok(visitor_counts::Entity::find()
-        .filter(visitor_counts::Column::ServiceId.is_in(ids))
-        .filter(visitor_counts::Column::Kind.is_in([VIEWS, REQUESTS]))
-        .filter(visitor_counts::Column::Day.gte(now.div_euclid(DAY_MS) - DAYS))
+) -> Result<HashMap<String, Vec<(String, i64, i64)>>> {
+    use visitor_counts::Column::{Count, Day, Kind, ServiceId};
+    let rows: Vec<(String, String, i64, i64)> = visitor_counts::Entity::find()
+        .select_only()
+        .columns([ServiceId, Kind, Day, Count])
+        .filter(ServiceId.is_in(ids))
+        .filter(Kind.is_in([VIEWS, REQUESTS]))
+        .filter(Day.gte(now.div_euclid(DAY_MS) - DAYS))
+        .into_tuple()
         .all(db)
-        .await?)
+        .await?;
+    let mut of: HashMap<_, Vec<_>> = HashMap::new();
+    for (id, kind, day, count) in rows {
+        of.entry(id).or_default().push((kind, day, count));
+    }
+    Ok(of)
+}
+
+/// Waits for the place, but not for ever.
+async fn turn(places: &Semaphore, longest: Duration) -> Result<SemaphorePermit<'_>> {
+    let busy = |_| Error::conflict("Podnest is busy right now. Please try again in a moment.");
+    timeout(longest, places.acquire()).await.map_err(busy)?.internal()
 }
 
 #[cfg(test)]
@@ -278,5 +301,17 @@ mod tests {
         assert_eq!(enough(128, 10), None);
         assert_eq!(enough(512, 200), None);
         assert_eq!(enough(512, 600), None);
+    }
+
+    #[tokio::test]
+    async fn who_waits_too_long_is_told_to_try_again() {
+        let places = Semaphore::new(1);
+        let first = turn(&places, Duration::from_millis(20)).await.unwrap();
+        assert!(matches!(
+            turn(&places, Duration::from_millis(20)).await,
+            Err(Error::Conflict { .. })
+        ));
+        drop(first);
+        drop(turn(&places, Duration::from_millis(20)).await.unwrap());
     }
 }
