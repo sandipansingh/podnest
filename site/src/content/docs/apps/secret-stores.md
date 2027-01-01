@@ -16,10 +16,22 @@ it. This does not work for databases and one-click services.
 
 Choose **Settings**, then **Connections**, then **New connection**. Pick the provider under
 **Secret stores**: Vault or OpenBao, Infisical, Doppler, Phase, AWS Secrets Manager or Parameter
-Store, Azure Key Vault or Scaleway. Fill in the fields and save.
+Store, Azure Key Vault or Scaleway. After version 0.1.5-preview.5 there is also
+[1Password](#1password). Fill in the fields and save.
 
 **Give Podnest a token that reads only what your apps need.** Whoever may change env vars and use the
 connection can read everything the token can read, by deploying an app that shows it.
+
+## 1Password
+
+**Experimental:** never tried with a real 1Password account. Podnest reads 1Password only through
+**1Password Connect**, a small server that you run yourself. A service account does not work.
+
+Enter the address of your Connect server, and a token that may read only the vaults your apps need.
+The address cannot be `127.0.0.1`, and only the first team can use one in a private network.
+
+A path is `vault/item/field` or `vault/item/section/field`. You can also paste the **secret
+reference** that 1Password copies, which starts with `op://`. If a name has a `/` in it, use its id.
 
 ## Use it in an env var
 

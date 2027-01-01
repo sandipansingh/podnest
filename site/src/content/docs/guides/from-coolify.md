@@ -26,6 +26,16 @@ projects, and do not update from Podnest's list.
 **A known fault up to version 0.1.5-preview.5:** a "Redis" database from a new Coolify is really
 Valkey, and it does not start in Podnest. A fix is being made.
 
+## Scheduled tasks
+
+After version 0.1.5-preview.5, Coolify's scheduled tasks come over as
+[scheduled jobs](/docs/apps/scheduled-jobs/), switched off, with the time zone of their old server.
+
+- Switch a job on in Podnest only after the task is off in Coolify, or it runs twice.
+- Tasks that ran without a shell, or that name no container, are listed as left out.
+- The command of each job can be read in the import list and in the audit log. Do not type passwords
+  into commands: use [env vars](/docs/apps/env-vars/) instead.
+
 ## After the import
 
 - **Nothing is deployed yet.** Check each app, then deploy it from its own page.
