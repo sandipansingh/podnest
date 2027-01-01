@@ -1,10 +1,15 @@
 //! A saved version, ready to be read.
 
-use std::collections::BTreeMap;
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
-    compose::{Content, MOST_FILLED_IN, Project, Service, StackSettings, read_env_file},
+    compose::{
+        Content, MOST_FILLED_IN, Project, Service, StackSettings, read_env_file, read_old_env_file,
+    },
     deploys::{DeployEnv, Hidden, open_env},
     services::Found,
 };
@@ -26,6 +31,8 @@ pub(crate) struct Version {
     pub project: Project,
     /// The files of the project's folder, by path.
     pub files: BTreeMap<String, Vec<u8>>,
+    /// Those that were pasted, without values filled in. An env file does that itself.
+    pub(super) pasted: BTreeMap<String, Secret>,
     /// When a person last restarted the project. Not part of what was saved with the version.
     pub restarted_at: Option<i64>,
     /// The values for `${NAME}`.
@@ -80,10 +87,11 @@ impl Version {
             files.insert(path.clone(), fill_known(text.expose(), &own, &mut left)?.into_bytes());
         }
         // Like in Docker Compose, this file next to it has values too. The person's own win.
-        let mut env = files
-            .get(".env")
-            .map(|bytes| read_env_file(&String::from_utf8_lossy(bytes)))
-            .unwrap_or_default();
+        let mut pasted = content.files.clone();
+        pasted.retain(|_, _| settings.fills_env_files);
+        let env = env_text(&pasted, &files, ".env");
+        let env = env.map(|text| settings.read_env_file(&text, &own)).transpose()?;
+        let mut env = env.unwrap_or_default();
         env.extend(own);
         let get = |name: &str| {
             let value = env.get(name).filter(|_| settings.reads(name));
@@ -95,7 +103,7 @@ impl Version {
         }
         let registries = settings.registries.clone();
         let id = id.to_owned();
-        Ok(Self { id, settings, registries, project, files, env, restarted_at: None })
+        Ok(Self { id, settings, registries, project, files, pasted, env, restarted_at: None })
     }
 
     /// The image that a service runs, by the name that only this version uses.
@@ -114,15 +122,33 @@ impl Version {
         Ok(own_image(service_id, &self.id, name))
     }
 
+    /// The names in its env files whose values are not as they are written there, and were so in
+    /// versions from before they were filled in.
+    pub fn newly_filled(&self) -> BTreeSet<String> {
+        let files = self.project.services.values().flat_map(|service| &service.env_files);
+        let paths: BTreeSet<_> = files.map(|file| file.path.as_str()).chain([".env"]).collect();
+        let mut names = BTreeSet::new();
+        for path in paths {
+            let Some(text) = env_text(&self.pasted, &self.files, path) else { continue };
+            let before = read_old_env_file(&text);
+            let now = read_env_file(&text, &self.env).unwrap_or_default();
+            let same = |name: &String, value: &Secret| {
+                before.get(name).is_some_and(|before| before.expose() == value.expose())
+            };
+            names.extend(now.into_iter().filter(|(name, value)| !same(name, value)).map(|n| n.0));
+        }
+        names
+    }
+
     /// What `env_file` gives a service.
     pub fn env_of(&self, service: &str) -> Result<BTreeMap<String, Secret>> {
         let mut all = BTreeMap::new();
         let Some(service) = self.project.services.get(service) else { return Ok(all) };
         for file in &service.env_files {
-            match self.files.get(&file.path) {
+            match env_text(&self.pasted, &self.files, &file.path) {
                 // These are the env vars of the project here.
                 _ if file.path == ".env" => all.extend(self.env.clone()),
-                Some(bytes) => all.extend(read_env_file(&String::from_utf8_lossy(bytes))),
+                Some(text) => all.extend(self.settings.read_env_file(&text, &self.env)?),
                 None if !file.required => {}
                 None => {
                     let message = format!("The file {} of env_file is missing.", file.path);
@@ -133,6 +159,15 @@ impl Version {
         all.extend(service.env.clone());
         Ok(all)
     }
+}
+
+fn env_text<'a>(
+    pasted: &'a BTreeMap<String, Secret>,
+    files: &'a BTreeMap<String, Vec<u8>>,
+    path: &str,
+) -> Option<Cow<'a, str>> {
+    let pasted = pasted.get(path).map(|text| text.expose().into());
+    pasted.or_else(|| files.get(path).map(|bytes| String::from_utf8_lossy(bytes)))
 }
 
 /// A version that ran before, with the addresses that its databases have now. Its file can use them
@@ -195,6 +230,28 @@ fn fill_known(text: &str, env: &BTreeMap<String, Secret>, left: &mut usize) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn env_files_are_filled_in_once_and_only_in_new_versions() {
+        let compose = "services: { web: { image: a, env_file: [app.env, git.env] } }";
+        let mut content = Content { compose: compose.into(), ..Default::default() };
+        content.files.insert("app.env".into(), "URL=db:${PASSWORD}/$NAME".into());
+        content.files.insert(".env".into(), "NAME=shop-$PASSWORD".into());
+        content.raw.insert("git.env".into(), BASE64_STANDARD.encode("GIT=$PASSWORD").into());
+        let own = BTreeMap::from([("PASSWORD".to_owned(), Secret::from("a$b"))]);
+        let of = |fills_env_files: bool| {
+            let settings = StackSettings { fills_env_files, ..Default::default() };
+            let version = Version::read("dep_1", settings, &content, own.clone()).unwrap();
+            let env = version.env_of("web").unwrap();
+            [env["URL"].expose().to_owned(), env["GIT"].expose().to_owned()]
+        };
+        let settings = StackSettings { fills_env_files: true, ..Default::default() };
+        let version = Version::read("dep_1", settings, &content, own.clone()).unwrap();
+        assert_eq!(version.newly_filled().into_iter().collect::<Vec<_>>(), ["GIT", "NAME", "URL"]);
+        assert_eq!(of(true), ["db:a$b/shop-a$b", "a$b"]);
+        // A running database must not get another password.
+        assert_eq!(of(false), ["db:a$b/$NAME", "$PASSWORD"]);
+    }
 
     #[test]
     fn a_version_from_before_profiles_runs_what_it_always_ran() {

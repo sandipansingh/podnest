@@ -66,6 +66,7 @@ pub(super) async fn prepare(
     tokio::fs::create_dir_all(&builds).await?;
     let code = tempfile::tempdir_in(&builds)?;
     let mut settings = StackSettings::read(&row.settings.0)?;
+    settings.fills_env_files = true;
     settings.reads_profiles = true;
     let from = SourceSpec::find(engine.cx.db.read(), service_id).await?;
     let from = from.filter(|from| from.kind != SourceKind::Inline);
@@ -136,6 +137,21 @@ pub(super) async fn prepare(
         settings.seal(&engine.cx, service_id, &content)?;
     } else {
         write_files(&base.root, &version.files)?;
+    }
+    // A password may change with it, so a person should hear of it once.
+    if let Some(live) = &found.service.live_deploy_id
+        && !StackSettings::read(&find(engine, live).await?.settings.0)?.fills_env_files
+    {
+        let all = Version::read(&row.id, settings.clone(), &content, values(env))?.newly_filled();
+        if !all.is_empty() {
+            let names = all.into_iter().collect::<Vec<_>>().join(", ");
+            log.say(&format!(
+                "Values in env files are now read like in Docker Compose, where $NAME and ${{NAME}} \
+                 stand for another value. This changes {names}. To keep a $, write $$ or put the \
+                 value in single quotes."
+            ))
+            .await;
+        }
     }
     let is_there = |path: &str| {
         let on_disk = base.at(path).map(|path| base.root.join(path));

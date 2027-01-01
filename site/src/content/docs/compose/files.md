@@ -23,6 +23,10 @@ A service without `build` whose `image` another service builds runs that same im
 downloaded then. A build gets only the environment variables that **The build sees it too** is on for,
 and what `args` names.
 
+A value in `.env` or another `env_file` can use those before it and the project's own, as in
+`URL=postgres://${DB_USER}@db`. Write `$$` for a plain `$`, or put the value in single quotes. A
+version from before Podnest did this keeps its values until the next deploy.
+
 When a container has to end, it gets 10 seconds, or its `stop_grace_period` of up to 10 minutes.
 
 A service in a profile is left out, unless the environment variable `COMPOSE_PROFILES` names the

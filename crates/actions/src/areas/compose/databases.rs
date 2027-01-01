@@ -10,7 +10,7 @@ use podnest_db::{
 };
 use podnest_integrations::databases::Inside;
 
-use super::{Project, StackSettings, read_env_file};
+use super::{Project, StackSettings};
 use crate::{Cx, areas::deploys::open_env};
 
 impl Project {
@@ -43,16 +43,17 @@ pub async fn databases_in(
     }
     let content = settings.open(cx, &service.id)?;
     // An image can have its version in a variable.
-    let mut env: BTreeMap<String, Secret> =
-        match (content.files.get(".env"), content.raw.get(".env")) {
-            (Some(text), _) => read_env_file(text.expose()),
-            (None, Some(text)) => {
-                let bytes = BASE64_STANDARD.decode(text.expose()).unwrap_or_default();
-                read_env_file(&String::from_utf8_lossy(&bytes))
-            }
-            _ => BTreeMap::new(),
-        };
-    env.extend(open_env(cx, &live)?.into_iter().map(|(name, value)| (name, value.value)));
+    let own: BTreeMap<String, Secret> =
+        open_env(cx, &live)?.into_iter().map(|(name, value)| (name, value.value)).collect();
+    let mut env = match (content.files.get(".env"), content.raw.get(".env")) {
+        (Some(text), _) => settings.read_env_file(text.expose(), &own)?,
+        (None, Some(text)) => {
+            let bytes = BASE64_STANDARD.decode(text.expose()).unwrap_or_default();
+            settings.read_env_file(&String::from_utf8_lossy(&bytes), &own)?
+        }
+        _ => BTreeMap::new(),
+    };
+    env.extend(own);
     let get = |name: &str| {
         env.get(name).filter(|_| settings.reads(name)).map(|value| value.expose().to_owned())
     };

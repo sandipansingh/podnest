@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::file::{
-    From as Source, PROFILES, Project, project_path, read_env_file, server_folder, shown_path,
+use super::{
+    env_file::{read_env_file, read_old_env_file},
+    file::{From as Source, PROFILES, Project, project_path, server_folder, shown_path},
 };
 use crate::{
     Cx,
@@ -160,7 +161,8 @@ impl Stack {
         };
         checked.data.retain(|path| !comes_with(path));
         // Like in Docker Compose, the file .env next to it has values too.
-        let beside = self.files.get(".env").map(|text| read_env_file(text.expose()));
+        let beside = self.files.get(".env");
+        let beside = beside.map(|text| read_env_file(text.expose(), &self.env)).transpose()?;
         for name in beside.unwrap_or_default().keys() {
             checked.missing.remove(name);
         }
@@ -385,6 +387,10 @@ pub struct StackSettings {
     /// still the same keeps running.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub image_ids: BTreeMap<String, String>,
+    /// Only in a deploy: the values in its env files are filled in. Versions from before this was
+    /// so keep what they started with.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fills_env_files: bool,
     /// Only in a deploy: `COMPOSE_PROFILES` chooses services. Versions from before run without them,
     /// and have no images for them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -415,6 +421,7 @@ impl Default for StackSettings {
             restarted_at: None,
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
+            fills_env_files: false,
             reads_profiles: false,
             doors: BTreeMap::new(),
         }
@@ -538,6 +545,15 @@ impl StackSettings {
         let bytes = serde_json::to_vec(content).internal()?;
         self.sealed = Some(cx.secrets.seal(&bytes, &place(service_id))?);
         Ok(())
+    }
+
+    /// The values in an env file of this version. Those in `own` are the project's env vars.
+    pub fn read_env_file(
+        &self,
+        text: &str,
+        own: &BTreeMap<String, Secret>,
+    ) -> Result<BTreeMap<String, Secret>> {
+        if self.fills_env_files { read_env_file(text, own) } else { Ok(read_old_env_file(text)) }
     }
 
     /// Whether this version fills in the variable.

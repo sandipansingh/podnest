@@ -620,7 +620,7 @@ services:
             ("deploy/Dockerfile.second", "FROM busybox:1.37\nCOPY . /app\nCMD sleep 1000\n"),
             ("deploy/own/a", "own"),
             ("app/index.html", "from above"),
-            ("app.env", "GREETING=hello\n"),
+            ("app.env", "WORD=hello\nGREETING=${WORD}\n"),
             ("conf/a", "conf"),
         ]);
         let mut stack = Stack::new("");
