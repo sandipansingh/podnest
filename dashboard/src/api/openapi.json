@@ -27652,7 +27652,7 @@
         },
         "summary": "Delete an account that is in no team",
         "x-podnest-action": "people.delete",
-        "x-podnest-permission": "members.delete"
+        "x-podnest-permission": "settings.update"
       }
     },
     "/plans": {

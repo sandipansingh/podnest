@@ -137,7 +137,7 @@ register_action!(DeleteAccount);
 #[async_trait]
 impl Action for DeleteAccount {
     const NAME: &'static str = "people.delete";
-    const PERMISSION: &'static str = "members.delete";
+    const PERMISSION: &'static str = "settings.update";
     const RISK: Risk = Risk::Risky;
     type Output = AccountRef;
 
