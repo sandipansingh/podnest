@@ -155,6 +155,56 @@ async fn a_signed_push_waits_for_engine_once() {
 }
 
 #[tokio::test]
+async fn a_renamed_repository_goes_on_deploying() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let connection = github(&web, &team, "4711", "s3cret").await;
+        let private = follow(&web, &team, Some(&connection)).await;
+        // A public one, which needs no connection, and one of another team.
+        let public = follow(&web, &team, None).await;
+        let others = Team::add(&web.cx, "Others").await;
+        let foreign = follow(&web, &others, None).await;
+        let send = async |id: u64, name: &str| {
+            let mut body: Value = serde_json::from_str(&push(name, "main")).unwrap();
+            body["repository"]["id"] = json!(id);
+            let answer = deliver(&web, "4711", "s3cret", body.to_string()).await.is(200);
+            answer["accepted"] == true
+        };
+        let repo = async |service: &str| {
+            let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(service));
+            source.one(web.cx.db.read()).await.unwrap().unwrap().repo.unwrap()
+        };
+        // Nothing is known about it yet, so this could be any other repository.
+        assert!(!send(42, "acme/store").await);
+        assert!(send(42, "acme/shop").await);
+
+        assert!(send(42, "acme/store").await);
+        for service in [&private, &public] {
+            assert_eq!(repo(service).await, "acme/store");
+        }
+        assert_eq!(repo(&foreign).await, "acme/shop");
+        let event = audit_events::Entity::find()
+            .filter(audit_events::Column::Action.eq("git.follow_rename"))
+            .one(web.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.team_id.as_deref(), Some(&*team.id));
+
+        // Another repository that now has the old name is none of theirs, and neither is a stranger.
+        assert!(!send(43, "acme/shop").await);
+        assert!(!send(44, "acme/other").await);
+        assert_eq!(repo(&private).await, "acme/store");
+
+        let owner = web.session(&team.owner).await;
+        let path = format!("POST /audit-events/{}/undo", event.id);
+        web.call(&owner, &path, json!({})).await.is(200);
+        assert_eq!(repo(&private).await, "acme/shop");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_message_that_is_not_signed_right_is_refused_the_same_way() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;

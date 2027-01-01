@@ -16,7 +16,7 @@ use podnest_actions::{
     Actor,
     areas::{
         connections::{open, read_settings},
-        git::{Pushed, TAGS, health, received},
+        git::{Pushed, TAGS, health, received, renames},
         previews::{self, Pull},
     },
 };
@@ -26,7 +26,7 @@ use podnest_db::{
     kinds::ConnectionKind,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use podnest_integrations::git::{GitHost, HookEvent, PullRequest, PushTarget};
+use podnest_integrations::git::{GitHost, HookEvent, PullRequest, PushTarget, repo_of};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
@@ -123,6 +123,9 @@ async fn accept(
         };
         signed = true;
         health::heard(&state.cx, &row).await?;
+        if let Some((number, name)) = repo_of(&row.provider, &body) {
+            renames::seen(&state.cx, actor, &row, &number, &name).await?;
+        }
         match event {
             Some(HookEvent::Push(push)) => {
                 let branch = match push.target {

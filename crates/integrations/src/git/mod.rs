@@ -237,6 +237,22 @@ impl PullAnswer {
     }
 }
 
+/// The repository that a message is about: its number at the host, which stays when it is renamed, and
+/// its name. Only for a message that `GitHost::read_hook` found to be real. `None` if this host does
+/// not say it.
+pub fn repo_of(provider: &str, body: &[u8]) -> Option<(String, String)> {
+    let (number, name) = match provider {
+        "github" | "gitea" | "forgejo" => ("/repository/id", "/repository/full_name"),
+        "gitlab" => ("/project/id", "/project/path_with_namespace"),
+        "bitbucket" => ("/repository/uuid", "/repository/full_name"),
+        _ => return None,
+    };
+    let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let number = body.pointer(number)?;
+    let number = number.as_str().map(str::to_owned).or_else(|| Some(number.as_u64()?.to_string()));
+    Some((number?, body.pointer(name)?.as_str()?.to_owned()))
+}
+
 /// The time in a message, in milliseconds. Older versions of GitLab write it in their own way.
 fn moment(text: Option<&str>) -> Option<i64> {
     let text = text?;
@@ -362,6 +378,28 @@ mod tests {
             mock.respond_with(answer).up_to_n_times(1).expect(1).mount(server).await;
             assert!(git.pull_request(repo, 7).await.is_err(), "{status}");
         }
+    }
+
+    #[test]
+    fn a_message_names_the_number_of_its_repository() {
+        let plain =
+            json!({ "repository": { "id": 42, "uuid": "{a-b}", "full_name": "acme/shop" } });
+        let lab = json!({ "project": { "id": 42, "path_with_namespace": "acme/shop" } });
+        for (provider, body, number) in [
+            ("github", &plain, Some("42")),
+            ("gitea", &plain, Some("42")),
+            ("forgejo", &plain, Some("42")),
+            ("bitbucket", &plain, Some("{a-b}")),
+            ("gitlab", &lab, Some("42")),
+            ("gitlab", &plain, None),
+            ("azure_devops", &plain, None),
+            ("plain", &plain, None),
+        ] {
+            let found = repo_of(provider, body.to_string().as_bytes());
+            let wanted = number.map(|number| (number.to_owned(), "acme/shop".to_owned()));
+            assert_eq!(found, wanted, "{provider}");
+        }
+        assert_eq!(repo_of("github", b"{"), None);
     }
 
     #[test]

@@ -19,7 +19,7 @@ use super::{
     StartWorkflow, Workflow, WorkflowEnd,
     github::{GitHub, OWN_CLOUD, on_cloud, split},
 };
-use crate::http::join;
+use crate::http::{LIMITED, join};
 
 /// How far the clocks of two servers may differ, in seconds.
 const DRIFT: u64 = 60;
@@ -42,6 +42,18 @@ struct Claims {
     runner_environment: String,
     #[serde(flatten)]
     workflow: Workflow,
+}
+
+impl Claims {
+    fn fit(&self, issuer: &Url, public: bool, audience: &str, now: u64) -> bool {
+        self.iss.trim_end_matches('/') == issuer.as_str().trim_end_matches('/')
+            && self.aud == audience
+            && self.exp.saturating_add(DRIFT) > now
+            && self.nbf.is_none_or(|from| from <= now + DRIFT)
+            // Whoever may start a workflow by hand can choose its machine, also one of their own. An
+            // Enterprise Server has no other machines than those of its owner.
+            && (!public || self.runner_environment == "github-hosted")
+    }
 }
 
 #[derive(Deserialize)]
@@ -102,7 +114,8 @@ impl GitHub {
         let (owner, name) = split(&start.repo)?;
         let token = self.token_for(owner, name, json!({ "actions": "write" }));
         let token = token.await.map_err(|error| match error {
-            Error::Conflict { message } => Error::conflict(format!(
+            // The hourly limit has nothing to do with it.
+            Error::Conflict { message } if !message.contains(LIMITED) => Error::conflict(format!(
                 "{message} Podnest's app needs the permission \"Actions: read and write\" to start \
                  builds. Check it at GitHub, in the app's settings."
             )),
@@ -188,14 +201,7 @@ impl GitHub {
         let (issuer, public) = issuer(&self.place.web)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         // Before GitHub is asked for its keys, so that a made-up token costs nothing.
-        let fits = head.alg == "RS256"
-            && claims.iss.trim_end_matches('/') == issuer.as_str().trim_end_matches('/')
-            && claims.aud == audience
-            && claims.exp.saturating_add(DRIFT) > now
-            && claims.nbf.is_none_or(|from| from <= now + DRIFT);
-        // Whoever may start a workflow by hand can choose its machine, also one of their own. An
-        // Enterprise Server has no other machines than those of its owner.
-        if !fits || (public && claims.runner_environment != "github-hosted") {
+        if head.alg != "RS256" || !claims.fit(&issuer, public, audience, now) {
             return Err(wrong());
         }
         let keys = self.http.get(join(&issuer, [".well-known", "jwks"])?);
@@ -331,6 +337,37 @@ mod tests {
             let found = issuer(&web.parse().unwrap()).unwrap();
             assert_eq!((found.0.as_str(), found.1), (signs, public));
         }
+    }
+
+    #[test]
+    fn a_machine_of_their_own_cannot_build_where_anyone_can_have_one() {
+        for (web, own_machine_fits) in [
+            ("https://github.com", false),
+            ("https://acme.ghe.com", false),
+            ("https://github.example.com", true),
+        ] {
+            let (issuer, public) = issuer(&web.parse().unwrap()).unwrap();
+            for (machine, fits) in
+                [("github-hosted", true), ("self-hosted", own_machine_fits), ("", own_machine_fits)]
+            {
+                let claims: Claims = serde_json::from_value(json!({
+                    "iss": issuer, "aud": FOR, "exp": 1000, "run_id": "99",
+                    "runner_environment": machine, "repository": "acme/shop",
+                    "ref": "refs/heads/main", "workflow_ref": "x", "event_name": "x",
+                }))
+                .unwrap();
+                assert_eq!(claims.fit(&issuer, public, FOR, 900), fits, "{web} {machine}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_hourly_limit_is_not_taken_for_a_missing_permission() {
+        let server = MockServer::start().await;
+        let limit = ResponseTemplate::new(403).insert_header("x-ratelimit-remaining", "0");
+        Mock::given(any()).respond_with(limit).mount(&server).await;
+        let message = github(&server).start_workflow(&build()).await.unwrap_err().public_message();
+        assert!(message.contains("fewer requests") && !message.contains("permission"), "{message}");
     }
 
     #[tokio::test]
