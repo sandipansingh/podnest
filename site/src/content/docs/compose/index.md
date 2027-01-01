@@ -78,8 +78,9 @@ earlier deploy that worked. The data in the volumes does not go back with it.
 
 ## Stop, restart and delete
 
-You can stop, start and restart the whole project. Its data stays. Deleting it stops all services,
-and its addresses no longer answer. You can restore it from the bin for a while.
+You can stop, start and restart the whole project, or restart one of its services alone. Its data
+stays. Deleting it stops all services, and its addresses no longer answer. You can restore it from the
+bin for a while.
 
 ## Backups
 

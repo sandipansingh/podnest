@@ -10,8 +10,8 @@ use podnest_actions::{
     Ref,
     areas::{
         compose::{
-            ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
-            StackSettings, Web, databases_in, page_addresses,
+            ChangeCompose, CreateCompose, DeleteCompose, PartState, RestartCompose, ShowCompose,
+            Shown, Stack, StackSettings, Web, databases_in, page_addresses,
         },
         services::{BaseImage, Found, SourceSpec, free_domain},
         swarm,
@@ -131,6 +131,7 @@ pub fn routes() -> Routes {
         .change::<CreateCompose>(routes!(create))
         .change::<ChangeCompose>(routes!(change))
         .change::<DeleteCompose>(routes!(delete))
+        .change::<RestartCompose>(routes!(restart))
         .change::<ShowCompose>(routes!(show))
 }
 
@@ -257,6 +258,20 @@ async fn create(
         action.server_id = server_id;
     }
     caller.change(&state, plan, action).await
+}
+
+/// Restart one service of a Compose project without a deploy. The others keep running
+#[utoipa::path(post, path = "/compose/{id}/services/{name}/restart",
+    operation_id = "restart_compose_service",
+    params(("id" = String, Path), ("name" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+async fn restart(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, name)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, RestartCompose { id, part: Some(name) }).await
 }
 
 /// Change a Compose project. The next deploy uses it

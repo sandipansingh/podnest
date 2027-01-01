@@ -498,7 +498,7 @@ fn services_share_the_image_that_one_of_them_builds() {
         // It is not downloaded later either.
         docker(&["rm", "-f", &shop.container("web"), &shop.container("another")]);
         docker(&["rmi", "-f", &format!("podnest-app/{}:{}-web", shop.id, deploy.id)]);
-        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.act(RestartCompose::new(&shop.id)).await;
         world.finish().await;
         assert_eq!(runs(&shop.container("another")), None);
     });
@@ -560,7 +560,7 @@ volumes: { data: {} }
         shop.works().await;
         assert!(shop.visit("/ready").await.0 == 200);
         // Each way to end a container gives it the time.
-        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.act(RestartCompose::new(&shop.id)).await;
         world.finish().await;
         assert_eq!(shop.sh("web", "cat /data/ended"), "one");
         world.act(StopCompose { id: shop.id.clone() }).await;
@@ -1061,6 +1061,28 @@ fn a_project_that_is_deleted_while_it_is_repaired_does_not_run() {
 }
 
 #[test]
+fn one_service_restarts_alone() {
+    run(async {
+        let world = World::new().await;
+        let text = site("one");
+        let other = "  other: { image: 'busybox:1.37', init: true, command: sleep 1000 }\n";
+        let shop = Shop::new(&world, "shop", Stack::new(text + other)).await;
+        shop.works().await;
+        let (web, other) = (shop.docker_id("web"), shop.docker_id("other"));
+        let part = |name: &str| RestartCompose { id: shop.id.clone(), part: Some(name.to_owned()) };
+        world.act(part("other")).await;
+        world.finish().await;
+        assert_eq!(shop.docker_id("web"), web);
+        let after = shop.docker_id("other");
+        assert_ne!(after, other);
+        // Only once, not with each repair.
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(shop.docker_id("other"), after);
+        assert_eq!(shop.visit("/").await, ok("one"));
+    });
+}
+
+#[test]
 fn a_stopped_project_stays_stopped_until_it_is_started() {
     run(async {
         let world = World::new().await;
@@ -1068,7 +1090,7 @@ fn a_stopped_project_stays_stopped_until_it_is_started() {
         let first = shop.works().await;
         let before = shop.docker_id("web");
 
-        world.act(RestartCompose { id: shop.id.clone() }).await;
+        world.act(RestartCompose::new(&shop.id)).await;
         world.finish().await;
         let after = shop.docker_id("web");
         assert_ne!(after, before);

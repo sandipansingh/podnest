@@ -349,5 +349,16 @@ test('each service has a state and a log, and the project is stopped and started
   await question.getByRole('button', { name: 'Stop project' }).click()
   await expect(page.getByText('It is stopped. Its data is still there.')).toBeVisible()
   await page.getByRole('button', { name: 'Start', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Restart' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Restart', exact: true })).toBeVisible()
+
+  let restarted = ''
+  await page.route(/\/api\/v1\/compose\/\w+\/services\/\w+\/restart$/, (route) => {
+    restarted = new URL(route.request().url()).pathname
+    return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'aud_1' } })
+  })
+  await page.getByRole('button', { name: 'Restart db' }).click()
+  const one = page.getByRole('dialog', { name: 'Restart db?' })
+  await one.getByRole('button', { name: 'Restart service' }).click()
+  await expect(one).toBeHidden()
+  expect(restarted).toContain('/services/db/restart')
 })
