@@ -25,6 +25,7 @@ use podnest_actions::{
     areas::{
         deploys::{CreateDeploy, UploadDeploy, upload_file},
         env_vars::{ChangeEnvVar, CreateEnvVar},
+        make_room::Rules,
         notifications::only,
         projects::CreateProject,
         services::{ChangeService, CreateService, SourceSpec},
@@ -40,7 +41,9 @@ use podnest_db::{
         notification_targets, request_logs, services, settings,
     },
     kinds::{ConnectionKind, DeployTrigger, JobState, ScopeType, ServiceKind, SourceKind},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, sea_query::OnConflict,
+    },
     values::Json,
 };
 use podnest_engine::{
@@ -128,15 +131,18 @@ pub struct World {
     pub work: Work,
 }
 
-/// Or it starts by itself in every test on a machine with a full disk. `make_room.rs` switches it on.
-async fn never_make_room(cx: &Cx) {
+/// When the disks of servers are cleaned. The action refuses the numbers that tests need.
+pub async fn make_room_rules(cx: &Cx, rules: Rules) {
     let tx = cx.db.begin_write().await.unwrap();
+    let saved =
+        OnConflict::column(settings::Column::Key).update_column(settings::Column::Value).to_owned();
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
         key: Set("make_room".into()),
-        value: Set(Some(Json(json!({ "kept": 10, "automatic": false, "percent": 85 })))),
+        value: Set(Some(Json(json!(rules)))),
         ..Default::default()
     })
+    .on_conflict(saved)
     .exec_without_returning(&*tx)
     .await
     .unwrap();
@@ -177,7 +183,8 @@ impl World {
         };
         fs::create_dir(&config.data_dir).unwrap();
         let (cx, team) = Team::new(db).await;
-        never_make_room(&cx).await;
+        // Or it starts by itself in every test on a machine with a full disk.
+        make_room_rules(&cx, Rules { automatic: false, ..Rules::default() }).await;
         let project = CreateProject::new(&team.id, "My Shop");
         let Outcome::Done { value: output, .. } = act(&cx, &team.owner, project).await.unwrap()
         else {

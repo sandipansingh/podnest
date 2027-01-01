@@ -26,6 +26,7 @@ use podnest_actions::{
         copies::ChangeEnvironment,
         deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
+        make_room::Rules,
         moves::MoveService,
         ports::{SetPorts, WantedPort},
         servers::{AddServer, CheckServer},
@@ -41,10 +42,12 @@ use podnest_db::{
     sea_orm::EntityTrait,
     testing::both,
 };
-use podnest_engine::{purge::try_again, repair::repair, servers::Places, spread::look};
+use podnest_engine::{
+    make_room::make_room, purge::try_again, repair::repair, servers::Places, spread::look,
+};
 use serde_json::json;
 use tokio::time::sleep;
-use world::{App, SITE, World, docker, run, runs};
+use world::{App, SITE, World, docker, make_room_rules, run, runs};
 
 struct Server {
     id: String,
@@ -410,6 +413,74 @@ fn a_lost_server_gets_the_newest_version_when_it_is_back() {
         assert_eq!(b.runs(&two.id), None);
         assert!(!is_leaving(world.cx.db.read(), &app.id).await.unwrap());
     });
+}
+
+/// Gives up all versions that may go, as if the disk of this server was full whatever is on it.
+async fn clean(world: &World, server_id: &str) {
+    while make_room(&world.engine, server_id, false).await.unwrap().versions > 0 {}
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn a_full_disk_on_one_server_costs_no_server_what_it_needs() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let [b, c] = &servers;
+        let app = world.app("shop").await;
+        app.push_text("version 1");
+        let mut all = vec![app.deploy().await];
+        world.act(Spread::new(&app.id, [&b.id, &c.id])).await;
+        world.finish().await;
+        for number in 2..=4 {
+            app.push_text(&format!("version {number}"));
+            all.push(app.deploy().await);
+            assert_eq!(all[number - 1].state, DeployState::Ready);
+        }
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        let image = |number: usize| all[number - 1].image.clone().unwrap();
+        let own = || [1, 2, 3, 4].map(|it| !docker(&["images", "-q", &image(it)]).is_empty());
+        let on = |server: &Server| {
+            let has = |it| server.elsewhere.docker(&["images", "-q", &image(it)]).unwrap();
+            [1, 2, 3, 4].map(|it| !has(it).is_empty())
+        };
+        assert_eq!((own(), on(b), on(c)), ([true; 4], [true; 4], [true; 4]));
+
+        // The disk of one copy is full while the other server is away.
+        make_room_rules(&world.cx, Rules { percent: 0, ..Rules::default() }).await;
+        c.go_away();
+        clean(&world, &b.id).await;
+        let last_two = [false, false, true, true];
+        assert_eq!((own(), on(b)), (last_two, last_two));
+        assert!(b.runs(&all[3].id) == Some(true) && c.runs(&all[3].id) == Some(true));
+
+        // It goes on when it is back, and gives up the same versions.
+        c.come_back().await;
+        until_answers(&app, &["version 4"]).await;
+        clean(&world, &c.id).await;
+        assert_eq!(on(c), last_two);
+        clean(&world, LOCAL_SERVER).await;
+        assert_eq!((own(), on(b), on(c)), (last_two, last_two, last_two));
+
+        // Each server can start the live version again from what it has.
+        for server in &servers {
+            server.elsewhere.docker(&["rm", "-f", &all[3].id]).unwrap();
+        }
+        look(&world.engine).await.unwrap();
+        world.finish().await;
+        assert!(servers.iter().all(|server| server.runs(&all[3].id) == Some(true)));
+        name_copies(&servers, &all[3].id);
+        until_answers(&app, &["own", "b", "c"]).await;
+
+        // And all of them can go back.
+        world.act(Rollback { deploy_id: all[2].id.clone() }).await;
+        world.finish().await;
+        assert!(servers.iter().all(|server| server.runs(&all[2].id) == Some(true)));
+        name_copies(&servers, &all[2].id);
+        until_answers(&app, &["own", "b", "c"]).await;
+    }));
 }
 
 #[test]

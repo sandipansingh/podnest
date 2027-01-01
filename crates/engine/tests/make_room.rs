@@ -17,35 +17,22 @@ use podnest_actions::{
         deploys::{CreateDeploy, ResumeDeploys, Rollback, StartApp, StopApp},
         make_room::{KeepVersions, MakeRoom, Rules, is_busy, last},
         servers::{AddServer, CheckServer},
+        swarm::{self, Placed},
     },
 };
 use podnest_core::{Secret, new_id};
 use podnest_db::{
-    entities::{audit_events, deploys, jobs, settings},
+    entities::{audit_events, deploys, jobs},
     kinds::DeployState,
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::OnConflict},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
-    values::Json,
 };
 use podnest_engine::make_room::{make_room, order_due};
 use serde_json::json;
-use world::{App, World, docker, run, runs};
+use world::{App, World, docker, make_room_rules, run, runs};
 
 async fn rules(world: &World, rules: Rules) {
-    let tx = world.cx.db.begin_write().await.unwrap();
-    settings::Entity::insert(settings::ActiveModel {
-        id: Set(new_id("set")),
-        key: Set("make_room".into()),
-        value: Set(Some(Json(json!(rules)))),
-        ..Default::default()
-    })
-    .on_conflict(
-        OnConflict::column(settings::Column::Key).update_column(settings::Column::Value).to_owned(),
-    )
-    .exec_without_returning(&*tx)
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    make_room_rules(&world.cx, rules).await;
 }
 
 /// Whatever is on the disk, it is too full.
@@ -381,6 +368,15 @@ fn projects_keep_what_they_run_and_the_version_before() {
         always_full(&world).await;
         clean(&world, false).await;
         assert_eq!(left(), [true; 4]);
+        // On a Docker Swarm other servers run its versions too, so all of them stay.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        swarm::place(&tx, &id, &Placed::default()).await.unwrap();
+        tx.commit().await.unwrap();
+        clean(&world, true).await;
+        assert_eq!(left(), [true; 4]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        swarm::forget(&tx, &id).await.unwrap();
+        tx.commit().await.unwrap();
         clean(&world, true).await;
         assert_eq!(left(), [false, false, true, true]);
         world.act(Rollback { deploy_id: all[2].id.clone() }).await;

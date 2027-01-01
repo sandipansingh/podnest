@@ -30,7 +30,7 @@ export default function SwarmSetting({ service, mayEdit }: { service: Service; m
         about={
           waitsFor(now) ??
           (now.on
-            ? 'The project runs on all servers of your Docker Swarm.'
+            ? 'The project runs on all servers of your Docker Swarm. Cleaning a full disk leaves its versions alone.'
             : 'Runs the project on several servers. When one is lost, the others go on.')
         }
       >

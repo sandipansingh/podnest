@@ -46,6 +46,8 @@ same at once for one server.
 - A version that you are going back to at that moment, and all versions of an app that moves to another
   server.
 - Images and containers that Podnest did not make.
+- For an app on several servers, all of this counts on each of them. Podnest removes an old version
+  from all of its servers together, and a server that was away gives it up when it is cleaned later.
 - By itself, Podnest keeps versions that it could not build again from a commit: those from a folder of
   your computer, and those from a ready-made image. With **Make room now** they can go too.
 
