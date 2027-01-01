@@ -138,6 +138,7 @@ impl Server {
             user: "root".into(),
             private_key: Secret::from(docker(&["exec", &self.0, "cat", key]) + "\n"),
             host_key: first_contact(&host, 22).await.unwrap(),
+            via: None,
             host,
         };
         SshHost::new(login, &Config::from_env().unwrap()).unwrap()

@@ -2,7 +2,10 @@
 
 use std::{
     borrow::Cow,
+    future::Future,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
+    ops::{Deref, DerefMut},
+    pin::Pin,
     sync::{
         Arc, Mutex as SyncMutex,
         atomic::{AtomicBool, Ordering},
@@ -13,7 +16,7 @@ use std::{
 use anyhow::{Context, anyhow, bail};
 use podnest_core::{Error, OrInternal, Result, Secret};
 use russh::{
-    Channel, ChannelMsg, Disconnect, Preferred,
+    Channel, ChannelMsg, ChannelOpenFailure, Disconnect, Preferred,
     client::{self, ChannelOpenHandle, Handle, Msg, Session},
     keys::{
         Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
@@ -53,14 +56,23 @@ pub struct Login {
     /// The key the server must have, from `first_contact`. This is what notices another machine
     /// that pretends to be this one.
     pub host_key: String,
+    /// Another server, from which this one is reached. Empty means directly.
+    pub via: Option<Box<Login>>,
 }
 
 /// Asks a server for its own key, such as `ssh-ed25519 AAAA…`, without signing in. Save the answer
 /// the first time a server is added, and never replace it unless a person says so.
 pub async fn first_contact(host: &str, port: u16) -> Result<String> {
+    first_contact_via(None, host, port).await
+}
+
+/// The same from another server.
+pub(super) async fn first_contact_via(via: Option<Login>, host: &str, port: u16) -> Result<String> {
+    let via = via.map(Link::new).transpose()?;
+    let via = via.as_ref();
     let seen = Arc::new(SyncMutex::new(None));
     let check = CheckKey { expected: None, seen: seen.clone(), visitors: None };
-    let result = dial(host, port, check, Preferred::default()).await;
+    let result = dial(via, host, port, check, Preferred::default()).await;
     let key = seen.lock().map_err(|_| anyhow!("a lock is broken"))?.take();
     match (key, result) {
         (Some(key), _) => {
@@ -68,12 +80,30 @@ pub async fn first_contact(host: &str, port: u16) -> Result<String> {
             key.set_comment("");
             Ok(key.to_openssh().internal()?.trim().to_owned())
         }
-        (None, Err(error)) => Err(unreached(host, port, &error).await),
+        (None, Err(error)) => Err(lost(via, host, port, error).await),
         (None, Ok(_)) => Err(anyhow!("the server showed no key").into()),
     }
 }
 
-type Connection = Handle<CheckKey>;
+struct Connection {
+    handle: Handle<CheckKey>,
+    /// To the server in between. The way through it is gone without this.
+    _via: Option<Box<Connection>>,
+}
+
+impl Deref for Connection {
+    type Target = Handle<CheckKey>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.handle
+    }
+}
+
+impl DerefMut for Connection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.handle
+    }
+}
 
 struct CheckKey {
     /// Empty refuses every key, and only remembers it.
@@ -117,6 +147,7 @@ impl client::Handler for CheckKey {
 }
 
 async fn dial(
+    via: Option<&Link>,
     host: &str,
     port: u16,
     check: CheckKey,
@@ -127,8 +158,49 @@ async fn dial(
     // Without it, a server that lost power would look connected for hours.
     config.keepalive_interval = Some(KEEPALIVE);
     config.nodelay = true;
-    let connect = client::connect(Arc::new(config), (host, port), check);
-    Ok(timeout(CONNECT_TIMEOUT, connect).await.context("no answer in time")??)
+    let config = Arc::new(config);
+    let Some(via) = via else {
+        let connect = client::connect(config, (host, port), check);
+        let handle = timeout(CONNECT_TIMEOUT, connect).await.context("no answer in time")??;
+        return Ok(Connection { handle, _via: None });
+    };
+    // Each way gets a connection of its own. On a shared one, somebody who stops reading would hold
+    // up every other server behind it.
+    let between = via.connect_between().await?;
+    let connect = async {
+        let way = between.channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0).await?;
+        client::connect_stream(config, way.into_stream(), check).await
+    };
+    let handle = timeout(CONNECT_TIMEOUT, connect).await.context("no answer in time")??;
+    Ok(Connection { handle, _via: Some(Box::new(between)) })
+}
+
+/// Why there is no connection, also when the server in between is the reason.
+async fn lost(via: Option<&Link>, host: &str, port: u16, error: anyhow::Error) -> Error {
+    let Some(via) = via else { return unreached(host, port, &error).await };
+    let between = &via.login.host;
+    let error = match error.downcast::<Error>() {
+        Ok(error) => {
+            return Error::conflict(format!(
+                "Podnest reaches {host} through the server {between}. {}",
+                error.public_message()
+            ));
+        }
+        Err(error) => error,
+    };
+    tracing::debug!("SSH to {host}:{port} through {between}: {error:#}");
+    let forbidden = ChannelOpenFailure::AdministrativelyProhibited;
+    if matches!(error.downcast_ref(), Some(russh::Error::ChannelOpenFailure(why)) if *why == forbidden)
+    {
+        return Error::conflict(format!(
+            "The SSH server on {between} does not let Podnest through to {host}. Set \
+             AllowTcpForwarding to yes in its sshd_config."
+        ));
+    }
+    Error::conflict(format!(
+        "The server {host} does not answer {between} on port {port}. Is it running, and does its \
+         firewall let {between} in?"
+    ))
 }
 
 fn silent(host: &str, port: u16, error: &anyhow::Error) -> Error {
@@ -173,6 +245,8 @@ pub struct Link {
     login: Login,
     key: Arc<PrivateKey>,
     host_key: PublicKey,
+    /// The server in between.
+    via: Option<Box<Link>>,
     shared: Mutex<Option<Shared>>,
     sign_ins: Semaphore,
 }
@@ -230,10 +304,12 @@ impl Link {
         }
         let host_key = PublicKey::from_openssh(&login.host_key)
             .with_context(|| format!("the saved key of {}", login.host))?;
+        let via = login.via.as_deref().cloned().map(Self::new).transpose()?.map(Box::new);
         Ok(Self {
             login,
             key: Arc::new(key),
             host_key,
+            via,
             shared: Mutex::new(None),
             sign_ins: Semaphore::new(SIGN_INS_AT_ONCE),
         })
@@ -279,6 +355,11 @@ impl Link {
         })
     }
 
+    /// For `dial`, which `connect` calls itself. The type ends that circle.
+    fn connect_between(&self) -> Pin<Box<dyn Future<Output = Result<Connection>> + Send + '_>> {
+        Box::pin(self.connect(None))
+    }
+
     /// Whether the server takes this key. An error says that it could not be found out.
     pub async fn signs_in(&self) -> Result<bool> {
         let Some(connection) = self.try_connect(None).await? else { return Ok(false) };
@@ -297,7 +378,8 @@ impl Link {
         let seen = Arc::new(SyncMutex::new(None));
         let check =
             CheckKey { expected: Some(self.host_key.clone()), seen: seen.clone(), visitors };
-        let dialed = dial(host, *port, check, preferring(&self.host_key)).await;
+        let via = self.via.as_deref();
+        let dialed = dial(via, host, *port, check, preferring(&self.host_key)).await;
         let mut connection = match dialed {
             Ok(connection) => connection,
             Err(error) if matches!(error.downcast_ref(), Some(russh::Error::UnknownKey)) => {
@@ -311,7 +393,7 @@ impl Link {
                     print(&self.host_key),
                 )));
             }
-            Err(error) => return Err(unreached(host, *port, &error).await),
+            Err(error) => return Err(lost(via, host, *port, error).await),
         };
         let sign_in = async {
             let hash = connection.best_supported_rsa_hash().await?.flatten();
@@ -321,8 +403,8 @@ impl Link {
         match timeout(CONNECT_TIMEOUT, sign_in).await {
             Ok(Ok(result)) if result.success() => Ok(Some(connection)),
             Ok(Ok(_)) => Ok(None),
-            Ok(Err(error)) => Err(silent(host, *port, &error.into())),
-            Err(error) => Err(silent(host, *port, &error.into())),
+            Ok(Err(error)) => Err(lost(via, host, *port, error.into()).await),
+            Err(error) => Err(lost(via, host, *port, error.into()).await),
         }
     }
 

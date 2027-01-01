@@ -10,6 +10,7 @@ import {
   otherKeyOf,
   runsOn,
   stateOf,
+  waysTo,
   workOf,
 } from './server'
 
@@ -50,8 +51,30 @@ test('empty fields of a new server are left to the server', () => {
     host: '203.0.113.7',
     port: null,
     username: null,
+    via_id: null,
     private_key: null,
   })
+  expect(newServerOf({ ...form, via_id: 'srv_2' }, null).via_id).toBe('srv_2')
+})
+
+test('a server is reached through one of its team that needs no other', () => {
+  const ids = (team: string | null, id?: string) =>
+    waysTo(
+      [
+        server,
+        { ...server, id: 'srv_local', kind: 'local' },
+        { ...server, id: 'srv_2', via_id: 'srv_1' },
+        { ...server, id: 'srv_3' },
+        { ...server, id: 'srv_4', team_id: 'team_1' },
+      ],
+      team,
+      id,
+    ).map((one) => one.id)
+  expect(ids(null)).toEqual(['srv_1', 'srv_3'])
+  expect(ids('team_1')).toEqual(['srv_4'])
+  expect(ids(null, 'srv_3')).toEqual(['srv_1'])
+  // Another server needs the direct way to it.
+  expect(ids(null, 'srv_1')).toEqual([])
 })
 
 test('a key ends with a new line, because trimming the form took it away', () => {
@@ -64,6 +87,10 @@ test('only what changed is sent', () => {
   expect(editOf(server, { ...same, port: '2222' })).toEqual({ port: 2222 })
   expect(editOf(server, { ...same, builds_at_once: '1' })).toBeUndefined()
   expect(editOf(server, { ...same, builds_at_once: '3' })).toEqual({ builds_at_once: 3 })
+  expect(editOf(server, { ...same, via_id: '' })).toBeUndefined()
+  expect(editOf(server, { ...same, via_id: 'srv_2' })).toEqual({ via_id: 'srv_2' })
+  const behind = { ...server, via_id: 'srv_2' }
+  expect(editOf(behind, { ...same, via_id: '' })).toEqual({ via_id: '' })
   // Podnest's own server has only a name in the form.
   expect(editOf({ ...server, host: null }, { name: 'Home' })).toEqual({ name: 'Home' })
 })

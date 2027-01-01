@@ -65,6 +65,8 @@ pub struct Server {
     /// `waiting` until it was checked, then `online` or `offline`.
     pub status: String,
     pub last_seen_at: Option<i64>,
+    /// The server that Podnest connects through. Empty means directly.
+    pub via_id: Option<String>,
 }
 
 impl From<servers::Model> for Server {
@@ -81,6 +83,7 @@ impl From<servers::Model> for Server {
             builds_at_once: row.builds_at_once,
             status: row.status,
             last_seen_at: row.last_seen_at,
+            via_id: row.via_id,
         }
     }
 }
@@ -124,7 +127,7 @@ fn may_use(caller: &Caller, server: &servers::Model) -> bool {
 }
 
 fn without_address(server: Server) -> Server {
-    Server { host: None, port: None, username: None, ..server }
+    Server { host: None, port: None, username: None, via_id: None, ..server }
 }
 
 /// The names of those servers that the caller may see, by ID.
@@ -239,6 +242,9 @@ pub struct NewServer {
     pub roles: Option<Vec<String>>,
     /// Empty means 1.
     pub builds_at_once: Option<i64>,
+    /// The ID of another server of the same team to connect through, for a server in a network of
+    /// its own. Empty means directly.
+    pub via_id: Option<String>,
 }
 
 /// Add a server. Put its public key on the server, then check it
@@ -264,6 +270,7 @@ async fn create(
     if let Some(count) = new.builds_at_once {
         action.builds_at_once = count;
     }
+    action.via_id = new.via_id.filter(|id| !id.is_empty());
     caller.change(&state, plan, action).await
 }
 
@@ -275,9 +282,11 @@ pub struct EditServer {
     pub username: Option<String>,
     pub roles: Option<Vec<String>>,
     pub builds_at_once: Option<i64>,
+    /// The ID of another server of the same team to connect through. An empty text means directly.
+    pub via_id: Option<String>,
 }
 
-/// Change a server. After a new address, port or user it must be checked again
+/// Change a server. After a new address, port, user or way it must be checked again
 #[utoipa::path(patch, path = "/servers/{id}", operation_id = "change_server",
     params(("id" = String, Path)), request_body = EditServer,
     responses((status = 200, body = Changed<Id>)))]
@@ -296,6 +305,7 @@ async fn change(
         username: edit.username,
         roles: edit.roles,
         builds_at_once: edit.builds_at_once,
+        via_id: edit.via_id,
     };
     caller.change(&state, plan, action).await
 }

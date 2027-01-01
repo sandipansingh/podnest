@@ -52,6 +52,45 @@ test('a server is added over SSH, checked, changed, removed and brought back', a
   await expect(page.getByRole('link', { name: /Berlin/ })).toBeVisible()
 })
 
+test('a server is reached through another one', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.getByRole('link', { name: 'Servers' }).click()
+  await page.getByRole('link', { name: 'Add server' }).click()
+  const window = page.getByRole('dialog', { name: 'Add server' })
+  await expect(window.getByLabel('Address', { exact: true })).toBeVisible()
+  // There is nothing to choose yet.
+  await expect(window.getByLabel('Connect through')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await addServer(page, 'Door')
+
+  await page.goto(new URL('/servers', page.url()).href)
+  await page.getByRole('link', { name: 'Add server' }).click()
+  await window.getByLabel('Name', { exact: true }).fill('Inside')
+  await window.getByLabel('Address', { exact: true }).fill('10.0.0.2')
+  await window.getByLabel('Connect through').selectOption({ label: 'Door' })
+  await window.getByRole('button', { name: 'Continue' }).click()
+  await window.getByRole('link', { name: 'Open the server' }).click()
+  await expect(page.getByText('root@10.0.0.2')).toBeVisible()
+
+  await openTab(page, 'Settings')
+  const through = page.getByLabel('Connect through')
+  await expect(through.locator('option:checked')).toHaveText('Door')
+  await through.selectOption({ label: 'Nothing, directly' })
+  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(through.locator('option:checked')).toHaveText('Door')
+
+  await page.goto(new URL('/servers', page.url()).href)
+  await page.getByRole('link', { name: /Door/ }).click()
+  await openTab(page, 'Settings')
+  await expect(page.getByLabel('SSH port')).toBeVisible()
+  await expect(page.getByLabel('Connect through')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Remove server' }).click()
+  const question = page.getByRole('dialog', { name: 'Remove the server Door?' })
+  await question.getByRole('button', { name: 'Remove server' }).click()
+  await expect(question.getByText(/Podnest reaches Inside through this server/)).toBeVisible()
+})
+
 test('wrong values of a new server are shown at their field', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.getByRole('link', { name: 'Servers' }).click()

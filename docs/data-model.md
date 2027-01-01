@@ -105,7 +105,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 
 | Table | Main columns |
 |---|---|
-| `servers` | team_id (empty means every team can use it), name, kind (`local`, `ssh`), host, port, username, key_sealed, roles (`run`, `build`), builds_at_once, status, last_seen_at |
+| `servers` | team_id (empty means every team can use it), name, kind (`local`, `ssh`), host, port, username, key_sealed, roles (`run`, `build`), builds_at_once, status, last_seen_at, via_id (the server it is reached through) |
 | `connections` | team_id, kind (`git`, `dns`, `registry`, `secrets`, `logs`, `cloud`, `ai`), provider, name, settings_sealed, status |
 | `notification_targets` | team_id, provider, name, settings_sealed, events |
 | `alerts` | team_id, service_id or server_id, rule, state, opened_at, closed_at |

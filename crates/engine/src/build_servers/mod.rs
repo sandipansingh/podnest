@@ -399,6 +399,7 @@ mod tests {
             builds_at_once: 1,
             status: status.into(),
             last_seen_at: None,
+            via_id: None,
         }
     }
 

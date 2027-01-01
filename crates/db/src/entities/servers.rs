@@ -20,6 +20,8 @@ pub struct Model {
     pub builds_at_once: i64,
     pub status: String,
     pub last_seen_at: Option<i64>,
+    /// The server that Podnest reaches this one through. Empty means directly.
+    pub via_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]

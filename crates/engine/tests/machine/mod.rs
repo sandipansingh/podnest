@@ -228,6 +228,7 @@ impl Machine {
             user: user.into(),
             private_key: Secret::from(docker(&["exec", &self.name, "cat", "/client"]) + "\n"),
             host_key: first_contact(&self.host, self.port).await.unwrap(),
+            via: None,
         }
     }
 

@@ -20,6 +20,25 @@ If the server's SSH key changes, Podnest refuses to connect until you confirm th
 
 Only an owner of the first team can add a server that every team may use.
 
+## A server that only another server reaches
+
+From version 0.1.5-preview.8. Some servers have only a private address, and you sign in to them from
+another one. Podnest can do the same:
+
+1. Add the server in between first, and check it.
+2. Add the server behind it with the address that it has for the one in between, such as `10.0.0.2`.
+   Under **Connect through**, choose the one in between.
+
+For a server that you already have, change it under **Settings**, then check the server again.
+
+- Both must belong to the same team, and only one server can be in between.
+- The one in between passes on the connection and cannot read it. Its SSH server must allow that:
+  `AllowTcpForwarding yes` in `sshd_config`, which is the default.
+- While the one in between is away, Podnest cannot reach the one behind it. Apps there keep running.
+- Podnest does not remove a server while others are reached through it.
+- This is only the way of Podnest itself. **Visitors do not come this way.** For a domain they must
+  reach the server's own ports 80 and 443, or you use a [tunnel](/docs/domains/cloudflare-tunnel/).
+
 ## Change the key of Podnest
 
 From version 0.1.5-preview.8. Do this if somebody else may have the key that Podnest signs in with, such

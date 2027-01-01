@@ -15,7 +15,6 @@ use podnest_db::entities::servers;
 use super::{
     Servers,
     link::{Link, Login, quote},
-    login,
 };
 
 const SCRIPT: &str = include_str!("new_key.sh");
@@ -28,7 +27,7 @@ impl Servers {
         if credentials.next.is_none() && credentials.retired.is_empty() {
             return Ok(row);
         }
-        let before = login(&row, &credentials)?.context("a server with a known key")?;
+        let before = self.login(&row, &credentials).await?.context("a server with a known key")?;
         let old = credentials.public_key;
         if let Some(next) = credentials.next {
             let login = Login { private_key: next.private_key, ..before.clone() };
@@ -36,7 +35,8 @@ impl Servers {
         }
         let row = self.row(&row.id).await?;
         let credentials = Credentials::open(&self.cx.secrets, &row)?;
-        let link = Link::new(login(&row, &credentials)?.context("a server with a known key")?)?;
+        let link =
+            Link::new(self.login(&row, &credentials).await?.context("a server with a known key")?)?;
         for key in &credentials.retired {
             // If the connection breaks, the next check does it again.
             let removed = change(&link, "remove", key, "").await?;
