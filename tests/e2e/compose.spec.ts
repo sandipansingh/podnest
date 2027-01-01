@@ -136,6 +136,27 @@ test('what is wrong with a file is said, and nothing is lost', async ({ page, po
   await expect(folders).toHaveAttribute('aria-invalid', 'true')
   await folders.fill('/mnt/films')
   await page.getByRole('button', { name: 'Create without deploying' }).click()
+  const question = page.getByRole('dialog', { name: 'Create it like this?' })
+  await expect(question).toContainText('/mnt/films')
+  await question.getByRole('button', { name: 'Create anyway' }).click()
+  await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
+})
+
+test('a password that was forgotten is asked for before the first start', async ({
+  page,
+  podnest,
+}) => {
+  await newProject(page, podnest)
+  await paste(page)
+  await page.getByLabel('Values').fill('')
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+  const question = page.getByRole('dialog', { name: 'Create it like this?' })
+  await expect(question).toContainText('DB_PASSWORD has no value')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  // Nobody can write behind an open window.
+  await expect(question).toBeHidden()
+  await page.getByLabel('Values').fill('DB_PASSWORD=swordfish')
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
 })
 

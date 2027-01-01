@@ -55,7 +55,7 @@ async fn ask(watch: &Watch<'_>, server_id: &str) -> Result<DiskSpace> {
     timeout(TIMEOUT, ask).await.unwrap_or_else(|_| Err(anyhow!("it takes too long").into()))
 }
 
-fn used_percent(disk: &DiskSpace) -> u64 {
+pub(crate) fn used_percent(disk: &DiskSpace) -> u64 {
     let used = disk.total_bytes.saturating_sub(disk.free_bytes);
     (u128::from(used) * 100 / u128::from(disk.total_bytes.max(1))) as u64
 }

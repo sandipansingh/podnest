@@ -712,7 +712,7 @@ back() {
     docker pull -q "$(setting PODNEST_IMAGE):$old" >/dev/null || fail "Could not download version $old. Nothing was changed."
 
   say "This goes back from $now to $old, with Podnest's database as it was at ${name%%_*} (UTC)."
-  say "Deploys and settings made in Podnest since then are undone. Files and databases of your apps are not touched."
+  say "Deploys and settings made in Podnest since then are undone, and apps made since then go offline. Files and databases of your apps are not touched."
   confirm "Continue?"
   trap '' HUP INT TERM
   undone=$(copy_name undone)

@@ -44,6 +44,17 @@ use crate::{
 const BUILT_BY_RAILPACK: &str =
     "It was built in a way that Podnest does not know. Here Railpack builds it.";
 
+/// The image of Valkey. Coolify makes one when a person asks for Redis, and calls it Redis. The two
+/// do not run under the same user, so Podnest has to know which one it is.
+const VALKEY: &str = "valkey/valkey";
+
+/// Whether what is called Redis there is Valkey, also from another registry.
+fn is_valkey(image: &str) -> bool {
+    let name = image.split('@').next().unwrap_or_default();
+    let last = name.rsplit('/').next().unwrap_or_default();
+    last.split(':').next() == Some("valkey")
+}
+
 /// The stage of the Dockerfile at which its build stopped. The note does not repeat it, for the same
 /// reason.
 fn add_stage(build: &mut Value, stage: Option<&str>, notes: &mut Vec<String>) {

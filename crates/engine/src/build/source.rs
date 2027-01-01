@@ -22,7 +22,7 @@ use url::Url;
 
 use super::{
     gate::{self, Gate},
-    lfs,
+    lfs::{Pointer, Store, Total, names},
 };
 
 /// A clone that takes longer than this hangs.
@@ -46,6 +46,8 @@ pub struct Commit {
     pub branch: String,
     /// What people should read in the deploy's log. Only known after `fetch`.
     pub notes: Vec<String>,
+    /// Whether some of its files are kept in Git LFS. Only known after `fetch`.
+    pub in_lfs: bool,
 }
 
 /// The newest commit of a branch, or of the repository's main branch.
@@ -62,10 +64,7 @@ pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<
         Some(branch) => format!("refs/heads/{branch}"),
     };
     let args = ["ls-remote", "--symref", "--", &remote.address, &wanted];
-    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
-        .await
-        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
-    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let (listed, whole) = git.list(&args).await?;
     let mut found = Commit { branch: branch.unwrap_or_default().to_owned(), ..Default::default() };
     for line in listed.lines() {
         match line.split_once('\t') {
@@ -78,6 +77,9 @@ pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<
     }
     if !found.id.is_empty() {
         return Ok(found);
+    }
+    if !whole {
+        return Err(too_long("branches"));
     }
     Err(Error::invalid(
         "branch",
@@ -97,8 +99,12 @@ pub struct Heads {
     pub whole: bool,
 }
 
-/// About 40,000 branches.
-const LONGEST_HEADS: usize = 4 << 20;
+/// About 40,000 branches or tags.
+const MOST_LISTED: usize = 4 << 20;
+
+fn too_long(what: &str) -> Error {
+    Error::invalid("source", format!("The repository has too many {what} for Podnest."))
+}
 
 /// Every branch with its newest commit.
 pub async fn heads(url: &Secret, reach: Reach) -> Result<Heads> {
@@ -106,10 +112,7 @@ pub async fn heads(url: &Secret, reach: Reach) -> Result<Heads> {
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let args = ["ls-remote", "--symref", "--", &remote.address, "HEAD", "refs/heads/*"];
-    let listed = tokio::time::timeout(LONGEST_LIST, git.run_up_to(&args, LONGEST_HEADS))
-        .await
-        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
-    let (listed, whole) = listed.map_err(|failure| failure.explain(None))?;
+    let (listed, whole) = git.list(&args).await?;
     let mut heads = Heads { main: None, branches: Vec::new(), whole };
     for line in listed.lines() {
         let Some((id, name)) = line.split_once('\t') else { continue };
@@ -130,10 +133,11 @@ pub async fn tags(url: &Secret, reach: Reach) -> Result<Vec<Commit>> {
     let git = Git::new(&remote, folder.path(), reach).await?;
     let args = ["-c", "versionsort.suffix=-", "ls-remote", "--tags", "--sort=-version:refname"];
     let args = [&args[..], &["--", &remote.address]].concat();
-    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
-        .await
-        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
-    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let (listed, whole) = git.list(&args).await?;
+    // The lines left out could be the commits inside the highest ones.
+    if !whole {
+        return Err(too_long("tags"));
+    }
     let (mut tags, mut inner) = (Vec::new(), HashMap::new());
     for line in listed.lines() {
         let Some((id, name)) = line.split_once('\t') else { continue };
@@ -273,31 +277,168 @@ pub async fn fetch(
 
     let steps = async {
         get_commit(&git, commit).await?;
-        let missing = add_submodules(&remote, into, reach, private).await?;
+        let from_lfs = add_submodules(&remote, into, reach, private).await?;
         let message = git.run(&["log", "-1", "--format=%s"]).await?;
-        Ok::<_, Error>((message, lfs::missing(&missing)))
+        Ok::<_, Error>((message, from_lfs))
     };
-    let (message, missing) = tokio::time::timeout(LONGEST_FETCH, steps)
+    let (message, from_lfs) = tokio::time::timeout(LONGEST_FETCH, steps)
         .await
         .map_err(|_| Error::invalid("source", "Getting the source code took over 15 minutes."))??;
     // Builds do not need it, and it would end up in many images.
     tokio::fs::remove_dir_all(into.join(".git")).await?;
-    let notes = missing.into_iter().collect();
-    Ok(Commit { id: commit.to_owned(), message, notes, ..Default::default() })
+    let (notes, in_lfs) = (from_lfs.notes(), !from_lfs.is_empty());
+    Ok(Commit { id: commit.to_owned(), message, notes, in_lfs, ..Default::default() })
 }
 
-/// The files of one repository that Git LFS should have put there.
-async fn lfs_files(remote: &Remote, folder: &Path) -> Result<Vec<PathBuf>> {
-    let git = Git::new(remote, folder, Reach::new(false)).await?;
-    // Git knows best what `.gitattributes` says about a file.
-    let listed = git.output(&["ls-files", "-s", "-z", "--", ":(attr:filter=lfs)"]).await?;
-    let mut files = lfs::names(&listed);
-    files.iter_mut().for_each(|file| *file = folder.join(&*file));
-    let found = tokio::task::spawn_blocking(move || {
-        files.retain(|file| lfs::is_pointer(file));
-        files
-    });
-    found.await.internal()
+/// The files of one repository.
+struct Fetched<'a> {
+    folder: PathBuf,
+    /// How many submodules it is inside.
+    depth: usize,
+    /// What it was fetched with, if that was not without a sign-in.
+    with: Option<&'a Remote>,
+    /// Where it is from otherwise, as the code says.
+    address: String,
+}
+
+/// Puts the files that a repository keeps in Git LFS in their places.
+///
+/// Like submodules, they come without a sign-in and never from a private network if the code names
+/// the server. Only the repository's own address gets what the repository itself was fetched with.
+async fn add_lfs(
+    fetched: &Fetched<'_>,
+    public: &Remote,
+    top: &Path,
+    reach: Reach,
+    total: &mut Total,
+) -> Result<()> {
+    let folder = &fetched.folder;
+    let git = Git::new(public, folder, Reach::new(false)).await?;
+    // Git knows best what `.gitattributes` says about a file, and what a pattern means.
+    let listed = git.output(&["ls-files", "-z", "--", IN_LFS]).await?;
+    if listed.is_empty() {
+        return Ok(());
+    }
+    let settings = LfsSettings::read(&git).await?;
+    let mut skip = HashSet::new();
+    for (patterns, matching) in [(&settings.exclude, true), (&settings.include, false)] {
+        if patterns.is_empty() {
+            continue;
+        }
+        let patterns: Vec<_> = patterns.iter().map(|p| format!("--exclude={p}")).collect();
+        let args = ["ls-files", "-z", "-c", "-i"].into_iter();
+        let args: Vec<_> =
+            args.chain(patterns.iter().map(String::as_str)).chain(["--", IN_LFS]).collect();
+        let found = git.output(&args).await?;
+        let found: HashSet<_> = names(&found).map(Path::to_owned).collect();
+        skip.extend(names(&listed).map(Path::to_owned).filter(|f| found.contains(f) == matching));
+    }
+    let root = folder.clone();
+    let find = move || {
+        let pointers = names(&listed).filter_map(|name| {
+            let file = root.join(name);
+            Pointer::read(&file).map(|pointer| (skip.contains(name), (file, pointer)))
+        });
+        pointers.partition::<Vec<_>, _>(|(skip, _)| *skip)
+    };
+    let (skipped, files) = tokio::task::spawn_blocking(find).await.internal()?;
+    total.leave_out(skipped.len());
+    if files.is_empty() {
+        return Ok(());
+    }
+
+    let own;
+    let (remote, reach) = match fetched.with {
+        Some(remote) => (remote, reach),
+        None => {
+            own = Remote::parse(&fetched.address.as_str().into())?.without_access();
+            (&own, Reach::new(false))
+        }
+    };
+    let web = remote.web()?;
+    let elsewhere = match &settings.address {
+        Some(address) if !names_same(&web, address)? => Some(address),
+        _ => None,
+    };
+    let store = match elsewhere {
+        Some(address) => Store {
+            home: Url::parse(address).internal()?,
+            login: None,
+            reach: Reach::new(false),
+            named_by_code: true,
+            follows: true,
+            hidden: &[],
+        },
+        None => Store {
+            home: lfs_of(&web),
+            login: remote.login.as_ref(),
+            reach,
+            named_by_code: false,
+            follows: !remote.exact,
+            hidden: &remote.hidden,
+        },
+    };
+    let files = files.into_iter().map(|(_, file)| file).collect();
+    // The folder of a submodule may have a file with this name.
+    store.get(files, top, &top.join(".git"), total).await
+}
+
+const IN_LFS: &str = ":(attr:filter=lfs)";
+
+/// What the code says about Git LFS in `.lfsconfig`.
+#[derive(Default)]
+struct LfsSettings {
+    address: Option<String>,
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+impl LfsSettings {
+    async fn read(git: &Git<'_>) -> Result<Self> {
+        let mut settings = Self::default();
+        let all = git.settings_in(".lfsconfig", ".", 64 << 10).await?;
+        let mut other = None;
+        for line in all.split('\0') {
+            let Some((name, value)) = line.split_once('\n') else { continue };
+            let list = || {
+                let parts = value.split(',').map(|part| part.trim().trim_end_matches('/'));
+                parts.filter(|part| !part.is_empty()).map(str::to_owned).collect()
+            };
+            match name {
+                "lfs.url" => settings.address = Some(value.trim().to_owned()),
+                "remote.origin.lfsurl" => other = Some(value.trim().to_owned()),
+                "lfs.fetchinclude" => settings.include = list(),
+                "lfs.fetchexclude" => settings.exclude = list(),
+                _ => {}
+            }
+        }
+        settings.address = settings.address.or(other).filter(|address| !address.is_empty());
+        Ok(settings)
+    }
+}
+
+/// Where a repository's files in Git LFS are, if nothing else is said.
+fn lfs_of(web: &Remote) -> Url {
+    let mut url = Url::parse(&web.address).expect("web() made it from a URL");
+    let path = url.path().trim_end_matches('/');
+    let end = if path.ends_with(".git") { "/info/lfs" } else { ".git/info/lfs" };
+    let path = format!("{path}{end}");
+    url.set_path(&path);
+    url
+}
+
+/// Whether the address of Git LFS in the code is the one that the repository has anyway.
+fn names_same(web: &Remote, address: &str) -> Result<bool> {
+    let repository = address.trim_end_matches('/');
+    if web.is_at(repository.strip_suffix("/info/lfs").unwrap_or(repository)) {
+        return Ok(true);
+    }
+    let is_web = Url::parse(address).is_ok_and(|url| matches!(url.scheme(), "https" | "http"));
+    if is_web {
+        return Ok(false);
+    }
+    let message = "The address for Git LFS in the file .lfsconfig must start with https://.";
+    Err(Error::invalid("source", message))
 }
 
 /// Fills the empty folder of `git` with the files of one commit.
@@ -311,8 +452,8 @@ async fn get_commit(git: &Git<'_>, commit: &str) -> Result<()> {
     Ok(())
 }
 
-/// Fetches the submodules of the code in `top`, and those inside them. Returns the files of all that
-/// are kept in Git LFS, seen from `top`.
+/// Fetches the submodules of the code in `top`, and those inside them, and the files that all
+/// keep in Git LFS.
 ///
 /// The code only decides which of the `private` addresses it means. Git never signs in at an address
 /// that comes from the code, so it does not matter if Podnest and Git read one differently.
@@ -321,20 +462,22 @@ async fn add_submodules(
     top: &Path,
     reach: Reach,
     private: &[Secret],
-) -> Result<Vec<PathBuf>> {
+) -> Result<Total> {
     let private = private
         .iter()
         .map(|url| Remote::parse(url).map(Remote::exactly))
         .collect::<Result<Vec<_>>>()?;
     let public = remote.without_access();
-    let (mut folders, mut signed_in, mut count) = (vec![(top.to_owned(), 0)], vec![], 0);
-    let mut in_lfs = vec![];
-    while let Some((folder, depth)) = folders.pop() {
+    let first =
+        Fetched { folder: top.to_owned(), depth: 0, with: Some(remote), address: String::new() };
+    let (mut all, mut signed_in, mut count) = (vec![first], vec![], 0);
+    let mut from_lfs = Total::default();
+    while let Some(fetched) = all.pop() {
         // A submodule that the code switched off is an empty folder.
-        if folder.join(".git").exists() {
-            let files = lfs_files(&public, &folder).await?;
-            in_lfs.extend(files.iter().map(|file| file.strip_prefix(top).unwrap_or(file).into()));
+        if fetched.folder.join(".git").exists() {
+            add_lfs(&fetched, &public, top, reach, &mut from_lfs).await?;
         }
+        let Fetched { folder, depth, .. } = fetched;
         if !folder.join(".gitmodules").exists() {
             continue;
         }
@@ -359,7 +502,8 @@ async fn add_submodules(
                         .explain_submodule(&format!("the submodule \"{path}\""), reach.first_team)
                 })?;
                 // One that the code switched off has no files, and no `.gitmodules` either.
-                folders.push((folder.join(&path), depth + 1));
+                let folder = folder.join(&path);
+                all.push(Fetched { folder, depth: depth + 1, with: None, address });
                 continue;
             };
             let place = empty_folder(&folder, &path)?;
@@ -369,14 +513,15 @@ async fn add_submodules(
                 Error::invalid("source", format!("Could not get the submodule \"{path}\". {why}"))
             })?;
             signed_in.push(place.join(".git"));
-            folders.push((place, depth + 1));
+            let with = Some(wanted);
+            all.push(Fetched { folder: place, depth: depth + 1, with, address });
         }
     }
     // As for the code itself. Those of the others are in the `.git` folder above them.
     for git in signed_in {
         tokio::fs::remove_dir_all(git).await?;
     }
-    Ok(in_lfs)
+    Ok(from_lfs)
 }
 
 struct Submodule {
@@ -388,15 +533,12 @@ struct Submodule {
 
 /// The submodules of the commit in the folder of `git`, but not those inside them.
 async fn submodules(git: &Git<'_>, first_team: bool) -> Result<Vec<Submodule>> {
+    let names = git.settings_in(".gitmodules", "^submodule\\..*\\.path$", 1 << 20).await?;
     // This only writes down the addresses, and works out those that start with "../".
     git.run(&["submodule", "--quiet", "init"])
         .await
         .map_err(|failure| failure.explain_submodule("the submodules", first_team))?;
-    let args = ["config", "-z", "--blob", "HEAD:.gitmodules", "--get-regexp"];
-    let names = git.run(&[&args[..], &["^submodule\\..*\\.path$"]].concat()).await;
     let names: HashMap<_, _> = names
-        .as_deref()
-        .unwrap_or_default()
         .split('\0')
         .filter_map(|line| line.split_once('\n'))
         .filter_map(|(key, path)| {
@@ -435,6 +577,10 @@ fn empty_folder(root: &Path, path: &str) -> Result<PathBuf> {
 struct Remote {
     address: String,
     config: Secret,
+    /// The header that signs in, which is also in `config`.
+    login: Option<Secret>,
+    /// Whether it must not lead to another repository.
+    exact: bool,
     hidden: Vec<String>,
     /// Host and port, if it is reached with SSH.
     ssh: Option<(String, u16)>,
@@ -457,6 +603,8 @@ impl Remote {
             return Ok(Self {
                 address: text.into(),
                 config: Secret::default(),
+                login: None,
+                exact: false,
                 hidden: vec![],
                 ssh: Some((name.into(), 22)),
             });
@@ -475,6 +623,8 @@ impl Remote {
         let mut remote = Self {
             address: String::new(),
             config: Secret::default(),
+            login: None,
+            exact: false,
             hidden: vec![text.into()],
             ssh,
         };
@@ -498,6 +648,7 @@ impl Remote {
             ] {
                 remote.hidden.push(secret);
             }
+            remote.login = Some(format!("Basic {header}").into());
             parsed.set_username("").map_err(|_| wrong())?;
             parsed.set_password(None).map_err(|_| wrong())?;
             // Only for this repository, so that nothing else at its host ever gets it.
@@ -516,7 +667,7 @@ impl Remote {
     /// It never follows the host to another repository.
     fn exactly(self) -> Self {
         let config = format!("[http]\n\tfollowRedirects = false\n{}", self.config.expose());
-        Self { config: config.into(), ..self }
+        Self { config: config.into(), exact: true, ..self }
     }
 
     /// Whether another address means the same repository, maybe over SSH.
@@ -555,9 +706,28 @@ impl Remote {
         Self {
             address: self.address.clone(),
             config: Secret::default(),
+            login: None,
+            exact: self.exact,
             hidden: self.hidden.clone(),
             ssh: None,
         }
+    }
+
+    /// The same repository at the address for browsers, which Git LFS uses. For one that is reached
+    /// with SSH this is a guess, without a sign-in.
+    fn web(&self) -> Result<Self> {
+        let address = match (&self.ssh, Url::parse(&self.address)) {
+            (None, Ok(_)) => self.address.clone(),
+            (_, Ok(url)) => {
+                format!("https://{}{}", url.host_str().unwrap_or_default(), url.path())
+            }
+            (_, Err(_)) => {
+                let (host, path) = self.address.split_once(':').unwrap_or_default();
+                let host = host.rsplit('@').next().unwrap_or_default();
+                format!("https://{host}/{}", path.trim_start_matches('/'))
+            }
+        };
+        Self::parse(&address.into())
     }
 }
 
@@ -628,6 +798,14 @@ impl<'a> Git<'a> {
         if out.status.success() { Ok(out.stdout) } else { Err(self.refused(&out.stderr)) }
     }
 
+    /// What `ls-remote` prints, and whether that was all.
+    async fn list(&self, args: &[&str]) -> Result<(String, bool)> {
+        let late = |_| Error::invalid("source", "The Git server did not answer within a minute.");
+        let listed = self.run_up_to(args, MOST_LISTED);
+        let listed = tokio::time::timeout(LONGEST_LIST, listed).await.map_err(late)?;
+        listed.map_err(|failure| failure.explain(None))
+    }
+
     /// Like `run`, for an answer that the server can make as long as it wants. Reads only whole lines
     /// up to `most` bytes, and says whether that was all.
     async fn run_up_to(&self, args: &[&str], most: usize) -> Result<(String, bool), GitFailure> {
@@ -664,6 +842,27 @@ impl<'a> Git<'a> {
             return Ok((String::from_utf8_lossy(&out).trim().to_owned(), true));
         }
         Err(self.refused(&errors))
+    }
+
+    /// The settings in a file of the commit whose names fit `names`, as `name\nvalue\0`. Without such a
+    /// file it is empty. Whoever can push decides how long the file is, and Git repeats the name of a
+    /// section with each setting in it. So both have a limit.
+    async fn settings_in(&self, file: &str, names: &str, most: usize) -> Result<String> {
+        let long = || Error::invalid("source", format!("The file {file} in the code is too long."));
+        let blob = format!("HEAD:{file}");
+        let Ok(size) = self.run(&["cat-file", "-s", &blob]).await else {
+            return Ok(String::new());
+        };
+        if size.parse::<usize>().map_or(true, |size| size > most) {
+            return Err(long());
+        }
+        let args = ["config", "-z", "--blob", &blob, "--get-regexp", names];
+        match self.run_up_to(&args, 4 * most).await {
+            Ok((all, true)) => Ok(all),
+            Ok((_, false)) => Err(long()),
+            // Nothing in it has such a name.
+            Err(_) => Ok(String::new()),
+        }
     }
 
     fn no_start(&self, error: &std::io::Error) -> GitFailure {

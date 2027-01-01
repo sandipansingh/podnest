@@ -54,7 +54,18 @@ export default function Projects() {
           <>
             <FirstSteps projects={items} services={services.data} teams={teams} />
             {items.length === 0 ? (
-              <Empty>You have no projects yet.</Empty>
+              <Empty
+                action={
+                  teams.length > 0 && (
+                    <Button look="plain" onClick={() => setAdding(true)}>
+                      <Plus size={16} />
+                      Create your first project
+                    </Button>
+                  )
+                }
+              >
+                You have no projects yet. Apps and databases live in one.
+              </Empty>
             ) : (
               <Cards label="Projects">
                 {items.map((project) => (
@@ -92,7 +103,7 @@ function ProjectCard(props: { project: Project; services: Service[] | undefined 
         {services && `${services.length} ${services.length === 1 ? 'service' : 'services'}`}
       </span>
       {apps.length > 0 && (
-        <Status quiet look={live > 0 ? 'live' : 'asleep'}>
+        <Status quiet look={live === apps.length ? 'live' : 'asleep'}>
           {live === 0
             ? 'Not live'
             : live === apps.length

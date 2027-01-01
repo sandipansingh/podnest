@@ -118,10 +118,15 @@ impl Machine {
     /// A machine that is ready to be set up, with its own names and ports, because its Docker may
     /// be shared with other tests.
     pub async fn with_places(folder: &Path) -> (Self, Places) {
+        Self::with_places_and(folder, &[]).await
+    }
+
+    /// The same with more volumes, such as the disk of its Docker.
+    pub async fn with_places_and(folder: &Path, more: &[String]) -> (Self, Places) {
         // The folder has the same path there. Its Docker runs on this computer, so a socket that a
         // container makes appears here.
         let shared = format!("{0}:{0}", folder.display());
-        let machine = Machine::start_with(&[], &[shared]).await;
+        let machine = Machine::start_with(&[], &[&[shared], more].concat()).await;
         // Its Docker may be shared with other tests, so the names and ports are its own.
         let place = |name: &str| folder.join(name).to_str().unwrap().to_owned();
         let places = Places {

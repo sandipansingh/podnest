@@ -1,7 +1,8 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, client } from '../../api/client'
 import type { Alert } from '../../api/schema'
-import { readAll } from '../projects/data'
+import { screenOf } from '../map/facts'
+import { readAll, useProjects } from '../projects/data'
 
 /** Every server the person can use. The key starts like that of `api.useQuery`. */
 export const useServers = () =>
@@ -58,9 +59,13 @@ export const useAlerts = (state: Alert['state']) =>
     refetchInterval: 15_000,
   })
 
+/** What an alert can be about. Two projects can have an app with the same name. */
+export type Subject = { name: string; to: string; project?: string }
+
 /** The name and page of each server and service that an alert can be about. */
-export function useSubjects(): Map<string, { name: string; to: string }> {
+export function useSubjects(): Map<string, Subject> {
   const servers = useServers()
+  const projects = useProjects()
   const services = useQuery({
     queryKey: ['get', '/services', 'all'],
     queryFn: () =>
@@ -69,12 +74,16 @@ export function useSubjects(): Map<string, { name: string; to: string }> {
         return data!
       }),
   })
-  return new Map<string, { name: string; to: string }>([
+  return new Map<string, Subject>([
     ...(servers.data ?? []).map(({ id, name }) => [id, { name, to: `/servers/${id}` }] as const),
-    ...(services.data ?? []).map(
-      ({ id, name, project_id }) =>
-        [id, { name, to: `/projects/${project_id}/apps/${id}` }] as const,
-    ),
+    ...(services.data ?? []).map((service) => {
+      const { id, name, project_id } = service
+      const to = screenOf(project_id, service) ?? `/projects/${project_id}`
+      return [
+        id,
+        { name, to, project: projects.data?.find((one) => one.id === project_id)?.name },
+      ] as const
+    }),
   ])
 }
 

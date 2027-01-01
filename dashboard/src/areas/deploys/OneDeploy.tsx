@@ -24,9 +24,11 @@ import { useRefresh } from '../projects/data'
 import { VersionDockerfile } from '../projects/PastedDockerfile'
 import { useMembers } from '../teams/data'
 import { useDeploy, useService } from './data'
+import { Paused } from './AppDeploys'
 import { GoBack } from './GoBack'
 import { Answer, Commit, grounds, Took, useStartDeploy, When } from './parts'
 import {
+  isHeld,
   isRunning,
   reasonOf,
   startedBy,
@@ -57,6 +59,7 @@ function Page({ id }: { id: string }) {
     { enabled: Boolean(app) },
   )
   const inside = project.data
+  const can = useCan()
   const up = app && `/projects/${app.project_id}`
   return (
     // As high as the window, so that the log gets what is left.
@@ -102,6 +105,12 @@ function Page({ id }: { id: string }) {
                 />
               )}
               <Strip deploy={deploy} liveId={app?.live_deploy_id} team={inside?.team_id} />
+              {app && inside && !goingBack && isHeld(deploy, app) && (
+                <Paused
+                  app={app}
+                  may={can('deploys.rollback', { ...app, team_id: inside.team_id })}
+                />
+              )}
               {goingBack ? (
                 <GoingBack key={askedBack} withDatabase={withDatabase} />
               ) : (
@@ -146,14 +155,19 @@ function Strip(props: {
       title: 'Visitors see',
       value: <Fact icon={Eye}>{deploy.live ? 'This deploy' : <LiveNow id={props.liveId} />}</Fact>,
     },
-    {
-      title: 'Took',
-      value: (
-        <Fact icon={Timer}>
-          <Took deploy={deploy} or="–" />
-        </Fact>
-      ),
-    },
+    // Nobody knows when a failed one ended.
+    ...(deploy.state === 'failed'
+      ? []
+      : [
+          {
+            title: 'Took',
+            value: (
+              <Fact icon={Timer}>
+                <Took deploy={deploy} or="–" />
+              </Fact>
+            ),
+          },
+        ]),
     {
       title: 'Started',
       value: (
@@ -253,6 +267,7 @@ function Actions(props: {
           !isRunning(deploy) &&
           can('deploys.create', place) && (
             <Button
+              look="plain"
               aria-label="Build again without cache"
               title="Makes everything again, instead of using what earlier builds left"
               disabled={again.isPending}

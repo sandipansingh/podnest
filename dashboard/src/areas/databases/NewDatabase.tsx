@@ -14,6 +14,7 @@ import {
   type Place,
   targetOf,
   useChanged,
+  useDatabase,
   useEngines,
   usePlaces,
 } from './data'
@@ -76,12 +77,20 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
     onError: () => setMore(true),
   })
   const made = create.data
+  const madeId = made && 'id' in made ? made.id : undefined
+  const running = useDatabase(madeId ?? '', madeId !== undefined).data?.database.state === 'running'
 
   if (made && !('id' in made)) return <Waits />
   if (made) {
     return (
       <Section
-        title={file ? 'Your database is being made' : 'Your database is being started'}
+        title={
+          file
+            ? 'Your database is being made'
+            : running
+              ? 'Your database runs'
+              : 'Your database is being started'
+        }
         actions={
           <Link
             to="/databases/$serviceId"
