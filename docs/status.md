@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 09:59 IST (04:29 UTC)**, at `main` cff04f90.
+Last refreshed: **1 January 2027, 10:40 IST (05:10 UTC)**, at `main` 45d66546.
 It is refreshed every hour while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -44,7 +44,7 @@ goes into v1, and is shown as planned until then.
 | Look | The approved look on all pages, and a sign-in page of our own |
 | Website | [podnest.dev](https://podnest.dev) is live in its own layout, with docs. Every merge that changes `site/` goes live by itself. The line `curl -fsSL https://podnest.dev/install.sh \| sh` installs the preview |
 
-It runs on a real ARM64 server with three apps, now as 0.1.5-preview.5, with real domains and Let's
+It runs on a real ARM64 server with three apps, now as 0.1.5-preview.6, with real domains and Let's
 Encrypt certificates, directly, behind Cloudflare and through a Cloudflare Tunnel, and with one
 certificate for all apps from Cloudflare DNS. A push to a real GitHub repository was live there 8 seconds
 later. **Everything else that talks to an outside service is experimental:** it was tested against
@@ -57,41 +57,37 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/work-41` (PR 484) | 477, 482, 483, 486 | Engine batch 34. The first full check passed: 3,390 Rust and 324 browser tests. Also 10 of 10 tests with more Dockers. Joined with the newest `main`, GitHub's full check runs again until about 10:15 IST. **Lands next** |
-| `batch/core-54` | Only tests | Two tests print why they fail, and the login gate test waits for a quiet network. GitHub's full check runs until about 10:20 IST |
+| `batch/work-42` (PR 491) | 489 | Engine batch 35. GitHub's full check runs until about 11:05 IST. **Lands next** |
 
-**The sixth preview is being made** from cff04f90 (core batch 53). Its memory (125 MB) and the update from
-the fifth preview were tried and are fine. It is published when all tests pass on Intel and ARM, then
-tried on fresh servers.
-
-Two tests failed once in the full check of core batch 53, and nobody knows why yet:
-`a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5 seconds after a push)
-and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in `template_updates.rs` (a 502 after
-going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15 times. If one fails again, keep its log
-before you start it again. Do not only make it wait longer.
+Engine batch 34 and core batch 54 are in `main`. Two tests failed once before that, and nobody knows why
+yet: `a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5 seconds after
+a push) and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in `template_updates.rs` (a
+502 after going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15 times. Since 492 they print
+what Podnest, Docker and Caddy saw. If one fails again, read that log before you start it again. Do not
+only make it wait longer.
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 477 | `n7go0w` | Cleaning full disks: servers that were away, and projects on a Swarm stay out | Cleared at a6d7aeac, later only tests changed | Engine batch 34 |
-| 481 | `0ragop` | Docs: Git LFS, deploying everything, new alerts | Only `site/` | Screens Integrator |
-| 482 | `hkar91` | A project that is deleted while it is repaired stops at once | Cleared at 9b0e7867 | Engine batch 34 |
-| 483 | `u5u2d0` | Messages before Podnest's own certificates run out | Cleared, later only one sentence changed | Engine batch 34 |
-| 486 | `klut1f` | A backup test listens to Docker from the start | Only a test | Engine batch 34 |
-| 488 | `o288n2` | Backup plans that keep by day, week and month | Being reviewed, a draft | Its full checks run, then an engine batch |
+| 488 | `o288n2` | Backup plans that keep by day, week and month | Being reviewed a second time, a draft | Its full checks, then an engine batch. Only if both are done by 3 January |
+| 489 | `u5u2d0` | A second message when more apps get no new certificate | Cleared | Engine batch 35 |
+| 493 | `0ragop` | The website says what the code does: API-only mode is planned, apps have graphs | Only `site/` | Screens Integrator |
 
 ## What is left
 
-**Built, not on GitHub yet.** The private pack has the code and its state.
+**Not built.** The [roadmap](roadmap.md) names these, but the code does not have them:
 
-| What | Waits for |
+| What | State on 1 January, 10:40 IST |
 |---|---|
-| A second message when more apps get no new certificate | 483 |
+| Deploy keys: an own SSH key for a Git repository | Being built |
+| API-only mode | Built if it stays small, otherwise planned |
+| A backup plan that is made when a one-click service is installed | Being built |
+| An off switch for features that are not proven by 3 January. Only Docker Swarm has one | Being built |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
 platforms for, and approved all of it. The list and its order are in the private pack. Ideas marked "after
 the beta" start after 4 January. All others, and all gaps against Dokploy, Coolify, Vercel and Render, are
-built, and in `main` or on their way there. What is not proven by the evening of 3 January is switched off
-and listed as planned.
+built, and in `main` or on their way there, except what is listed above. What is not proven by the evening
+of 3 January is switched off and listed as planned.
 
 **Second round, started on 1 January at 03:34 IST.** The owner asked for another look at what people want
 from Dokploy and Coolify. The list with needs and tests is in the private pack. Each has a thread of its
@@ -114,14 +110,23 @@ Keeping backups by day, week and month was planned for after the beta, but is al
 
 ## Known gaps
 
-- One app on several servers, moves with data and backups of volumes were tried only in tests, not on real
-  servers. An app is offline while its volumes are copied.
+- **GitHub never runs 64 tests**, because they are marked `ignored`: 76 are, and the full check runs 9
+  of them, `buildpacks.yml` three more. Among those it skips are 14 in `second_server.rs` (moving services),
+  13 in `server_safety.rs` (firewall, SSH, updates, CrowdSec), 10 in `spread.rs` (one app on several
+  servers), and 4 in `done.rs`, which are checks of the design's own list (among them low memory and a full
+  disk). So moving services with data, one app on several servers and the safety settings of a server are
+  proven only when somebody starts these tests by hand. They need more Dockers, privileged containers or
+  Debian's package server. A thread runs all of them now, and they must run again on the commit of the
+  feature stop.
+- One app on several servers, moves with data and backups of volumes were never tried on real servers. An
+  app is offline while its volumes are copied.
 - Graphics cards were never tried with a real card.
 - Not tried on a real server: a restart, a second server, a separate build server, a tunnel without a public
   address, and the renewal of a certificate over DNS.
   Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
-- Five tests in `server_safety.rs` need Debian's package server, which many cloud machines block. The
-  Dragonfly, libSQL and Railpack tests are ignored by default. Run all of them before the beta.
+- No backup ever went to a real storage account. Updating over several versions at once is being tried now.
+- One-click services were start-tested outside Podnest, mostly on Intel. The 20 most used are now installed
+  through Podnest itself.
 - Visitors over IPv6 are refused by an app with IP rules. Apps cannot reach addresses that have only IPv6.
 - Changing a site can still lose a rare request on a busy server.
 - A build on GitHub's machines worked in a real deploy on 1 January: live 39 seconds after the push. It
@@ -129,11 +134,15 @@ Keeping backups by day, week and month was planned for after the beta, but is al
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.5**, made from 22caaa83 on 1 January for Intel and ARM,
-  with the downloads of the `podnest` program. It takes 124 MB, the limit is 150 MiB. It holds everything
-  up to engine batch 30. The one-line install worked on six fresh servers. On the real server the update
-  lost no visit, and the check for security holes, the message for a failed job and the terminal that
-  stays passed a real try. Going back to the version before was not tried there.
+- The newest public preview is **0.1.5-preview.6**, made from cff04f90 on 1 January for Intel and ARM. The
+  downloads of the `podnest` program and the Git tag are from 4812570d, tried on five systems. It takes
+  125 MB, the limit is 150 MiB. It holds everything up to engine batch 33 and core batch 53. The one-line
+  install worked on six fresh servers.
+- On the real server the update to it lost no visit to an app. Files from Git LFS with the real GitHub, and
+  deploying all apps at once, passed there. Looking for new commits without a webhook was tried with the
+  real GitHub on 1 January: a merge was found by the next look, was live 11 seconds after that look, and was
+  deployed only once. The disk was never full enough to be cleaned. Going back to the version before was not
+  tried.
 - Previews of pull requests were tried with the real GitHub on 1 January, for an app and a Compose
   project: in under 40 seconds, and gone 3 seconds after closing. Only the comment on the pull request was
   not tried.
@@ -147,10 +156,9 @@ Keeping backups by day, week and month was planned for after the beta, but is al
 
 ## What to do next
 
-1. Publish the sixth preview when its tests are green, and update the test server.
-2. Try there what is new: Git LFS and looking for new commits with the real GitHub, cleaning the disk, and
-   deploying all apps at once.
-3. Land engine batch 34, then `batch/core-54`, one after the other.
+1. Land engine batch 35.
+2. Run the skipped tests, find the cause of each failure, and let GitHub run the safe ones.
+3. Land deploy keys, the backup plan for one-click services and the off switches, each after a review.
 4. Review 488 and land it. A mistake there deletes good backups.
 5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give.
