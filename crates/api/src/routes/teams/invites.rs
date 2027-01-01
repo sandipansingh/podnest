@@ -170,7 +170,10 @@ async fn create_invite(
     let (email, team_id) = (invite.email.clone(), invite.team_id.clone());
     if !plan.plan {
         // Refuses whoever may not invite, before it counts as an email to this address.
-        podnest_actions::preview(&state.cx, &caller.actor, invite.clone()).await?;
+        if podnest_actions::preview(&state.cx, &caller.actor, invite.clone()).await.is_err() {
+            // The same refusal again, which this writes in the history.
+            return caller.change(&state, plan, invite).await;
+        }
         mail::count(&state, &email, std::slice::from_ref(&caller.actor.id))?;
     }
     let url = invite.url().to_owned();

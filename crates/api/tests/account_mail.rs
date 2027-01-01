@@ -662,6 +662,9 @@ async fn an_invite_arrives_by_email_if_somebody_asks_for_it() {
             let refused = install.post(&member, "/invites", new("more@example.com", true)).await;
             refused.fails(403, "forbidden");
         }
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let refused = events.iter().filter(|event| event.action == "invites.create.refused");
+        assert_eq!(refused.count(), 3, "{events:?}");
         for _ in 0..3 {
             install.post(&owner, "/invites", new("more@example.com", true)).await.is(200);
         }
