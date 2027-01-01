@@ -51,6 +51,11 @@ test('an app is made on the chosen server', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Create without deploying' }).click()
   await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
   expect(await serverOf(page, podnest, 'Web')).toBe(paris)
+  const details = page.getByRole('region', { name: 'Details' })
+  await expect(details.getByRole('link', { name: 'Paris' })).toHaveAttribute(
+    'href',
+    `/servers/${paris}`,
+  )
 })
 
 test('a database is made on the chosen server', async ({ page, podnest }) => {
@@ -134,6 +139,14 @@ test('with one server there is nothing to choose', async ({ page, podnest }) => 
     await expect(page.getByLabel('Name', { exact: true })).toBeVisible()
     await expect(page.getByLabel(label, { exact: true })).toHaveCount(0)
   }
+
+  await page.goto(`${podnest.url}/projects/${project}/new-app`)
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/web')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  const details = page.getByRole('region', { name: 'Details' })
+  await expect(details.getByText('Limits')).toBeVisible()
+  await expect(details.getByText('Server', { exact: true })).toHaveCount(0)
 })
 
 test('without "Runs apps" on its own server, the other one is taken', async ({ page, podnest }) => {

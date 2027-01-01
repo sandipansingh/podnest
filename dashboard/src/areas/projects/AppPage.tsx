@@ -10,6 +10,7 @@ import {
   type LucideIcon,
   Package,
   Rocket,
+  Server,
 } from 'lucide-react'
 import { type ReactNode, useEffect } from 'react'
 import { useCan } from '../../api/access'
@@ -27,6 +28,7 @@ import { PanelDeploys } from '../map/PanelDeploys'
 import { PendingChanges } from '../pending-changes/PendingChanges'
 import { useEnvironments, useRefresh } from './data'
 import { NoAddress, reachOf } from './Reach'
+import { useRunsOn } from './runs-on'
 import { sourceName } from './source'
 import { appTabs, TabLinks, Trail } from './tabs'
 import { stateOfApp } from './words'
@@ -179,6 +181,7 @@ function Overview({ app, project, base }: { app: Service; project: Project; base
 function Details({ app, project, base }: { app: Service; project: Project; base: string }) {
   const environments = useEnvironments(project.id)
   const environment = environments.data?.find(({ id }) => id === app.environment_id)
+  const server = useRunsOn(app.server_id)
   const { source } = app
   const { memory_mb, cpu_milli } = app.settings as AppSettings
   return (
@@ -232,6 +235,13 @@ function Details({ app, project, base }: { app: Service; project: Project; base:
         {environment && (
           <Item icon={Layers} title="Environment">
             {environment.name}
+          </Item>
+        )}
+        {server && (
+          <Item icon={Server} title="Server">
+            <Link to={`/servers/${server.id}`} className="break-all hover:underline">
+              {server.name}
+            </Link>
           </Item>
         )}
         <Item icon={Gauge} title="Limits">
