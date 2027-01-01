@@ -54,9 +54,8 @@ pub(super) async fn from_live(
         };
         live.settings.run_once.iter().filter(is_same).cloned().collect()
     });
-    settings.own_volumes = live
-        .as_ref()
-        .is_none_or(|live| live.settings.own_volumes || !live.project.shares_volumes());
+    let is_first = found.service.live_deploy_id.is_none();
+    settings.own_volumes = gets_own_volumes(is_first, live.as_ref());
     settings.not_a_website = None;
     settings.guessed_page = false;
     if settings.web.is_empty()
@@ -71,6 +70,13 @@ pub(super) async fn from_live(
         settings.guessed_page = !live.is_some_and(|live| live.web.contains(&web));
         settings.web.push(web);
     }
+}
+
+/// Whether a volume without a name gets its own place, although another volume has the usual one. A
+/// live version that cannot be read may have its data there, so then nothing moves.
+fn gets_own_volumes(is_first: bool, live: Option<&Version>) -> bool {
+    let is_apart = |live: &Version| live.settings.own_volumes || !live.project.shares_volumes();
+    live.map_or(is_first, is_apart)
 }
 
 async fn live(engine: &Engine, found: &Found) -> Option<Version> {
@@ -156,7 +162,28 @@ impl Guess {
 
 #[cfg(test)]
 mod tests {
+    use podnest_actions::areas::compose::Content;
+
     use super::*;
+
+    #[test]
+    fn volumes_only_move_apart_when_no_data_can_be_lost() {
+        let live = |own_volumes, volumes: &str| {
+            let compose = format!(
+                "services: {{ web: {{ image: a, volumes: {volumes} }} }}\n\
+                 volumes: {{ web-data: }}"
+            );
+            let content = Content { compose: compose.into(), ..Default::default() };
+            let settings = StackSettings { own_volumes, ..Default::default() };
+            Version::read("dep_1", settings, &content, Default::default()).unwrap()
+        };
+        let (shared, apart) = ("['web-data:/lib', /data]", "['web-data:/lib']");
+        assert!(gets_own_volumes(true, None), "the first version");
+        assert!(!gets_own_volumes(false, None), "a live one that cannot be read");
+        assert!(!gets_own_volumes(false, Some(&live(false, shared))));
+        assert!(gets_own_volumes(false, Some(&live(true, shared))));
+        assert!(gets_own_volumes(false, Some(&live(false, apart))));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn only_a_guessed_port_that_never_speaks_http_is_no_website() {
