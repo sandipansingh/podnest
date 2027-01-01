@@ -209,7 +209,7 @@ fn read_merge_request(message: MergeMessage) -> Result<Option<HookEvent>> {
         changed_at: moment(request.updated_at.as_deref()),
         labels: request.labels.map(|all| all.into_iter().map(|label| label.name).collect()),
         relabeled,
-        main,
+        main: message.project.default_branch,
     })))
 }
 

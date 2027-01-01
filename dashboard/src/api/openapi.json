@@ -1388,6 +1388,12 @@
       "ChangePreviewSettings": {
         "description": "What is left out stays as it is",
         "properties": {
+          "any_base": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "branches": {
             "oneOf": [
               {
@@ -2183,6 +2189,10 @@
         "allOf": [
           {
             "properties": {
+              "any_base": {
+                "description": "Whether pull requests into other branches than the one of the app get one too",
+                "type": "boolean"
+              },
               "branches": {
                 "$ref": "#/components/schemas/BranchPreviews"
               },
@@ -2228,7 +2238,8 @@
               "on",
               "branches",
               "comments",
-              "only_touched"
+              "only_touched",
+              "any_base"
             ],
             "type": "object"
           },
@@ -14237,6 +14248,10 @@
       },
       "PreviewSettings": {
         "properties": {
+          "any_base": {
+            "description": "Whether pull requests into other branches than the one of the app get one too",
+            "type": "boolean"
+          },
           "branches": {
             "$ref": "#/components/schemas/BranchPreviews"
           },
@@ -14282,7 +14297,8 @@
           "on",
           "branches",
           "comments",
-          "only_touched"
+          "only_touched",
+          "any_base"
         ],
         "type": "object"
       },
