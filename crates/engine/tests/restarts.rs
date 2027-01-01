@@ -6,23 +6,31 @@
 //! | Restart during the switch | `an_interrupted_switch_is_finished` in `repair.rs` |
 //! | Deploys were waiting | here |
 //! | A push arrived while down | `a_push_while_podnest_was_off_is_found` in `git.rs` |
-//! | A scheduled backup was missed or cut off | with the backups |
-//! | A user's scheduled task was missed | with the cron jobs |
+//! | A scheduled backup was missed or cut off | `a_plan_makes_missed_backups_once_and_keeps_the_wanted_number` and `a_backup_that_was_cut_off_is_made_again_or_deleted` in `backups.rs` |
+//! | A user's scheduled task was missed | `a_job_that_was_missed_is_skipped_or_runs_once_late`, `a_late_run_waits_until_its_app_is_back` and `a_command_is_not_started_again_after_a_restart` in `crons.rs` |
 //! | An app started before its database | here |
 //! | Many apps start at once on a small server | here |
 //! | A volume's disk is not mounted yet | `a_database_never_starts_on_an_empty_volume` in `databases.rs` |
-//! | Podnest's database is damaged | with the check of the database |
+//! | Podnest's database is damaged | here, `damage.rs` in `crates/db`, and `install/tests/on-server.sh` |
 //! | Restart during a Podnest update | `install/tests/on-server.sh` |
 //! | Certificates | here |
 //! | The server's address changed | here |
 //! | A container keeps crashing | here |
 //! | Another managed server restarts | `a_lost_server_is_reported` in `servers.rs`, `a_lost_server_sends_one_alert_and_nothing_about_its_sites` in `monitoring.rs` |
-//! | The server is lost for good | with the backups |
+//! | The server is lost for good | `apps_and_databases_come_back_on_a_new_server` in `backups_own.rs` |
 
 mod world;
 
-use std::{net::Ipv4Addr, time::Duration};
+use std::{
+    net::Ipv4Addr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
+use podnest_core::Config;
 use podnest_db::{
     entities::{jobs, notification_targets, services},
     kinds::DeployState,
@@ -31,9 +39,16 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::repair::{Machine, after_start, look_for_crashes, repair};
+use podnest_engine::{
+    host::LocalHost,
+    repair::{Machine, after_start, look_for_crashes, repair},
+    routes::Caddy,
+    servers::Servers,
+    start,
+};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
+use tokio_util::sync::CancellationToken;
 use world::{SITE, World, docker, run};
 
 const NEEDS_FILE: &str = "FROM busybox:1.37\nCOPY . /app\nCMD wget -q -O /dev/null \
@@ -373,5 +388,72 @@ fn the_owner_hears_about_each_restart_of_the_server_once() {
         assert_eq!(told[0]["event"], "server.restarted");
         assert_eq!(told[0]["at_ms"], 1_798_675_200_000_i64);
         assert_eq!(told[0]["text"], "Podnest and all 2 sites are back.");
+    });
+}
+
+/// Asks engine over its socket how it is.
+async fn health(socket: &std::path::Path) -> Value {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::UnixStream,
+    };
+    let Ok(mut stream) = UnixStream::connect(socket).await else { return Value::Null };
+    stream.write_all(b"GET /health HTTP/1.0\r\nHost: engine\r\n\r\n").await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+#[test]
+fn a_damaged_database_stops_podnest_but_not_the_sites() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("one");
+        app.deploy().await;
+        let db = &world.cx.db;
+        // The first look made it.
+        wait_for("a copy", async || !db.copies().unwrap().is_empty()).await;
+        // It does not hold the deploy yet, so here is a newer one.
+        let good = db.copy("podnest-9", 4).await.unwrap().unwrap();
+
+        let broken = tempfile::tempdir().unwrap();
+        let file = broken.path().join("podnest.db");
+        std::fs::write(&file, vec![0xAA; 9000]).unwrap();
+        let config = Config {
+            data_dir: broken.path().to_owned(),
+            database_url: format!("sqlite://{}", file.display()),
+            engine_socket: broken.path().join("engine.sock"),
+            ..Config::default()
+        };
+        let host = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &config));
+        let (stop, socket) = (CancellationToken::new(), config.engine_socket.clone());
+        let looked = Arc::new(AtomicBool::new(false));
+        let looks = looked.clone();
+        let look: podnest_engine::start::Look = Arc::new(move |_| {
+            looks.store(true, Ordering::Relaxed);
+            Box::pin(async { Ok(()) })
+        });
+        let token = stop.clone();
+        let caddy = Caddy::new(config.caddy_socket.clone());
+        let servers = Arc::new(Servers::new(world.cx.clone(), config.clone(), host.clone(), caddy));
+        let engine =
+            tokio::spawn(async move { start::run(&config, host, servers, look, token).await });
+        wait_for("the reason", async || {
+            health(&socket).await["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("podnest-admin restore-database"))
+        })
+        .await;
+        assert!(!looked.load(Ordering::Relaxed), "it worked with a damaged database");
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+
+        // Engine goes on by itself once a good copy is there.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::copy(good, &file).unwrap();
+        wait_for("engine", async || health(&socket).await["status"] == "ok").await;
+        assert!(looked.load(Ordering::Relaxed));
+        stop.cancel();
+        engine.await.unwrap().unwrap();
     });
 }

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use bytes::{Bytes, BytesMut};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use podnest_core::{Error, Result, Secret};
 use reqwest::{Client, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
@@ -12,6 +13,13 @@ use crate::{
     Settings,
     network::{Reach, Unreachable},
 };
+
+/// The longest answer that is read, in bytes, unless a caller sets another limit.
+const MOST: usize = 16 * 1024 * 1024;
+
+/// The longest list, in pages and in items.
+const MOST_PAGES: usize = 5_000;
+const MOST_ITEMS: usize = 500_000;
 
 /// Sends requests for one provider. Every error names the provider, and none holds a setting.
 ///
@@ -97,10 +105,43 @@ impl Http {
 
     pub(crate) async fn json<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
         let answer = self.send(request).await?;
-        let bytes = answer.bytes().await.map_err(|error| self.failed(error))?;
+        let bytes = self.body(answer).await?;
         // The error of serde can quote the answer, so it is left out.
         serde_json::from_slice(&bytes)
             .map_err(|_| self.error("gave an answer that Podnest does not understand."))
+    }
+
+    /// The whole answer, if it is not longer than usual.
+    pub(crate) async fn body(&self, answer: Response) -> Result<Bytes> {
+        self.up_to(answer, MOST).await
+    }
+
+    /// The whole answer, if it has at most `most` bytes. Use this, `body`, `text` or `json` of `Http`
+    /// for every answer, never those of `Response`.
+    pub(crate) async fn up_to(&self, mut answer: Response, most: usize) -> Result<Bytes> {
+        let mut body = BytesMut::new();
+        while let Some(piece) = answer.chunk().await.map_err(|error| self.failed(error))? {
+            if body.len() + piece.len() > most {
+                return Err(self.error("gave an answer that is too long."));
+            }
+            body.extend_from_slice(&piece);
+        }
+        Ok(body.freeze())
+    }
+
+    /// Like `body`, for an answer in XML.
+    pub(crate) async fn text(&self, answer: Response) -> Result<String> {
+        let body = self.body(answer).await?;
+        // Some start with a mark that says it is UTF-8.
+        Ok(String::from_utf8_lossy(&body).trim_start_matches('\u{feff}').to_owned())
+    }
+
+    /// Call it after each page of a list, with all pages and items so far.
+    pub(crate) fn check_length(&self, pages: usize, items: usize) -> Result<()> {
+        if pages > MOST_PAGES || items > MOST_ITEMS {
+            return Err(self.error("gave a list that is too long."));
+        }
+        Ok(())
     }
 
     /// The provider's own words, but only for the first team. Any other could use them to read
@@ -211,6 +252,7 @@ pub(crate) fn set_login(url: &mut Url, username: &str, password: &Secret) -> Res
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
     use super::*;
@@ -274,6 +316,42 @@ mod tests {
     #[tokio::test]
     async fn a_long_error_is_cut() {
         assert!(answer(500, &"ä".repeat(100_000)).await.public_message().len() < 1_000);
+    }
+
+    /// A provider that answers with `size` bytes, without saying before how many there are.
+    async fn endless(size: usize) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let _ = socket.read(&mut [0; 4096]).await.unwrap();
+                    let start = b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n";
+                    socket.write_all(start).await.unwrap();
+                    for _ in 0..size / 1024 {
+                        if socket.write_all(&[b' '; 1024]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_read_only_up_to_its_limit() {
+        let http = http();
+        let url = endless(64 * 1024).await;
+        let answer = http.send(http.get(&url)).await.unwrap();
+        assert_eq!(http.up_to(answer, 64 * 1024).await.unwrap().len(), 64 * 1024);
+        let answer = http.send(http.get(&url)).await.unwrap();
+        let error = http.up_to(answer, 64 * 1024 - 1).await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+
+        let url = endless(MOST + 1024).await;
+        let error = http.json::<serde_json::Value>(http.get(&url)).await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
     }
 
     #[tokio::test]
