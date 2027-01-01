@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 10:40 IST (05:10 UTC)**, at `main` 45d66546.
+Last refreshed: **1 January 2027, 10:59 IST (05:29 UTC)**, at `main` 4f2914c1.
 It is refreshed every hour while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -57,7 +57,8 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/work-42` (PR 491) | 489 | Engine batch 35. GitHub's full check runs until about 11:05 IST. **Lands next** |
+| `batch/work-42` (PR 491) | 489 | Engine batch 35. In GitHub's full check all but two parts are green, the last end at about 11:05 IST. **Lands next** |
+| Core batch 55, not pushed yet | 488, 495 | Being reviewed once more |
 
 Engine batch 34 and core batch 54 are in `main`. Two tests failed once before that, and nobody knows why
 yet: `a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5 seconds after
@@ -68,20 +69,21 @@ only make it wait longer.
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 488 | `o288n2` | Backup plans that keep by day, week and month | Being reviewed a second time, a draft | Its full checks, then an engine batch. Only if both are done by 3 January |
+| 488 | `o288n2` | Backup plans that keep by day, week and month | Cleared after a second look | Engine tests run until about 11:15 IST, then core batch 55 |
 | 489 | `u5u2d0` | A second message when more apps get no new certificate | Cleared | Engine batch 35 |
-| 493 | `0ragop` | The website says what the code does: API-only mode is planned, apps have graphs | Only `site/` | Screens Integrator |
+| 495 | `j5nqfz` | A workflow `long` runs most of the skipped tests on GitHub, every night and by hand | Open | Core batch 55 |
+| None yet | `mnhskl` | One-click services: the right version of 12, Metabase and Deluge are back, a trial through Podnest | Not yet | Its author runs the trial on Intel and ARM |
 
 ## What is left
 
 **Not built.** The [roadmap](roadmap.md) names these, but the code does not have them:
 
-| What | State on 1 January, 10:40 IST |
+| What | State on 1 January, 11:00 IST |
 |---|---|
-| Deploy keys: an own SSH key for a Git repository | Being built |
+| Deploy keys: an own SSH key for a Git repository | The key and the SSH connection are written, their tests run |
 | API-only mode | Built if it stays small, otherwise planned |
 | A backup plan that is made when a one-click service is installed | Being built |
-| An off switch for features that are not proven by 3 January. Only Docker Swarm has one | Being built |
+| An off switch for features that are not proven by 3 January. Only Docker Swarm has one | Written in the server, its tests run. The dashboard is next |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
 platforms for, and approved all of it. The list and its order are in the private pack. Ideas marked "after
@@ -110,21 +112,24 @@ Keeping backups by day, week and month was planned for after the beta, but is al
 
 ## Known gaps
 
-- **GitHub never runs 64 tests**, because they are marked `ignored`: 76 are, and the full check runs 9
-  of them, `buildpacks.yml` three more. Among those it skips are 14 in `second_server.rs` (moving services),
+- **GitHub never runs 64 tests**, because they are marked `ignored`: 76 are, and the full check runs 9 of
+  them, `buildpacks.yml` three more. Among those it skips are 14 in `second_server.rs` (moving services),
   13 in `server_safety.rs` (firewall, SSH, updates, CrowdSec), 10 in `spread.rs` (one app on several
-  servers), and 4 in `done.rs`, which are checks of the design's own list (among them low memory and a full
-  disk). So moving services with data, one app on several servers and the safety settings of a server are
-  proven only when somebody starts these tests by hand. They need more Dockers, privileged containers or
-  Debian's package server. A thread runs all of them now, and they must run again on the commit of the
-  feature stop.
+  servers), and 4 in `done.rs`, which are checks of the design's own list (among them low memory and a
+  full disk). So moving services with data, one app on several servers and the safety settings of a server
+  are proven only when somebody starts these tests by hand. They need more Dockers, privileged containers
+  or Debian's package server. A thread runs all of them now. So far all of `server_safety.rs` (13),
+  `crons.rs` (2), Dragonfly and libSQL passed on the `main` of 10:40 IST. They must run again on the
+  commit of the feature stop.
 - One app on several servers, moves with data and backups of volumes were never tried on real servers. An
   app is offline while its volumes are copied.
 - Graphics cards were never tried with a real card.
 - Not tried on a real server: a restart, a second server, a separate build server, a tunnel without a public
   address, and the renewal of a certificate over DNS.
   Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
-- No backup ever went to a real storage account. Updating over several versions at once is being tried now.
+- No backup ever went to a real storage account. Updates from the first and second preview straight to the
+  newest worked in one step, with SQLite and PostgreSQL, and so did going back. One finding about apps
+  made after such an update is being looked at.
 - One-click services were start-tested outside Podnest, mostly on Intel. The 20 most used are now installed
   through Podnest itself.
 - Visitors over IPv6 are refused by an app with IP rules. Apps cannot reach addresses that have only IPv6.
