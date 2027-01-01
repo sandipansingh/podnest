@@ -258,7 +258,7 @@ function Output({ text }: { text: string }) {
   useEffect(() => {
     const element = lines.current
     if (element && atEnd.current) element.scrollTop = element.scrollHeight
-  }, [text])
+  })
   return (
     <pre
       ref={lines}
