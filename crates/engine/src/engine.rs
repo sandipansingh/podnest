@@ -12,6 +12,7 @@ use crate::{
     deploy::checking::Checking,
     domains::{self, Outside},
     host::Host,
+    outside_sites,
     repair::Memory,
     routes::{Caddy, Certificate, Site, Tls},
     servers::{Places, Servers},
@@ -56,6 +57,7 @@ pub struct Engine {
     /// already leads visitors to them.
     pub(crate) soon: std::sync::Mutex<HashMap<String, String>>,
     pub(crate) checking: Checking,
+    pub(crate) outside_sites: outside_sites::Memory,
     /// The certificates that the Caddy of a server refused: the ID and the chain.
     pub(crate) refused: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
@@ -89,6 +91,7 @@ impl Engine {
             routing: Mutex::default(),
             soon: std::sync::Mutex::default(),
             checking: Checking::default(),
+            outside_sites: outside_sites::Memory::default(),
             refused: Mutex::default(),
         }
     }

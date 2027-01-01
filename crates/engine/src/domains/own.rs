@@ -75,6 +75,11 @@ pub async fn check(engine: &Engine, names: &OwnDomains) -> Result<Vec<OwnName>> 
     Ok(vec![dashboard, apps])
 }
 
+/// Looks at one other name that is to lead to this server.
+pub(crate) async fn check_name(engine: &Engine, host: &str) -> Result<OwnName> {
+    Ok(Server::find(engine, LOCAL_SERVER, std::iter::empty(), false).await?.own(host).await)
+}
+
 impl Server<'_> {
     async fn own(&self, host: &str) -> OwnName {
         let brought = self.own.iter().any(|own| own.facts.covers(host));

@@ -32,6 +32,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         gate::APPLY,
+        outside_sites,
         services::{Found, Reach},
         site_rules::{self, certificates},
         system::dashboard_names,
@@ -151,6 +152,10 @@ impl Action for CreateDomain {
             if let Some(error) = taken(tx, &there, &found).await? {
                 return Err(error);
             }
+        }
+        if outside_sites::has(&**tx, &wanted.host).await? {
+            let message = format!("{} is already in use on this install.", wanted.host);
+            return Err(Error::invalid("host", message));
         }
         if below_of_others(&**tx, &wanted.host, &found.place.project.team_id).await? {
             return Err(star::in_the_way(&wanted.host));
