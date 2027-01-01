@@ -3605,6 +3605,17 @@
             "description": "True if it is a file that apps open themselves, such as SQLite",
             "type": "boolean"
           },
+          "misplaced": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MisplacedData",
+                "description": "Set if its data is not in its volume, so it would be lost with its container. Podnest then\nrefuses changes to it. Make a backup, and restore it into a new database"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "problem": {
             "description": "Why the last change failed. After an update that failed, the version from before goes on",
             "type": [
@@ -7731,6 +7742,19 @@
           "name",
           "role_id"
         ],
+        "type": "object"
+      },
+      "MisplacedData": {
+        "description": "An image that keeps the data in another folder than the version that is set",
+        "properties": {
+          "version": {
+            "description": "The main version that the new database needs. Empty if the image does not say it",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "MoveService": {

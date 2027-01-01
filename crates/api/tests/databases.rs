@@ -10,7 +10,7 @@ use common::Web;
 use futures_util::{SinkExt, StreamExt};
 use podnest_actions::{
     Outcome,
-    areas::databases::{CreateDatabase, NewDatabase, Upgrade},
+    areas::databases::{CreateDatabase, Misplaced, NewDatabase, Upgrade, note_misplaced},
     run,
     testing::Team,
 };
@@ -270,7 +270,7 @@ async fn a_database_is_a_service() {
         assert_eq!(service["url"], Value::Null);
         let shown = |state: &str, problem: Value| {
             json!({ "engine": "postgres", "engine_name": "PostgreSQL", "version": "17", "is_file": false,
-                "state": state, "problem": problem })
+                "state": state, "problem": problem, "misplaced": null })
         };
         assert_eq!(service["database"], shown("starting", Value::Null));
         let end = async |state, error: Option<&str>| {
@@ -290,6 +290,13 @@ async fn a_database_is_a_service() {
         end(JobState::Done, None).await;
         let list = web.call(&owner, "GET /services", Value::Null).await.is(200);
         assert_eq!(list["items"][0]["database"], shown("running", Value::Null));
+        let outside = Misplaced { version: Some("17".into()) };
+        note_misplaced(&web.cx.db, &*web.cx.clock, id, Some(&outside)).await.unwrap();
+        let warned = read().await.is(200);
+        assert_eq!(warned["database"]["misplaced"], json!({ "version": "17" }));
+        assert_eq!(warned["database"]["state"], "running");
+        note_misplaced(&web.cx.db, &*web.cx.clock, id, None).await.unwrap();
+        assert_eq!(read().await.is(200)["database"], shown("running", Value::Null));
         let connection = format!("GET /databases/{id}/connection");
         let connection = web.call(&owner, &connection, Value::Null).await.is(200);
         assert_eq!(connection["url_without_password"], "postgres://app:PASSWORD@shop-db:5432/shop");

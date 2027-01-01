@@ -23,6 +23,7 @@ import {
   usePlaces,
 } from './data'
 import { isStopped, limitsOf } from './form'
+import { MoveData } from './MoveData'
 import { StateLabel, Waits } from './parts'
 import { tabsOf } from './tabs'
 import { kindOf, memoryText, processorText } from './words'
@@ -69,7 +70,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
   const { tab: path } = useParams({ strict: false })
   const can = useCan()
   const [waits, setWaits] = useState(false)
-  const { state, problem, engine } = database.database
+  const { state, problem, misplaced, engine } = database.database
   const base = `/databases/${database.id}`
   const tabs = tabsOf(database)
   const [first, ...others] = tabs
@@ -110,6 +111,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
             {problem}
           </p>
         )}
+        {misplaced && <MoveData version={misplaced.version} />}
         {waits && <Waits />}
         <Note app={database} team_id={place?.project.team_id} />
         <DatabaseFacts database={database} />

@@ -6,6 +6,7 @@
 
 pub(crate) mod download;
 mod jobs;
+mod misplaced;
 mod place;
 mod port;
 pub mod tunnel;

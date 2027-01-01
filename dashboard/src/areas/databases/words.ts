@@ -56,3 +56,10 @@ const optionExamples: Record<string, string> = {
 }
 
 export const optionExample = (engine: string) => optionExamples[engine] ?? 'maxclients = 500'
+
+/** What a database needs so that the data of one with a wrong image fits into it. */
+export function newDatabaseWith(version?: string | null) {
+  return version
+    ? `with version ${version} and the same image`
+    : 'with the version of its data, and an image that is made from the official one'
+}
