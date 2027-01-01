@@ -49,8 +49,8 @@ impl Action for CreateDeployHook {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        if found.service.kind != ServiceKind::App {
-            return Err(Error::conflict("Only an app can have deploy hooks."));
+        if !matches!(found.service.kind, ServiceKind::App | ServiceKind::Compose) {
+            return Err(Error::conflict("Only an app or a Compose project has deploy hooks."));
         }
         let after = describe(&clean_name(&self.name)?, &self.service_id);
         Ok(Change { after, ..Default::default() })

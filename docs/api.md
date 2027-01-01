@@ -42,7 +42,7 @@ Errors always have one shape:
 ## Routes
 
 `CRUD` means list, create, read, change and delete. Invites, SCIM tokens
-and deploy hooks cannot be changed, only made, listed and deleted. Files have no ID, so they are read,
+and deploy hooks are only made, listed and deleted (of a deploy hook, `PUT` says whether it may choose the version). Files have no ID, so they are read,
 saved and deleted with `?path=`.
 
 | Area | Routes |

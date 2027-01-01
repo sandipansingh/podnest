@@ -77,7 +77,34 @@ other program calls it with `POST`:
 curl -X POST https://deploy.example.com/api/v1/hooks/deploy/YOUR-TOKEN
 ```
 
-Anyone who has the address can deploy the app, so keep it private.
+Anyone who has the address can deploy the app, so keep it private. Compose projects can have deploy
+hooks too.
+
+The program can say what the deploy is. The list of deploys then shows that message:
+
+```sh
+curl -X POST https://deploy.example.com/api/v1/hooks/deploy/YOUR-TOKEN \
+  -H "Content-Type: application/json" -d '{ "message": "Release 4.2" }'
+```
+
+### Choose the version
+
+A program that builds images can also say which one to run. This is off until you allow it: tick **May
+choose the tag of the image** at the deploy hook. For an app from Git the same tick is called **May
+choose the commit**.
+
+| Send | What happens |
+|---|---|
+| `{ "tag": "4.2" }` | The app runs its image with this tag, and keeps it for later deploys. The name of the image never changes. |
+| `{ "commit": "3f2a91c…" }` | This commit is deployed. It must be on the app's branch, or the deploy fails. |
+
+Podnest ignores every message that has anything else in it, and deploys the newest version, as
+programs such as a CMS expect. Without the tick, a message with a `tag` or `commit` is refused.
+
+### Docker Hub
+
+Use the address as a webhook of your repository at Docker Hub. Podnest then deploys only when the tag
+that the app uses was pushed, and ignores the others.
 
 ## From the API, with a message
 
