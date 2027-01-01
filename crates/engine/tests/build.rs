@@ -881,7 +881,7 @@ fn a_website_is_built_with_the_commands_and_the_folder_of_the_settings() {
         let build = |request: &mut BuildRequest, names: [&str; 3]| {
             let values = [
                 "echo from >word",
-                "mkdir out && cat word >out/index.html && ls -a >>out/index.html",
+                "mkdir out && cat word >out/index.html && ls -a >>out/index.html && echo lost >out/404.html",
                 "out",
             ];
             for (name, value) in names.into_iter().zip(values) {
@@ -910,7 +910,12 @@ fn a_website_is_built_with_the_commands_and_the_folder_of_the_settings() {
             let page = site.answer().await.unwrap();
             assert!(page.contains("from") && page.contains("package.json"), "{start}: {page}");
             let other = site.get("/about/us").await.unwrap();
-            assert!(other.contains("package.json"), "{start}: {other}");
+            // Railpack has its own rules, which do not know this page.
+            let (status, text) = match start {
+                "RAILPACK" => ("HTTP/1.0 200", "package.json"),
+                _ => ("HTTP/1.0 404", "lost"),
+            };
+            assert!(other.starts_with(status) && other.contains(text), "{start}: {other}");
         }
     });
 }

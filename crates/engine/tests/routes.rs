@@ -24,6 +24,7 @@ const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"},"apps":{
 
 /// Answers with its name. /headers repeats the request's headers, /slow takes 5 seconds, /stream sends two parts 2 seconds apart, /echo
 /// switches to a raw connection that repeats what it gets, as a WebSocket would. /assets/ and /api/ have a long text.
+/// /dated has an old date, as the files of a website do.
 const APP: &str = r#"
 import sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +57,9 @@ class App(BaseHTTPRequestHandler):
         if long: self.send_header("Content-Type", "text/javascript; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Robots-Tag", "all")
+        if self.path.startswith("/dated"): self.send_header("Last-Modified", "Thu, 01 Jan 2004 00:00:00 GMT")
+        if self.path == "/dated/kept": self.send_header("Cache-Control", "max-age=60")
+        if self.path == "/dated/expires": self.send_header("Expires", "Thu, 01 Jan 2037 00:00:00 GMT")
         self.end_headers()
         self.wfile.write(body)
 class Server(ThreadingHTTPServer):
@@ -677,6 +681,28 @@ async fn a_sites_headers_replace_the_apps() {
     let answer = world.answer("site.test", "/").await.unwrap();
     let all: Vec<_> = answer.headers().get_all("x-robots-tag").iter().collect();
     assert_eq!(all, ["noindex"]);
+}
+
+/// Podnest gives files made-up, old dates. A browser may keep an old page for years without asking.
+#[tokio::test(flavor = "multi_thread")]
+async fn browsers_ask_again_for_a_page_with_only_a_date() {
+    let world = world_with("one").await;
+    let app = world.app("site.test", "prod", "one");
+    let mut own = Site { host: "own.test".into(), ..app.clone() };
+    own.headers.insert("Cache-Control".into(), "max-age=5".into());
+    world.caddy.apply(&[app, own], &Tls::Off).await.unwrap();
+    for (host, path, wanted) in [
+        ("site.test", "/dated", &["no-cache"][..]),
+        // What the app or its owner says stays.
+        ("site.test", "/dated/kept", &["max-age=60"]),
+        ("site.test", "/dated/expires", &[]),
+        ("site.test", "/", &[]),
+        ("own.test", "/dated", &["max-age=5"]),
+    ] {
+        let answer = world.answer(host, path).await.unwrap();
+        let all: Vec<_> = answer.headers().get_all("cache-control").iter().collect();
+        assert_eq!(all, wanted, "{host}{path}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -43,7 +43,9 @@ pub use source::{
 };
 pub(crate) use source::{file, folder};
 pub use ssh::{SshKey, host_key};
-pub(crate) use static_site::{DOCKERFILE as STATIC_DOCKERFILE, caddyfile as static_caddyfile};
+pub(crate) use static_site::{
+    DOCKERFILE as STATIC_DOCKERFILE, built_caddyfile, caddyfile as static_caddyfile,
+};
 pub use upload::{LARGEST_UPLOAD, unpack};
 
 /// How long BuildKit stays awake after the last build.
