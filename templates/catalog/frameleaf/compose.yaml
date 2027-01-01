@@ -22,6 +22,7 @@ services:
     stop_grace_period: 10s
     healthcheck:
       disable: false
+    mem_limit: 6g
   frameleaf-machine-learning:
     image: ghcr.io/frameleaf/frameleaf-machine-learning:frameleaf-v1.2.3
     restart: unless-stopped
@@ -51,6 +52,7 @@ services:
       interval: 30s
       start_period: 5m
       start_interval: 5s
+    mem_limit: 6g
 volumes:
   frameleaf-library: null
   frameleaf-model-cache: null

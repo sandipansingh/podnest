@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "litellm": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

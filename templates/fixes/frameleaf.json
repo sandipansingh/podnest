@@ -1,0 +1,12 @@
+{
+  "compose": {
+    "services": {
+      "frameleaf": {
+        "mem_limit": "6g"
+      },
+      "frameleaf-database": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

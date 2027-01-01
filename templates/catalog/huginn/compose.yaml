@@ -28,6 +28,7 @@ services:
       ENABLE_SMOKESCREEN: "true"
     volumes:
       - huginn-mysql:/var/lib/mysql
+    mem_limit: 6g
   proxy:
     image: caddy:2-alpine
     restart: unless-stopped

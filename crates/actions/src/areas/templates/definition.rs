@@ -32,6 +32,9 @@ pub struct Definition {
     pub files: Vec<File>,
     /// The text of its Compose file.
     pub compose: String,
+    /// How much memory all its containers used in the last start test.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uses_mb: Option<u64>,
     /// Only a team's own templates set these two. `None` means the usual ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,

@@ -1,5 +1,6 @@
 //! One-click services, and the team's own templates.
 
+mod memory;
 mod own;
 
 use std::collections::BTreeMap;
@@ -60,6 +61,9 @@ pub struct TemplateDetails {
     pub checked_at: Option<i64>,
     /// Its Docker Compose file
     pub compose: String,
+    /// How much memory all its containers used right after the start in its last test. Empty if
+    /// nobody measured it
+    pub uses_mb: Option<u64>,
     /// Whether it has volumes, so that its data can be backed up
     pub keeps_data: bool,
     /// What a person can fill in. Passwords and addresses are made by Podnest
@@ -135,6 +139,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(list))
         .read(routes!(read))
+        .read(routes!(memory::read))
         .change::<templates::InstallTemplate>(routes!(install))
         .change::<UpdateTemplateService>(routes!(update))
         .change::<ChangeTemplateRegistries>(routes!(change_registries))
@@ -249,6 +254,7 @@ fn details(definition: Definition) -> TemplateDetails {
         variables: variables.collect(),
         docs: definition.docs.clone(),
         keeps_data: templates::keeps_data(&definition),
+        uses_mb: definition.uses_mb,
         compose: definition.compose.clone(),
         template: definition.into(),
         team_id: None,
@@ -291,6 +297,7 @@ async fn install(
             },
         });
     }
+    action.free_mb = memory::free_mb(&state, &action.server_id).await?;
     action.apps_domain.clone_from(&state.config.apps_domain);
     Ok(match caller.change(&state, plan, action).await? {
         ChangeAnswer::Done(Changed { value, audit_event_id }) => {

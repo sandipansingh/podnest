@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "tubesync": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

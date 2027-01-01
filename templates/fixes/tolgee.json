@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "tolgee": {
+        "mem_limit": "3g"
+      }
+    }
+  }
+}
