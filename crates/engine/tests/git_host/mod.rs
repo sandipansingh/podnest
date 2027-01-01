@@ -220,6 +220,19 @@ pub async fn answer(
         let ask = [("www-authenticate", "Basic realm=\"private\"")];
         return (StatusCode::UNAUTHORIZED, ask).into_response();
     }
+    // Files in Git LFS. A test puts them into the folder `lfs`.
+    if let Some(id) = path.strip_prefix("/acme/lfs/") {
+        return fs::read(serves.root.join("lfs").join(id)).unwrap().into_response();
+    }
+    if path.ends_with("/info/lfs/objects/batch") {
+        let wanted: Value = serde_json::from_slice(&body).unwrap();
+        let host = headers["host"].to_str().unwrap();
+        let objects = wanted["objects"].as_array().unwrap().iter().map(|object| {
+            let href = format!("http://{host}/acme/lfs/{}", object["oid"].as_str().unwrap());
+            json!({ "oid": object["oid"], "actions": { "download": { "href": href } } })
+        });
+        return axum::Json(json!({ "objects": objects.collect::<Vec<_>>() })).into_response();
+    }
     if let Some(start) = path.strip_prefix("/2.0/repositories/acme/shop/commit/") {
         let folder = serves.root.join("shop");
         let whole = crate::world::git(&folder, &["rev-parse", &format!("{start}^{{commit}}")]);
