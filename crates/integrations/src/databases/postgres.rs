@@ -120,7 +120,7 @@ SQL
 /// table: all of it belongs to the user of this database. Anything else that fails is an error.
 ///
 /// It runs as the database's user, because `psql` also runs programs that a file names.
-const IMPORT: &str = r#"
+pub(super) const IMPORT: &str = r#"
 set -e
 if [ "$(id -u)" = 0 ]; then exec su -s /bin/sh -c "$1" postgres import "$@"; fi
 user=$2 database=$3
