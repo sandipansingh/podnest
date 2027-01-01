@@ -18,9 +18,6 @@ the finished image is sent over. A server can also [build apps](/docs/apps/build
 
 If the server's SSH key changes, Podnest refuses to connect until you confirm the new fingerprint.
 
-Podnest reaches other servers over IPv4. For a server with only an IPv6 address, the check fails and
-says so.
-
 Only an owner of the first team can add a server that every team may use.
 
 ## Change the key of Podnest
@@ -37,6 +34,18 @@ if it leaked. Leave it if you or other programs sign in with it.
 
 If Podnest cannot sign in any more at all, change the key too: the server's page then shows a line to add
 to `.ssh/authorized_keys` there. Check the server again after that.
+
+## A server with only an IPv6 address
+
+Podnest reaches other servers over IPv4 at first. For a server with only an IPv6 address, the check
+fails and says so. If Podnest's own server has IPv6, run this there, then check the server again:
+
+```sh
+sudo podnest-admin ipv6 on
+```
+
+Podnest restarts for that, which cuts off a running deploy. Your sites keep running. To undo it, use
+`off` instead of `on`. Apps themselves still cannot reach addresses that have only IPv6.
 
 ## Choose where something runs
 

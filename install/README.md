@@ -29,8 +29,11 @@
 3. Copy the database and the scripts, then start the new version.
 4. If it does not answer, put the copy back and start the old version.
 
-A note in `updates/in-progress` says how far it got. If the server loses power, the service
-`podnest-recover` reads the note after the restart and goes back.
+A note in `updates/in-progress` says how far it got. If a step fails, such as the copy of the database, the
+script reads the note and goes back at once. If the server loses power, the service `podnest-recover` does so
+after the restart. If the script was killed, or going back failed, `podnest-room` does it within a minute, or as
+soon as the disk has space. Once the copy is back, the note only asks for a start, so that nothing puts the copy
+over newer work.
 
 `back` also returns Podnest's database, so deploys and settings made since the update are undone. It
 saves today's state first and prints the command that brings it back.
@@ -57,7 +60,8 @@ name, because browsers and programs may still send their sign-ins there.
 because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
 
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
-its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
+its socket. A second line, `automatic`, means that nobody asked. The server then leaves out the last version that
+did not start, whose name is in `updates/did-not-start`, and waits for the next one. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
 `update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
 `message` and `at`. `version` is the installed one. `tried` is the one to install, and empty until it is
 known. `web` sees that folder read-only, but it shares the database with
@@ -71,6 +75,13 @@ the dashboard. Behind a tunnel it refuses, because the server cannot tell whethe
 
 `stop-sites` keeps all visitors out, also of the dashboard, until `start-sites`. It takes Caddy's restart rule away
 and stops it. A stopped Caddy without that rule means "on purpose": Docker, `start` and updates leave it alone.
+
+`ipv6 on` adds `ipv6.yml` to `compose.yml`, which gives the network of `engine` IPv6, so that it reaches servers
+with only an IPv6 address. It is off at first, because Docker cannot make such a network where Linux has no IPv6,
+and then Podnest would not start. Docker also makes the server pass on IPv6 packets, and Linux then no longer
+listens to its router. So `podnest-admin` keeps it listening, in `/etc/sysctl.d/90-podnest-ipv6.conf`.
+`ipv6 off` removes that file, but the server passes on IPv6 packets until its next restart. A switch that was cut
+off is finished by `recover`, which `podnest-room` also runs each minute.
 
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 
@@ -149,7 +160,8 @@ install/tests/clean-system.sh                           # three systems side by 
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
-# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain
+# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain,
+# broken-updates, automatic-updates, ipv6 (needs a machine with IPv6, or it tries only the refusal)
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
 PODNEST_THROWAWAY=yes install/tests/real-server.sh start # on a rented, empty server: the public line, a restart and four power cuts. It says what else it needs

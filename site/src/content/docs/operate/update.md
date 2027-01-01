@@ -17,6 +17,11 @@ Hosted sites keep running. Podnest copies its database first. If the new version
 old one comes back by itself. You can also update in the dashboard: **Settings**,
 then **General**, on the **Updates** tab.
 
+**Automatic updates**, on the same tab, look for a new version once a day. From version 0.1.5-preview.8,
+one that did not start is left out and the next one is tried. The places under
+[Notifications](/docs/integrations/notifications/) that hear about `server.*` then also get a message
+when an update fails.
+
 A newer Caddy is not installed by itself, because it pauses all sites for some seconds:
 
 ```sh
