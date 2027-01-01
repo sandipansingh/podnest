@@ -44,7 +44,7 @@ export function Confirm(props: ConfirmProps) {
 export function UndoNotice() {
   const offered = useUndo()
   return (
-    <output className="fixed inset-x-4 bottom-4 z-10 mx-auto max-w-md">
+    <output className="fixed inset-x-4 bottom-4 z-30 mx-auto max-w-md">
       {offered && <Offer key={offered.eventId} {...offered} />}
     </output>
   )
