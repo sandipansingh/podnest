@@ -75,7 +75,8 @@ impl Asked {
             // Without it, the file comes from Git.
             if stack.sealed.is_some() {
                 let content = stack.open(cx, &service.id)?;
-                asked.compose_file = Some(mark([content.compose.expose()]));
+                let pasted = Some(content.compose.expose()).filter(|text| !text.is_empty());
+                asked.compose_file = pasted.map(|text| mark([text]));
                 let others = content.files.iter().chain(&content.raw);
                 asked.other_files =
                     Some(mark(others.flat_map(|(path, text)| [&**path, text.expose()])));

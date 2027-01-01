@@ -2334,9 +2334,9 @@
       "Changed_Shown": {
         "allOf": [
           {
-            "description": "Empty if the project comes from Git.",
             "properties": {
               "compose": {
+                "description": "Empty if the project comes from Git. The files are then its own, next to those from there.",
                 "type": "string"
               },
               "files": {
@@ -8245,7 +8245,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Files next to a pasted Compose file, by path. `${NAME}` in them is filled in",
+            "description": "Files next to the Compose file, by path. `${NAME}` in them is filled in. With Git they are used\ntogether with those of the repository, in place of one with the same path",
             "propertyNames": {
               "type": "string"
             },
@@ -16367,9 +16367,9 @@
         "type": "string"
       },
       "Shown": {
-        "description": "Empty if the project comes from Git.",
         "properties": {
           "compose": {
+            "description": "Empty if the project comes from Git. The files are then its own, next to those from there.",
             "type": "string"
           },
           "files": {
