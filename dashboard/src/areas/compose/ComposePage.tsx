@@ -18,6 +18,7 @@ import { ago, isRunning, lasted, statusOf, summaryOf, waitOf } from '../deploys/
 import { PartLogs } from '../logs/PartLogs'
 import { PendingChanges } from '../pending-changes/PendingChanges'
 import { useRefresh } from '../projects/data'
+import { useRunsOn } from '../projects/runs-on'
 import { sourceName } from '../projects/source'
 import { appTabs, TabLinks, Trail } from '../projects/tabs'
 import { settingsOf } from './form'
@@ -168,13 +169,22 @@ const placeOf = ({ service, project }: { service: Service; project: Project }) =
   environment_id: service.environment_id,
 })
 
-/** Where its file comes from. */
-function About({ service: { source } }: { service: Service }) {
+/** Where its file comes from, and the server it runs on if there are several. */
+function About({ service: { source, server_id } }: { service: Service }) {
+  const server = useRunsOn(server_id)
   const inGit = source?.kind === 'git' || source?.kind === 'github'
   return (
     <>
       Docker Compose · {inGit ? sourceName(source) : 'Pasted in'}
       {inGit && source.branch && ` · ${source.branch}`}
+      {server && (
+        <>
+          {' · Server '}
+          <Link to={`/servers/${server.id}`} className="break-all hover:underline">
+            {server.name}
+          </Link>
+        </>
+      )}
     </>
   )
 }
