@@ -4,6 +4,8 @@
 //! It asks nobody. It reads what `domains` found out and what the certificates say, and keeps
 //! nothing in memory.
 
+mod own;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use podnest_actions::{
@@ -21,6 +23,8 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use podnest_integrations::notifications::{Level, Notice};
+
+pub use own::check as check_own;
 
 use crate::{
     monitoring::trouble::{Subject, close, open},
@@ -189,11 +193,11 @@ fn at_domain(cx: &Cx, row: &domains::Model, check: &Check, looks: &mut Looks) {
     );
     add(
         "not_renewed",
-        match check.not_renewed_ends_at {
-            None => State::Fine,
+        // Caddy may just have begun to look after an old one that it still had.
+        match state(check.not_renewed_since) {
             // The domain has to lead here first, and that has a message.
-            Some(_) if check.away_since.is_some() => State::Unsure,
-            Some(_) => State::Wrong,
+            State::Wrong if check.away_since.is_some() => State::Unsure,
+            state => state,
         },
         notice(
             cx,

@@ -416,11 +416,12 @@ async fn the_next_app_hears_it_when_the_first_one_goes_to_the_bin() {
 async fn a_certificate_that_podnest_cannot_renew_is_reported_once() {
     both(async |db| {
         let shop = Shop::new(db).await;
-        let ends_at = shop.now() + 14 * DAY;
-        let set = |ends_at| shop.found.lock().unwrap().not_renewed_ends_at = ends_at;
+        let set = |since| shop.found.lock().unwrap().not_renewed_since = since;
         shop.found.lock().unwrap().ready = true;
-        set(Some(ends_at));
+        let now = shop.now();
+        set(Some(now));
         shop.finds(false, true).await;
+        assert!(shop.events().await.is_empty(), "Caddy may just have begun with it");
         shop.minutes(24 * 60).await;
         shop.finds(false, true).await;
         assert_eq!(
@@ -432,7 +433,7 @@ async fn a_certificate_that_podnest_cannot_renew_is_reported_once() {
         assert_eq!(shop.events().await, ["domain.not_renewed", "domain.certificate_ok"]);
 
         // It leads away, so nobody can renew it. That is one problem.
-        set(Some(ends_at));
+        set(Some(now));
         shop.finds(true, true).await;
         shop.minutes(60).await;
         shop.finds(true, true).await;
