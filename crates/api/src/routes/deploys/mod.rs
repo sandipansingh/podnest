@@ -16,16 +16,17 @@ use podnest_actions::{
     areas::{
         backups::GoBackWithDatabase,
         deploys::{
-            Addresses, CancelDeploy, CreateDeploy, DeployAll, ResumeDeploys, Rollback, UploadDeploy,
+            Addresses, CancelDeploy, CreateDeploy, DeployAll, RUNNING, ResumeDeploys, Rollback,
+            UploadDeploy,
         },
         services::Found,
     },
 };
 use podnest_core::{Error, created_at_ms};
 use podnest_db::{
-    entities::{deploys, services},
+    entities::{deploys, service_servers, services},
     kinds::{DeployState, DeployTrigger},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, QueryTrait},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -136,29 +137,72 @@ impl Deploy {
     }
 }
 
-/// Only the deploys of one service.
+/// Which deploys are wanted. Together they all count.
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-struct OfService {
+struct Wanted {
+    /// Only those of one service
     service_id: Option<String>,
+    /// Only those of one project
+    project_id: Option<String>,
+    /// Only those of services that are on this server now
+    server_id: Option<String>,
+    /// Only those that are not over yet, or only those that failed
+    #[param(inline)]
+    state: Option<WantedState>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum WantedState {
+    Running,
+    Failed,
+}
+
+/// The deploys of services on this server, also of those that run on several.
+fn on_server(server_id: &str) -> Condition {
+    let own = services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
+        .filter(services::Column::ServerId.eq(server_id));
+    let spread = service_servers::Entity::find()
+        .select_only()
+        .column(service_servers::Column::ServiceId)
+        .filter(service_servers::Column::ServerId.eq(server_id));
+    Condition::any()
+        .add(deploys::Column::ServiceId.in_subquery(own.into_query()))
+        .add(deploys::Column::ServiceId.in_subquery(spread.into_query()))
 }
 
 /// Deploys, newest first
 #[utoipa::path(get, path = "/deploys", operation_id = "list_deploys",
-    params(PageQuery, OfService), responses((status = 200, body = Page<Deploy>)))]
+    params(PageQuery, Wanted), responses((status = 200, body = Page<Deploy>)))]
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Query(page): Query<PageQuery>,
-    Query(of): Query<OfService>,
+    Query(wanted): Query<Wanted>,
 ) -> Answer<Page<Deploy>> {
     let db = state.cx.db.read();
     let places = Places::load(db, &caller.access).await?;
-    let seen = Places::services(places.with(&caller.access, "deploys.read", "deploy"));
+    let mut environments = places.with(&caller.access, "deploys.read", "deploy");
+    if let Some(project_id) = wanted.project_id {
+        environments
+            .retain(|id| places.get(id).is_some_and(|place| place.project.id == project_id));
+    }
+    let seen = Places::services(environments);
     let mut rows = deploys::Entity::find().filter(deploys::Column::ServiceId.in_subquery(seen));
-    if let Some(service_id) = of.service_id {
+    if let Some(service_id) = wanted.service_id {
         rows = rows.filter(deploys::Column::ServiceId.eq(service_id));
     }
+    if let Some(server_id) = wanted.server_id {
+        rows = rows.filter(on_server(&server_id));
+    }
+    rows = match wanted.state {
+        Some(WantedState::Running) => rows.filter(deploys::Column::State.is_in(RUNNING)),
+        Some(WantedState::Failed) => rows.filter(deploys::Column::State.eq(DeployState::Failed)),
+        None => rows,
+    };
     let id_of = |row: &deploys::Model| row.id.clone();
     let page = page.read(db, rows, deploys::Column::Id, Order::NewestFirst, id_of, Some).await?;
     let ids = page.items.iter().map(|row| &*row.service_id);

@@ -23530,10 +23530,42 @@
             }
           },
           {
+            "description": "Only those of one service",
             "in": "query",
             "name": "service_id",
             "required": false,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those of one project",
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those of services that are on this server now",
+            "in": "query",
+            "name": "server_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those that are not over yet, or only those that failed",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "running",
+                "failed"
+              ],
               "type": "string"
             }
           }
