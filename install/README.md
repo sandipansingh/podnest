@@ -80,6 +80,8 @@ and stops it. A stopped Caddy without that rule means "on purpose": Docker, `sta
 with only an IPv6 address. It is off at first, because Docker cannot make such a network where Linux has no IPv6,
 and then Podnest would not start. Docker also makes the server pass on IPv6 packets, and Linux then no longer
 listens to its router. So `podnest-admin` keeps it listening, in `/etc/sysctl.d/90-podnest-ipv6.conf`.
+`ipv6 off` removes that file, but the server passes on IPv6 packets until its next restart. A switch that was cut
+off is finished by `recover`, which `podnest-room` also runs each minute.
 
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 
