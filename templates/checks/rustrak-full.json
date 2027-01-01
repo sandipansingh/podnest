@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:04:41.050Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T08:08:59.346Z",
+  "seconds": 48,
+  "memory_mb": {
+    "postgres": 53,
+    "rustrak-server": 19,
+    "rustrak-ui": 6
+  }
 }

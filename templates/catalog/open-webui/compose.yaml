@@ -16,6 +16,6 @@ services:
       timeout: 30s
       retries: 10
     restart: unless-stopped
-    mem_limit: 6g
+    mem_limit: 2g
 volumes:
   open-webui: null

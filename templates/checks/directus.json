@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "12",
-  "checked_at": "2026-12-30T22:14:42.023Z",
-  "seconds": 40
+  "checked_at": "2027-01-01T08:18:48.393Z",
+  "seconds": 55,
+  "memory_mb": {
+    "directus": 220
+  }
 }

@@ -10,6 +10,6 @@ services:
       - AUTH_PASSWORD=${AUTH_PASSWORD}
     volumes:
       - agent-zero-data:/a0/usr
-    mem_limit: 6g
+    mem_limit: 3g
 volumes:
   agent-zero-data: null

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.5.3",
-  "checked_at": "2026-12-31T07:50:19.260Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T06:56:26.696Z",
+  "seconds": 36,
+  "memory_mb": {
+    "couchdb": 80
+  }
 }

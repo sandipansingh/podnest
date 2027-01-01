@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.23.1",
-  "checked_at": "2026-12-31T00:04:20.839Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T07:57:58.702Z",
+  "seconds": 27,
+  "memory_mb": {
+    "kopia": 9
+  }
 }

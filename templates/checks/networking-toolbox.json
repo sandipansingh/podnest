@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:45:28.190Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T08:17:01.705Z",
+  "seconds": 38,
+  "memory_mb": {
+    "app": 29
+  }
 }

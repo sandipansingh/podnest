@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.5.0",
-  "checked_at": "2026-12-30T23:34:35.394Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T07:16:15.416Z",
+  "seconds": 51,
+  "memory_mb": {
+    "daylog": 60,
+    "postgres": 29,
+    "redis": 4
+  }
 }

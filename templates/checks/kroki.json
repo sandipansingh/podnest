@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.38.0",
-  "checked_at": "2026-12-31T00:05:26.515Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T08:26:02.600Z",
+  "seconds": 71,
+  "memory_mb": {
+    "kroki": 85
+  }
 }

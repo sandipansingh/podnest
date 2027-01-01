@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:27:03.032Z",
-  "seconds": 16
+  "checked_at": "2027-01-01T10:34:49.000Z",
+  "seconds": 48,
+  "memory_mb": {
+    "crawlab-worker": 13
+  }
 }

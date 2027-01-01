@@ -2,7 +2,7 @@
   "compose": {
     "services": {
       "celery_worker": {
-        "mem_limit": "6g"
+        "mem_limit": "4g"
       }
     }
   }

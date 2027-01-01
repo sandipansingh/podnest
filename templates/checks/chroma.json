@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.5.9",
-  "checked_at": "2026-12-30T23:17:49.634Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T06:47:49.014Z",
+  "seconds": 64,
+  "memory_mb": {
+    "chromadb": 12
+  }
 }

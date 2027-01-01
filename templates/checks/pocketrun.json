@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.8.0",
-  "checked_at": "2026-12-31T07:04:49.963Z",
-  "seconds": 45
+  "checked_at": "2027-01-01T08:21:32.489Z",
+  "seconds": 47,
+  "memory_mb": {
+    "mongo": 225,
+    "pocketrun": 6,
+    "pocketrun-api": 6
+  }
 }

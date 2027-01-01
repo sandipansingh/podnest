@@ -1,6 +1,18 @@
 {
   "ok": true,
   "version": "0.9.3",
-  "checked_at": "2026-12-31T09:09:36.374Z",
-  "seconds": 62
+  "checked_at": "2027-01-01T10:25:19.000Z",
+  "seconds": 67,
+  "memory_mb": {
+    "admin_frontend": 78,
+    "ai": 18,
+    "appflowy_cloud": 119,
+    "appflowy_web": 37,
+    "appflowy_worker": 19,
+    "gotrue": 11,
+    "minio": 71,
+    "nginx": 4,
+    "postgres": 153,
+    "redis": 8
+  }
 }

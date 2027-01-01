@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:52:16.025Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T08:03:10.353Z",
+  "seconds": 22,
+  "memory_mb": {
+    "omni-tools": 6
+  }
 }

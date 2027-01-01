@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1",
-  "checked_at": "2026-12-31T08:19:36.210Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T08:30:53.080Z",
+  "seconds": 49,
+  "memory_mb": {
+    "reef-keygen": 95
+  }
 }

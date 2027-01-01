@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "5.3.0",
-  "checked_at": "2026-12-31T07:42:39.096Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T06:58:02.335Z",
+  "seconds": 50,
+  "memory_mb": {
+    "my-links": 118,
+    "postgres": 35
+  }
 }

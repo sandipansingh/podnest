@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.4.4",
-  "checked_at": "2026-12-30T22:38:24.400Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T07:46:39.755Z",
+  "seconds": 41,
+  "memory_mb": {
+    "authorizer": 16,
+    "authorizer-db": 29,
+    "authorizer-redis": 5
+  }
 }

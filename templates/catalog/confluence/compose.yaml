@@ -13,6 +13,6 @@ services:
       - CATALINA_CONNECTOR_SCHEME=http
       - CATALINA_CONNECTOR_SECURE=true
     restart: unless-stopped
-    mem_limit: 6g
+    mem_limit: 3g
 volumes:
   confluence-data: null

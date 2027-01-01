@@ -146,7 +146,7 @@ services:
         - CMD
         - healthcheck-horizon
       start_period: 10s
-    mem_limit: 6g
+    mem_limit: 7g
   relaticle-scheduler:
     image: ghcr.io/relaticle/relaticle:3.12.0
     restart: unless-stopped

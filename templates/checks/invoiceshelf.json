@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:38:37.289Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T06:54:17.761Z",
+  "seconds": 51,
+  "memory_mb": {
+    "invoiceshelf-app": 112,
+    "invoiceshelf-postgres": 31
+  }
 }

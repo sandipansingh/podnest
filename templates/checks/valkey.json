@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "8.1.4",
-  "checked_at": "2026-12-31T08:53:52.262Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T08:12:00.690Z",
+  "seconds": 33,
+  "memory_mb": {
+    "valkey": 5
+  }
 }

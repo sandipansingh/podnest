@@ -28,7 +28,7 @@ services:
     ulimits:
       nofile: 65536
     restart: unless-stopped
-    mem_limit: 6g
+    mem_limit: 2g
   kuzzle:
     image: kuzzleio/kuzzle:2.61.2
     environment:

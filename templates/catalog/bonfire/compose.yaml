@@ -47,7 +47,7 @@ services:
       timeout: 10s
       retries: 15
       start_period: 120s
-    mem_limit: 6g
+    mem_limit: 2g
   db:
     image: postgis/postgis:17-3.5-alpine
     restart: unless-stopped

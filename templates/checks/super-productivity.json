@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "20.3.2",
-  "checked_at": "2026-12-31T08:39:53.128Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T08:07:17.470Z",
+  "seconds": 23,
+  "memory_mb": {
+    "super-productivity": 6
+  }
 }

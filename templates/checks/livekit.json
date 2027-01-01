@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v1.13.11",
-  "checked_at": "2026-12-31T07:29:26.341Z",
-  "seconds": 40
+  "checked_at": "2027-01-01T07:32:55.109Z",
+  "seconds": 46,
+  "memory_mb": {
+    "livekit": 17,
+    "redis": 7
+  }
 }

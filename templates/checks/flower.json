@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.2.0",
-  "checked_at": "2026-12-31T00:16:55.103Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T07:45:00.804Z",
+  "seconds": 27,
+  "memory_mb": {
+    "flower": 54,
+    "redis": 5
+  }
 }

@@ -43,7 +43,7 @@ services:
       retries: 10
       test: curl -s http://localhost:9200/_cluster/health | grep -vq '"status":"red"'
     restart: unless-stopped
-    mem_limit: 6g
+    mem_limit: 3g
   rekoni:
     image: hardcoreeng/rekoni-service:${HULY_VERSION}
     environment:

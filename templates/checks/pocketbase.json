@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:14:21.040Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T08:16:52.771Z",
+  "seconds": 53,
+  "memory_mb": {
+    "pocketbase": 9
+  }
 }

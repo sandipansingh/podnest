@@ -2,7 +2,7 @@
   "compose": {
     "services": {
       "oneuptime": {
-        "mem_limit": "6g"
+        "mem_limit": "7g"
       },
       "ingress": {
         "mem_limit": "3g"

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T22:36:38.521Z",
-  "seconds": 57
+  "checked_at": "2027-01-01T06:44:22.498Z",
+  "seconds": 86,
+  "memory_mb": {
+    "anythingllm": 241
+  }
 }

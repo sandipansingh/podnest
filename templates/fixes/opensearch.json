@@ -2,7 +2,7 @@
   "compose": {
     "services": {
       "opensearch": {
-        "mem_limit": "6g"
+        "mem_limit": "3g"
       }
     }
   }

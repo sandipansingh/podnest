@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T00:02:03.401Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T07:20:50.436Z",
+  "seconds": 32,
+  "memory_mb": {
+    "keydb": 7
+  }
 }

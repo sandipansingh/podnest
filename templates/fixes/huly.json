@@ -8,7 +8,7 @@
         }
       },
       "elastic": {
-        "mem_limit": "6g"
+        "mem_limit": "3g"
       }
     }
   }

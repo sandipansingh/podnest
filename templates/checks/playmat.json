@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v0.4.0",
-  "checked_at": "2026-12-31T08:10:37.321Z",
-  "seconds": 47
+  "checked_at": "2027-01-01T07:55:02.479Z",
+  "seconds": 39,
+  "memory_mb": {
+    "playmat": 405
+  }
 }

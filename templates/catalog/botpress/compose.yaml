@@ -18,7 +18,7 @@ services:
       - data:/botpress/data
     depends_on:
       - botpress-db
-    mem_limit: 6g
+    mem_limit: 2g
   botpress-db:
     image: postgres:15-alpine
     restart: unless-stopped

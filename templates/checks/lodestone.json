@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.5.1",
-  "checked_at": "2026-12-31T07:29:59.306Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T08:00:46.255Z",
+  "seconds": 28,
+  "memory_mb": {
+    "lodestone": 11,
+    "lodestone_dashboard": 5
+  }
 }

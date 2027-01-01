@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "v3.4.1",
-  "checked_at": "2026-12-30T23:45:16.129Z",
-  "seconds": 81
+  "checked_at": "2027-01-01T07:56:23.025Z",
+  "seconds": 93,
+  "memory_mb": {
+    "database": 508,
+    "immich": 1635,
+    "immich-machine-learning": 195,
+    "redis": 6
+  }
 }

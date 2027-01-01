@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "master",
-  "checked_at": "2026-12-31T08:00:18.627Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T06:59:28.440Z",
+  "seconds": 70,
+  "memory_mb": {
+    "opensourcepos": 27,
+    "opensourcepos-db": 80
+  }
 }

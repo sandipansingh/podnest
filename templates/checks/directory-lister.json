@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:39:05.792Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T08:06:37.010Z",
+  "seconds": 27,
+  "memory_mb": {
+    "directory-lister": 41
+  }
 }

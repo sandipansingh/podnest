@@ -2,7 +2,7 @@
   "compose": {
     "services": {
       "relaticle-horizon": {
-        "mem_limit": "6g"
+        "mem_limit": "7g"
       }
     }
   }

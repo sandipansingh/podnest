@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.10.8",
-  "checked_at": "2026-12-30T23:23:59.889Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T07:31:14.290Z",
+  "seconds": 75,
+  "memory_mb": {
+    "database": 32,
+    "hedgedoc": 133
+  }
 }

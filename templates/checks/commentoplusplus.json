@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v1.8.7",
-  "checked_at": "2026-12-30T23:22:53.138Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T06:45:24.745Z",
+  "seconds": 51,
+  "memory_mb": {
+    "commentoplusplus": 13,
+    "postgres": 30
+  }
 }

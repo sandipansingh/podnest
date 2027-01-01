@@ -100,7 +100,7 @@ services:
     depends_on:
       - migrations
     restart: unless-stopped
-    mem_limit: 6g
+    mem_limit: 4g
   db:
     image: postgres:17.2-alpine
     volumes:

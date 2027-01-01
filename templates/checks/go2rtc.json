@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:16:09.032Z",
-  "seconds": 21
+  "checked_at": "2027-01-01T07:54:47.656Z",
+  "seconds": 34,
+  "memory_mb": {
+    "go2rtc": 3
+  }
 }

@@ -48,7 +48,7 @@ services:
       - xpack.security.enabled=false
     volumes:
       - elasticdata:/usr/share/elasticsearch/data
-    mem_limit: 6g
+    mem_limit: 2g
   argilla-db:
     image: postgres:15-alpine
     restart: unless-stopped

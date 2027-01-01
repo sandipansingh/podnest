@@ -1,6 +1,17 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:43:28.764Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T07:34:11.548Z",
+  "seconds": 38,
+  "memory_mb": {
+    "taiga-async": 291,
+    "taiga-async-rabbitmq": 102,
+    "taiga-back": 269,
+    "taiga-db": 31,
+    "taiga-events": 40,
+    "taiga-events-rabbitmq": 103,
+    "taiga-front": 5,
+    "taiga-gateway": 5,
+    "taiga-protected": 72
+  }
 }

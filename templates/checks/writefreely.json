@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.17.3",
-  "checked_at": "2026-12-31T09:02:28.404Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:45:18.933Z",
+  "seconds": 27,
+  "memory_mb": {
+    "writefreely": 17,
+    "writefreely-init": 0
+  }
 }

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2026.10.2",
-  "checked_at": "2026-12-31T09:21:26.550Z",
-  "seconds": 90
+  "checked_at": "2027-01-01T07:49:59.104Z",
+  "seconds": 104,
+  "memory_mb": {
+    "cryptpad": 522,
+    "cryptpad-init": 0
+  }
 }

@@ -31,7 +31,7 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
-    mem_limit: 6g
+    mem_limit: 2g
   redis:
     image: redis:7
     volumes:

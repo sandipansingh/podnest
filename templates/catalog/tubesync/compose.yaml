@@ -16,7 +16,7 @@ services:
     volumes:
       - tubesync-config:/config
       - tubesync-downloads:/downloads
-    mem_limit: 6g
+    mem_limit: 2g
 volumes:
   tubesync-config: null
   tubesync-downloads: null

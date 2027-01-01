@@ -1,6 +1,16 @@
 {
   "ok": true,
   "version": "0.24.0",
-  "checked_at": "2026-12-31T09:46:19.972Z",
-  "seconds": 79
+  "checked_at": "2027-01-01T08:07:30.748Z",
+  "seconds": 123,
+  "memory_mb": {
+    "solidtime": 282,
+    "solidtime-admin-init": 4,
+    "solidtime-gotenberg": 8,
+    "solidtime-init": 0,
+    "solidtime-postgres": 33,
+    "solidtime-proxy": 12,
+    "solidtime-scheduler": 115,
+    "solidtime-worker": 120
+  }
 }

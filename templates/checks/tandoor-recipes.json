@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.6.11",
-  "checked_at": "2026-12-31T08:45:04.267Z",
-  "seconds": 75
+  "checked_at": "2027-01-01T07:34:25.603Z",
+  "seconds": 63,
+  "memory_mb": {
+    "tandoor-db": 39,
+    "tandoor-recipes": 770
+  }
 }

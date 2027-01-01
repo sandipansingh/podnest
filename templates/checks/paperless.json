@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.4.2",
-  "checked_at": "2026-12-31T09:45:08.831Z",
-  "seconds": 122
+  "checked_at": "2027-01-01T07:38:29.990Z",
+  "seconds": 111,
+  "memory_mb": {
+    "paperless": 572,
+    "redis": 5
+  }
 }
