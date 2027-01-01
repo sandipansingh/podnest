@@ -57,8 +57,9 @@ impl Shop {
         made["id"].as_str().unwrap().to_owned()
     }
 
-    async fn server(&self, name: &str, host: &str) -> String {
-        let new = json!({ "team_id": self.team.id, "name": name, "host": host, "port": 2222,
+    /// Without a team it is shared with every team.
+    async fn server(&self, team: Option<&str>, name: &str, host: &str) -> String {
+        let new = json!({ "team_id": team, "name": name, "host": host, "port": 2222,
             "username": "deployer" });
         let made = self.web.call(&self.owner, "POST /servers", new).await.is(200);
         made["id"].as_str().unwrap().to_owned()
@@ -225,7 +226,8 @@ async fn a_project_stays_closed_without_an_environment_that_gives_it() {
 async fn who_may_make_apps_in_one_project_can_choose_their_server() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        let second = shop.server("Second", "203.0.113.7").await;
+        let second = shop.server(Some(&shop.team.id), "Second", "203.0.113.7").await;
+        let shared = shop.server(None, "Shared", "203.0.113.9").await;
         let create = shop.role(json!(["services.create"])).await;
         let databases = shop.role(json!(["databases.create"])).await;
         for (role, environment) in [
@@ -236,13 +238,13 @@ async fn who_may_make_apps_in_one_project_can_choose_their_server() {
         ] {
             shop.limit(role, &shop.project, environment).await;
             let reply = shop.get("/servers").await;
-            for word in ["203.0.113.7", "2222", "deployer"] {
+            for word in ["203.0.113", "2222", "deployer"] {
                 assert!(!reply.text.contains(word), "{word}: {}", reply.text);
             }
             let list = reply.is(200);
             let mut seen = ids(&list);
             seen.sort();
-            let mut all = [LOCAL_SERVER, &*second];
+            let mut all = [LOCAL_SERVER, &*second, &*shared];
             all.sort();
             assert_eq!(seen, all, "{role}");
 
@@ -269,10 +271,10 @@ async fn who_may_make_apps_in_one_project_can_choose_their_server() {
 async fn a_server_shows_only_its_name_and_only_to_who_needs_it() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        let second = shop.server("Second", "203.0.113.7").await;
+        let second = shop.server(Some(&shop.team.id), "Second", "203.0.113.7").await;
         let strangers = Team::add(&shop.web.cx, "strangers").await;
         // Nobody can add a server to a team that is not theirs, so this one is moved there.
-        let theirs = shop.server("Theirs", "203.0.113.8").await;
+        let theirs = shop.server(Some(&shop.team.id), "Theirs", "203.0.113.8").await;
         let tx = shop.web.cx.db.begin_write().await.unwrap();
         podnest_db::entities::servers::ActiveModel {
             id: Set(theirs.clone()),
