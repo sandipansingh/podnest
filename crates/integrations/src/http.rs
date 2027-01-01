@@ -79,6 +79,11 @@ impl Http {
 
     pub(crate) async fn execute(&self, request: reqwest::Request) -> Result<Response> {
         let answer = self.ask(request).await?;
+        self.checked(answer).await
+    }
+
+    /// Any answer but a 2xx is an error. For an answer of `ask`.
+    pub(crate) async fn checked(&self, answer: Response) -> Result<Response> {
         let status = answer.status();
         if status.is_success() {
             return Ok(answer);
@@ -105,6 +110,12 @@ impl Http {
 
     pub(crate) async fn json<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
         let answer = self.send(request).await?;
+        self.read(answer).await
+    }
+
+    /// Like `json`, for an answer of `ask`.
+    pub(crate) async fn read<T: DeserializeOwned>(&self, answer: Response) -> Result<T> {
+        let answer = self.checked(answer).await?;
         let bytes = self.body(answer).await?;
         // The error of serde can quote the answer, so it is left out.
         serde_json::from_slice(&bytes)
