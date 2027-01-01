@@ -285,9 +285,13 @@ scenario() {
   check "and repaired" admin recover
   check "the dashboard hears about it" grep '"state":"failed","version":"0.2.0","tried":"0.4.0"' $run_dir/update-status.json
   check "to the version and data from before" is "$(version) $(notes)" '0.2.0 ["first", "second"]'
+  # Compose makes the new container under such a name first, and a killed update can leave it.
+  docker inspect -f '{{range $name, $value := .Config.Labels}}{{$name}}={{$value}}{{println}}{{end}}' podnest-web >"$work/labels"
+  docker create --name 0123456789ab_podnest-web --label-file "$work/labels" "$(docker inspect -f '{{.Config.Image}}' podnest-web)" >/dev/null
   docker stop -t 0 podnest-web podnest-engine >/dev/null; mkdir /var/lib/podnest/updates/half
   echo "copying half" >/var/lib/podnest/updates/in-progress
   check "an update cut off while copying is repaired" admin recover
+  check "and a half made container is gone" is "$(docker ps -aq --filter name=_podnest-)" ""
   check "without using the half copy" is "$(version) $(notes) $(ls -d /var/lib/podnest/updates/half 2>/dev/null)" '0.2.0 ["first", "second"] '
   docker stop podnest-test-registry >/dev/null
   check "no internet: the update fails before stopping anything" no admin update
