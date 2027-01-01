@@ -58,5 +58,13 @@ Then run this in the folder of an app that uses the database:
 podnest dev
 ```
 
-It starts the app on your computer and shows the address of the database there, for as long as it
-runs.
+- It asks once for the password of the database, because Podnest never shows it again. Older versions
+  of `podnest` ask for the whole address, such as `DATABASE_URL`.
+- It asks before it opens a production database.
+- Then it starts the app on your computer and shows the address of the database there, for as long as
+  it runs.
+- Without a script `dev` in `package.json`, write how the app starts: `podnest dev -- node server.js`.
+
+Your answers are in `.podnest/dev.env` in the app's folder. After the password changes, delete its
+line there and run `podnest dev` again. If you did not save the password, choose **Change password** on
+the **Connect** tab.

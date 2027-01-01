@@ -86,7 +86,7 @@ enum Command {
         #[command(flatten)]
         json: Json,
     },
-    /// Deploy the newest commit of an app that comes from Git
+    /// Deploy again: the newest commit from Git, the image, or the files of the last podnest up
     Deploy {
         #[command(flatten)]
         app: AppArg,
