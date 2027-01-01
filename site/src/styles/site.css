@@ -172,8 +172,8 @@ figure { margin: 0; }
 .rooms figcaption { padding: 22px 32px 0 12px; color: var(--text-muted); font-size: 15px; line-height: 24px; }
 .rooms figcaption b { display: block; margin-bottom: 4px; color: var(--text); font-size: 18px; font-weight: 500; letter-spacing: -0.02em; }
 .names { margin-top: 64px; font-size: clamp(28px, 4vw, 54px); font-weight: 500; line-height: 1.18; letter-spacing: -0.03em; color: #6b6b6b; }
-.names span { transition: color 0.5s; } .names span:hover { color: var(--c); transition-duration: 0s; }
-.names a:focus-visible span { color: var(--text); }
+.names a > span { transition: color 0.5s; } .names a > span:hover { color: var(--c); transition-duration: 0s; }
+.names a:focus-visible > span { color: var(--text); }
 
 /* The services: kinds on one side, and who belongs to the open one lives in the cabinet beside it */
 .shelf-top { display: flex; align-items: end; justify-content: space-between; gap: 32px; }
@@ -446,7 +446,10 @@ figure { margin: 0; }
   .js [data-in] { opacity: 0; transform: translateY(14px); transition: opacity 0.6s var(--out), transform 0.6s var(--out); }
   .js [data-in].in { opacity: 1; transform: none; }
   .fall > *, .fall { --n: 0; } .fall .line, .fall > p, .fall > div { animation: up 0.8s var(--out) calc(var(--n) * 90ms) both; }
-  .js .rack .bay { animation: on 0.7s calc(var(--i) * 45ms + 200ms) both; }
+  /* Not "both": Safari would keep the filter of the first picture on every bay for good. */
+  .js .rack .bay { animation: on 0.7s calc(var(--i) * 45ms + 200ms) backwards; }
+  /* The ground is the color of the page, so that Chrome keeps its sharp letters. */
+  .reads { background: var(--page); will-change: transform; }
   .js [data-fall]:not(.ready) { visibility: hidden; }
   .word { display: inline-block; overflow: hidden; padding: 0.26em 0.08em; margin: -0.26em -0.08em; white-space: nowrap; vertical-align: bottom; }
   .word i { display: inline-block; font-style: normal; transform: translateY(125%); } .in .word i { transform: none; transition: transform 0.7s var(--out) calc(var(--n) * 45ms); }
