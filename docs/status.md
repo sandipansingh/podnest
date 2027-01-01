@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 13:58 IST (08:28 UTC)**, at `main` c2dfaaa8.
+Last refreshed: **1 January 2027, 14:11 IST (08:41 UTC)**, at `main` 8bf9df03.
 It is refreshed every hour while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -57,10 +57,9 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/work-45` (PR 513) | 498, 510, 511 | Engine batch 38. GitHub's full check runs until about 14:15 IST. **Lands next.** The newest commit of 511 corrects one test, take it along |
-| `batch/core-57` (cb45b257) | 506 | Core batch 57. The full check runs until about 14:15 IST. After engine batch 38 it joins `main` again, and the tests of features, moves and renting run once more |
+| `batch/core-57` (cb45b257) | 506 | Core batch 57. The full check runs until about 14:15 IST. **Lands next.** It first joins `main` again, and the tests of features, moves and renting run once more |
 
-Engine batch 37 and core batch 56 are in `main`. Two tests failed once earlier that morning, and nobody
+Engine batch 38 and core batch 56 are in `main`. Two tests failed once earlier that morning, and nobody
 knows why yet: `a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5
 seconds after a push) and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in
 `template_updates.rs` (a 502 after going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15
@@ -69,11 +68,8 @@ you start it again. Do not only make it wait longer.
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 498 | `yqwt7j` | Deploy keys: an own SSH key for a private Git repository | Cleared | Engine batch 38 |
 | 506 | `it6c1i` | One line switches off a feature that is not ready, for seven features. All stay on for now | Joined by the Core Integrator, and the Engine Integrator read that join | Core batch 57 |
 | 508 | `0ragop` | Docs: what came after preview 6 | Only `site/` | Screens Integrator |
-| 510 | `u5u2d0` | Messages about crashes, self-repair and failed backups name the project and link to the page | Cleared | Engine batch 38 |
-| 511 | `t8pdaq` | A busy registry is asked again, so an install does not end. Dragonfly is ready only when its data is loaded | Cleared, but for the last commit, which changes only a test | Engine batch 38 |
 
 **Jobs of the helper account.** Nobody else does these. A draft pull request from `helper/...` shows that a
 job has begun:
@@ -91,7 +87,6 @@ job has begun:
 
 | What | State on 1 January, 14:00 IST |
 |---|---|
-| Deploy keys: an own SSH key for a Git repository | 498 |
 | An off switch for features that are not proven by 3 January. Only Docker Swarm has one | 506 |
 | API-only mode | Being written, as a second pull request after the off switches |
 
@@ -130,6 +125,7 @@ they were never tried with real accounts.
   containers with full rights.
 - One app on several servers, moves with data and backups of volumes were never tried on real servers. An
   app is offline while its volumes are copied.
+- Deploy keys are experimental: they were tried only with Gitea, not with GitHub or GitLab.
 - Graphics cards were never tried with a real card.
 - Not tried on a real server: a restart, a second server, a separate build server, a tunnel without a public
   address, and the renewal of a certificate over DNS.
@@ -171,7 +167,7 @@ they were never tried with real accounts.
 
 ## What to do next
 
-1. Land engine batch 38, then core batch 57.
+1. Land core batch 57.
 2. Review API-only mode when its pull request is open.
 3. Try a real restart, power cuts, a second server and the firewall on two rented servers. The plan is
    ready in the private pack. Renting costs money, so the owner has to say yes first.
