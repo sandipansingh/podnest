@@ -145,6 +145,8 @@ async fn follows_its_pull_request(provider: &'static str) {
     tell(&shop, &one, &own, true).await;
     shop.shows_at(ADDRESS, "/", "blue one").await;
     shop.shows("/", "main").await;
+    let answer = world.ask("GET", ADDRESS, "/").send().await.unwrap();
+    assert_eq!(answer.headers()["x-robots-tag"], "noindex", "a search could find it");
     // The code is as trusted as the app itself, so it gets the same.
     let env = visit(&shop, "/run.txt").await.1;
     assert!(env.contains("OF_APP=app-hunter2") && env.contains("OF_TEAM=team-hunter2"), "{env}");

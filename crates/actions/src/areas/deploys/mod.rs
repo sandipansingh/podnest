@@ -7,6 +7,7 @@ mod address;
 mod hide;
 mod paused;
 mod power;
+pub mod turns;
 mod undo;
 
 use std::{

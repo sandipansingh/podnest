@@ -6,7 +6,7 @@ import { type Column, Table } from '../../ui/Table'
 import { AppTile } from '../notes/AppTile'
 import { useDeploys, useService } from './data'
 import { Commit, Older, Took, When } from './parts'
-import { statusOf, summaryOf, troubleOf } from './words'
+import { statusOf, summaryOf, troubleOf, waitOf } from './words'
 
 const columns: Column<Deploy>[] = [
   { title: 'App', cell: (deploy) => <App deploy={deploy} /> },
@@ -89,7 +89,7 @@ function App({ deploy }: { deploy: Deploy }) {
         </span>
         {/* The column for it is left out on a phone. */}
         <span className="line-clamp-2 text-[13px] font-normal text-muted md:hidden">
-          {summaryOf(deploy)}
+          {waitOf(deploy) ?? summaryOf(deploy)}
         </span>
       </Link>
     </span>
@@ -98,12 +98,14 @@ function App({ deploy }: { deploy: Deploy }) {
 
 function Change({ deploy }: { deploy: Deploy }) {
   const trouble = troubleOf(deploy)
+  const wait = waitOf(deploy)
   return (
     <div className="grid leading-snug">
       <p className="truncate">{summaryOf(deploy)}</p>
       <p className="truncate text-[13px] text-muted">
         {trouble && <span className="text-failed">{trouble}</span>}
-        {trouble && (deploy.commit_sha || deploy.branch) && ' · '}
+        {wait}
+        {(trouble || wait) && (deploy.commit_sha || deploy.branch) && ' · '}
         <Commit deploy={deploy} />
       </p>
     </div>
