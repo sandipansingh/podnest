@@ -158,4 +158,18 @@ mod tests {
             assert!(!script.contains("NEEDRESTART_MODE"));
         }
     }
+
+    /// The page tells people how to take away what this puts on a server.
+    #[test]
+    fn the_docs_know_the_names_of_what_stays_on_a_removed_server() {
+        let page = include_str!("../../../../site/src/content/docs/servers/remove-a-server.md");
+        let Places { caddy, network, run, data, gate, .. } = Places::default();
+        for line in [
+            format!("docker rm -f {caddy}\n"),
+            format!("docker network rm {network}\n"),
+            format!(" {data} {gate} {run}\n"),
+        ] {
+            assert!(page.contains(&line), "{line}");
+        }
+    }
 }
