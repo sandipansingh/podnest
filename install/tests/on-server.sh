@@ -10,6 +10,7 @@
 #   install/tests/on-server.sh lost-server         # fills a new install from a recovery file
 #   install/tests/on-server.sh change-domain       # gives Podnest other domains, and goes back
 #   install/tests/on-server.sh broken-updates      # breaks a step in the middle of updates. "sqlite" or "postgres" after it: only there
+#   install/tests/on-server.sh automatic-updates   # updates that nobody asked for
 #   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
@@ -43,9 +44,9 @@ mode() { stat -c %a "$1"; }
 id_of() { docker inspect -f '{{.Id}}' "$1"; }
 
 run_dir=/var/lib/podnest/run/engine
-ask_for_update() { # version, seconds to wait. What engine does when someone presses "Update" in the dashboard
+ask_for_update() { # version, seconds to wait, "automatic" if nobody asked. What engine does when someone presses "Update" in the dashboard
   rm -f $run_dir/update-status.json
-  docker exec podnest-engine sh -c 'echo "$1" >'$run_dir/update-request sh "$1" || return 1
+  docker exec podnest-engine sh -c 'printf "%s\n" "$@" >'$run_dir/update-new' && mv '$run_dir/update-new' '$run_dir/update-request sh "$1" ${3:+"$3"} || return 1
   if [ -d /run/systemd/system ]; then
     for _ in $(seq "${2:-120}"); do grep -Eqs 'done|failed' $run_dir/update-status.json && break; sleep 1; done
   else podnest-admin requested-update >/dev/null 2>&1 </dev/null; fi
@@ -735,6 +736,35 @@ broken_updates() {
   remove_all
 }
 
+automatic_updates() { # what the server does when engine asks by itself, once a day
+  local before copies
+  echo; echo "== automatic updates"
+  newest 0.1.0; forget
+  check "installs" install_podnest
+  newest 0.2.0; ask_for_update latest 120 automatic
+  check "update to a new version" said '"state":"done","version":"0\.2\.0","tried":"0\.2\.0"'
+  newest 0.3.0; ask_for_update latest 120 automatic
+  check "say when it does not start" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*update to 0\.3\.0 failed'
+  before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine) copies=$(ls /var/lib/podnest/updates)
+  ask_for_update latest 120 automatic
+  check "leave it out the next day" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*did not start before'
+  check "without stopping anything" is "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine) $(ls /var/lib/podnest/updates)" "$before $copies"
+  if [ -d /run/systemd/system ]; then check "which is no failure for systemd" is "$(systemctl show -p Result --value podnest-update.service)" success; fi
+  docker stop podnest-test-registry >/dev/null; ask_for_update latest 120 automatic
+  check "say when there is no internet" said '"state":"failed","version":"0\.2\.0","tried":"".*Could not download'
+  docker start podnest-test-registry >/dev/null; sleep 1
+  ask_for_update latest 120 automatic
+  check "still leave that version out" is "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine)" "$before"
+  newest 0.1.0; ask_for_update latest 120 automatic
+  check "find nothing to do when this one is newer than the newest release" said '"state":"done","version":"0\.2\.0"'
+  newest 0.3.0; ask_for_update latest
+  check "a person may try that version again" said '"state":"failed","version":"0\.2\.0".*update to 0\.3\.0 failed'
+  newest 0.5.0; ask_for_update latest 120 automatic
+  check "go on with the version after it" said '"state":"done","version":"0\.5\.0","tried":"0\.5\.0"'
+  check "and forget the one before" test ! -e /var/lib/podnest/updates/did-not-start
+  remove_all
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -813,6 +843,11 @@ case ${1:-all} in
     prepare
     for db in ${2:-sqlite postgres}; do broken_updates "$db"; done
     ;;
+  automatic-updates)
+    trap cleanup EXIT
+    prepare
+    automatic_updates
+    ;;
   stopped-sites)
     trap cleanup EXIT
     prepare
@@ -823,7 +858,7 @@ case ${1:-all} in
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; broken_updates sqlite; broken_updates postgres; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

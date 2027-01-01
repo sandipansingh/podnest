@@ -5,14 +5,21 @@
 use std::{fs, io::ErrorKind, path::Path, time::Duration};
 
 use anyhow::Context;
-use podnest_actions::{Actor, areas::system::UpdatePodnest, run};
-use podnest_core::{Error, Result};
+use podnest_actions::{
+    Actor,
+    areas::{notifications, system::UpdatePodnest},
+    instance_team, run,
+};
+use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     entities::{jobs, settings},
     queue::{Job, JobKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, sea_query::OnConflict,
+    },
     values::Json,
 };
+use podnest_integrations::notifications::{Level, Notice};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -25,13 +32,22 @@ use crate::{
 const AUTOMATIC: &str = "updates.automatic";
 const AUTOMATIC_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The part of `update-status.json` that decides about automatic updates.
-#[derive(Default, Deserialize)]
+/// The version whose failed update the first team was told about last.
+const TOLD: &str = "updates.told_failed";
+const FAILED: &str = "server.update_failed";
+
+/// What `update-status.json` says about the last update that engine asked for.
+#[derive(Deserialize)]
 struct Status {
     state: String,
     /// The version it wanted to install. Empty if it did not get that far.
     #[serde(default)]
     tried: String,
+    #[serde(default)]
+    message: String,
+    /// In seconds.
+    #[serde(default)]
+    at: i64,
 }
 
 inventory::submit! {
@@ -43,7 +59,10 @@ inventory::submit! {
 }
 
 inventory::submit! {
-    Every { name: "updates.automatic", seconds: 600, run: |engine| Box::pin(async move { automatic(&engine).await }) }
+    Every { name: "updates.automatic", seconds: 600, run: |engine| Box::pin(async move {
+        tell_failure(&engine).await?;
+        automatic(&engine).await
+    }) }
 }
 
 /// The job is done as soon as the server is asked, because the server then stops engine.
@@ -61,7 +80,8 @@ fn write_request(engine: &Engine, job: &Job) -> anyhow::Result<()> {
     // The server reacts as soon as the file is there, so it must be complete by then.
     let folder = folder(engine);
     let new = folder.join(".update-request");
-    fs::write(&new, format!("{version}\n"))?;
+    let automatic = if job.payload["automatic"] == true { "automatic\n" } else { "" };
+    fs::write(&new, format!("{version}\n{automatic}"))?;
     fs::rename(&new, folder.join("update-request"))?;
     Ok(())
 }
@@ -69,16 +89,15 @@ fn write_request(engine: &Engine, job: &Job) -> anyhow::Result<()> {
 /// Starts an automatic update if they are on and one is due.
 async fn automatic(engine: &Engine) -> Result<()> {
     if is_due(engine).await? {
-        run(&engine.cx, &Actor::system("automatic updates"), UpdatePodnest {}).await?;
+        let update = UpdatePodnest { automatic: true };
+        run(&engine.cx, &Actor::system("automatic updates"), update).await?;
     }
     Ok(())
 }
 
 async fn is_due(engine: &Engine) -> Result<bool> {
     let db = engine.cx.db.read();
-    let setting = settings::Entity::find().filter(settings::Column::Key.eq(AUTOMATIC));
-    let on = setting.one(db).await?.and_then(|setting| setting.value);
-    if on != Some(Json(Value::Bool(true))) {
+    if setting(engine, AUTOMATIC).await? != Some(Value::Bool(true)) {
         return Ok(false);
     }
     let last = jobs::Entity::find()
@@ -87,18 +106,67 @@ async fn is_due(engine: &Engine) -> Result<bool> {
         .one(db)
         .await?;
     let before = engine.cx.clock.now_ms() - AUTOMATIC_EVERY.as_millis() as i64;
-    if last.is_some_and(|last| last.run_at > before) {
-        return Ok(false);
-    }
-    // Trying a version again that did not start would only take the dashboard away every night.
-    let status = status(engine)?;
-    Ok(status.state != "failed" || status.tried.is_empty())
+    // A version that did not start is no reason to stop: the server remembers it and leaves it out.
+    Ok(last.is_none_or(|last| last.run_at <= before))
 }
 
-fn status(engine: &Engine) -> Result<Status> {
+/// Tells the first team about a failed update, once for each version. Without a version it was
+/// only a download that failed, and the next one may work.
+async fn tell_failure(engine: &Engine) -> Result<()> {
+    let cx = &engine.cx;
+    let Some(status) = status(engine)?.filter(|status| status.state == "failed") else {
+        return Ok(());
+    };
+    let now = cx.clock.now_ms();
+    // An old one may be over: updates on the server itself do not write this file.
+    let is_old = now - status.at * 1000 > AUTOMATIC_EVERY.as_millis() as i64;
+    let tried = Value::String(status.tried.clone());
+    if status.tried.is_empty() || is_old || setting(engine, TOLD).await?.as_ref() == Some(&tried) {
+        return Ok(());
+    }
+    let team = match instance_team(cx.db.read()).await {
+        Ok(team) => team,
+        // Podnest is not set up yet.
+        Err(Error::Conflict { .. }) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let dashboard = engine.config.dashboard_domain.as_deref();
+    let notice = Notice {
+        event: FAILED.to_owned(),
+        level: Level::Error,
+        title: format!("The update of Podnest to {} failed", status.tried),
+        text: status.message,
+        facts: Vec::new(),
+        url: dashboard.map(|domain| format!("https://{domain}/settings/updates")),
+        at_ms: now,
+    };
+    let tx = cx.db.begin_write().await?;
+    settings::Entity::insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(TOLD.to_owned()),
+        value: Set(Some(Json(tried))),
+        ..Default::default()
+    })
+    .on_conflict(
+        OnConflict::column(settings::Column::Key).update_column(settings::Column::Value).to_owned(),
+    )
+    .exec_without_returning(&*tx)
+    .await?;
+    notifications::send(&tx, &*cx.clock, &team, &notice).await?;
+    tx.commit().await
+}
+
+async fn setting(engine: &Engine, key: &str) -> Result<Option<Value>> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(key));
+    let row = row.one(engine.cx.db.read()).await?;
+    Ok(row.and_then(|row| row.value).map(|value| value.0))
+}
+
+/// `None` if there was no update yet, or the file cannot be understood.
+fn status(engine: &Engine) -> Result<Option<Status>> {
     match fs::read(folder(engine).join("update-status.json")) {
-        Ok(text) => Ok(serde_json::from_slice(&text).unwrap_or_default()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Status::default()),
+        Ok(text) => Ok(serde_json::from_slice(&text).ok()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
 }

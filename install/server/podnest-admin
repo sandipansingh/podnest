@@ -7,6 +7,7 @@ app=/opt/podnest
 data=/var/lib/podnest
 copies=$data/updates
 marker=$copies/in-progress # exists only while an update runs. Says what to do if it is cut off
+refused=$copies/did-not-start # the last version that did not start. Automatic updates leave it out
 units=/etc/systemd/system
 request=$data/run/engine/update-request # written by engine, when someone presses "Update"
 answer=$data/run/engine/update-status.json # our answer to it
@@ -324,12 +325,15 @@ need_space() { # for two copies of the database and 1 GB more. Saved logs are no
   [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
 }
 
+is_refused() { [ "$(cat "$refused" 2>/dev/null)" = "$1" ]; } # version
+
 update() {
-  local version=latest with_caddy=0 now name why
+  local version=latest with_caddy=0 automatic=0 now name why
   while [ $# -gt 0 ]; do
     case $1 in
       --version) version=${2:?--version needs a version}; shift ;;
       --with-caddy) with_caddy=1 ;;
+      --automatic) automatic=1 ;; # nobody asked for it, see requested_update
       *) fail "Unknown option for update: $1" ;;
     esac
     shift
@@ -341,6 +345,10 @@ update() {
 
   if [ "$found" = "$now" ]; then
     say "Podnest is already on version $now."
+  elif [ $automatic = 1 ] && is_older "$found" "$now"; then
+    say "Podnest $now is newer than the newest release, $found."
+  elif [ $automatic = 1 ] && is_refused "$found"; then
+    say "$found did not start before, so it is left out."
   elif is_older "$found" "$now"; then
     fail "$found is older than $now. To go back, run: podnest-admin back"
   else
@@ -358,6 +366,7 @@ update() {
     save_setting PODNEST_VERSION "$found"
     # The new version starts itself: only it knows what it needs.
     if ! "$app/podnest-admin" start; then
+      echo "$found" >"$refused"
       why=$copies/failed-$found.log
       show_why | tee "$why"
       say "Version $found did not start. Going back to $now..."
@@ -367,7 +376,7 @@ update() {
       clean_up_copies
       fail "The update to $found failed. Podnest is back on $now with its data. The reason is in $why"
     fi
-    rm -f "$marker"
+    rm -f "$marker" "$refused"
     clean_up_copies
     trap - HUP INT TERM
     say "Podnest is now on version $found. To go back: podnest-admin back"
@@ -431,9 +440,10 @@ report() { # file, tried, state, one sentence
 
 # Runs when engine has written a request. engine is an ordinary user, so do not trust the text.
 requested_update() {
-  local version output
+  local version='' who='' output options=()
   [ -e "$request" ] || return 0
-  version=$(head -c 100 "$request" | head -n 1) || version=
+  { read -r version; read -r who; } < <(head -c 100 "$request") || true
+  [ "$who" != automatic ] || options=(--automatic)
   # Before anything can fail. A request that stays would make systemd start this again and again.
   rm -f "$request" "$app/.found"
   if ! output=$(check_settings update 2>&1); then
@@ -445,8 +455,13 @@ requested_update() {
     return 1
   fi
   tell running "The update to $version is running."
-  if output=$("$app/podnest-admin" update --version "$version" 2>&1); then
-    tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
+  if output=$("$app/podnest-admin" update --version "$version" "${options[@]}" 2>&1); then
+    found=$(cat "$app/.found")
+    if [ "$who" = automatic ] && is_refused "$found"; then
+      tell failed "Version $found did not start before, so automatic updates leave it out and wait for the next one."
+    else
+      tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
+    fi
     say "$output"
   else
     say "$output"
