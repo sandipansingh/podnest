@@ -27,7 +27,7 @@ use crate::{
     areas::{
         compose::StackSettings,
         deploy_keys,
-        deploys::{CreateDeploy, switch_group},
+        deploys::{CreateDeploy, switch_group, with_tag},
         env_vars, gate,
         git::{PushJob, enqueue},
         projects::{move_services, services_in, stop_deploys},
@@ -227,6 +227,11 @@ pub struct UpdatePreview {
     /// Whether a person asked for it.
     #[serde(default)]
     asked: bool,
+    /// See [`Details::tag`] and [`Details::until`].
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    until: Option<i64>,
 }
 
 impl UpdatePreview {
@@ -239,7 +244,16 @@ impl UpdatePreview {
             provider: provider.to_owned(),
             pull,
             asked: false,
+            tag: None,
+            until: None,
         }
+    }
+
+    /// For an image that was made from a pull request.
+    pub(super) fn of_image(service_id: &str, tag: &str, number: u64, until: i64) -> Self {
+        let mut update = Self::of_branch(service_id, "", "", "", tag);
+        update.pull.number = number;
+        Self { tag: Some(tag.to_owned()), until: Some(until), ..update }.asked(true)
     }
 
     /// For a branch without a pull request. `title` is the message of its newest commit.
@@ -403,6 +417,7 @@ impl Action for UpdatePreview {
                 "branch": self.pull.branch,
                 "commit": self.pull.commit,
                 "from_fork": self.pull.from_fork,
+                "tag": self.tag,
             }),
             warnings: Vec::new(),
         })
@@ -424,6 +439,8 @@ impl Action for UpdatePreview {
         // Once a fork, always a fork.
         details.from_fork |= self.pull.from_fork;
         details.asked |= self.asked;
+        details.tag.clone_from(&self.tag);
+        details.until = self.until;
         details.title = short(&self.pull.title);
         details.commit.clone_from(&self.pull.commit);
         details.author = self.pull.author.as_deref().map(short);
@@ -454,8 +471,9 @@ impl Action for UpdatePreview {
             // Nothing is built until a person approves it.
         } else if !ready {
             // It is deployed when its data is there.
-        } else if again {
-            // Its old versions are gone, so it is built also if nothing has changed.
+        } else if again || self.tag.is_some() {
+            // Its old versions are gone, or the same tag can be a newer image. So it is deployed also
+            // if nothing has changed.
             deploy(cx, tx, &details.copy_id).await?;
         } else {
             let push = PushJob {
@@ -659,8 +677,13 @@ impl Action for ClosePreview {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (row, _) = find(tx, &self.id).await?;
         let what = if row.pull_request == OF_BRANCH { "branch" } else { "pull request" };
+        let of_image = Details::find(&**tx, &row.id).await?.tag.is_some();
         close(cx, tx, row, self.changed_at).await?;
-        let reason = format!("The next push to the {what} makes it again.");
+        let reason = if of_image {
+            "Asking for the preview again makes it again.".to_owned()
+        } else {
+            format!("The next push to the {what} makes it again.")
+        };
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
 }
@@ -896,6 +919,13 @@ async fn follow(
     source.service_id = Set(copy.service.id.clone());
     source.branch = Set(Some(branch.to_owned()));
     source.tag_pattern = Set(None);
+    if let Some(tag) = &details.tag {
+        // Only the tag changes, so no preview runs an image that the app does not have.
+        let own = SourceSpec::find(&**tx, &from.id).await?;
+        let own = own.ok_or_else(|| Error::conflict("The app has no source any more."))?;
+        source.repo = Set(with_tag(&own, tag)?.repo);
+        source.branch = Set(None);
+    }
     sources::Entity::insert(source).exec_without_returning(&**tx).await?;
     // The code of a fork is somebody else's repository.
     if !details.from_fork {

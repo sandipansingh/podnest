@@ -56,6 +56,24 @@ the app's settings. The tick is off at first, because a frontend may need the pr
 
 A pull request from a fork still waits for an approval, with the label too.
 
+## Previews of a finished image
+
+An app that runs a finished image has no pull requests of its own. A CI job builds and pushes the image,
+then asks for the preview:
+
+- `POST /services/{id}/previews` with `{ "tag": "pr-12", "pull_request": 12, "days": 14 }`. The answer
+  holds the ID of the preview. The same number again deploys it again, also with the same tag, because
+  the image behind it can be newer.
+- `DELETE /services/{id}/previews/pull-requests/12` closes it. Without that, it is closed after `days`
+  without another call: 1 to 90, and 14 if it is left out.
+- Only the tag can be chosen. The name of the image always stays the app's own (`with_tag`).
+- The API key needs the right to make services. For a private registry it must also be allowed to read
+  that connection, as for changing the image by hand.
+- Such a preview gets the env vars of the app, and nobody approves it: whoever can push the image and has
+  the key decides what runs. So the CI job must not run for forks.
+- Podnest writes no comment, because it does not know which repository the image comes from.
+- Compose projects cannot do this, because their images are named in the file.
+
 ## Env vars only for previews
 
 Under **Env vars only for previews** on the **Previews** tab, a preview gets other values than the app, such

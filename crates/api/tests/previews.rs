@@ -337,3 +337,41 @@ async fn a_label_and_a_branch_can_be_asked_for() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_ci_job_makes_and_closes_the_preview_of_an_image() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, app) = (&shop.web, format!("/services/{}", shop.app));
+        let image = json!({ "source": { "kind": "image", "repo": "acme/shop:v1" } });
+        web.call(&shop.owner, &format!("PATCH {app}"), image).await.is(200);
+        let make = format!("POST {app}/previews");
+        let new = json!({ "tag": "pr-12", "pull_request": 12, "days": 3 });
+        web.call(&shop.member, &make, new.clone()).await.fails(403, "forbidden");
+        let made = web.call(&shop.owner, &make, new.clone()).await.is(200);
+        assert_eq!(web.call(&shop.owner, &make, new).await.is(200)["id"], made["id"]);
+
+        let list = format!("GET {app}/previews?open=true");
+        let all = web.call(&shop.member, &list, Value::Null).await.is(200);
+        let [one] = all["items"].as_array().unwrap().as_slice() else { panic!("{all}") };
+        assert_eq!((&one["id"], &one["tag"]), (&made["id"], &json!("pr-12")));
+        assert_eq!(one["pull_request"], json!(12));
+        assert!(one["closes_at"].is_i64());
+        for wrong in [
+            json!({}),
+            json!({ "tag": "pr-12" }),
+            json!({ "branch": "blue" , "tag": "pr-12", "pull_request": 12 }),
+            json!({ "branch": "blue" , "days": 3 }),
+        ] {
+            web.call(&shop.owner, &make, wrong).await.fails(400, "invalid");
+        }
+
+        let close = format!("DELETE {app}/previews/pull-requests/12");
+        web.call(&shop.member, &close, Value::Null).await.fails(403, "forbidden");
+        web.call(&shop.owner, &close, Value::Null).await.is(200);
+        web.call(&shop.owner, &close, Value::Null).await.fails(404, "not_found");
+        let all = web.call(&shop.member, &list, Value::Null).await.is(200);
+        assert_eq!(all["items"], json!([]));
+    })
+    .await;
+}

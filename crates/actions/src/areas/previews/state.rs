@@ -184,6 +184,12 @@ pub struct Details {
     /// Whether a person asked for it, so that it stays although the app wants none like it.
     #[serde(default)]
     pub asked: bool,
+    /// Only for an app that runs a finished image: the tag that this preview runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// When it is closed if nobody asks for it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
     /// Only for a fork: the commit a person said yes to.
     pub approved: Option<String>,
     /// When it was changed last, by the host's clock.

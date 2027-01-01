@@ -9,7 +9,7 @@ const TWO = '2'.repeat(40)
 const SOON = { timeout: 15_000 }
 
 /** An app or Compose project from a Git host, made through the real API. Ends on its previews. */
-async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose' = 'app') {
+async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose' | 'image' = 'app') {
   const post = async (path: string, data: unknown) => {
     const answer = await page.request.post(`${url}/api/v1${path}`, {
       data,
@@ -53,7 +53,8 @@ async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose
     await expect(page.getByRole('heading', { name: 'Previews of pull requests' })).toBeVisible()
     return connection.id
   }
-  const app = await post('/services', { ...made, kind: 'app' })
+  const source = kind === 'image' ? { kind, repo: 'acme/shop:v1' } : made.source
+  const app = await post('/services', { ...made, source, kind: 'app' })
   const database = await post('/services', {
     environment_id: environments.items[0].id,
     kind: 'database',
@@ -412,4 +413,26 @@ test('a preview comes with a label, or when somebody asks', async ({ page, podne
   await expect(page.getByRole('link', { name: '#7 Make it blue' })).toBeVisible(SOON)
   await page.reload()
   await expect(label).toHaveValue('preview')
+})
+
+test('an image gets a preview by its tag and a number', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await openPreviews(page, podnest, 'image')
+  await expect(page.getByText('This app runs a finished image.')).toBeVisible()
+  await page.getByRole('button', { name: 'Make a preview' }).click()
+  const form = page.getByRole('dialog', { name: 'Make a preview of an image' })
+  await form.getByRole('textbox', { name: 'Tag of the image' }).fill('evil/shop')
+  await form.getByRole('spinbutton', { name: 'Number of the pull request' }).fill('12')
+  await form.getByRole('button', { name: 'Make it' }).click()
+  await expect(form).toContainText('This is not the tag of an image')
+  await form.getByRole('textbox', { name: 'Tag of the image' }).fill('pr-12')
+  await form.getByRole('button', { name: 'Make it' }).click()
+  await expect(page.getByText('The preview of pull request 12 is on its way.')).toBeVisible()
+  await expect(page.getByRole('link', { name: '#12 pr-12' })).toBeVisible(SOON)
+  await expect(page.getByText('if nobody asks again')).toBeVisible()
+  await page.getByRole('button', { name: 'Remove the preview of pull request 12' }).click()
+  const question = page.getByRole('dialog', { name: 'Remove the preview of pull request 12?' })
+  await expect(question).toContainText('the next call for it makes a new preview')
+  await question.getByRole('button', { name: 'Remove preview' }).click()
+  await expect(page.getByText('There are no open previews.')).toBeVisible(SOON)
 })

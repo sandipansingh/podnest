@@ -3,8 +3,10 @@ import type { Deploy, Preview, Service } from '../../api/schema'
 import {
   canHear,
   changedText,
+  endOf,
   linesOf,
   nameOf,
+  ofImage,
   originOf,
   sourcesFor,
   stateOf,
@@ -137,4 +139,12 @@ test('the list of env vars for previews is sent whole, without the saved values'
 test('a label is told when it is set and when it is taken away', () => {
   expect(changedText('Web', { label: 'preview' })).toContain('with the label preview')
   expect(changedText('Web', { label: '' })).toContain('any label or none')
+})
+
+test('an image gets previews by its tag, and they end by themselves', () => {
+  expect(ofImage({ kind: 'image', repo: 'nginx' })).toBe(true)
+  expect(ofImage({ kind: 'git', repo: 'acme/shop' })).toBe(false)
+  const end = new Date(2027, 0, 15, 12).getTime()
+  expect(endOf(preview({ tag: 'pr-7', closes_at: end }))).toContain('January 15')
+  expect(endOf(preview())).toBeUndefined()
 })

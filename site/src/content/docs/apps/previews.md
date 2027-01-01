@@ -46,6 +46,27 @@ curl -X POST https://deploy.example.com/api/v1/services/<app ID>/previews \
   -d '{ "branch": "feature/search" }'
 ```
 
+## Previews of an image that your CI builds
+
+This works from version 0.1.5-preview.8, for apps that run a finished image. Let the CI job push the image
+with a tag for the pull request, then ask Podnest for the preview:
+
+```sh
+curl --fail -X POST https://deploy.example.com/api/v1/services/<app ID>/previews \
+  -H "Authorization: Bearer $PODNEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{ "tag": "pr-12", "pull_request": 12 }'
+```
+
+- Call it again after each push. The preview then gets the newest image, also if the tag is the same.
+- Only the tag changes. It is always the image of the app itself.
+- When the pull request is closed, remove the preview:
+  `curl -X DELETE .../services/<app ID>/previews/pull-requests/12` with the same key.
+- If nobody calls for 14 days, Podnest removes it. Add `"days": 30` to choose another number, up to 90.
+- The preview gets the env vars of the app. Do not run this job for pull requests from forks, and keep the
+  API key in the secrets of your CI.
+
+Without CI, **Make a preview** on the **Previews** tab does the same.
+
 ## Give previews other env vars
 
 Under **Env vars only for previews**, add values that only previews get, such as the key of a test
