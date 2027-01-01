@@ -113,7 +113,7 @@ async fn find(
     let live = matches!(owner, Owner::Service(found) if found.service.live_deploy_id.is_some());
     let start = Instant::now();
     loop {
-        match Place::find(engine, owner, cron.part.as_deref()).await {
+        match Place::find(engine, owner, cron).await {
             Err(_)
                 if live && run.reason != CronReason::Manual && start.elapsed() < APP_COMES_BACK =>
             {
@@ -265,7 +265,7 @@ async fn wait(
     };
     let look = async {
         loop {
-            match goes_on(engine, owner, &run.id).await {
+            match goes_on(engine, cron, owner, &run.id).await {
                 Ok(None) => return,
                 Ok(Some(_)) => {}
                 Err(error) => tracing::warn!("looking for the scheduled job {}: {error}", cron.id),
@@ -280,24 +280,29 @@ async fn wait(
             false => Left::Gone,
         })),
         () = stop.cancelled() => {
-            if let Some(place) = goes_on(engine, owner, &run.id).await? {
+            if let Some(place) = goes_on(engine, cron, owner, &run.id).await? {
                 canceled(engine, &place, run).await?;
             }
             Ok(None)
         }
         () = asked_to_stop(engine, run) => {
-            stop_all(engine, owner, run).await?;
+            stop_all(engine, cron, owner, run).await?;
             Ok(Some(Left::Stopped))
         }
         () = sleep(limit) => {
-            stop_all(engine, owner, run).await?;
+            stop_all(engine, cron, owner, run).await?;
             Ok(Some(Left::TooLong))
         }
     }
 }
 
-async fn stop_all(engine: &Engine, owner: &Owner, run: &cron_runs::Model) -> Result<()> {
-    match goes_on(engine, owner, &run.id).await? {
+async fn stop_all(
+    engine: &Engine,
+    cron: &crons::Model,
+    owner: &Owner,
+    run: &cron_runs::Model,
+) -> Result<()> {
+    match goes_on(engine, cron, owner, &run.id).await? {
         Some(place) => place.stop(&run.id).await,
         None => Ok(()),
     }
@@ -320,8 +325,13 @@ async fn is_stopping(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
     Ok(row.is_some_and(|row| row.state == CronState::Stopping))
 }
 
-async fn goes_on(engine: &Engine, owner: &Owner, run_id: &str) -> Result<Option<Place>> {
-    for place in Place::all(engine, owner).await? {
+async fn goes_on(
+    engine: &Engine,
+    cron: &crons::Model,
+    owner: &Owner,
+    run_id: &str,
+) -> Result<Option<Place>> {
+    for place in Place::all(engine, owner, cron).await? {
         if place.goes_on(run_id).await? {
             return Ok(Some(place));
         }

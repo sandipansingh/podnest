@@ -36,6 +36,7 @@ async fn on_server(db: &Db) -> String {
         overlap: false,
         limit_minutes: 60,
         next_at: None,
+        run_as: None,
     };
     crons::Entity::insert(row.into_active_model()).exec_without_returning(&*tx).await.unwrap();
     tx.commit().await.unwrap();
@@ -70,6 +71,13 @@ async fn a_job_of_an_app_from_start_to_end() {
         assert_eq!(list["items"], json!([one]));
         assert_eq!((&one["limit_minutes"], &one["overlap"]), (&json!(60), &json!(false)));
         assert!(one["next_at"].as_i64().unwrap() > web.cx.clock.now_ms());
+
+        for (user, shown) in [("www-data", json!("www-data")), ("", Value::Null)] {
+            let change = json!({ "user": user });
+            web.call(&owner, &format!("PATCH {crons}/{cron}"), change).await.is(200);
+            let one = web.call(&owner, &format!("GET {crons}/{cron}"), Value::Null).await.is(200);
+            assert_eq!(one["user"], shown);
+        }
 
         let off = json!({ "enabled": false });
         web.call(&owner, &format!("PATCH {crons}/{cron}"), off).await.is(200);
@@ -194,6 +202,106 @@ async fn a_job_is_only_found_at_its_own_address() {
         }
         web.call(&owner, &format!("GET {wrong}/runs"), Value::Null).await.fails(404, "not_found");
         web.call(&owner, &format!("POST {wrong}/run"), Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn one_list_has_every_job_that_somebody_can_see() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let first = new_app(&web, &owner, &team).await;
+        let second = new_app(&web, &owner, &team).await;
+        let add = async |app: &str, name: &str| {
+            let new = json!({ "name": name, "schedule": "0 3 * * *", "command": "true" });
+            id(&web.call(&owner, &format!("POST /services/{app}/crons"), new).await.is(200))
+        };
+        let (mails, _) = (add(&first, "Mails").await, add(&second, "Report").await);
+        let on_server = on_server(&db).await;
+        let run = format!("POST /services/{first}/crons/{mails}/run");
+        for _ in 0..2 {
+            let run = id(&web.call(&owner, &run, Value::Null).await.is(200));
+            let stop = format!("POST /services/{first}/crons/{mails}/runs/{run}/stop");
+            web.call(&owner, &stop, Value::Null).await.is(200);
+        }
+        let newest = id(&web.call(&owner, &run, Value::Null).await.is(200));
+        web.call(
+            &owner,
+            &format!("POST /servers/{LOCAL_SERVER}/crons/{on_server}/run"),
+            Value::Null,
+        )
+        .await
+        .is(200);
+
+        let read = async |cookie: &str| {
+            let all = web.call(cookie, "GET /crons", Value::Null).await.is(200);
+            let mut all = all["items"].as_array().unwrap().clone();
+            all.sort_by_key(|one| one["job"]["name"].to_string());
+            all
+        };
+        let names = |all: &[Value]| -> Vec<String> {
+            all.iter().map(|one| one["job"]["name"].as_str().unwrap().to_owned()).collect()
+        };
+        let all = read(&owner).await;
+        assert_eq!(names(&all), ["Mails", "Report", "Tidy"]);
+        assert_eq!(all[0]["service"]["id"], json!(first));
+        assert_eq!((&all[0]["service"]["name"], &all[0]["server"]), (&json!("shop"), &Value::Null));
+        assert_eq!(all[0]["service"]["project_name"], "Shop");
+        let last = &all[0]["last_run"];
+        assert_eq!((&last["id"], &last["state"]), (&json!(newest), &json!("waiting")));
+        assert_eq!(all[1]["last_run"], Value::Null);
+        assert_eq!(
+            (&all[2]["server"]["id"], &all[2]["service"]),
+            (&json!(LOCAL_SERVER), &Value::Null)
+        );
+        assert_eq!(all[2]["last_run"]["state"], "waiting");
+
+        // Nobody else sees the jobs of a server, and another team sees none of these.
+        let admin = web.session(&team.admin).await;
+        assert_eq!(names(&read(&admin).await), ["Mails", "Report"]);
+        let other = Team::add(&web.cx, "other").await;
+        assert!(read(&web.session(&other.owner).await).await.is_empty());
+
+        // Somebody with one project sees only its jobs. Who may not read logs hears nothing of runs.
+        let app = web.call(&owner, &format!("GET /services/{first}"), Value::Null).await.is(200);
+        let set = async |permissions: Value| {
+            let tx = db.begin_write().await.unwrap();
+            roles::Entity::insert(roles::ActiveModel {
+                id: Set("role_one".into()),
+                team_id: Set(Some(team.id.clone())),
+                name: Set("One".into()),
+                permissions: Set(Json(permissions)),
+                built_in: Set(false),
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            members::Entity::update_many()
+                .col_expr(members::Column::RoleId, Expr::value("role_one"))
+                .col_expr(members::Column::ProjectId, Expr::value(app["project_id"].as_str()))
+                .filter(members::Column::UserId.eq(&team.member.id))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        let member = web.session(&team.member).await;
+        set(json!(["services.read"])).await;
+        let all = read(&member).await;
+        assert_eq!(names(&all), ["Mails"]);
+        assert_eq!(all[0]["last_run"], Value::Null);
+
+        // A service in the bin takes its jobs along.
+        web.call(&owner, &format!("DELETE /services/{first}"), Value::Null).await.is(200);
+        assert!(read(&member).await.is_empty());
+        assert_eq!(names(&read(&admin).await), ["Report"]);
+
+        // Page by page.
+        let page = web.call(&owner, "GET /crons?limit=1", Value::Null).await.is(200);
+        let next = format!("GET /crons?limit=1&after={}", page["next"].as_str().unwrap());
+        let more = web.call(&owner, &next, Value::Null).await.is(200);
+        assert_ne!(page["items"][0]["job"]["id"], more["items"][0]["job"]["id"]);
     })
     .await;
 }

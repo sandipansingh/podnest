@@ -53,7 +53,9 @@ test('a scheduled job is made, changed, started, deleted and brought back', asyn
 
   await page.getByRole('button', { name: 'Change Send mails' }).click()
   await page.getByLabel('Switched on').uncheck()
+  await page.getByLabel('User (optional)').fill('www-data')
   await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('As www-data · ')).toBeVisible()
   await expect(page.getByText('Switched off')).toBeVisible()
 
   await page.getByRole('button', { name: 'Delete Send mails' }).click()
@@ -119,4 +121,33 @@ test('an owner lets a command run on the server itself', async ({ page, podnest 
   await page.getByRole('button', { name: 'Run Clean up now' }).click()
   const runs = page.getByRole('region', { name: 'Runs of Clean up' })
   await expect(runs.getByText('Waiting')).toBeVisible()
+})
+
+test('all scheduled jobs stand on one page, and each leads to its own', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const app = await openJobs(page, podnest.url)
+  const add = async (place: string, name: string, schedule: string) => {
+    const made = await page.request.post(`${podnest.url}/api/v1/${place}/crons`, {
+      data: { name, schedule, command: 'true' },
+      headers: { Origin: podnest.url },
+    })
+    expect(made.ok(), await made.text()).toBe(true)
+  }
+  const servers = await (await page.request.get(`${podnest.url}/api/v1/servers`)).json()
+  await add(`services/${app}`, 'Once a year', '0 3 1 1 *')
+  await add(`servers/${servers.items[0].id}`, 'Every minute', '* * * * *')
+
+  await page.goto(`${podnest.url}/scheduled-jobs`)
+  const rows = page.getByRole('table', { name: 'Scheduled jobs' }).getByRole('row')
+  await expect(rows).toHaveCount(3)
+  await expect(rows.nth(1)).toContainText('Every minute')
+  await expect(rows.nth(2)).toContainText('Shop / ')
+  await page.getByLabel('Find a job').fill('year')
+  await expect(rows).toHaveCount(2)
+  await page.getByRole('link', { name: 'Once a year' }).click()
+  await expect(page).toHaveURL(new RegExp(`/apps/${app}/scheduled-jobs$`))
+  await expect(page.getByRole('button', { name: 'Run Once a year now' })).toBeVisible()
 })

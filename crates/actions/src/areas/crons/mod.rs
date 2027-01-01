@@ -25,7 +25,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{compose, server_safety::more_on_own_server, services::Found},
+    areas::{
+        compose,
+        server_safety::more_on_own_server,
+        services::{Found, check_user},
+    },
     instance_team, register_action,
 };
 
@@ -61,6 +65,9 @@ pub struct CronSpec {
     pub command: String,
     /// The service inside a Compose project. Others have none.
     pub part: Option<String>,
+    /// The user inside the container. Empty means that of the container.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     /// Whether it may start while the last run still goes on.
     pub overlap: bool,
     /// Whether to run once, late, when its time passed while the server was off.
@@ -81,6 +88,7 @@ impl CronSpec {
             time_zone: "UTC".to_owned(),
             command: command.into(),
             part: None,
+            user: None,
             overlap: false,
             run_if_missed: false,
             limit_minutes: 60,
@@ -95,6 +103,7 @@ impl CronSpec {
             time_zone: row.time_zone.clone(),
             command: row.command.clone(),
             part: row.part.clone(),
+            user: row.run_as.clone(),
             overlap: row.overlap,
             run_if_missed: row.run_if_missed,
             limit_minutes: row.limit_minutes,
@@ -129,10 +138,18 @@ impl CronSpec {
             }
             _ => {}
         }
+        let user = self.user.as_deref().map(str::trim).filter(|user| !user.is_empty());
+        if let Some(user) = user {
+            if matches!(owner, Owner::Server { .. }) {
+                return wrong("user", "A command on a server runs as root. Use su or sudo in it.");
+            }
+            check_user(user)?;
+        }
         Ok(Self {
             name: clean_name(&self.name)?,
             command: command.to_owned(),
             part: part.map(str::to_owned),
+            user: user.map(str::to_owned),
             ..self.clone()
         })
     }
@@ -338,6 +355,7 @@ impl<P: Place> Action for CreateAt<P> {
             run_if_missed: spec.run_if_missed,
             enabled: spec.enabled,
             part: spec.part,
+            run_as: spec.user,
             overlap: spec.overlap,
             limit_minutes: spec.limit_minutes,
             next_at,
@@ -360,6 +378,8 @@ pub struct ChangeAt<P> {
     pub time_zone: Option<String>,
     pub command: Option<String>,
     pub part: Option<String>,
+    /// An empty text goes back to the user of the container.
+    pub user: Option<String>,
     pub overlap: Option<bool>,
     pub run_if_missed: Option<bool>,
     pub limit_minutes: Option<i64>,
@@ -380,6 +400,7 @@ impl<P: Place> ChangeAt<P> {
             time_zone: None,
             command: None,
             part: None,
+            user: None,
             overlap: None,
             run_if_missed: None,
             limit_minutes: None,
@@ -395,6 +416,7 @@ impl<P: Place> ChangeAt<P> {
             && self.time_zone.is_none()
             && self.command.is_none()
             && self.part.is_none()
+            && self.user.is_none()
             && self.overlap.is_none()
             && self.run_if_missed.is_none()
             && self.limit_minutes.is_none()
@@ -407,6 +429,7 @@ impl<P: Place> ChangeAt<P> {
             time_zone: self.time_zone.clone().unwrap_or(old.time_zone),
             command: self.command.clone().unwrap_or(old.command),
             part: self.part.clone().or(old.part),
+            user: self.user.clone().or(old.user),
             overlap: self.overlap.unwrap_or(old.overlap),
             run_if_missed: self.run_if_missed.unwrap_or(old.run_if_missed),
             limit_minutes: self.limit_minutes.unwrap_or(old.limit_minutes),
@@ -441,6 +464,7 @@ impl<P: Place> Action for ChangeAt<P> {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (row, owner) = find::<P>(tx, &self.id).await?;
         let spec = self.new_spec(CronSpec::of(&row)).check(&owner)?;
+        refuse_another_user(tx, &row, &spec).await?;
         Ok(Change {
             before: describe_row(&row),
             after: describe(&spec, row.service_id.as_deref(), row.server_id.as_deref()),
@@ -452,6 +476,7 @@ impl<P: Place> Action for ChangeAt<P> {
         let (old, owner) = find::<P>(tx, &self.id).await?;
         let before = CronSpec::of(&old);
         let spec = self.new_spec(before.clone()).check(&owner)?;
+        refuse_another_user(tx, &old, &spec).await?;
         // Another name must not make a run disappear that is due right now.
         let same_times = spec.enabled == before.enabled
             && spec.schedule == before.schedule
@@ -463,6 +488,7 @@ impl<P: Place> Action for ChangeAt<P> {
         row.time_zone = Set(spec.time_zone);
         row.command = Set(spec.command);
         row.part = Set(spec.part);
+        row.run_as = Set(spec.user);
         row.overlap = Set(spec.overlap);
         row.run_if_missed = Set(spec.run_if_missed);
         row.limit_minutes = Set(spec.limit_minutes);
@@ -471,6 +497,8 @@ impl<P: Place> Action for ChangeAt<P> {
         let expects = describe_row(&row.update(&**tx).await?);
         let mut args = json!(before);
         args["id"] = json!(self.id);
+        // Without it, undo would leave the new one.
+        args["user"] = json!(before.user.unwrap_or_default());
         Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
     }
 }
@@ -727,6 +755,16 @@ pub async fn enqueue(
 pub async fn is_full(tx: &WriteTx, cron: &crons::Model) -> Result<bool> {
     let most = if cron.overlap { MOST_AT_ONCE } else { 1 };
     Ok(open_runs(tx, &cron.id).await? >= most)
+}
+
+/// Only its own user sees the processes of a run, so `engine` could not stop it any more.
+async fn refuse_another_user(tx: &WriteTx, old: &crons::Model, new: &CronSpec) -> Result<()> {
+    if old.run_as != new.user && open_runs(tx, &old.id).await? > 0 {
+        return Err(Error::conflict(
+            "It is running now. Wait until it is done, or stop it, before you choose another user.",
+        ));
+    }
+    Ok(())
 }
 
 /// How many wait or go on.

@@ -3289,6 +3289,13 @@
           },
           "time_zone": {
             "type": "string"
+          },
+          "user": {
+            "description": "The user inside the container. Empty means that of the container.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3301,6 +3308,49 @@
           "run_if_missed",
           "limit_minutes",
           "enabled"
+        ],
+        "type": "object"
+      },
+      "CronOverview": {
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/Cron"
+          },
+          "last_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastCronRun",
+                "description": "Empty if it never ran, or if you may not read what its runs wrote."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "server": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CronServer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CronService",
+                "description": "Where it runs: a service, or a server itself."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "job"
         ],
         "type": "object"
       },
@@ -3370,6 +3420,52 @@
           "reason",
           "state",
           "due_at"
+        ],
+        "type": "object"
+      },
+      "CronServer": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CronService": {
+        "properties": {
+          "environment_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServiceKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "project_id",
+          "project_name",
+          "environment_name"
         ],
         "type": "object"
       },
@@ -4651,6 +4747,13 @@
               "string",
               "null"
             ]
+          },
+          "user": {
+            "description": "An empty text goes back to the user of the container. Not while the job runs.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -5649,6 +5752,13 @@
           },
           "time_zone": {
             "type": "string"
+          },
+          "user": {
+            "description": "The user inside the container. Empty means that of the container.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7198,6 +7308,27 @@
         ],
         "type": "object"
       },
+      "LastCronRun": {
+        "properties": {
+          "due_at": {
+            "description": "The time of the schedule, or when a person asked for it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CronState"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "due_at"
+        ],
+        "type": "object"
+      },
       "LastDeploy": {
         "properties": {
           "id": {
@@ -8398,6 +8529,13 @@
           },
           "time_zone": {
             "description": "Such as `Asia/Kolkata`. Empty means UTC.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "The user inside the container that runs the command, such as `33` or `www-data`. Empty means\nthat of the container. A server always uses root.",
             "type": [
               "string",
               "null"
@@ -10694,6 +10832,13 @@
                 },
                 "time_zone": {
                   "type": "string"
+                },
+                "user": {
+                  "description": "The user inside the container. Empty means that of the container.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -10706,6 +10851,67 @@
                 "run_if_missed",
                 "limit_minutes",
                 "enabled"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_CronOverview": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "job": {
+                  "$ref": "#/components/schemas/Cron"
+                },
+                "last_run": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/LastCronRun",
+                      "description": "Empty if it never ran, or if you may not read what its runs wrote."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "server": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CronServer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "service": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CronService",
+                      "description": "Where it runs: a service, or a server itself."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "job"
               ],
               "type": "object"
             },
@@ -22662,6 +22868,45 @@
           }
         },
         "summary": "What a cloud rents out, and the prices"
+      }
+    },
+    "/crons": {
+      "get": {
+        "operationId": "list_crons",
+        "parameters": [
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CronOverview"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Every scheduled job you can see, of services and of servers"
       }
     },
     "/databases/engines": {

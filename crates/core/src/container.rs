@@ -110,11 +110,18 @@ pub struct ContainerCommand {
     pub args: Vec<String>,
     /// Here is the place for secrets.
     pub env: BTreeMap<String, Secret>,
+    /// The user inside the container. Empty means that of the container.
+    pub user: Option<String>,
 }
 
 impl ContainerCommand {
     pub fn new<T: Into<String>>(args: impl IntoIterator<Item = T>) -> Self {
-        Self { args: args.into_iter().map(Into::into).collect(), env: BTreeMap::new() }
+        Self { args: args.into_iter().map(Into::into).collect(), env: BTreeMap::new(), user: None }
+    }
+
+    pub fn user(mut self, user: Option<String>) -> Self {
+        self.user = user;
+        self
     }
 
     pub fn env(mut self, name: &str, value: impl Into<Secret>) -> Self {
