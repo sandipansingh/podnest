@@ -543,7 +543,12 @@ async fn a_new_password_of_a_running_database_is_taken_out_too() {
         let row = || databases::Entity::find().filter(databases::Column::ServiceId.eq(&data));
         let app = App::run(&[("service", &data)], QUIET);
         let _engine = install.engine(FAST);
-        for (password, end) in [("first-hunter2", "one"), ("second-hunter2", "two")] {
+        let all = [
+            ("first-hunter2", "one"),
+            ("second-hunter2", "two"),
+            ("second-hunter2-longer", "three"),
+        ];
+        for (password, end) in all {
             let id = row().one(install.cx.db.read()).await.unwrap().unwrap().id;
             let sealed = install.cx.secrets.seal(password.as_bytes(), &password_place(&id));
             let tx = install.cx.db.begin_write().await.unwrap();
