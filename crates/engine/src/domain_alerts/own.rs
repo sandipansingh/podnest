@@ -65,6 +65,7 @@ pub async fn check(engine: &Engine) -> Result<()> {
         Err(error) => return Err(error),
     };
     let now = cx.clock.now_ms();
+    let dashboard = engine.config.dashboard_domain.as_deref();
     let before = load(engine).await?;
     let star = domains::not_renewed(engine).await?;
     let known = alerts::Entity::find()
@@ -113,7 +114,8 @@ pub async fn check(engine: &Engine) -> Result<()> {
             let alert = known.iter().find(|alert| alert.rule == rule && subject.is(alert));
             match (names, alert) {
                 (None, Some(alert)) => {
-                    close(&cx.db, &*cx.clock, alert, Some(&fine(engine, rule, server))).await?;
+                    close(&cx.db, &*cx.clock, dashboard, alert, Some(&fine(engine, rule, server)))
+                        .await?;
                 }
                 (Some(names), alert) => {
                     let ready = names.values().map(|since| since + HOUR).filter(|at| *at <= now);
@@ -134,9 +136,9 @@ pub async fn check(engine: &Engine) -> Result<()> {
                     };
                     let wrong = notice(cx, rule, Level::Error, title, text);
                     if let Some(alert) = alert {
-                        close(&cx.db, &*cx.clock, alert, None).await?;
+                        close(&cx.db, &*cx.clock, dashboard, alert, None).await?;
                     }
-                    open(&cx.db, &*cx.clock, &team, rule, subject, &wrong).await?;
+                    open(&cx.db, &*cx.clock, dashboard, &team, rule, subject, &wrong).await?;
                 }
                 (None, None) => {}
             }

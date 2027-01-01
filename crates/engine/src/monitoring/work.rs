@@ -73,5 +73,6 @@ fn watch(engine: &Engine) -> Watch<'_> {
         hosts: &engine.servers,
         tls: if config.tls_internal { Tls::Internal } else { Tls::Public { email: None } },
         apps_domain: config.apps_domain.clone(),
+        dashboard_domain: config.dashboard_domain.clone(),
     }
 }

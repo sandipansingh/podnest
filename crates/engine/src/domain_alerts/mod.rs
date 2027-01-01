@@ -42,7 +42,7 @@ inventory::submit! {
     Every {
         name: "domain alerts",
         seconds: 5 * 60,
-        run: |engine| Box::pin(async move { check(&engine.cx).await }),
+        run: |engine| Box::pin(async move { check(&engine.cx, engine.config.dashboard_domain.as_deref()).await }),
     }
 }
 
@@ -62,8 +62,8 @@ struct Look {
     fine: Option<Notice>,
 }
 
-/// Looks at everything once.
-pub async fn check(cx: &Cx) -> Result<()> {
+/// Looks at everything once. The dashboard's domain is for the links in the messages.
+pub async fn check(cx: &Cx, dashboard: Option<&str>) -> Result<()> {
     let db = cx.db.read();
     let known = alerts::Entity::find()
         .filter(alerts::Column::State.eq(AlertState::Open))
@@ -94,7 +94,7 @@ pub async fn check(cx: &Cx) -> Result<()> {
             .iter()
             .find(|alert| alert.rule == *rule && alert.service_id.as_deref() == Some(service_id));
         // One that cannot be told must not hide the others.
-        if let Err(error) = tell(cx, rule, look, alert).await {
+        if let Err(error) = tell(cx, dashboard, rule, look, alert).await {
             failed = Some(error);
         }
     }
@@ -103,7 +103,7 @@ pub async fn check(cx: &Cx) -> Result<()> {
         let service_id = alert.service_id.clone().unwrap_or_default();
         if !looks.contains_key(&(alert.rule.clone(), service_id.clone())) {
             let other = another(cx, &rows, &alert.rule, &service_id, &looks).await?;
-            close(&cx.db, &*cx.clock, alert, other.as_ref()).await?;
+            close(&cx.db, &*cx.clock, dashboard, alert, other.as_ref()).await?;
         }
     }
     failed.map_or(Ok(()), Err)
@@ -112,7 +112,13 @@ pub async fn check(cx: &Cx) -> Result<()> {
 /// By the name of the alert and the service.
 type Looks = BTreeMap<(String, String), Look>;
 
-async fn tell(cx: &Cx, rule: &str, look: &Look, alert: Option<&alerts::Model>) -> Result<()> {
+async fn tell(
+    cx: &Cx,
+    dashboard: Option<&str>,
+    rule: &str,
+    look: &Look,
+    alert: Option<&alerts::Model>,
+) -> Result<()> {
     if alert.is_none() && !matches!(look.state, State::Wrong) {
         return Ok(());
     }
@@ -123,14 +129,14 @@ async fn tell(cx: &Cx, rule: &str, look: &Look, alert: Option<&alerts::Model>) -
         Err(error) => return Err(error),
     };
     match (found, alert, &look.state) {
-        (None, Some(alert), _) => close(&cx.db, &*cx.clock, alert, None).await,
+        (None, Some(alert), _) => close(&cx.db, &*cx.clock, dashboard, alert, None).await,
         (Some(_), Some(alert), State::Fine) => {
-            close(&cx.db, &*cx.clock, alert, look.fine.as_ref()).await
+            close(&cx.db, &*cx.clock, dashboard, alert, look.fine.as_ref()).await
         }
         (Some(found), None, State::Wrong) => {
             let subject = Subject::Service(look.service_id.clone());
             let team = &found.place.project.team_id;
-            open(&cx.db, &*cx.clock, team, rule, subject, &look.wrong).await
+            open(&cx.db, &*cx.clock, dashboard, team, rule, subject, &look.wrong).await
         }
         _ => Ok(()),
     }
