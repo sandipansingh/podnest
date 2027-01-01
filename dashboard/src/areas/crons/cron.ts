@@ -1,4 +1,4 @@
-import type { CronRun, EditCron, NewCron, Service } from '../../api/schema'
+import type { CronOverview, CronRun, EditCron, NewCron, Service } from '../../api/schema'
 import { nounOf } from '../projects/noun'
 
 export type { Cron, CronRun } from '../../api/schema'
@@ -56,7 +56,7 @@ const STATES = {
   stopped: { word: 'Stopped', look: 'bg-asleep-bg text-asleep' },
 } satisfies Record<CronRun['state'], { word: string; look: string }>
 
-export const stateOf = (run: CronRun) => STATES[run.state]
+export const stateOf = (run: Pick<CronRun, 'state'>) => STATES[run.state]
 
 /** Whether it is not over yet, and nobody stopped it. */
 export const mayStop = ({ state }: CronRun) => state === 'waiting' || state === 'running'
@@ -86,3 +86,27 @@ export const time = (at: number, time_zone?: string) =>
     timeStyle: 'short',
     timeZone: time_zone,
   })
+
+/** Such as `Shop / production / web`, or the name of the server. */
+export const whereOf = ({ service, server }: CronOverview) =>
+  service
+    ? `${service.project_name} / ${service.environment_name} / ${service.name}`
+    : (server?.name ?? '')
+
+/** What is due first stands first, and what is switched off last. */
+export const soonest = (all: CronOverview[]) =>
+  all.toSorted(
+    (a, b) =>
+      (a.job.next_at ?? Infinity) - (b.job.next_at ?? Infinity) ||
+      a.job.name.localeCompare(b.job.name),
+  )
+
+/** Finds by what a person knows of a job. */
+export function find(all: CronOverview[], text: string) {
+  const wanted = text.trim().toLowerCase()
+  return all.filter((one) =>
+    [one.job.name, one.job.command, whereOf(one)].some((part) =>
+      part.toLowerCase().includes(wanted),
+    ),
+  )
+}
