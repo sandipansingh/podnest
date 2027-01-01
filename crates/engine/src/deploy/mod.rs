@@ -17,6 +17,7 @@ mod power;
 mod rollback;
 mod sleep;
 pub(crate) mod source;
+mod stop_first;
 mod stores;
 pub(crate) mod switch;
 pub mod undo;
@@ -226,36 +227,42 @@ async fn steps(
     if let Some(note) = until(stop, allowed).await? {
         log.say(&note).await;
     }
+    if stop_first::is_on(found)
+        && let Some(live) = stop_first::live_beside(engine, &*host, &row).await?
+    {
+        stop_first::may_replace(engine, &row, &live).await?;
+    }
     before::run(engine, &*host, found, &row, log, stop).await?;
     if let Some(line) = with_deploy::before(engine, id, false, stop).await? {
         log.say(&line).await;
     }
     let held = hold(found, log, stop).await?;
-    log.say("Starting the new version").await;
-    // One alone first, so that a version that does not work is not started many times, and work that
-    // an app does at its first start has no company.
-    let names = copies::wanted(engine, &row).await?;
-    let (first, more) = names.split_at(1);
-    until(stop, start_these(engine, found, &row, first, &held)).await?;
-    advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
-    log.say(match Reach::opens_no_port(&row) {
-        true => "Checking that it keeps running",
-        false => "Waiting for its first answer",
-    })
-    .await;
-    let checked = until(stop, check::check(&*host, &row));
-    let checked = engine.checking.during(id, checked).await;
-    with_deploy::after(engine, id).await;
-    checked?;
-    if !more.is_empty() {
-        log.say(&format!("Starting {} copies in total", names.len())).await;
-        let started = until(stop, start_these(engine, found, &row, more, &held)).await?;
-        let checked = until(stop, check::check_all(&*host, &row, &started));
-        engine.checking.during(id, checked).await?;
+    let beside = stop_first::live_beside(engine, &*host, &row).await?;
+    let instead = beside.as_ref().filter(|_| stop_first::is_on(found));
+    if let Some(live) = instead {
+        stop_first::may_replace(engine, &row, live).await?;
+        log.say("Stopping the live version first, as the settings say").await;
     }
-    spread::start(engine, found, &row, log, stop).await?;
-
-    let live = switch::finish(engine, &row).await?;
+    let started = async {
+        if stop_first::is_on(found) {
+            until(stop, stop_first::stop_others(engine, &*host, &row)).await?;
+        }
+        start_and_check(engine, &*host, found, &row, log, stop, &held).await
+    };
+    let live = match started.await {
+        Ok(live) => live,
+        Err(error) => {
+            if let Some(live) = instead {
+                // First, because it can still hold what the live one needs.
+                remove_container(engine, &row).await?;
+                log.say("Starting the live version again").await;
+                stop_first::bring_back(engine, live, &held).await;
+            } else if beside.is_some() {
+                return Err(explain_lock(engine, &row, error).await?);
+            }
+            return Err(error);
+        }
+    };
     if live {
         switch::take_ports(engine, &row, Some(&held)).await;
     }
@@ -273,6 +280,58 @@ async fn steps(
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }
     Ok(DeployState::Ready)
+}
+
+/// Starts all copies of a new version, one first, and makes it live if they work. Returns whether it
+/// is live now.
+async fn start_and_check(
+    engine: &Engine,
+    host: &dyn Host,
+    found: &Found,
+    row: &deploys::Model,
+    log: &log::Writer,
+    stop: &CancellationToken,
+    held: &OwnedMutexGuard<()>,
+) -> Result<bool> {
+    let id = &row.id;
+    log.say("Starting the new version").await;
+    // One alone first, so that a version that does not work is not started many times, and work that
+    // an app does at its first start has no company.
+    let names = copies::wanted(engine, row).await?;
+    let (first, more) = names.split_at(1);
+    until(stop, start_these(engine, found, row, first, held)).await?;
+    advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
+    log.say(match Reach::opens_no_port(row) {
+        true => "Checking that it keeps running",
+        false => "Waiting for its first answer",
+    })
+    .await;
+    let checked = until(stop, check::check(host, row));
+    let checked = engine.checking.during(id, checked).await;
+    with_deploy::after(engine, id).await;
+    checked?;
+    if !more.is_empty() {
+        log.say(&format!("Starting {} copies in total", names.len())).await;
+        let started = until(stop, start_these(engine, found, row, more, held)).await?;
+        let checked = until(stop, check::check_all(host, row, &started));
+        engine.checking.during(id, checked).await?;
+    }
+    spread::start(engine, found, row, log, stop).await?;
+
+    switch::finish(engine, row).await
+}
+
+/// Adds what may help if a new version of an app with volumes crashed beside the live one.
+async fn explain_lock(engine: &Engine, row: &deploys::Model, error: Error) -> Result<Error> {
+    let text = error.public_message();
+    let crashed = matches!(error, Error::Conflict { .. }) && text.starts_with(check::CRASHED);
+    let volumes = volumes::of(engine.cx.db.read(), &row.service_id).await?;
+    let shares = volumes.iter().any(|volume| volume.kind != VolumeKind::File);
+    Ok(if crashed && shares {
+        Error::conflict(format!("{text}\n\n{}", stop_first::HINT))
+    } else {
+        error
+    })
 }
 
 enum Built {

@@ -18,7 +18,7 @@ use podnest_actions::{
         deploys::{Rollback, StartApp, StopApp, UndoDeploy, Waking, wake},
         ports::{self, PortProtocol, SetPorts, WantedPort},
         request_logs::SetRequestLogs,
-        volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
+        volumes::{AddServerFolder, CreateFile, CreateVolume, DeleteVolume, WriteConfigFile},
     },
 };
 use podnest_core::Secret;
@@ -290,6 +290,58 @@ fn an_app_with_a_start_command_ends_well() {
         assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
         assert_eq!(docker(&["logs", &deploy.id]), "A=2 in /");
     });
+}
+
+/// As Prometheus and Gitea do it. The lock is free again when the program ends.
+const LOCKS: &str = "exec 9>/data/lock; flock -n 9 || { echo locked; exit 1; }; \
+                     exec httpd -f -p $PORT -h /app/www";
+
+#[test]
+fn an_app_that_locks_its_files_can_stop_the_old_version_first() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        world.act(CreateVolume::new(&app.id, "Data", "/data")).await;
+        app.set("start_command", json!(LOCKS)).await;
+        app.push_text("one");
+        let one = app.deploy().await;
+        assert_eq!(one.reason, None);
+
+        app.push_text("two");
+        let reason = app.deploy().await.reason.unwrap();
+        assert!(reason.contains("locked") && reason.contains("Stop the old version"), "{reason}");
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+
+        app.set("stop_first", json!(true)).await;
+        let two = app.deploy().await;
+        assert_eq!(two.reason, None);
+        assert_eq!(app.visit("/").await, (200, "two".into()));
+        assert_ne!(runs(&one.id), Some(true));
+
+        // One that does not work only takes the place for a moment.
+        app.set("start_command", json!("exit 3")).await;
+        let broken = app.deploy().await;
+        assert!(broken.reason.unwrap().contains("exit code 3"));
+        assert_eq!(app.live().await, Some(two.id.clone()));
+        assert_eq!(app.visit("/").await, (200, "two".into()));
+        assert_eq!(runs(&broken.id), None);
+
+        world.act(Rollback { deploy_id: one.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+        assert_ne!(runs(&two.id), Some(true));
+
+        // Going back paused automatic deploys, so a new one could not stay. Nothing stops for it.
+        app.set("start_command", json!(LOCKS)).await;
+        let waits = app.deploy().await;
+        assert!(waits.reason.unwrap().contains("paused"));
+        assert_eq!(docker(&["inspect", "-f", "{{.RestartCount}}", &one.id]), "0");
+        // A visit to an earlier version starts nothing either.
+        wake(&world.cx, &world.service(&app.id).await, &two.id).await.unwrap();
+        world.finish().await;
+        assert_ne!(runs(&two.id), Some(true));
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+    }));
 }
 
 #[test]

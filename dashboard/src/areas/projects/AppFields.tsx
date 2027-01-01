@@ -140,6 +140,14 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
+        <div className="@xl:col-span-2">
+          <Check
+            label="Stop the old version first"
+            name="stop_first"
+            defaultChecked={settings.stop_first ?? false}
+            hint="For an app that locks its data folder, or that may run only once, such as a chat bot. It is offline until the new version works. If that one fails, the old version starts again."
+          />
+        </div>
         {reach === 'public' ? (
           <div className="@xl:col-span-2">
             <UndoOnErrors settings={settings} app={app} />

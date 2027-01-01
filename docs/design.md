@@ -344,6 +344,11 @@ deploy. Custom domains do the same. Both follow the pointer on deploy and rollba
   because the user asked for it directly. It does not end the pause. **(call)**
 - If the image is gone, the deploy is rebuilt from its commit, and the screen says it will take longer.
 
+**Apps that may run only once.** Normally the old version runs until the new one works. An app that
+locks its files, or a chat bot, can have the switch `stop_first` (off by default): the live version
+stops right before the new one starts, and starts again if that one fails. The same when going back.
+A version that could not go live is not started at all, and a visit wakes no earlier version.
+
 **When the database changed too** (arrives with databases in stage 3, planned here because it
 shapes the deploy steps):
 
