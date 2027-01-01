@@ -441,6 +441,48 @@ fn a_run_that_a_person_stops_ends_and_the_next_one_starts() {
     });
 }
 
+/// Root in a container cannot read the env vars of another user, and some programs empty them.
+#[test]
+fn a_command_ends_whatever_it_did_to_its_user_and_env_vars() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let live = deploy(&app).await;
+        for command in [
+            "su nobody -s /bin/sh -c 'sleep 300; true'",
+            "env -i /bin/sh -c 'sleep 300; true'",
+            "env -i setsid sh -c 'sleep 300; true'",
+            // It is asked first, and what remains after that is still found.
+            "trap '' TERM; su nobody -s /bin/sh -c 'sleep 300; sleep 300'",
+            "env -i /bin/sh -c \"trap '' TERM; sleep 300; sleep 300\" & sleep 300",
+        ] {
+            let cron = world.cron(&app.id, hourly(command)).await;
+            world.act(RunCron::new(&cron)).await;
+            world.work.look().await.unwrap();
+            until("the start", || sleeps(&live)).await;
+            let run = world.last(&cron).await;
+            world.act(StopCron::new(&run.id)).await;
+            world.finish().await;
+            let run = world.last(&cron).await;
+            assert_eq!(run.state, CronState::Stopped, "{command}: {run:?}");
+            assert!(!sleeps(&live), "{command}: {}", docker(&["exec", &live, "ps"]));
+        }
+        // Nothing of Podnest's own stays either.
+        until("the shells end", || !docker(&["exec", &live, "ps"]).contains("podnest")).await;
+
+        // The same for what stays behind when the command itself is over.
+        for command in [
+            "su nobody -s /bin/sh -c 'sleep 300; true' & sleep 1; echo started",
+            "env -i /bin/sh -c 'sleep 300; true' & echo started",
+        ] {
+            let cron = world.cron(&app.id, hourly(command)).await;
+            let run = world.run_now(&cron).await;
+            assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("started")));
+            assert!(!sleeps(&live), "{command}: {}", docker(&["exec", &live, "ps"]));
+        }
+    });
+}
+
 #[test]
 fn what_a_command_leaves_in_the_background_ends_with_the_run() {
     run(async {
@@ -624,6 +666,22 @@ fn a_job_runs_on_the_server_itself() {
         world.finish().await;
         assert!(!sleeps(&server.0));
         assert_eq!(world.last(&cron).await.state, CronState::Stopped);
+
+        // Also as another user, and it is asked first, so that it can tidy up.
+        for command in [
+            "su nobody -s /bin/sh -c 'sleep 300; true'",
+            "env -i /bin/sh -c 'trap \"echo x >> /tmp/tidy; exit\" TERM; sleep 300 & wait'",
+        ] {
+            let cron = world.act(on_server(command)).await.id;
+            let run = world.act(RunServerCron::new(&cron)).await.id;
+            world.work.look().await.unwrap();
+            until("the start", || sleeps(&server.0)).await;
+            world.act(StopServerCron::new(run)).await;
+            world.finish().await;
+            assert!(!sleeps(&server.0), "{command}");
+            assert_eq!(world.last(&cron).await.state, CronState::Stopped);
+        }
+        assert_eq!(docker(&["exec", &server.0, "cat", "/tmp/tidy"]), "x");
 
         // It ends with its job, and nothing of it is left behind.
         let cron = world.act(on_server("echo x >> /tmp/ran; sleep 300")).await.id;

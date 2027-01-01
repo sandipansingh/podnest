@@ -8460,7 +8460,7 @@
       "NewCron": {
         "properties": {
           "command": {
-            "description": "Runs in `/bin/sh`. Everyone who may see the service can read it and what it writes, so do not\nwrite a secret here, use an env var. What it leaves in the background is stopped when it\nends. A program that it starts without its env vars, such as with `env -i` or `sudo`, cannot\nbe found, so neither the time limit nor deleting the job stops that one.",
+            "description": "Runs in `/bin/sh`. Everyone who may see the service can read it and what it writes, so do not\nwrite a secret here, use an env var. What it leaves in the background is stopped when it\nends. Only a program that leaves its session and its env vars behind, such as a service that\nputs itself into the background, can go on.",
             "type": "string"
           },
           "enabled": {
