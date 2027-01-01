@@ -34,3 +34,11 @@ test('Ctrl+Shift+C never opens the tools of the browser', () => {
 test('on a Mac, Ctrl+C stays with the program', () => {
   expect(press({}, 'text', true)).toEqual({ goesOn: true, copied: false, kept: false })
 })
+
+test('holding Ctrl+C after a copy does not stop the program', () => {
+  expect(press({}, 'text').copied).toBe(true)
+  expect(press({ repeat: true })).toEqual({ goesOn: false, copied: false, kept: true })
+  // Pressed again, it does.
+  expect(press({}).goesOn).toBe(true)
+  expect(press({ repeat: true }).goesOn).toBe(true)
+})

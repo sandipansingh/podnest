@@ -3,6 +3,9 @@ type Selected = { getSelection: () => string; clearSelection: () => void }
 /** On a Mac, Cmd+C copies without any help, and Ctrl+C is only for the program. */
 const isMac = /^Mac/.test(navigator.platform)
 
+/** The last key press copied, and may still be held. */
+let hasCopied = false
+
 /**
  * Lets Ctrl+Shift+C copy, and Ctrl+C while something is selected. Without a selection, Ctrl+C goes to
  * the program as always. Returns whether the key still belongs to the terminal.
@@ -13,7 +16,9 @@ export function copyKey(event: KeyboardEvent, terminal: Selected, mac = isMac): 
   const isC = /^[\x20-\x7e]$/.test(key) ? key.toLowerCase() === 'c' : code === 'KeyC'
   if (mac || !isC || !ctrlKey || altKey || metaKey) return true
   const text = terminal.getSelection()
-  if (!shiftKey && !text) return true
+  if (type === 'keydown' && !event.repeat) hasCopied = text !== ''
+  // The browser repeats a held key, and by now nothing is selected.
+  if (!shiftKey && !text && !(event.repeat && hasCopied)) return true
   // Otherwise the browser opens its own tools with Ctrl+Shift+C.
   event.preventDefault()
   if (type === 'keydown' && text) {
