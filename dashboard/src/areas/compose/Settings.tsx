@@ -9,7 +9,7 @@ import { TextArea } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { GitPoll } from '../git-polls/GitPoll'
-import { GitFields } from '../projects/AppFields'
+import { DeployWhen, GitFields } from '../projects/AppFields'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
@@ -135,7 +135,13 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
     if (body) save.mutate({ params: { path: { id: service.id } }, body })
   }
 
-  const own = toGit || (git && !moves) ? REPOSITORY : pasted || toPaste ? ['compose'] : []
+  const own = toGit
+    ? REPOSITORY
+    : git && !moves
+      ? [...REPOSITORY, 'tag_pattern', 'watch_paths']
+      : pasted || toPaste
+        ? ['compose']
+        : []
   return (
     <form onSubmit={send}>
       <fieldset
@@ -174,6 +180,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
               />
               <GitFields source={source} error={error} noun="project" />
               <PathField path={settings.path} error={error} />
+              <DeployWhen source={source} error={error} />
             </>
           )}
           {!git && !moves && mayEdit && !pasted && (
