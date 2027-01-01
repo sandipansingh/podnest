@@ -214,3 +214,15 @@ test('every script to install something is served as text', () => {
     assert.ok(readFileSync(join(dist, name)).equals(readFileSync(join(root, 'public', name))), name);
   }
 });
+
+test('whoever asked for less motion gets none of the small movements', () => {
+  const css = readFileSync(join(root, 'src/styles/motion.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const outside = css.slice(0, css.indexOf('@media')) + css.slice(css.indexOf('\n}') + 2).replace(/@keyframes [^\n]*/g, '');
+  assert.equal(outside.trim(), '');
+});
+
+test('the build keeps the movement of the pictures readable for browsers', () => {
+  const css = walk(join(dist, '_astro')).filter((file) => file.endsWith('.css')).map((file) => readFileSync(file, 'utf8')).join('');
+  assert.match(css, /animation-timeline:\s*view\(inline\)[;}]/);
+  assert.doesNotMatch(css, /animation:[^;}]*view\(/);
+});
