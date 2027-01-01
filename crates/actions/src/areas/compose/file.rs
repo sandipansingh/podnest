@@ -1588,31 +1588,6 @@ fn split_words(text: &str) -> Option<Vec<String>> {
     quote.is_none().then_some(words)
 }
 
-/// Reads the lines of an env file.
-pub fn read_env_file(text: &str) -> BTreeMap<String, Secret> {
-    let mut all = BTreeMap::new();
-    for line in text.lines() {
-        let line = line.trim();
-        let line = line.strip_prefix("export ").unwrap_or(line);
-        let Some((name, value)) = line.split_once('=').filter(|_| !line.starts_with('#')) else {
-            continue;
-        };
-        let value = value.trim();
-        let quoted = |quote: char| {
-            value.strip_prefix(quote).and_then(|rest| rest.rsplit_once(quote)).map(|(text, _)| text)
-        };
-        let value = if let Some(text) = quoted('\'') {
-            text.to_owned()
-        } else if let Some(text) = quoted('"') {
-            text.replace("\\n", "\n").replace("\\\"", "\"")
-        } else {
-            value.split(" #").next().unwrap_or_default().trim_end().to_owned()
-        };
-        all.insert(name.trim().to_owned(), value.into());
-    }
-    all
-}
-
 /// A message can name what is wrong, but never the value of an env var, whole or in part.
 fn without(mut message: String, values: &BTreeSet<String>) -> String {
     // Searching takes longer the longer both are. Only a very long name makes such a message, and

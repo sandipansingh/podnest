@@ -3,6 +3,7 @@
 //! The actions only save what should run. `podnest_engine::compose` runs it, as a deploy.
 
 mod databases;
+mod env_file;
 mod file;
 mod fill;
 mod power;
@@ -46,6 +47,7 @@ use crate::{
 };
 
 pub use databases::databases_in;
+pub use env_file::{read_env_file, read_old_env_file};
 pub use file::*;
 pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
