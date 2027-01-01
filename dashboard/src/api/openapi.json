@@ -6675,6 +6675,21 @@
         ],
         "type": "object"
       },
+      "HeaviestServices": {
+        "properties": {
+          "items": {
+            "description": "The one with the most memory first. One that was not measured in the last minutes is left\nout, and so are all while monitoring is switched off",
+            "items": {
+              "$ref": "#/components/schemas/ServiceUsageNow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "HeldTest": {
         "properties": {
           "name": {
@@ -16976,6 +16991,34 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "ServiceUsageNow": {
+        "description": "What one service uses. With copies on several servers, it is the sum of all of them",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "cpu_milli": {
+            "description": "Thousandths of one core that were busy",
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "at",
+          "cpu_milli",
+          "memory_bytes"
         ],
         "type": "object"
       },
@@ -33424,6 +33467,34 @@
         "summary": "Look which graphics cards a server has. Read them a few seconds later",
         "x-podnest-action": "gpu.look",
         "x-podnest-permission": "servers.update"
+      }
+    },
+    "/servers/{id}/heaviest": {
+      "get": {
+        "description": "Only those whose usage you may see.",
+        "operationId": "list_heaviest_services",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeaviestServices"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What the services on a server use right now"
       }
     },
     "/servers/{id}/hole-watch": {

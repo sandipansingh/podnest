@@ -222,3 +222,54 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
   await page.reload()
   await expect(page.getByRole('cell', { name: /70 GB ?, almost full/ })).toBeVisible()
 })
+
+test('what runs on a server shows what it uses, the heaviest first', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const headers = { Origin: podnest.url }
+  const get = async (path: string) => (await page.request.get(api + path)).json()
+  const post = async (path: string, data: unknown) =>
+    (await page.request.post(api + path, { data, headers })).json()
+  const team_id = (await get('/me')).teams[0].id
+  const berlin = await post('/servers', {
+    team_id,
+    name: 'Berlin',
+    host: '203.0.113.7',
+  })
+  const project = await post('/projects', { team_id, name: 'Shop' })
+  const environment_id = (await get(`/environments?project_id=${project.id}`)).items[0].id
+  const ids: string[] = []
+  for (const name of ['Quiet', 'Light', 'Heavy']) {
+    const source = { kind: 'image', repo: 'nginx' }
+    ids.push((await post('/services', { environment_id, kind: 'app', name, source })).id)
+  }
+  const [, light, heavy] = ids
+  // Only `engine` measures and starts copies, and it does not run here.
+  await page.route('**/api/v1/services?*', async (route) => {
+    const answer = await route.fetch()
+    const json = await answer.json()
+    for (const one of json.items) {
+      if (one.id === heavy) one.copies_on = [berlin.id]
+      else one.server_id = berlin.id
+    }
+    await route.fulfill({ response: answer, json })
+  })
+  await page.route('**/api/v1/servers/*/heaviest', (route) => {
+    const usage = (service_id?: string, memory = 0, cpu_milli = 0) => ({
+      service_id,
+      at: Date.now(),
+      cpu_milli,
+      memory_bytes: memory * 1024 ** 2,
+    })
+    return route.fulfill({
+      json: { items: [usage(heavy, 612, 350), usage(light, 48, 10)] },
+    })
+  })
+  await page.goto(`${podnest.url}/servers/${berlin.id}`)
+  const rows = page.getByRole('region', { name: 'Runs here' }).getByRole('listitem')
+  await expect(rows).toHaveText([
+    /Heavy.*Copy.*612 MB.*0.35 cores/,
+    /Light.*48 MB/,
+    /Quiet.*Not measured/,
+  ])
+})

@@ -112,3 +112,19 @@ test('a server lists its own services and the copies it runs', () => {
     ['copy', true],
   ])
 })
+
+test('what uses the most comes first, and what is not measured last', () => {
+  const all = ['quiet', 'light', 'heavy'].map((id) => ({ id, server_id: 'srv_1' }) as Service)
+  const usage = (service_id: string, memory_bytes: number) => ({
+    service_id,
+    at: 1,
+    cpu_milli: 1,
+    memory_bytes,
+  })
+  const found = runsOn('srv_1', all, [usage('heavy', 9), usage('light', 2)])
+  expect(found.map((one) => [one.service.id, one.usage?.memory_bytes])).toEqual([
+    ['heavy', 9],
+    ['light', 2],
+    ['quiet', undefined],
+  ])
+})
