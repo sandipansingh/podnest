@@ -15,7 +15,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         backups::RESTORE,
-        deploys::{Rollback, UndoDeploy, Waking, wake},
+        deploys::{Rollback, StartApp, StopApp, UndoDeploy, Waking, wake},
         ports::{self, PortProtocol, SetPorts, WantedPort},
         request_logs::SetRequestLogs,
         volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
@@ -255,6 +255,60 @@ fn an_app_reads_its_config_file() {
         assert_eq!(app.visit("/").await, (200, "second".into()));
         assert_eq!(runs(&format!("files_{}", app.id)), None);
     }));
+}
+
+/// The shell of Debian and Ubuntu keeps the signal to stop for itself, so the app would be killed.
+#[test]
+fn an_app_with_a_start_command_ends_well() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("worker").await;
+        app.set("reach", json!("nobody")).await;
+        let script = "#!/bin/sh\ntrap 'echo bye; exit 0' TERM\necho \"A=$A in $PWD\"\n\
+                      while :; do sleep 0.1; done\n";
+        let dockerfile = "FROM debian:12-slim\nCOPY --chmod=755 work.sh /srv/work.sh\n";
+        app.push(&[("Dockerfile", dockerfile), ("work.sh", script)]);
+        for (command, says) in [
+            ("/srv/work.sh", "A= in /"),
+            ("A='1 2' sh /srv/work.sh 2>&1", "A=1 2 in /"),
+            ("cd /srv && ./work.sh", "A= in /srv"),
+        ] {
+            app.set("start_command", json!(command)).await;
+            let deploy = app.deploy().await;
+            assert_eq!(deploy.state, DeployState::Ready, "{command}: {:?}", deploy.reason);
+            world.act(StopApp { id: app.id.clone() }).await;
+            let start = Instant::now();
+            world.finish().await;
+            assert!(start.elapsed() < Duration::from_secs(8), "{command}: {:?}", start.elapsed());
+            assert_eq!(docker(&["logs", &deploy.id]), format!("{says}\nbye"), "{command}");
+            world.act(StartApp { id: app.id.clone() }).await;
+            world.finish().await;
+        }
+        // Too much for Podnest to add anything, so it runs as it was written.
+        app.set("start_command", json!("B=2; A=$B; export A; /srv/work.sh | cat")).await;
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+        assert_eq!(docker(&["logs", &deploy.id]), "A=2 in /");
+    });
+}
+
+#[test]
+fn a_script_in_a_config_file_can_be_the_start_command() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let script = "#!/bin/sh\nexec httpd -f -p $PORT -h /app/www\n";
+        world.act(CreateFile::new(&app.id, "Start", "/start.sh", Secret::from(script))).await;
+        world.act(CreateFile::new(&app.id, "Page", "/app/www/a.html", Secret::from("a"))).await;
+        app.set("start_command", json!("/start.sh")).await;
+        app.push_text("hello");
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.reason, None);
+        assert_eq!(app.visit("/").await, (200, "hello".into()));
+        let modes =
+            docker(&["exec", &deploy.id, "stat", "-c", "%a", "/start.sh", "/app/www/a.html"]);
+        assert_eq!(modes, "755\n644");
+    });
 }
 
 #[test]

@@ -9,13 +9,30 @@ Open an app and choose **Settings**. The next deploy uses what you save.
 
 | Setting | Meaning |
 |---|---|
-| **Start command** | Empty means the one that the build finds |
+| **Start command** | Empty means the one that the build finds. See [Stopping well](#stopping-well) |
 | **Command before going live** | Runs once in each new version, such as database migrations. If it fails, the old version stays |
 | **Port** | Also given to the app as `PORT`. Empty means the variable `PORT`, then the image's port, then 8080 |
 | **Health check path** | A new version goes live when this answers without a server error. The default is `/` |
 | **Seconds to wait for the health check** | The default is 60 |
 | **Memory in MB** | The default is 512. An app that uses more is restarted |
 | **Processor cores** | Such as `0.5`. Empty means no limit |
+
+## Stopping well
+
+When an app stops, such as for a new version, Podnest sends it the signal `SIGTERM` and waits 10
+seconds, or as long as you set. An app that listens for it can finish its requests and jobs first.
+
+A start command such as `node server.js` or `cd app && node server.js` gets the signal by itself. If
+you write more than that, for example with `;` or `|`, or load a file with `. ./env`, write `exec`
+before the last program:
+
+```sh
+./prepare.sh; exec node server.js
+```
+
+`npm start` and similar tools do not always pass the signal on. Starting the program directly is safer.
+
+A [config file](/docs/apps/ports-and-files/) that begins with `#!` can be the start command.
 
 ## podnest.toml
 

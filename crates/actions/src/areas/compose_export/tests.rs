@@ -145,7 +145,7 @@ services:
       - "/bin/sh"
       - "-c"
     command:
-      - "serve --port $$PORT"
+      - "exec serve --port $$PORT"
     environment:
       API_KEY: "${APP_WEB_API_KEY?Fill in APP_WEB_API_KEY in .env}"
       MOTTO: "5$$ off \"today\""
@@ -409,7 +409,7 @@ async fn a_secret_in_another_text_stays_out() {
             assert!(compose.contains(&wanted), "{compose}");
             assert!(files["production/.env.example"].contains(&format!("\nAPP_WEB_{name}=\n")));
         }
-        assert!(compose.contains("- \"serve\"\n"), "{compose}");
+        assert!(compose.contains("- \"exec serve\"\n"), "{compose}");
     })
     .await;
 }

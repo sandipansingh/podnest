@@ -43,7 +43,7 @@ use super::{
     deploys::scopes,
     env_vars::open,
     environments::Place,
-    services::{AppSettings, Found, Reach, SourceSpec},
+    services::{AppSettings, Found, Reach, SourceSpec, start_line},
 };
 use crate::Cx;
 
@@ -301,6 +301,7 @@ impl<'a> Writer<'a> {
         }
         if let Some(command) = &settings.start_command {
             entries.push(("entrypoint".to_owned(), Yaml::texts(["/bin/sh", "-c"])));
+            let command = &start_line(command);
             let command = if self.known.is_in(command) {
                 let id = format!("start command of {}", service.id);
                 let about = format!(
