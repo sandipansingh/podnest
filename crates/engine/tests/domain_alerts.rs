@@ -118,9 +118,9 @@ impl Shop {
 
     /// Nobody looks at the domain meanwhile, only at what is saved.
     async fn minutes(&self, minutes: u64) {
-        check(&self.cx).await.unwrap();
+        check(&self.cx, Some("deploy.test")).await.unwrap();
         self.team.clock.advance(Duration::from_secs(minutes * 60));
-        check(&self.cx).await.unwrap();
+        check(&self.cx, Some("deploy.test")).await.unwrap();
     }
 
     /// Brings a certificate for `days`, of which some are `left`, and uses it.
@@ -170,6 +170,16 @@ impl Shop {
             .collect()
     }
 
+    async fn links(&self) -> Vec<String> {
+        let jobs = jobs::Entity::find().all(self.cx.db.read()).await.unwrap();
+        let notices = jobs.into_iter().map(|job| job.payload.0["notice"].clone());
+        let facts = |notice: &serde_json::Value| notice["facts"][0]["value"] == "shop";
+        notices
+            .filter(|notice| notice.is_object() && facts(notice))
+            .map(|notice| notice["url"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
     async fn events(&self) -> Vec<String> {
         self.told().await.into_iter().map(|(event, _)| event).collect()
     }
@@ -208,6 +218,12 @@ async fn a_domain_that_moves_away_and_comes_back_sends_two_messages() {
         shop.finds(false, true).await;
         assert_eq!(shop.events().await, ["domain.away", "domain.back"]);
         assert_eq!(shop.open().await, 0);
+        let links = shop.links().await;
+        assert_eq!(links.len(), 2);
+        for link in links {
+            assert!(link.starts_with("https://deploy.test/projects/prj_"), "{link}");
+            assert!(link.ends_with("/apps/svc_shop/domains"), "{link}");
+        }
     })
     .await;
 }

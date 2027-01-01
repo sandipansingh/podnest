@@ -70,6 +70,7 @@ impl World {
             hosts: &self.install,
             tls: Tls::Off,
             apps_domain: None,
+            dashboard_domain: None,
         };
         space::check(&watch, &self.cx).await.unwrap();
     }
