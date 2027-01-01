@@ -11,10 +11,11 @@ mod decide;
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, PoisonError},
     time::Duration,
 };
 
+use futures_util::future::{BoxFuture, join_all};
 use podnest_actions::areas::{
     app_sleep::is_asleep,
     autoscale::{Choice, choice, choose},
@@ -33,7 +34,11 @@ use podnest_db::{
         sea_query::{Alias, Expr, ExprTrait as _},
     },
 };
-use tokio::time::{Instant, timeout};
+use tokio::{
+    sync::{Mutex, OwnedMutexGuard},
+    task::JoinHandle,
+    time::{Instant, timeout},
+};
 
 use self::decide::{App, Next, fit};
 use crate::{
@@ -45,61 +50,121 @@ use crate::{
 };
 
 const ANSWER: Duration = Duration::from_secs(20);
-/// So that a slow server does not hold up the others for long.
+/// For all apps on one server in one look.
 const LONGEST: Duration = Duration::from_secs(2 * 60);
 
 inventory::submit! {
-    Every { name: "autoscale", seconds: 15, run: |engine| Box::pin(async move { look(&engine).await }) }
+    Every {
+        name: "autoscale",
+        seconds: 15,
+        run: |engine| Box::pin(async move { start(&engine).await.map(drop) }),
+    }
 }
 
-/// What the last looks saw, by the ID of the service. Empty while no app asks for this.
-pub(crate) type Memory = tokio::sync::Mutex<HashMap<String, App>>;
+/// What the last looks saw on each server, by its ID. Empty while no app asks for this.
+pub(crate) type Memory = Mutex<HashMap<String, Arc<Mutex<Apps>>>>;
+/// By the ID of the service.
+type Apps = HashMap<String, App>;
 
-/// Looks once at every app whose number of copies may change.
+/// Like `start`, and waits until all servers are done.
+#[doc(hidden)]
 pub async fn look(engine: &Arc<Engine>) -> Result<()> {
-    // Held to the end, so that two looks never do the same twice.
-    let mut memory = engine.memory.autoscale.lock().await;
-    let rows = asking(engine).await?;
-    if rows.is_empty() {
-        // `clear` would keep the memory.
-        *memory = HashMap::new();
-        return Ok(());
+    for server in start(engine).await? {
+        server.await.internal()?;
     }
-    memory.retain(|id, _| rows.iter().any(|row| row.service_id == *id));
+    Ok(())
+}
+
+/// Looks once at every app whose number of copies may change. Each server has a look of its own, and
+/// nobody waits for it: a team has full rights on its server, so it can make it as slow as it likes.
+pub async fn start(engine: &Arc<Engine>) -> Result<Vec<JoinHandle<()>>> {
     let mut servers: BTreeMap<String, Vec<(Found, deploys::Model)>> = BTreeMap::new();
-    for row in rows {
+    for row in asking(engine).await? {
         // It may be in the bin since then.
         let Ok(found) = Found::find_active(engine.cx.db.read(), &row.service_id).await else {
             continue;
         };
         servers.entry(found.service.server_id.clone()).or_default().push((found, row));
     }
-    for (server_id, apps) in servers {
-        let usage = async { engine.host(&server_id).await?.usage().await };
-        let usage = match timeout(ANSWER, usage).await {
-            Ok(Ok(usage)) => usage,
-            // It is away, or the next look works again.
-            _ => {
-                tracing::warn!("the copies on {server_id} could not be measured");
-                continue;
-            }
-        };
-        let at = Instant::now();
-        let mut promised = 0;
-        let all = async {
-            for (found, row) in apps {
-                let app = memory.entry(row.service_id.clone()).or_default();
-                let done = follow(engine, &found, &row, &usage, at, app, &mut promised).await;
-                if let Err(error) = done {
-                    tracing::warn!("the number of copies of {} stays: {error}", row.service_id);
-                }
-            }
-        };
-        if timeout(LONGEST, all).await.is_err() {
-            tracing::warn!("{server_id} is slow, so the next look goes on with its copies");
-        }
+    let mut memory = engine.memory.autoscale.lock().await;
+    // Another look still works with those that somebody else holds.
+    memory.retain(|id, apps| servers.contains_key(id) || Arc::strong_count(apps) > 1);
+    if memory.is_empty() {
+        // `retain` keeps the memory.
+        *memory = HashMap::new();
     }
-    Ok(())
+    let mut looks = Vec::new();
+    for (server_id, apps) in servers {
+        // So that two looks never do the same twice.
+        let Ok(seen) = memory.entry(server_id.clone()).or_default().clone().try_lock_owned() else {
+            tracing::warn!("{server_id} is slow, so its copies wait for the next look");
+            continue;
+        };
+        looks.push(tokio::spawn(look_on(engine.clone(), server_id, apps, seen)));
+    }
+    Ok(looks)
+}
+
+async fn look_on(
+    engine: Arc<Engine>,
+    server_id: String,
+    apps: Vec<(Found, deploys::Model)>,
+    mut seen: OwnedMutexGuard<Apps>,
+) {
+    let usage = async { engine.host(&server_id).await?.usage().await };
+    let Ok(Ok(usage)) = timeout(ANSWER, usage).await else {
+        // It is away, or the next look works again.
+        return tracing::warn!("the copies on {server_id} could not be measured");
+    };
+    let at = Instant::now();
+    let now = engine.cx.clock.now_ms();
+    seen.retain(|id, _| apps.iter().any(|(_, row)| row.service_id == *id));
+    for (_, row) in &apps {
+        seen.entry(row.service_id.clone()).or_default();
+    }
+    let mut seen: HashMap<&String, &mut App> = seen.iter_mut().collect();
+    let turns = apps.iter().filter_map(|(found, row)| {
+        let app = seen.remove(&row.service_id)?;
+        let team = found.place.project.team_id.clone();
+        Some(Turn { team, last_ms: app.looked_ms, item: (found, row, app) })
+    });
+    let promised = std::sync::Mutex::new(0);
+    let all = take_turns(turns.collect(), |(found, row, app)| {
+        let (engine, usage, promised) = (&engine, &usage, &promised);
+        Box::pin(async move {
+            app.looked_ms = now;
+            if let Err(error) = follow(engine, found, row, usage, at, app, promised).await {
+                tracing::warn!("the number of copies of {} stays: {error}", row.service_id);
+            }
+        })
+    });
+    if timeout(LONGEST, all).await.is_err() {
+        tracing::warn!("{server_id} is slow, so the next look goes on with its copies");
+    }
+}
+
+struct Turn<T> {
+    team: String,
+    /// When it had its last turn.
+    last_ms: i64,
+    item: T,
+}
+
+/// The teams work beside each other, so none can use up the time of another. In a team, the one that
+/// waited longest comes first, because the time may not be enough for all.
+async fn take_turns<'a, T>(mut turns: Vec<Turn<T>>, work: impl Fn(T) -> BoxFuture<'a, ()>) {
+    turns.sort_by_key(|turn| turn.last_ms);
+    let mut teams: BTreeMap<String, Vec<T>> = BTreeMap::new();
+    for turn in turns {
+        teams.entry(turn.team).or_default().push(turn.item);
+    }
+    let work = &work;
+    join_all(teams.into_values().map(|items| async move {
+        for item in items {
+            work(item).await;
+        }
+    }))
+    .await;
 }
 
 /// The live versions that allow it.
@@ -144,7 +209,7 @@ async fn follow(
     usage: &[ContainerUsage],
     at: Instant,
     app: &mut App,
-    promised: &mut u64,
+    promised: &std::sync::Mutex<u64>,
 ) -> Result<()> {
     let id = &row.service_id;
     if is_resting(engine, id).await? || deploy::is_busy(engine, id).await? {
@@ -154,7 +219,7 @@ async fn follow(
     let wanted = copies::wanted(engine, row).await?;
     if app.deploy_id != row.id {
         // The marks are from before a restart of engine, or this version was live before.
-        *app = App::new(row.id.clone());
+        *app = App::new(row.id.clone(), app.looked_ms);
         mark(engine, found, "rm -f", &wanted).await?;
     }
     let of_app = |usage: &&ContainerUsage| usage.labels.get(deploy::DEPLOY) == Some(&row.id);
@@ -183,13 +248,17 @@ async fn follow(
             let used = working.iter().map(|one| one.memory_bytes).max().unwrap_or_default();
             let server = host.server_usage().await?;
             let free = server.memory_total_bytes.saturating_sub(server.memory_used_bytes);
-            let fit = fit(count, more, used, free, *promised);
+            let fit = {
+                let mut promised = promised.lock().unwrap_or_else(PoisonError::into_inner);
+                let fit = fit(count, more, used, free, *promised);
+                *promised += u64::from(fit - count) * used;
+                fit
+            };
             if fit == count {
                 let problem = "It is busy, but the server has too little free memory for more.";
                 return save(engine, id, count, Some(problem.to_owned())).await;
             }
             tracing::info!("{id} is busy, so it goes from {count} to {fit} copies");
-            *promised += u64::from(fit - count) * used;
             // It ends what it began, also when this look is over.
             let work =
                 grow(engine.clone(), found.service.server_id.clone(), row.clone(), count, fit);
@@ -307,4 +376,33 @@ async fn save(engine: &Engine, id: &str, copies: u16, problem: Option<String>) -
     let tx = engine.cx.db.begin_write().await?;
     choose(&tx, id, &new).await?;
     tx.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::sleep;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_team_takes_no_time_from_others_and_who_waited_longest_comes_first() {
+        let turn = |team: &str, last_ms, item| Turn { team: team.to_owned(), last_ms, item };
+        let turns = vec![
+            turn("slow", 30, ("new", 60)),
+            turn("slow", 10, ("old", 60)),
+            turn("slow", 20, ("middle", 60)),
+            turn("the other", 99, ("other", 1)),
+        ];
+        let had = std::sync::Mutex::new(Vec::new());
+        let all = take_turns(turns, |(name, seconds)| {
+            let had = &had;
+            Box::pin(async move {
+                had.lock().unwrap().push(name);
+                sleep(Duration::from_secs(seconds)).await;
+            })
+        });
+        // The one that had no turn is the first next time.
+        assert!(timeout(Duration::from_secs(100), all).await.is_err());
+        assert_eq!(had.into_inner().unwrap(), ["old", "other", "middle"]);
+    }
 }
