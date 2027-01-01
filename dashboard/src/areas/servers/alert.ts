@@ -108,6 +108,12 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   if (alert.rule === 'server.lost') {
     return `${name ?? 'A server'} ${closed ? 'did' : 'does'} not answer`
   }
+  if (alert.rule === 'server.updates_wait') {
+    return `Security updates for ${name ?? 'a server'} ${closed ? 'waited' : 'wait'} for days`
+  }
+  if (alert.rule === 'server.restart_waits') {
+    return `${name ?? 'A server'} ${closed ? 'needed' : 'needs'} a restart`
+  }
   if (alert.rule === 'server.dashboard_certificate') {
     return `The dashboard ${closed ? 'got' : 'gets'} no new certificate`
   }

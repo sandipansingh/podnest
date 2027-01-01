@@ -51,6 +51,27 @@ removes it after some minutes. It renews the certificate by itself. You can also
 - This was tested with a stand-in for Let's Encrypt and for a DNS provider, not yet with real ones,
   so treat it as experimental.
 
+## A name for every app of a project
+
+A project can give all its apps a name below a domain of yours, such as `web.dev.example.org` and
+`api.dev.example.org`:
+
+1. Add the star, here `*.dev.example.org`, to one app of your team, and wait until it is active.
+2. Open the project, choose **Settings**, and choose it under **Base domain**, for the whole project
+   or for one environment.
+
+Every app and Compose project there, and their previews, then also opens at its short name below
+that domain, with the certificate of the star. The address from Podnest still works. Know this:
+
+- A domain that you add to an app by itself wins over such a name.
+- A preview of a pull request from a fork keeps only its address from Podnest. It runs a stranger's code,
+  which must not share cookies with your sites.
+- A name that no app has still leads to the app with the star.
+- It is only for apps on the same server as the app with the star.
+- Search engines leave these addresses out, as they do with those from Podnest, unless you allow them in
+  the app's site rules.
+- Without the star's domain, these names stop working.
+
 ## Path, port and headers
 
 Open an added domain to change:

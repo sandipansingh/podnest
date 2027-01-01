@@ -20,7 +20,7 @@ use super::{
 use crate::{
     Engine,
     compose::{Guess, MADE_FROM, Version, about, container_name, hint, problem},
-    deploy::check::{SCRIPT, Seen, explain_crash},
+    deploy::check::{SCRIPT, Seen, ask_beside, explain_crash},
 };
 
 /// How long everything must work without a crash.
@@ -243,7 +243,8 @@ async fn page(
             let (port, (wait, how)) = (web.port.to_string(), guess.how(left));
             let asked_at = Instant::now();
             let command = ["sh", "-c", SCRIPT, "sh", &port, &web.path, &wait, how];
-            let asked = member.host.run_beside(&container, &command.map(str::to_owned)).await;
+            let asked =
+                ask_beside(&*member.host, &container, web.https, &command.map(str::to_owned)).await;
             seen = asked.map(|output| Seen::read(&String::from_utf8_lossy(&output.out)));
             took = asked_at.elapsed();
         }

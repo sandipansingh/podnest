@@ -12,11 +12,14 @@ mod place;
 use std::collections::HashMap;
 
 use podnest_actions::{
-    areas::ci_runners::{self, CiRunnerSetup, State, USUAL_LABELS},
+    areas::{
+        ci_runners::{self, CiRunnerSetup, State, USUAL_LABELS},
+        repo_ids::Known,
+    },
     instance_team,
 };
 use podnest_core::{ContainerSpec, Error, Extras, Result, Secret, new_id};
-use podnest_integrations::git::{JobHost, WaitingJob};
+use podnest_integrations::git::{GitHost, JobHost, WaitingJob};
 
 use crate::{
     Engine, git,
@@ -118,7 +121,11 @@ async fn serve(
     if state.server_id.as_ref() != Some(&setup.server_id) {
         clear(engine, id, state).await?;
         // The range may be in use on the other server.
-        *state = State { server_id: Some(setup.server_id.clone()), ..State::default() };
+        *state = State {
+            server_id: Some(setup.server_id.clone()),
+            known: state.known.take(),
+            ..State::default()
+        };
         // Saved first, so that whatever starts now is found again.
         save(engine, id, Some(state)).await?;
     }
@@ -151,15 +158,41 @@ async fn serve(
     let idle = idle(&*host, github, setup, &mut there, |one| age(one) > IDLE_MS).await;
     state.running = there.len() as u32;
     let idle = idle?;
+    let is_new =
+        !state.known.as_ref().is_some_and(|it| it.is_at(&setup.connection_id, &setup.repo));
+    if is_new {
+        state.known = None;
+        check_repo(&*connection, setup, state).await?;
+    }
     let waiting = github.waiting(&setup.repo).await?;
     let waiting = waiting.iter().filter(|job| is_ours(job, &setup.label)).count();
     let free = (setup.at_once as usize).saturating_sub(there.len());
-    for _ in 0..free.min(waiting.saturating_sub(idle)) {
+    let wanted = free.min(waiting.saturating_sub(idle));
+    if wanted > 0 && !is_new {
+        check_repo(&*connection, setup, state).await?;
+    }
+    for _ in 0..wanted {
         place::prepare(engine, &*host, id, image, state).await?;
         start(engine, &*host, github, id, setup).await?;
         state.running += 1;
     }
     Ok(None)
+}
+
+/// Remembers which repository this is, and refuses another one that has its name now.
+async fn check_repo(host: &dyn GitHost, setup: &CiRunnerSetup, state: &mut State) -> Result<()> {
+    let Some(id) = host.repo_id(&setup.repo).await? else { return Ok(()) };
+    let (connection_id, repo) = (setup.connection_id.clone(), setup.repo.clone());
+    let known = state.known.get_or_insert_with(|| Known { connection_id, repo, id: id.clone() });
+    if known.id == id {
+        return Ok(());
+    }
+    let message = format!(
+        "{} is another repository than before. The old one was renamed or deleted, and this one has \
+         its name now. If you want to run its jobs, delete this runner and make a new one.",
+        setup.repo,
+    );
+    Err(Error::conflict(message))
 }
 
 fn is_ours(job: &WaitingJob, label: &str) -> bool {

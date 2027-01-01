@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, hash::Hash};
 
 use podnest_actions::areas::{
-    compose::{After, From, OpenTo, Restart, Service},
+    compose::{After, From, OpenTo, Restart, Service, long_copy, original},
     services::Found,
 };
 use podnest_core::{ContainerSpec, Error, Extras, HealthTest, Mount, Port, Result, VolumePart};
@@ -38,6 +38,8 @@ pub(crate) struct Planned {
 
 /// The name of a container in Docker. It has no dot, and it is the same in every version.
 pub(crate) fn container_name(service_id: &str, name: &str) -> String {
+    let copy = name.split_once('.').map(|(name, copy)| long_copy(name, copy));
+    let name = copy.as_deref().unwrap_or(name);
     let full = format!("{service_id}-{name}");
     if full.len() <= LONGEST_NAME {
         return full;
@@ -112,7 +114,14 @@ fn planned(
             false => other.container == port.container,
         };
         if (all || !port.udp) && !ports.iter().any(twice) {
-            ports.push(Port { container: port.container, server, local_only, udp: port.udp });
+            let udp = port.udp;
+            ports.push(Port {
+                container: port.container,
+                server,
+                local_only,
+                udp,
+                ..Port::default()
+            });
         }
     }
     let mut spec = ContainerSpec {
@@ -125,7 +134,7 @@ fn planned(
         offline: false,
         host_network: None,
         // Others in the environment reach it by this name, so two projects can both have a `db`.
-        aliases: vec![format!("{}--{name}", found.service.slug)],
+        aliases: vec![format!("{}--{}", found.service.slug, original(name))],
         mounts,
         server_folders: version.project.folders_not_in(&settings.server_folders).is_empty(),
         ports,
@@ -138,20 +147,25 @@ fn planned(
         restart: service.restart != Restart::Never,
         extras: Extras { links: links(found, version, name), parts, ..extras(service) },
     };
+    let shared = container_name(&found.service.id, original(name));
+    if shared != spec.name {
+        // Docker then leads to all of them in turn.
+        spec.aliases.push(shared);
+    }
     // Also if it is no website: then its container was made before that was known.
     let mut pages = settings.web.iter().chain(&settings.not_a_website);
-    if pages.clone().next().is_some_and(|web| web.service == name) {
+    if pages.clone().next().is_some_and(|web| web.service == original(name)) {
         spec.aliases.push(found.service.slug.clone());
     }
     // The same image has another name in each version.
-    let image = settings.image_ids.get(name).unwrap_or(&spec.image);
+    let image = settings.image_ids.get(original(name)).unwrap_or(&spec.image);
     let made_from = fingerprint((name, service), &spec, image, version);
     spec.labels.insert(MADE_FROM.to_owned(), made_from);
     spec.labels.insert(FILES.to_owned(), files_seen(service, version));
-    if let Some(door) = settings.doors.get(name) {
+    if let Some(door) = settings.doors.get(original(name)) {
         open_door(&mut spec, door);
     }
-    let is_page = pages.any(|web| web.service == name);
+    let is_page = pages.any(|web| web.service == original(name));
     let keeps_nothing = service.mounts.iter().all(|mount| match &mount.from {
         From::Project(path) => mount.read_only || version.files.contains_key(path),
         From::Volume(_) | From::Server(_) => false,
@@ -170,6 +184,13 @@ fn planned(
 pub(super) fn open_door(spec: &mut ContainerSpec, door: &str) {
     if let Some(old) = spec.labels.insert(DOOR.to_owned(), door.to_owned()) {
         spec.aliases.retain(|alias| *alias != old);
+    }
+    // Else visitors come to a copy before it was looked at.
+    if let Some((service, name)) = spec.labels.get(SERVICE).zip(spec.labels.get(COMPOSE))
+        && original(name) != name
+    {
+        let shared = container_name(service, original(name));
+        spec.aliases.retain(|alias| *alias != shared);
     }
     spec.aliases.push(door.to_owned());
 }
@@ -195,10 +216,14 @@ fn links(found: &Found, version: &Version, name: &str) -> Vec<(String, String)> 
     let mut all: BTreeMap<String, String> = BTreeMap::new();
     // The names of services win over what they call themselves besides.
     for (other, service) in &version.project.services {
+        if original(other) != other {
+            continue;
+        }
         let container = container_name(&found.service.id, other);
         all.extend(service.names.iter().map(|name| (name.clone(), container.clone())));
     }
-    for other in version.project.services.keys() {
+    let in_file = |name: &&String| original(name) == name.as_str();
+    for other in version.project.services.keys().filter(in_file) {
         all.insert(other.clone(), container_name(&found.service.id, other));
     }
     let own = version.project.services.get(name).map(|service| service.links.as_slice());
@@ -288,7 +313,7 @@ fn fingerprint(
     if let Some(at) = version.restarted_at {
         hash.add(&at);
     }
-    if let Some(at) = version.parts_restarted_at.get(part) {
+    if let Some(at) = version.parts_restarted_at.get(original(part)) {
         hash.add(&("part", at));
     }
     hex(&hash.0.finalize())
@@ -328,6 +353,15 @@ mod tests {
         let long = |end: &str| container_name("svc_12345678901234567890", &("x".repeat(60) + end));
         assert_eq!(long("a").len(), LONGEST_NAME);
         assert_ne!(long("a"), long("b"));
+        // A dot would be the start of the network's name.
+        assert_eq!(container_name("svc_1", "web.2"), "svc_1-web-copy-2");
+    }
+
+    #[test]
+    fn a_service_keeps_all_of_its_time_to_stop() {
+        let text = "services: {db: {image: postgres, stop_grace_period: 5m}}";
+        let file = podnest_actions::areas::compose::Project::read(text, &|_| None).unwrap();
+        assert_eq!(extras(&file.services["db"]).stop_seconds, Some(300));
     }
 
     #[test]

@@ -595,7 +595,7 @@ async fn what_an_install_brings_needs_its_own_right() {
             api_keys::Entity::insert(api_keys::ActiveModel {
                 id: Set(id.clone()),
                 team_id: Set(team.id.clone()),
-                user_id: Set(team.owner.id.clone()),
+                user_id: Set(Some(team.owner.id.clone())),
                 name: Set(id.clone()),
                 token_hash: Set(id.clone()),
                 permissions: Set(Json(json!(permissions))),
@@ -1081,7 +1081,9 @@ fn the_plan_counts_the_memory_of_every_template_right() {
             variable.value.clone()
         };
         let Ok(project) = Project::read(&compose, &value) else { continue };
-        let real = project.totals(template.memory_mb.unwrap_or(1024), false).0;
+        let open_ports = template.needs.iter().any(|need| need == "ports");
+        let (copies, _) = project.copies(open_ports, &BTreeSet::new());
+        let real = project.totals(template.memory_mb.unwrap_or(1024), false, &copies).0;
         let said = total_of_next(&template, &BTreeSet::new(), None);
         assert_eq!(said, Some(real), "{folder:?}");
         counted += 1;

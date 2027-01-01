@@ -136,6 +136,32 @@ test('a new key is only trusted after a clear question', async ({ page, podnest 
   await expect.poll(() => checks).toBe(1)
 })
 
+test('the key of Podnest is changed after a clear question', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await addServer(page)
+  // `engine` has not connected, which does not run here.
+  await page.route('**/api/v1/servers/srv_*', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const answer = await route.fetch()
+    const json = { ...(await answer.json()), fingerprint: 'SHA256:old', status: 'online' }
+    await route.fulfill({ response: answer, json })
+  })
+  const sent: object[] = []
+  await page.route('**/api/v1/servers/srv_*/change-key', (route) => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({ json: { id: 'srv_1', audit_event_id: 'evt_1' } })
+  })
+  await page.reload()
+  await openTab(page, 'Settings')
+  await page.getByLabel('Take the old key off the server').check()
+  await page.getByRole('button', { name: 'Change key' }).click()
+  const question = page.getByRole('dialog', { name: 'Change the key for Berlin?' })
+  await expect(question.getByText('takes the old key off the server')).toBeVisible()
+  await question.getByRole('button', { name: 'Change key' }).click()
+  await expect(question).toBeHidden()
+  expect(sent).toEqual([{ private_key: null, remove_old: true }])
+})
+
 test('someone who may only look sees no buttons that change something', async ({
   page,
   podnest,

@@ -7,7 +7,11 @@ export const box =
   'w-full rounded-md border border-line-strong/80 bg-page px-3 transition-colors placeholder:text-asleep/60 group-hover/dropdown:border-line-strong hover:border-line-strong disabled:opacity-60'
 
 /** `ref={focus}` for the first field of a form that a click has opened. */
-export const focus = (element: HTMLElement | null) => element?.focus()
+export const focus = (element: HTMLElement | null) => {
+  element?.focus()
+  // Safari does not scroll to every element that gets the focus.
+  element?.scrollIntoView({ block: 'nearest' })
+}
 
 type Shared = { label: string; hint?: ReactNode; error?: unknown }
 

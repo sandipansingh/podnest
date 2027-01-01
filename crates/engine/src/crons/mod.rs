@@ -1,11 +1,13 @@
 //! Runs scheduled jobs at their time.
 //!
 //! `start_due` looks for jobs whose time has come, and saves a run for each. A run is a job in the
-//! queue, so it survives a restart. How a run goes is in `run`, and the command itself in `place`.
+//! queue, so it survives a restart. How a run goes is in `run`, and the command itself in `place`, or in
+//! `copy` for an app that only has such jobs.
 
 mod alert;
+pub(crate) mod copy;
 pub(crate) mod output;
-mod place;
+pub(crate) mod place;
 mod run;
 
 use podnest_actions::areas::crons::{OPEN, Owner, STOPPED, Schedule, enqueue, is_full};

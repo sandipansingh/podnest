@@ -171,9 +171,7 @@ test('an app can come from a Docker image', async ({ page, podnest }) => {
   await expect(page.getByText('Not deployed', { exact: true })).toBeVisible()
   await tab(page, 'Settings').click()
   await expect(page.getByLabel('Port', { exact: true })).toHaveValue('80')
-  await expect(
-    page.getByText(/^Empty means the one of the image\. With several commands/),
-  ).toBeVisible()
+  await expect(page.getByText(/^Empty means the one of the image\./).first()).toBeVisible()
 })
 
 test('the settings of an app are checked, saved and put back', async ({ page, podnest }) => {
@@ -223,6 +221,17 @@ test('chosen folders or tags deploy an app', async ({ page, podnest }) => {
   await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('Tags that deploy')).toHaveValue('release-*')
+
+  const when = page.getByLabel('Deploy when someone pushes')
+  await when.selectOption('Nothing, only when I press Deploy')
+  await expect(page.getByLabel('Tags that deploy')).toBeHidden()
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Podnest does not look now', { exact: false })).toBeVisible()
+  await page.reload()
+  await expect(when).toHaveValue('hand')
+  // The rule for tags is still there.
+  await when.selectOption('A new tag')
+  await expect(page.getByLabel('Tags that deploy')).toHaveValue('release-*')
 })
 
 test('an app is deleted and brought back', async ({ page, podnest }) => {
@@ -237,6 +246,40 @@ test('an app is deleted and brought back', async ({ page, podnest }) => {
   await expect(page.getByRole('link', { name: 'Web' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByRole('row').getByRole('link', { name: 'Web' })).toBeVisible()
+})
+
+test('env vars that the code names are added', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  // Nothing is deployed in this test, so this says what a deploy would have found.
+  await page.route('**/api/v1/services/*/missing-env-vars', async (route) => {
+    const url = route.request().url().replace('/missing-env-vars', '/env-vars')
+    const { items } = (await (await page.request.get(url)).json()) as { items: { name: string }[] }
+    const names = ['API_KEY', 'MAIL_FROM', 'LOG_LEVEL']
+    const left = names.filter((name) => !items.some((item) => item.name === name))
+    await route.fulfill({ json: { file: '.env.example', names: left } })
+  })
+  await tab(page, 'Env vars').click()
+  await expect(page.getByText('3 names in .env.example are not set here')).toBeVisible()
+  await page.getByRole('button', { name: 'Add them' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(form.getByText('Fill in at least one value.')).toBeVisible()
+  await form.getByLabel('API_KEY').fill('hunter2')
+  await form.getByLabel('LOG_LEVEL').fill('debug')
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(form).toBeHidden()
+  await expect(page.getByText('1 name in .env.example is not set here')).toBeVisible()
+  const list = page.getByRole('table', { name: 'Env vars' })
+  await expect(list.getByRole('row', { name: /API_KEY.*Saved, hidden/ })).toBeVisible()
+  await expect(list.getByRole('row', { name: /LOG_LEVEL/ })).toBeVisible()
+  await expect(list.getByRole('row', { name: /MAIL_FROM/ })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Add it' }).click()
+  await form.getByLabel('MAIL_FROM').fill('shop@example.com')
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByText('not set here')).toHaveCount(0)
 })
 
 test('env vars are added, replaced and deleted, and secrets are never shown', async ({
@@ -261,12 +304,24 @@ test('env vars are added, replaced and deleted, and secrets are never shown', as
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('row', { name: /KEY.*Saved, hidden.*Build and app/ })).toBeVisible()
 
-  // The same name again is refused, and the message says which one.
-  await page.getByRole('button', { name: 'Add env vars' }).click()
-  await page.getByRole('textbox', { name: 'Env vars' }).fill('KEY=again')
-  await page.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('KEY is already set here.')
-  await page.getByRole('button', { name: 'Cancel' }).click()
+  // An updated file: nothing changes before the choice, and one undo takes all back.
+  const file = 'KEY=again\nPLAIN=hello\nHOST=db\nURL=http://${HOST}/${GONE}'
+  for (const choice of ['Cancel', 'Add and replace']) {
+    await page.getByRole('button', { name: 'Add env vars' }).click()
+    await page.getByRole('textbox', { name: 'Env vars' }).fill(file)
+    await expect(page.getByText('New: HOST, URL.')).toBeVisible()
+    await expect(page.getByText('Already there, and get this value: KEY.')).toBeVisible()
+    await expect(page.getByText('Already there with this value: PLAIN.')).toBeVisible()
+    await expect(page.getByText('Filled in from the other lines: URL.')).toBeVisible()
+    await expect(page.getByText('so it stays as written: ${GONE}.')).toBeVisible()
+    await expect(page.getByRole('row', { name: /HOST/ })).toHaveCount(0)
+    await page.getByRole('button', { name: choice }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  await expect(page.getByRole('row', { name: /HOST/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('row', { name: /HOST/ })).toHaveCount(0)
+  await expect(page.getByRole('row', { name: /KEY/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Change PLAIN' }).click()
   await expect(page.getByLabel('The build sees it too')).not.toBeChecked()
@@ -274,6 +329,12 @@ test('env vars are added, replaced and deleted, and secrets are never shown', as
   await page.getByLabel('New value').fill('bye')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('row', { name: /PLAIN.*bye.*Build and app/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Change KEY' }).click()
+  await page.getByRole('button', { name: 'Share with the project' }).click()
+  await expect(page.getByRole('row', { name: /KEY.*All apps in this project/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('row', { name: /KEY.*Only this app/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Delete KEY' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete env var' }).click()

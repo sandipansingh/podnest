@@ -253,6 +253,11 @@ fn an_app_runs_on_three_servers() {
         let states = seen(&world, &app).await;
         assert!(states.len() == 2, "{states:?}");
         assert!(states.values().all(|copy| copy.state == State::Running), "{states:?}");
+        // Each copy knows its own server. Here a server is named like its address.
+        for (server, name) in servers.iter().zip(["127.0.0.2", "127.0.0.3"]) {
+            let env = ["exec", &one.id, "printenv", "PODNEST_SERVER"];
+            assert_eq!(server.elsewhere.docker(&env).unwrap(), name);
+        }
         name_copies(&servers, &one.id);
         until_answers(&app, &["own", "b", "c"]).await;
 

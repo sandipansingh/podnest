@@ -98,6 +98,8 @@ function asked() {
 
 /** These have no box on purpose. */
 const WITHOUT_BOX = [
+  // A key of a team can do everything there, so it asks for every right at once.
+  'api_keys.create',
   // Everyone may change their own account, and no role is asked.
   'me.api_keys',
   'me.delete',

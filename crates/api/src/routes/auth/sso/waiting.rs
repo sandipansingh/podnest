@@ -12,7 +12,7 @@ use std::{
 use podnest_core::Result;
 use podnest_integrations::sign_in::Kept;
 
-use crate::guard::{counted_address, hash_token, new_token};
+use crate::guard::{counted_address, hash_token, new_token, shared_address};
 
 /// How long a person may take at the provider.
 pub const MINUTES: i64 = 10;
@@ -20,6 +20,9 @@ pub const MINUTES: i64 = 10;
 const MOST_FOR_ONE_ADDRESS: usize = 200;
 /// About 10 MB. When it is full, the oldest one is dropped.
 const MOST: usize = 10_000;
+/// Many people stand behind the shared address. It still has a limit, or it could push out everybody
+/// else's sign-ins.
+const MOST_FOR_SHARED_ADDRESS: usize = MOST / 2;
 
 #[derive(Clone)]
 pub struct Waiting {
@@ -62,7 +65,9 @@ pub fn is_full_for(ip: IpAddr, now_ms: i64) -> bool {
     let address = counted_address(ip);
     let same = all.values().filter(|waiting| counted_address(waiting.ip) == address);
     // The address is not known in tests.
-    !ip.is_unspecified() && same.count() >= MOST_FOR_ONE_ADDRESS
+    let shared = Some(ip) == shared_address();
+    let most = if shared { MOST_FOR_SHARED_ADDRESS } else { MOST_FOR_ONE_ADDRESS };
+    !ip.is_unspecified() && same.count() >= most
 }
 
 /// Returns the token for the browser. Only its hash stays here.
@@ -119,6 +124,11 @@ mod tests {
         }
         assert!(is_full_for(ip6(9999), 1000));
         assert!(!is_full_for(ip, 1000 + MINUTES * 60 * 1000), "they are over by then");
+        let shared = shared_address().expect("this machine has a gateway");
+        for _ in 0..=MOST_FOR_ONE_ADDRESS {
+            add(Waiting { ip: shared, ..waiting(1000) }).unwrap();
+        }
+        assert!(!is_full_for(shared, 1000));
         let token = add(waiting(1000)).unwrap();
         assert!(take(&token, 1000, |_| false).is_none());
         assert!(take(&token, 1000, |_| true).is_some(), "what does not fit uses nothing up");

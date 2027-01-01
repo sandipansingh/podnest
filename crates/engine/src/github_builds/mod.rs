@@ -130,6 +130,7 @@ pub(crate) async fn ask(
             newest(&url, None, source::reach(engine, found).await?).await?.branch
         }
     };
+    source::is_known(engine, found, source).await?;
     save_branch(engine, row, &branch).await?;
 
     let commit = row.commit_sha.clone().unwrap_or_default();

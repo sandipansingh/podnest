@@ -57,6 +57,8 @@ Usage: podnest-admin <command>
                                FILE holds all of them, and replaces those from before
   trust --remove               Trust only the public ones again
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
+  open-dashboard               Let everybody open the dashboard again, if the list of allowed IP addresses
+                               locked you out
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
 T
@@ -1302,7 +1304,7 @@ main() {
   umask 077
   case $command in
     status) status ;;
-    reset-password | reset-two-factor | change-email | tunnel-off) pass_on "$command" "${everything[@]}" ;;
+    reset-password | reset-two-factor | change-email | tunnel-off | open-dashboard) pass_on "$command" "${everything[@]}" ;;
     requested-update) requested_update ;;
     requested-domains) requested_domains ;;
     start | update | back | recover | ipv6 | uninstall | trust)

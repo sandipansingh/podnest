@@ -73,6 +73,12 @@ test('an alert says what is wrong, also when the name is not known', () => {
   expect(describeAlert({ ...alert, rule: 'disk.full' }, 'Berlin')).toBe(
     'The disk of Berlin is almost full',
   )
+  expect(describeAlert({ ...alert, rule: 'server.updates_wait' }, 'Berlin')).toBe(
+    'Security updates for Berlin wait for days',
+  )
+  expect(
+    describeAlert({ ...alert, rule: 'server.restart_waits', state: 'closed' }, undefined),
+  ).toBe('A server needed a restart')
   expect(describeAlert({ ...alert, rule: 'tunnel.lost' }, undefined)).toBe(
     'The Cloudflare Tunnel is away',
   )

@@ -98,6 +98,8 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
           <p className="text-muted">
             {cron.part && `In ${cron.part} · `}
             {cron.user && `As ${cron.user} · `}
+            {cron.own_copy && 'In a fresh copy · '}
+            {cron.no_shell && 'Without a shell · '}
             <span className="font-mono">{cron.schedule}</span> · {cron.time_zone} ·{' '}
             {cron.next_at == null ? 'Switched off' : `Next: ${time(cron.next_at, cron.time_zone)}`}
           </p>

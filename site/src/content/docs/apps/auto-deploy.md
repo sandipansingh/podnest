@@ -13,8 +13,11 @@ so treat pushes as experimental.
 This needs a connection to your Git host, with its messages switched on. In the app's **Settings**,
 choose **Deploy when someone pushes**:
 
-- **New commits on the branch**, or
-- **A new tag**. The highest version deploys, not the tag pushed last.
+- **New commits on the branch**,
+- **A new tag**. The highest version deploys, not the tag pushed last. Or
+- **Nothing, only when I press Deploy**. Pushes and tags are ignored, and Podnest does not look for
+  new commits. **Deploy**, the API and deploy hooks still work, and previews go on. Compose projects
+  do not have this choice yet.
 
 With **Only if one of these changed**, list folders or files, one on each line, such as `apps/web`.
 They count from the top of the repository, not from the app's folder. A `!` in front leaves one out.
@@ -43,9 +46,24 @@ set **Look for new commits** to every 5 or 15 minutes, or every hour. It is off 
 - A look can come a few minutes late, because Podnest asks one Git host for at most 20 repositories a
   minute, and for 10 of one team. Apps of one team with the same repository and branch
   share one question.
+- **Many pushes in a row.** A build that runs ends first, then the newest push is built. With **Build only the
+  newest push** in the app's settings, a new push stops the running build. If you push more often than a
+  build takes, no version goes live until you pause.
 - **Everyone who can push to the branch decides what runs in the app.** You need the right to deploy to
   switch it on.
 - A copy of an app does not look by itself, and neither does a preview. Switch it on for the copy.
+
+## One app after another
+
+If a new version of one app needs the new version of another, such as a website and its API, choose the
+API in the website's **Settings**, under **Order of deploys**. It is off by default.
+
+- It counts when both are deployed at the same time: by one push, with **Deploy all**, or because you
+  started both. An app that is deployed alone does not wait.
+- If the other app fails, this one is not deployed and keeps its old version. Its deploy says why.
+- Podnest waits for 2 hours at most, also if the other app waits for its tests or for a quiet time.
+- Both must be in the same environment. Two apps cannot wait for each other.
+- A copy of an app or a project starts without this choice, and a preview never waits.
 
 ## Only after the tests passed
 

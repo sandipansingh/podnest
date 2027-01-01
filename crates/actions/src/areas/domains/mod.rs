@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        base_domains,
         gate::APPLY,
         outside_sites,
         services::{Found, Reach},
@@ -328,6 +329,7 @@ impl Action for DeleteDomain {
                 ));
             }
         }
+        warnings.extend(base_domains::warning(&**tx, &row).await?);
         warnings.extend(records::warning(tx, &self.id).await?);
         Ok(Change { before: Wanted::of(&row).describe(), warnings, ..Default::default() })
     }

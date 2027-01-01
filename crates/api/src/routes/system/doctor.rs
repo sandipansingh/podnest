@@ -165,7 +165,7 @@ fn key_file(config: &Config) -> Finding {
 }
 
 fn last_update(config: &Config) -> Option<UpdateStatus> {
-    UpdateStatus::read(config.engine_socket.parent()?, "update", "update")
+    UpdateStatus::of_update(config.engine_socket.parent()?)
 }
 
 fn update(last: Option<UpdateStatus>) -> Finding {

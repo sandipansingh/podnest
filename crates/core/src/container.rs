@@ -1,5 +1,7 @@
 use std::{
     collections::BTreeMap,
+    hash::{Hash, Hasher},
+    net::IpAddr,
     path::{Component, Path, PathBuf},
 };
 
@@ -57,6 +59,9 @@ pub struct Extras {
     pub links: Vec<(String, String)>,
     /// Files and folders inside a volume.
     pub parts: Vec<VolumePart>,
+    /// Volumes of `mounts` whose files belong to one user and group. They get them before the
+    /// container starts.
+    pub owners: VolumeOwners,
     pub health: Option<HealthTest>,
     /// Folders in memory, with Docker's options.
     pub tmpfs: BTreeMap<String, String>,
@@ -94,6 +99,25 @@ pub struct VolumePart {
     pub path: String,
     pub target: String,
     pub read_only: bool,
+}
+
+/// Adds nothing to a hash while it is empty. Otherwise an update of Podnest would restart every
+/// Compose project, because `engine` keeps the hash of what a container was made from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VolumeOwners(pub Vec<VolumeOwner>);
+
+impl Hash for VolumeOwners {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.iter().for_each(|owner| owner.hash(state));
+    }
+}
+
+/// Who owns all files of a volume.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct VolumeOwner {
+    pub volume: String,
+    pub user: u32,
+    pub group: u32,
 }
 
 /// How Docker finds out whether an app works.
@@ -144,6 +168,16 @@ pub struct Port {
     pub udp: bool,
     /// Only the server itself can reach it. Otherwise it is open on all addresses of the server.
     pub local_only: bool,
+    /// Open only on this address of the server. Not together with `local_only`.
+    pub address: Option<IpAddr>,
+}
+
+/// An address as it stands in front of a port.
+pub fn before_port(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(address) => format!("{address}:"),
+        IpAddr::V6(address) => format!("[{address}]:"),
+    }
 }
 
 /// A volume or folder that a container can use.
@@ -224,6 +258,8 @@ pub enum Stream {
 
 #[cfg(test)]
 mod tests {
+    use std::hash::DefaultHasher;
+
     use super::*;
 
     #[test]
@@ -235,6 +271,18 @@ mod tests {
         };
         let text = format!("{spec:?}");
         assert!(text.contains("KEY") && !text.contains("hunter2"));
+    }
+
+    #[test]
+    fn a_volume_without_an_owner_changes_no_hash() {
+        let hash = |value: &dyn Fn(&mut DefaultHasher)| {
+            let mut hasher = DefaultHasher::new();
+            value(&mut hasher);
+            hasher.finish()
+        };
+        let owner = VolumeOwner { volume: "vol".into(), user: 1, group: 2 };
+        assert_eq!(hash(&|to| VolumeOwners::default().hash(to)), hash(&|_| ()));
+        assert_ne!(hash(&|to| VolumeOwners(vec![owner.clone()]).hash(to)), hash(&|_| ()));
     }
 
     #[test]

@@ -19,7 +19,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, mark, register_action};
+use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, instance_team, mark, register_action};
 
 /// What the provider and Podnest know about each other, by name.
 pub type Settings = BTreeMap<String, Secret>;
@@ -30,6 +30,13 @@ const HIDDEN: [&str; 2] = ["client_secret", "private_key"];
 /// The setting with the role that people get who sign in here for the first time without an invite.
 /// Without it, nobody joins like that.
 pub const JOIN_ROLE: &str = "join_role_id";
+
+/// The setting that shows a button for this login to everybody on the sign-in page. Only the first
+/// team may have it: that page is everybody's, and the button can have any name.
+pub const ON_SIGN_IN_PAGE: &str = "on_sign_in_page";
+
+/// These settings are about Podnest's side. The provider is never asked with them.
+pub const OURS: [&str; 2] = [JOIN_ROLE, ON_SIGN_IN_PAGE];
 
 /// Anybody can get an email there, so everybody would be let in.
 const PUBLIC_MAIL: [&str; 22] = [
@@ -233,6 +240,15 @@ impl Action for ChangeConnection {
                 domains.join(", "),
                 role.name
             ));
+        }
+        if settings.contains_key(ON_SIGN_IN_PAGE) && !off {
+            if instance_team(&**tx).await? != row.team_id {
+                let message =
+                    "Only the first team of this install can show its company login there.";
+                return Err(Error::invalid(ON_SIGN_IN_PAGE, message));
+            }
+            let name = clean_name(&self.name)?;
+            warnings.push(format!("Everybody who opens the sign-in page sees the name {name}."));
         }
         let after = json!({
             "kind": row.kind,

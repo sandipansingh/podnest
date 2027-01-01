@@ -3,11 +3,14 @@
 //! The container of a deploy has the deploy's ID as its name, see `copies.rs`. A live site is never
 //! touched before the new version has passed its check.
 
+mod above;
+mod after;
 pub(crate) mod alert;
 mod before;
 pub mod check;
 pub(crate) mod checking;
 pub(crate) mod copies;
+pub(crate) mod ending;
 pub(crate) mod facts;
 pub(crate) mod files;
 pub(crate) mod log;
@@ -33,14 +36,19 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         databases,
-        deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
+        deploy_waits::apps,
+        deploys::{
+            DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env, same_image_as,
+        },
         host_network, pending_changes,
         previews::{NUMBER, is_fork},
         services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec, start_line},
         volumes,
     },
 };
-use podnest_core::{ContainerSpec, Error, Extras, Mount, Result, Secret};
+use podnest_core::{
+    ContainerSpec, Error, Extras, Mount, Result, Secret, VolumeOwner, VolumeOwners,
+};
 use podnest_db::{
     entities::deploys,
     kinds::{DeployState, ServiceKind, SourceKind, VolumeKind},
@@ -58,7 +66,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     backups::with_deploy,
-    build::{BuildRequest, Commit, Method},
+    build::{BuildRequest, Commit, Method, builds_dockerfile},
     build_servers::{self, Turn},
     compose,
     engine::BUILDS,
@@ -97,7 +105,12 @@ inventory::submit! {
         name: "deploy",
         run: |engine, job, stop| Box::pin(async move {
             let on = job.payload[build_servers::ON].as_str();
-            deploy_on(&engine, deploy_id(&job)?, on, stop).await.map(drop)
+            let refused = match apps::look(&engine.cx, &job.payload).await? {
+                apps::Look::Go => None,
+                apps::Look::Wait => return Ok(()),
+                apps::Look::Refuse(reason) => Some(reason),
+            };
+            deploy_on(&engine, deploy_id(&job)?, on, refused, stop).await.map(drop)
         }),
     }
 }
@@ -114,14 +127,15 @@ pub async fn deploy(
     deploy_id: &str,
     stop: CancellationToken,
 ) -> Result<DeployState> {
-    deploy_on(engine, deploy_id, None, stop).await
+    deploy_on(engine, deploy_id, None, None, stop).await
 }
 
-/// `on` is the build server that has a place for it.
+/// `on` is the build server that has a place for it. `refused` says why it must not go live.
 async fn deploy_on(
     engine: &Engine,
     deploy_id: &str,
     on: Option<&str>,
+    refused: Option<String>,
     stop: CancellationToken,
 ) -> Result<DeployState> {
     let mut row = find(engine, deploy_id).await?;
@@ -140,6 +154,9 @@ async fn deploy_on(
     let hidden = env.as_ref().map(values).unwrap_or_default();
     let log = log::Writer::start(engine, deploy_id, &hidden).await?;
     let result = async {
+        if let Some(reason) = refused {
+            return Err(Error::conflict(reason));
+        }
         // Again after an interruption: what the last try left behind is in the way.
         remove_container(engine, &row).await?;
         steps(engine, &found?, row.clone(), &env?, on, &log, &stop).await
@@ -183,7 +200,13 @@ async fn steps(
     let image = image_name(&row);
     let host = engine.host(&found.service.server_id).await?;
     let mut settings = AppSettings::read(&row.settings.0)?;
+    let same = same_image_as(engine.cx.db.read(), &row).await?;
     let port = match asked {
+        _ if let Some(same) = same => {
+            log.say("Using the image of the live version, because only env vars changed").await;
+            until(stop, use_image_of(engine, &*host, &same, &row, &image)).await?;
+            settings.port
+        }
         Progress::New => {
             match make(engine, &*host, found, &row, &mut settings, env, on, log, stop).await? {
                 Built::Image { port } => port,
@@ -276,6 +299,8 @@ async fn steps(
         if let Some(line) = undo::says(engine, &row).await? {
             log.say(line).await;
         }
+        drop(held);
+        after::run(engine, &row, log, stop).await;
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }
@@ -294,11 +319,17 @@ async fn start_and_check(
     held: &OwnedMutexGuard<()>,
 ) -> Result<bool> {
     let id = &row.id;
-    log.say("Starting the new version").await;
     // One alone first, so that a version that does not work is not started many times, and work that
     // an app does at its first start has no company.
     let names = copies::wanted(engine, row).await?;
-    let (first, more) = names.split_at(1);
+    let (first, more) = names.split_at(names.len().min(1));
+    if first.is_empty() {
+        advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
+        log.say("Nothing to start: only the scheduled jobs of this app run").await;
+        with_deploy::after(engine, id).await;
+        return switch::finish(engine, row).await;
+    }
+    log.say("Starting the new version").await;
     until(stop, start_these(engine, found, row, first, held)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say(match Reach::opens_no_port(row) {
@@ -340,6 +371,26 @@ enum Built {
     /// GitHub builds it, and the deploy goes on when the image is here. Or it waits for its turn on
     /// a build server.
     Later,
+}
+
+/// Gives the image of an older deploy the name of a new one. So each has its own, and cleaning up
+/// after one never takes the image of the other.
+async fn use_image_of(
+    engine: &Engine,
+    host: &dyn Host,
+    older: &str,
+    row: &deploys::Model,
+    name: &str,
+) -> Result<()> {
+    let image = find(engine, older).await?.image.unwrap_or_default();
+    host.name_image(&image, name).await.map_err(|error| match error {
+        Error::NotFound { .. } => Error::conflict(
+            "The image of the live version is not on the server any more. Deploy the app instead.",
+        ),
+        error => error,
+    })?;
+    image_updates::remember_same(engine, &row.service_id, older, &row.id).await;
+    Ok(())
 }
 
 /// Downloads the image of a deploy or makes it from its source code, here or at GitHub.
@@ -434,7 +485,9 @@ async fn build(
         let commit = row.commit_sha.as_deref();
         let get = async {
             let private = source::submodules(engine, found, &submodules).await?;
-            source::get(engine, found, &source, commit, known, &private, code.path()).await
+            let way =
+                source::Fetching { trusted: known, private: &private, keep_git: settings.keep_git };
+            source::get(engine, found, &source, commit, way, code.path()).await
         };
         until(stop, get).await?
     };
@@ -442,6 +495,10 @@ async fn build(
         log.say(note).await;
     }
     let mut change = row.clone().into_active_model();
+    if !is_pasted {
+        let expected = repo_settings::expected(code.path(), &source.root_dir);
+        change.expected_env = Set(Some(Json(json!(expected))));
+    }
     if row.commit_message.is_none() {
         change.commit_message = Set(Some(commit.message));
     }
@@ -459,9 +516,22 @@ async fn build(
         patches::apply(code.path(), patch).await?;
         log.say("The patch is applied").await;
     }
+    if let Some(hint) = above::hint(code.path(), &source.root_dir) {
+        log.say(&hint).await;
+    }
     let names = repo_settings::apply(code.path(), &source.root_dir, settings)?;
     if !names.is_empty() {
         log.say(&format!("From {}: {}", repo_settings::FILE, names.join(", "))).await;
+    }
+    if settings.keep_git && has_commit {
+        let inside = source.root_dir.trim_matches(['.', '/']);
+        let folder = code.path().join(inside);
+        if !builds_dockerfile(&method(&settings.build), &folder) {
+            tokio::fs::remove_dir_all(code.path().join(".git")).await?;
+            log.say("The Git folder is left out, because it is only kept for a Dockerfile").await;
+        } else if !inside.is_empty() {
+            log.say("The Git folder is above the app's folder, so the build does not see it").await;
+        }
     }
     // Uploaded files have no commit, so GitHub does not have them.
     let possible = has_commit && github_builds::is_possible(&source);
@@ -576,6 +646,10 @@ pub(crate) async fn spec(
     let mut env = values(&saved);
     let facts = facts::of(engine, found, row, &saved).await?;
     env.extend(facts.into_iter().map(|(name, value)| (name, value.into())));
+    // For a copy on one more server, `found` has that one.
+    if let Some(server) = facts::server(engine, found, &saved).await? {
+        env.insert(facts::SERVER.to_owned(), server.into());
+    }
     if settings.reach != Reach::Nobody {
         env.insert("PORT".to_owned(), port(row).to_string().into());
     }
@@ -583,9 +657,17 @@ pub(crate) async fn spec(
     let command = settings.start_command;
     let db = engine.cx.db.read();
     let (mut mounts, mut parts, mut server_folders) = (Vec::new(), Vec::new(), false);
+    let mut owners = Vec::new();
     for volume in volumes::of(db, &found.service.id).await? {
         let source = match volume.kind {
-            VolumeKind::Volume => volume.id,
+            VolumeKind::Volume => {
+                owners.extend(volumes::owner_of(&volume).map(|(user, group)| VolumeOwner {
+                    volume: volume.id.clone(),
+                    user,
+                    group,
+                }));
+                volume.id
+            }
             VolumeKind::Database => databases::volume_of(db, &found.service, &volume).await?,
             VolumeKind::File => {
                 parts.push(files::part(volume));
@@ -608,12 +690,16 @@ pub(crate) async fn spec(
         // They may come from a file in the repository.
         host_network::check_settings(&row.settings.0)?;
     }
-    // Nothing is added without it, so that an update of Podnest starts no app again.
-    let network = if host_network { "host network" } else { "" };
-    let storage: String = Sha256::digest(format!("{mounts:?}{parts:?}{network}"))
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let mut storage = format!("{mounts:?}{parts:?}");
+    // Otherwise it stays as it was before volumes had owners, and before the host network.
+    if !owners.is_empty() {
+        storage.push_str(&format!("{owners:?}"));
+    }
+    if host_network {
+        storage.push_str("host network");
+    }
+    let storage: String =
+        Sha256::digest(storage).iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(ContainerSpec {
         name: row.id.clone(),
         image: row.image.clone().ok_or_else(gone)?,
@@ -633,7 +719,7 @@ pub(crate) async fn spec(
             (STORAGE.to_owned(), storage),
         ]),
         restart: true,
-        extras: Extras { parts, ..settings.docker.extras() },
+        extras: Extras { parts, owners: VolumeOwners(owners), ..settings.docker.extras() },
         ..Default::default()
     })
 }

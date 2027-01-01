@@ -7,6 +7,7 @@ import { focus } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
 import { changedSettings, type Group, needsSecrets, providerOf, savedValues } from './form'
 import { ProviderFields } from './ProviderFields'
+import { WebhookAddress } from './WebhookAddress'
 
 type Props = { connection: Connection; close: () => void }
 
@@ -61,6 +62,7 @@ export function ChangeConnection({ connection, groups, close }: Props & { groups
         saved={saved}
         again={needsSecrets(fields, settings)}
       />
+      <WebhookAddress connection={connection} hasSecret={saved.includes('hook_secret')} />
       <Problem error={error} fields={['name', ...fields.map((field) => field.id)]} />
       <div className="flex justify-end gap-2">
         <Button look="plain" onClick={close}>

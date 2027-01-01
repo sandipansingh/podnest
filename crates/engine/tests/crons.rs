@@ -6,16 +6,22 @@ use std::{collections::BTreeMap, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::crons::{
-        ChangeCron, CreateCron, CreateServerCron, CronSpec, DeleteCron, DeleteServerCron, RunCron,
-        RunServerCron, STOPPED, StopCron, StopServerCron,
+    areas::{
+        compose::{CreateCompose, Stack},
+        crons::{
+            ChangeCron, CreateCron, CreateServerCron, CronSpec, DeleteCron, DeleteServerCron,
+            RunCron, RunServerCron, STOPPED, StopCron, StopServerCron,
+        },
+        deploys::{CreateDeploy, StartApp, StopApp},
+        services::DeleteService,
+        teams::limits::{Amounts, CreateLimit},
     },
     testing::Team,
 };
 use podnest_core::{ContainerSpec, new_id};
 use podnest_db::{
     entities::{alerts, cron_runs, crons, jobs, services},
-    kinds::{AlertState, CronReason, CronState, JobState, ServiceKind},
+    kinds::{AlertState, CronReason, CronState, DeployState, JobState, ScopeType, ServiceKind},
     queue,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -26,15 +32,17 @@ use podnest_db::{
 use podnest_engine::{
     Engine,
     build::{Builder, IDLE},
+    compose,
     crons::start_due,
     host::LocalHost,
     network,
+    repair::repair,
     routes::Caddy,
     work::Work,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
-use world::{App, World, docker, run};
+use world::{App, World, docker, run, runs};
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -553,6 +561,144 @@ fn a_job_runs_as_the_chosen_user_and_is_still_found() {
 }
 
 #[test]
+fn a_job_in_its_own_container_counts_in_the_limits() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("scripts").await;
+        app.set("reach", json!("nobody")).await;
+        app.set("only_jobs", json!(true)).await;
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD exit 1\n")]);
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        // The app needs nothing in between, so there is room for one run of 512 MB.
+        let limit = CreateLimit::new(ScopeType::Team, &world.team.id, Amounts::memory(1000));
+        world.act(limit).await;
+        let long = world.cron(&app.id, hourly("sleep 300")).await;
+        world.act(RunCron::new(&long)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&long).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+
+        let short = world.cron(&app.id, hourly("echo ran")).await;
+        world.act(RunCron::new(&short)).await;
+        let start = Instant::now();
+        while world.last(&short).await.finished_at.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(20), "it waits");
+            world.work.look().await.unwrap();
+            sleep(Duration::from_millis(100)).await;
+        }
+        let run = world.last(&short).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Skipped, None), "{run:?}");
+        assert!(run.message.as_deref().unwrap().contains("1000 MB of memory"), "{run:?}");
+        assert_eq!(runs(&run.id), None, "it got a container");
+
+        world.act(StopCron::new(&id)).await;
+        world.finish().await;
+        assert_eq!(world.run_now(&short).await.output.as_deref(), Some("ran"));
+    }));
+}
+
+#[test]
+fn an_app_that_only_has_jobs_runs_nothing_in_between() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let app = world.app("scripts").await;
+        app.set("reach", json!("nobody")).await;
+        // It was a worker before, and that one ends.
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD sleep 600\n")]);
+        let worker = app.deploy().await;
+        assert_eq!(runs(&worker.id), Some(true), "{:?}", worker.reason);
+        app.set("stop_first", json!(true)).await;
+        app.set("only_jobs", json!(true)).await;
+        app.env("TOKEN", "hunter2-hunter2").await;
+        let service = app.id.clone();
+        // Its own program ends at once, which would fail the deploy of any other app.
+        let file = "FROM busybox:1.37\nRUN echo one > /version\nUSER 1000\nCMD exit 1\n";
+        app.push(&[("Dockerfile", file)]);
+        let live = app.deploy().await;
+        assert_eq!(live.state, DeployState::Ready, "{:?}", live.reason);
+        assert_eq!(app.live().await.as_deref(), Some(&*live.id));
+        assert_eq!((runs(&live.id), runs(&worker.id)), (None, Some(false)));
+        // Nothing is missing, so nobody starts it or calls it broken.
+        assert_eq!(repair(&world.engine).await.unwrap(), Default::default());
+
+        let command = "cat /version; id -u; echo $TOKEN; echo bad >&2; exit 4";
+        let cron = world.cron(&service, hourly(command)).await;
+        world.due(&cron, Duration::ZERO).await;
+        let run = world.last(&cron).await;
+        assert_eq!(run.output.as_deref(), Some("one\n1000\n***\nbad"), "{run:?}");
+        assert_eq!((run.state, run.exit_code), (CronState::Failed, Some(4)));
+        assert_eq!(runs(&run.id), None, "its container stayed");
+
+        // As another user, and it ends when a person wants it.
+        let spec = CronSpec { user: Some("0".into()), ..hourly("id -u; sleep 300; echo no") };
+        let cron = world.cron(&service, spec).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        // What it writes is there while it runs.
+        let start = Instant::now();
+        while world.last(&cron).await.output.as_deref() != Some("0") {
+            assert!(start.elapsed() < Duration::from_secs(20), "nothing is saved");
+            sleep(Duration::from_millis(200)).await;
+        }
+        world.act(StopCron::new(&id)).await;
+        world.finish().await;
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Stopped, Some("0")));
+        assert_eq!(runs(&id), None);
+
+        // It goes on while Podnest restarts, and its end is still known.
+        let command = "echo begin; sleep 6; echo end";
+        let cron = world.cron(&service, hourly(command)).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+        world.work.kill();
+        world.restart_engine();
+        assert_eq!(repair(&world.engine).await.unwrap(), Default::default());
+        assert_eq!(runs(&id), Some(true));
+        world.team.clock.advance(Duration::from_secs(600));
+        queue::recover(&world.cx.db, &*world.cx.clock, LOCAL_SERVER).await.unwrap();
+        world.finish().await;
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("begin\nend")));
+
+        // It ends with its app when a person stops that, and runs again once the app is back.
+        let cron = world.cron(&service, hourly("echo on; sleep 300")).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+        world.act(StopApp { id: service.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&id), None, "it goes on without its app");
+        let run = world.last(&cron).await;
+        let why = "It was stopped, because its app was stopped.";
+        assert_eq!((run.state, run.message.as_deref()), (CronState::Failed, Some(why)));
+        assert_eq!(run.output.as_deref(), Some("on"));
+        world.act(StartApp { id: service.clone() }).await;
+        world.finish().await;
+        let cron = world.cron(&service, hourly("echo back")).await;
+        assert_eq!(world.run_now(&cron).await.output.as_deref(), Some("back"));
+
+        // A deleted job takes its command with it, and so does a deleted app.
+        for whole in [false, true] {
+            let cron = world.cron(&service, hourly("sleep 300")).await;
+            world.act(RunCron::new(&cron)).await;
+            world.work.look().await.unwrap();
+            let id = world.last(&cron).await.id;
+            until("the start", || runs(&id) == Some(true)).await;
+            match whole {
+                false => drop(world.act(DeleteCron::new(cron)).await),
+                true => drop(world.act(DeleteService { id: service.clone() }).await),
+            }
+            until("the end", || runs(&id) != Some(true)).await;
+        }
+    }));
+}
+
+#[test]
 fn what_a_command_leaves_in_the_background_ends_with_the_run() {
     run(async {
         let world = World::new().await;
@@ -614,7 +760,7 @@ fn a_container_without_a_shell_says_so() {
         assert_eq!(app.deploy().await.reason, None);
         let cron = world.cron(&app.id, hourly("true")).await;
         let run = world.run_now(&cron).await;
-        assert!(run.message.unwrap().contains("/bin/sh"));
+        assert!(run.message.unwrap().contains("runs without a shell"));
 
         // Nor does it keep a run open that was cut off.
         world.act(RunCron::new(&cron)).await;
@@ -627,6 +773,111 @@ fn a_container_without_a_shell_says_so() {
         tx.commit().await.unwrap();
         world.finish().await;
         assert!(world.last(&cron).await.message.unwrap().contains("restarted"));
+    });
+}
+
+#[test]
+fn a_deploy_does_not_cut_off_a_job_in_its_own_copy() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        let first = deploy(&app).await;
+        let command = "echo begin; while [ ! -e /go ]; do sleep 1; done; echo end";
+        let cron = world.cron(&app.id, CronSpec { own_copy: true, ..hourly(command) }).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+
+        app.push_text(&new_id("text"));
+        let second = world.act(CreateDeploy::new(&app.id, None)).await.id;
+        let start = Instant::now();
+        while app.live().await.as_deref() != Some(&*second) {
+            assert!(start.elapsed() < Duration::from_secs(90), "the deploy takes too long");
+            world.work.look().await.unwrap();
+            sleep(Duration::from_millis(200)).await;
+        }
+        assert_ne!(first, second);
+        assert_eq!(runs(&id), Some(true), "the deploy ended it");
+        docker(&["exec", &id, "touch", "/go"]);
+        world.finish().await;
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.exit_code), (CronState::Done, Some(0)), "{run:?}");
+        assert_eq!(run.output.as_deref(), Some("begin\nend"));
+        assert_eq!(runs(&id), None);
+    }));
+}
+
+#[test]
+fn a_job_runs_without_a_shell_and_can_be_stopped() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.env("TOKEN", "hunter2-hunter2").await;
+        let bare = "FROM scratch\nCOPY --from=busybox:1.37-musl /bin/busybox /busybox\n\
+                    CMD [\"/busybox\", \"httpd\", \"-f\", \"-p\", \"8080\"]\n";
+        app.push(&[("Dockerfile", bare)]);
+        let live = app.deploy().await;
+        assert_eq!(live.reason, None);
+        let bare = |command: &str| CronSpec { no_shell: true, ..hourly(command) };
+        let result = async |command: &str| {
+            let cron = world.cron(&app.id, bare(command)).await;
+            let run = world.run_now(&cron).await;
+            assert_eq!(runs(&run.id), None, "its container stayed");
+            (run.state, run.exit_code, run.output.unwrap_or_default(), run.message)
+        };
+        let (state, code, output, _) = result("/busybox echo 'a  b' $TOKEN ; id").await;
+        assert_eq!((state, code, &*output), (CronState::Done, Some(0), "a  b $TOKEN ; id"));
+        let (state, _, output, _) = result("/busybox env").await;
+        assert!(state == CronState::Done && output.contains("TOKEN=***"), "{output}");
+        let (state, code, ..) = result("/busybox false").await;
+        assert_eq!((state, code), (CronState::Failed, Some(1)));
+        let (.., message) = result("/nope").await;
+        assert_eq!(message.as_deref(), Some("The image has no program /nope."));
+
+        let cron = world.cron(&app.id, bare("/busybox sleep 300")).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+        world.act(StopCron::new(&id)).await;
+        world.finish().await;
+        assert_eq!(world.last(&cron).await.state, CronState::Stopped);
+        assert_eq!((runs(&id), runs(&live.id)), (None, Some(true)));
+    }));
+}
+
+#[test]
+fn a_job_without_a_shell_runs_beside_a_service_of_a_project() {
+    run(async {
+        let world = World::new().await;
+        let file = "services:\n  db:\n    image: busybox:1.37\n    init: true\n    mem_limit: 64m\n    \
+                    environment: { PART: one }\n    volumes: [ 'data:/data' ]\n    \
+                    command: ['sh', '-c', 'echo saved > /data/it; sleep 1000']\n\
+                    volumes: { data: {} }\n";
+        let new = CreateCompose::new(&world.environment, "shop", Stack::new(file));
+        let id = world.act(new).await.id;
+        world.remember_images(&id);
+        let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+        world.finish().await;
+        assert_eq!(world.deploy(&deploy).await.reason, None);
+        let job =
+            |command: &str| CronSpec { no_shell: true, part: Some("db".into()), ..hourly(command) };
+        let cron = world.cron(&id, job("cat /data/it")).await;
+        let run = world.run_now(&cron).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("saved")), "{run:?}");
+        // In the limits it counts as much as its service, and not as the whole project.
+        assert_eq!(run.memory_mb, Some(64));
+
+        // Nothing may write to its files once the project is stopped, such as for a backup.
+        let cron = world.cron(&id, job("sleep 300")).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let run = world.last(&cron).await.id;
+        until("the start", || runs(&run) == Some(true)).await;
+        compose::stop(&world.engine, &id).await.unwrap();
+        assert_ne!(runs(&run), Some(true));
+        assert_eq!(runs(&format!("{id}-db")), None);
     });
 }
 

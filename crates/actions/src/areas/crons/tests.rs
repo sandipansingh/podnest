@@ -3,8 +3,11 @@
 use podnest_core::{Error, Result};
 use podnest_db::{
     Db,
-    entities::{cron_runs, crons, deploys, environments, jobs, members, roles, services},
-    kinds::{CronReason, CronState, DeployState, DeployTrigger, JobKind, JobState, ServiceKind},
+    entities::{cron_runs, crons, deploys, environments, jobs, limits, members, roles, services},
+    kinds::{
+        CronReason, CronState, DeployState, DeployTrigger, JobKind, JobState, ScopeType,
+        ServiceKind,
+    },
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         sea_query::Expr,
@@ -16,13 +19,15 @@ use serde_json::json;
 
 use super::{
     ChangeCron, ChangeServerCron, CreateCron, CreateServerCron, CronSpec, DeleteCron,
-    DeleteServerCron, RUN, RunCron, RunServerCron, STOPPED, StopCron, StopServerCron,
+    DeleteServerCron, MOST_CONTAINERS, RUN, RunCron, RunServerCron, STOPPED, StopCron,
+    StopServerCron, hold_own_container,
 };
 use crate::{
     Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome, Risk,
     areas::{
         projects::CreateProject,
-        services::{CreateService, DeleteService},
+        services::{CreateService, DeleteService, Found},
+        teams::limits::{Amounts, CreateLimit},
     },
     preview, run,
     testing::Team,
@@ -73,6 +78,53 @@ async fn runs(cx: &Cx) -> Vec<cron_runs::Model> {
 }
 
 #[tokio::test]
+async fn a_run_in_its_own_container_counts_in_the_limits() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let limit = CreateLimit::new(ScopeType::Team, &team.id, Amounts::memory(1024));
+        done(run(&cx, &team.owner, limit).await);
+        let found = Found::find_active(cx.db.read(), &service).await.unwrap();
+        let (cron, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
+        // The app itself may use 512 MB.
+        let add = async |memory_mb: Option<i64>, state| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let run = cron_runs::ActiveModel {
+                id: Set(podnest_core::new_id("run")),
+                cron_id: Set(cron.id.clone()),
+                reason: Set(CronReason::Schedule),
+                state: Set(state),
+                due_at: Set(1),
+                memory_mb: Set(memory_mb),
+                ..Default::default()
+            };
+            cron_runs::Entity::insert(run).exec_without_returning(&*tx).await.unwrap();
+            let held = hold_own_container(&tx, &found).await;
+            if held.is_ok() {
+                tx.commit().await.unwrap();
+            }
+            held.map_err(|error| error.public_message())
+        };
+        // One that is over, and one in the container of the app, take nothing more.
+        add(Some(512), CronState::Done).await.unwrap();
+        add(None, CronState::Running).await.unwrap();
+        add(Some(512), CronState::Running).await.unwrap();
+        let why = add(Some(1), CronState::Running).await.unwrap_err();
+        assert!(why.contains("1024 MB of memory"), "{why}");
+
+        // And without any limit, one team cannot take all places of a server.
+        let tx = cx.db.begin_write().await.unwrap();
+        limits::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        for _ in 1..MOST_CONTAINERS {
+            add(Some(1), CronState::Running).await.unwrap();
+        }
+        let why = add(Some(1), CronState::Running).await.unwrap_err();
+        assert!(why.contains("10 jobs and commands of this team"), "{why}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_new_job_knows_when_it_is_due() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
@@ -105,6 +157,8 @@ async fn wrong_input_is_refused() {
             (CronSpec { limit_minutes: 1441, ..base.clone() }, "limit_minutes"),
             (CronSpec { part: Some("web".into()), ..base.clone() }, "part"),
             (CronSpec { user: Some("-u root".into()), ..base.clone() }, "user"),
+            (CronSpec { no_shell: true, command: "/app 'a".into(), ..base.clone() }, "command"),
+            (CronSpec { no_shell: true, command: "'' a".into(), ..base.clone() }, "command"),
         ] {
             let result = run(&cx, &team.owner, CreateCron::new(&service, spec)).await;
             assert_eq!(field(result), wrong);
@@ -184,6 +238,21 @@ async fn another_user_can_be_chosen_and_undone_but_not_while_it_runs() {
         let on_server = CronSpec { user: Some("33".into()), ..hourly() };
         let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
         assert_eq!(field(run(&cx, &team.owner, on_server).await), "user");
+        let on_server = CronSpec { no_shell: true, ..hourly() };
+        let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
+        assert_eq!(field(run(&cx, &team.owner, on_server).await), "no_shell");
+
+        let on_server = CronSpec { own_copy: true, ..hourly() };
+        let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
+        assert_eq!(field(run(&cx, &team.owner, on_server).await), "own_copy");
+
+        let mut apart = ChangeCron::new(&made.id);
+        (apart.no_shell, apart.own_copy) = (Some(true), Some(true));
+        let (_, event) = done(run(&cx, &team.owner, apart).await);
+        let now = async || find(&cx, &made.id).await.map(|row| (row.no_shell, row.own_copy));
+        assert_eq!(now().await, Some((true, true)));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(now().await, Some((false, false)));
     })
     .await;
 }

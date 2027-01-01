@@ -151,6 +151,14 @@ async fn a_backup_is_made_restored_and_deleted() {
         assert_eq!(list["items"][0]["error"], "No space.");
         assert!(list["next"].is_string());
 
+        let long = web.call(&owner, "POST /backups", new()).await.is(200);
+        let long = format!("/backups/{}", long["id"].as_str().unwrap());
+        web.call(&owner, &format!("POST {long}/stop"), Value::Null).await.is(200);
+        let shown = web.call(&owner, &format!("GET {long}"), Value::Null).await.is(200);
+        let said = [&shown["state"], &shown["error"]];
+        assert_eq!(said, ["failed", "It was stopped by a person."]);
+        web.call(&owner, &format!("POST {long}/stop"), Value::Null).await.fails(409, "conflict");
+
         web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
         let missing = "GET /backups/bak_missing";
         web.call(&owner, missing, Value::Null).await.fails(404, "not_found");
@@ -191,6 +199,18 @@ async fn a_plan_says_when_it_runs_next() {
         assert_eq!(shown["keep_weekly"], Value::Null);
         let list = web.call(&owner, "GET /backup-plans", Value::Null).await.is(200);
         assert_eq!(list["items"], json!([shown]));
+
+        // The address it calls is never shown.
+        assert_eq!(shown["calls"], false);
+        for (url, calls) in [("https://hc-ping.com/token", true), ("", false)] {
+            let edit = json!({ "call_url": url });
+            web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
+            let shown = read().await;
+            assert_eq!(shown["calls"], calls);
+            assert!(!shown.to_string().contains("token"));
+        }
+        let wrong = json!({ "call_url": "http://127.0.0.1/" });
+        web.call(&owner, &format!("PATCH {one}"), wrong).await.fails(400, "invalid");
 
         // What its newest finished backup leaves out.
         assert_eq!(shown["left_out"], json!([]));

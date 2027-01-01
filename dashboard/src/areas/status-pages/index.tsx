@@ -7,6 +7,7 @@ export const area: Area = {
   path: '/status-pages',
   title: 'Status pages',
   nav: 'settings',
+  needs: { right: 'services.read', in: 'team' },
   group: 'Team',
   icon: Radio,
   order: 7,

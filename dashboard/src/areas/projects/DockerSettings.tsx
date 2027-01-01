@@ -122,9 +122,9 @@ function Form({ app, saved, mayEdit }: FormProps) {
               name="stop_seconds"
               type="number"
               min={1}
-              max={60}
+              max={3600}
               defaultValue={saved.stop_seconds ?? ''}
-              hint="How long the app has to end well. Empty means 10."
+              hint="How long the app has to end well. Empty means 10. Only an old version gets more than 60, while the new one runs already."
               error={problem}
             />
             <Field

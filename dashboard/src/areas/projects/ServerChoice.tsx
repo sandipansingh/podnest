@@ -5,6 +5,8 @@ import { choicesFor } from './server-choice'
 
 type Props = {
   teamId: string
+  /** The one that is chosen at first, instead of Podnest's own. */
+  first?: string
   /** What someone has to know about the choice. */
   hint?: string
   /** Whether people visit it, so that its domains lead to that server. */
@@ -13,9 +15,9 @@ type Props = {
 }
 
 /** On which server something new runs, as the field `server_id`. With one server there is no choice. */
-export function ServerChoice({ teamId, visited = true, error, ...props }: Props) {
+export function ServerChoice({ teamId, first = '', visited = true, error, ...props }: Props) {
   const servers = choicesFor(useServers().data ?? [], teamId)
-  const [chosen, setChosen] = useState('')
+  const [chosen, setChosen] = useState(first)
   const now = servers.find(({ id }) => id === chosen) ?? servers.find(({ off }) => !off)
   if (!now) return null
   if (servers.length === 1) {

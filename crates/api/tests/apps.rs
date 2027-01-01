@@ -2,7 +2,12 @@ mod common;
 
 use common::Web;
 use podnest_actions::testing::Team;
-use podnest_db::testing::both;
+use podnest_db::{
+    entities::deploys,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set},
+    testing::both,
+    values::Json,
+};
 use serde_json::{Value, json};
 
 async fn app(web: &Web, owner: &str, team: &Team) -> (String, String) {
@@ -79,6 +84,75 @@ async fn secret_values_never_come_back() {
         let new = json!({ "name": "X", "value": "y" });
         let answer = web.call(&member, &format!("POST {path}"), new).await;
         assert!(answer.fails(403, "forbidden").contains("env_vars.create"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn many_env_vars_are_saved_together_or_not_at_all() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let (_, id) = app(&web, &owner, &team).await;
+        let path = format!("/services/{id}/env-vars");
+        let names = async || {
+            let list = web.call(&owner, &format!("GET {path}"), Value::Null).await.is(200);
+            let items = list["items"].as_array().unwrap().clone();
+            items.iter().map(|one| one["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        web.call(&owner, &format!("POST {path}"), json!({ "name": "B", "value": "1" }))
+            .await
+            .is(200);
+        let line = format!("POST {path}/paste");
+        let vars = json!([{ "name": "A", "value": "hunter2" }, { "name": "B", "value": "2" }]);
+        let answer = web.call(&owner, &line, json!({ "vars": vars })).await;
+        assert!(answer.fails(409, "conflict").contains("B is already set here."));
+        let all = json!({ "vars": vars, "replace": true });
+        let look = web.call(&owner, &format!("{line}?plan=true"), all.clone()).await.is(200);
+        assert_eq!(look["change"]["after"]["replaced"], json!(["B"]));
+        assert_eq!(names().await, ["B"]);
+        web.call(&owner, &line, all).await.is(200);
+        assert_eq!(names().await, ["A", "B"]);
+        let text = web.call(&owner, "GET /audit-events", Value::Null).await.text;
+        assert!(!text.contains("hunter2"), "{text}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_the_code_names_and_nobody_set_is_listed() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let (_, id) = app(&web, &owner, &team).await;
+        let missing = format!("GET /services/{id}/missing-env-vars");
+        let missing = async || web.call(&owner, &missing, Value::Null).await.is(200);
+        let nothing = json!({ "file": null, "names": [] });
+        assert_eq!(missing().await, nothing);
+
+        let deploy = async |found: Option<Value>| {
+            let line = format!("POST /services/{id}/deploys");
+            let made = web.call(&owner, &line, json!({})).await.is(200);
+            let row = deploys::ActiveModel {
+                id: Set(made["id"].as_str().unwrap().to_owned()),
+                expected_env: Set(found.map(Json)),
+                ..Default::default()
+            };
+            let tx = db.begin_write().await.unwrap();
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let names = ["KEY", "PORT", "MODE", "PODNEST_URL", "NODE_ENV", "MAIL"];
+        deploy(Some(json!({ "file": ".env.example", "names": names }))).await;
+        // One that did not read the code yet, or that only went back.
+        deploy(None).await;
+        let set = json!({ "name": "MODE", "value": "dark", "scope_type": "project" });
+        web.call(&owner, &format!("POST /services/{id}/env-vars"), set).await.is(200);
+        let left = json!({ "file": ".env.example", "names": ["KEY", "MAIL"] });
+        assert_eq!(missing().await, left);
+        // The file is gone.
+        deploy(Some(json!({ "file": null, "names": [] }))).await;
+        assert_eq!(missing().await, nothing);
     })
     .await;
 }
@@ -161,6 +235,7 @@ async fn another_team_sees_none_of_it() {
             (format!("PATCH /services/{id}"), json!({ "name": "x" })),
             (format!("DELETE /services/{id}"), Value::Null),
             (format!("GET /services/{id}/env-vars"), Value::Null),
+            (format!("GET /services/{id}/missing-env-vars"), Value::Null),
             (format!("POST /services/{id}/env-vars"), json!({ "name": "A", "value": "b" })),
             (format!("POST /services/{id}/deploys"), json!({})),
             (format!("POST /services/{id}/resume"), json!({ "publish_newest": true })),

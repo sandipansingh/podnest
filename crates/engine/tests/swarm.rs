@@ -232,6 +232,7 @@ fn a_project_runs_on_a_swarm() {
         rules_count_on_every_server(&shop).await;
         apart(&world, &lab, &shop).await;
         visitors_see_no_update(&shop).await;
+        old_versions_are_not_in_the_log(&shop).await;
         a_broken_version_goes_back(&shop).await;
 
         // Stopped, started, and off the Swarm. The data is the same all the time.
@@ -344,6 +345,27 @@ async fn web_sees_all_copies(shop: &Shop<'_>) {
         let more = timeout(Duration::from_secs(10 * lab::slowness()), lines.next()).await;
         seen += std::str::from_utf8(&more.unwrap().unwrap().unwrap()).unwrap();
     }
+}
+
+/// The Swarm keeps their containers, and `web` may not know any more what is secret in them.
+async fn old_versions_are_not_in_the_log(shop: &Shop<'_>) {
+    let kept = |number: usize| {
+        let name = shop.name("web");
+        let all =
+            format!("docker ps -aq --filter status=exited --filter label=dev.podnest.swarm={name}");
+        let logs = format!("for id in $({all}); do docker logs $id 2>&1; done");
+        shop.lab.sh(number, &logs).contains("from ")
+    };
+    assert!((1..=3).any(kept), "no server has an old log");
+    let hosts = Arc::new(Servers(shop.world.engine.clone()));
+    let router = swarm::routes(hosts, CancellationToken::new());
+    let servers = shop.servers.join(",");
+    let path = format!("/swarm/{servers}/containers/{}/logs?last=40000", shop.name("web"));
+    let answer = router.oneshot(Request::get(path).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(answer.status(), 200);
+    let text = to_bytes(answer.into_body(), 10_000_000).await.unwrap().to_vec();
+    let text = String::from_utf8(text).unwrap();
+    assert!(!text.contains("from "), "{text}");
 }
 
 async fn nothing_gets_around(shop: &Shop<'_>) {

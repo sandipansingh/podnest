@@ -5,7 +5,7 @@ import { api, client } from '../../api/client'
 import type { SsoConnection, Team } from '../../api/schema'
 import { Button, Empty, Field, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { focus, Select, TextArea } from '../../ui/fields'
+import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { List, Row } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
@@ -174,6 +174,7 @@ const FIELDS = [
   'idp_sign_in_url',
   'idp_certificates',
   'join_role_id',
+  'on_sign_in_page',
 ]
 
 function Basics({ connection, error }: { connection?: SsoConnection; error: unknown }) {
@@ -316,6 +317,9 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
             <p className="text-muted wrap-anywhere">
               {KINDS[kind]} for {connection.domains.join(', ')}
             </p>
+            {connection.on_sign_in_page && (
+              <p className="text-muted">Everybody sees it on the sign-in page</p>
+            )}
             {connection.join_role_id && roles.data && (
               <p className="text-muted wrap-anywhere">
                 New people join as {role?.name ?? 'a role that is gone, so nobody can'}
@@ -386,6 +390,9 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
                 domains: domainsIn(String(form.get('domains'))),
                 // The field is missing until the roles are there.
                 join_role_id: form.get('join_role_id')?.toString(),
+                ...(connection.on_sign_in_page != null && {
+                  on_sign_in_page: form.has('on_sign_in_page'),
+                }),
                 ...(Object.keys(settings).length > 0 && { settings }),
               },
             })
@@ -414,6 +421,14 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
                   </option>
                 ))}
             </Select>
+          )}
+          {connection.on_sign_in_page != null && (
+            <Check
+              name="on_sign_in_page"
+              label="Show it on the sign-in page"
+              hint="Everybody who opens the sign-in page sees its name, and signs in without typing an email first."
+              defaultChecked={connection.on_sign_in_page}
+            />
           )}
           <p className="text-muted">
             With another issuer or certificate, people who connected their account to more than one

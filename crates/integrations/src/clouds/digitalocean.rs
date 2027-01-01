@@ -138,6 +138,7 @@ impl DigitalOcean {
             let items = serde_json::from_value::<Vec<T>>(answer[name].take())
                 .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
             all.extend(items);
+            self.http.check_shown(page, all.len())?;
             // The address in it is not followed, so the token only goes where it should.
             if answer["links"]["pages"]["next"].is_null() {
                 break;

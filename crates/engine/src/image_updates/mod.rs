@@ -308,6 +308,23 @@ pub async fn remember(engine: &Engine, found: &Found, source: &SourceSpec, deplo
     }
 }
 
+/// The same for a deploy that runs the image of an older one.
+pub async fn remember_same(engine: &Engine, service_id: &str, older: &str, deploy_id: &str) {
+    let result = async {
+        let tx = engine.cx.db.begin_write().await?;
+        saved::save_seen(&tx, service_id, |seen| {
+            if let Some(known) = seen.of(older).cloned() {
+                seen.learn(Known { deploy_id: deploy_id.to_owned(), ..known });
+            }
+        })
+        .await?;
+        tx.commit().await
+    };
+    if let Err(error) = result.await {
+        tracing::info!("the version of the image of {deploy_id} is not known: {error}");
+    }
+}
+
 /// Deploys the newest version, unless something speaks against it.
 async fn update(engine: &Engine, found: &Found, seen: &Seen) -> Result<()> {
     let (db, id) = (engine.cx.db.read(), &found.service.id);

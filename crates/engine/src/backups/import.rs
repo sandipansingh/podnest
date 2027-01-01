@@ -24,7 +24,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         backups::{
-            FROM_FILE, FROM_FILE_FOLDER, Subject, dump_file, dumps, is_named, open_jobs,
+            FROM_FILE, FROM_FILE_FOLDER, Subject, dump_file, dumps, folder, is_named, open_jobs,
             verify_later,
         },
         databases::Settings,
@@ -48,8 +48,9 @@ use tokio_util::{
 use super::{
     Backups, BoxRead, Source, backup_id,
     feed::{Limits, counted},
+    inside::Reader,
     make::{check_room, file_name, forget},
-    verify::{check_disk, memory, no_room, remove, until},
+    verify::{check_disk, memory, no_room, prepare_part, remove, start_part, until},
 };
 use crate::{
     Engine,
@@ -74,7 +75,9 @@ inventory::submit! {
         run: |engine, job, stop| Box::pin(async move {
             let trial = job.payload["trial"].as_str();
             let trial = trial.ok_or_else(|| Error::not_found("backup"))?;
-            Backups::new(&engine).take_file(backup_id(&job)?, trial, LONGEST, &stop).await
+            let database = job.payload["database"].as_str();
+            let backups = Backups::new(&engine);
+            backups.take_file(backup_id(&job)?, trial, database, LONGEST, &stop).await
         }),
     }
 }
@@ -93,6 +96,7 @@ impl Backups<'_> {
         &self,
         id: &str,
         trial: &str,
+        database: Option<&str>,
         longest: Duration,
         stop: &CancellationToken,
     ) -> Result<()> {
@@ -105,7 +109,7 @@ impl Backups<'_> {
         let host = self.engine.host(&self.service(service_id).await?.server_id).await?;
         // What an interrupted try may have left behind.
         remove(&*host, trial).await?;
-        let made = self.read_file(&row, service_id, &file, trial, longest, stop).await;
+        let made = self.read_file(&row, service_id, &file, (trial, database), longest, stop).await;
         if let Err(error) = remove(&*host, trial).await {
             // `clear` does it later.
             tracing::warn!("the container {trial} could not be removed: {error}");
@@ -127,7 +131,9 @@ impl Backups<'_> {
         // Now also whether it can be restored.
         let cx = &self.engine.cx;
         let tx = cx.db.begin_write().await?;
-        if let Ok(subject) = Subject::find(&*tx, service_id).await {
+        if let Ok(subject) = Subject::find(&*tx, service_id).await
+            && let Ok(subject) = subject.only(row.part.clone())
+        {
             verify_later(cx, &tx, id, &subject).await?;
         }
         tx.commit().await
@@ -138,7 +144,7 @@ impl Backups<'_> {
         row: &backups::Model,
         service_id: &str,
         file: &Path,
-        trial: &str,
+        (trial, database): (&str, Option<&str>),
         longest: Duration,
         stop: &CancellationToken,
     ) -> Result<(u64, String)> {
@@ -152,27 +158,39 @@ impl Backups<'_> {
         check_room(&*own).await?;
         let free = host.disk().await?.free_bytes.saturating_sub(RESERVED_BYTES);
 
-        let mut source = self.copy_of(&service, &host, trial).await?;
-        source.database.spec.memory_mb = memory(&*host, source.database.spec.memory_mb).await?;
+        let empty = match &row.part {
+            Some(part) => {
+                let mut reader = self.reader(&service, part, database).await?;
+                prepare_part(&*host, &mut reader.trial, trial).await?;
+                Empty::Part(Box::new(reader))
+            }
+            None => {
+                let mut source = self.copy_of(&service, &host, trial).await?;
+                let spec = &mut source.database.spec;
+                spec.memory_mb = memory(&*host, spec.memory_mb).await?;
+                let image = Settings::read(&service)?.limits.image;
+                Empty::Own { source: Box::new(source), service_id: service.id.clone(), image }
+            }
+        };
         let moved = Arc::new(AtomicU64::new(0));
         let data = counted(unpacked(opened)?, moved.clone());
-        let image = Settings::read(&service)?.limits.image;
-        let name = format!("{}{FROM_FILE_FOLDER}/{}.backup", service.slug, file_name(&row.id));
+        let folder = folder(&format!("{}{FROM_FILE_FOLDER}", service.slug), row.part.as_deref());
+        let name = format!("{folder}/{}.backup", file_name(&row.id));
         let store = self.store(&row.store_id).await?;
         self.start(&row.id, &name).await?;
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
         forget(&*store, &name).await;
 
-        source.start_empty(&service.id, trial, image, stop).await?;
+        empty.start(trial, stop).await?;
         let work = async {
-            source.import(data, free / PART_OF_DISK).await?;
+            empty.import(data, free / PART_OF_DISK).await?;
             // It all fits on this disk, so more than that is not what the database holds.
-            let dump = at_most(counted(source.dump().await?, moved.clone()), free);
+            let dump = at_most(counted(empty.dump().await?, moved.clone()), free);
             let saved = self.save_file(&row.id, &*store, &name, dump).await;
-            saved.map_err(|failed| failed.about("data of the file", |reason| source.clean(reason)))
+            saved.map_err(|failed| failed.about("data of the file", |reason| empty.clean(reason)))
         };
         let limits = Limits { longest, ..self.limits };
-        let container = &source.database.spec.name;
+        let container = empty.container();
         let work = async {
             tokio::select! {
                 made = limits.watch(&*host, container, &moved, work) => made.unwrap_or_else(|overdue| {
@@ -187,7 +205,7 @@ impl Backups<'_> {
         if made.is_err() {
             forget(&*store, &name).await;
         }
-        let gone = match host.state(&source.database.spec.name).await {
+        let gone = match host.state(container).await {
             Ok(state) => state.is_none_or(|state| state.out_of_memory),
             Err(_) => false,
         };
@@ -201,14 +219,60 @@ impl Backups<'_> {
     }
 }
 
-impl Source {
+/// The empty database that reads the file.
+enum Empty {
+    Own {
+        source: Box<Source>,
+        service_id: String,
+        image: Option<String>,
+    },
+    /// For one inside a project.
+    Part(Box<Reader>),
+}
+
+impl Empty {
+    fn container(&self) -> &str {
+        match self {
+            Self::Own { source, .. } => &source.database.spec.name,
+            Self::Part(reader) => &reader.trial.spec.name,
+        }
+    }
+
+    async fn start(&self, trial: &str, stop: &CancellationToken) -> Result<()> {
+        match self {
+            Self::Own { source, service_id, image } => {
+                source.start_empty(service_id, trial, image.clone(), stop).await
+            }
+            Self::Part(reader) => start_part(&*reader.host, &reader.trial, stop).await,
+        }
+    }
+
+    async fn dump(&self) -> Result<BoxRead> {
+        match self {
+            Self::Own { source, .. } => source.dump().await,
+            Self::Part(reader) => reader.dump(),
+        }
+    }
+
+    /// Without the password, which nobody needs to see.
+    fn clean(&self, text: &str) -> String {
+        match self {
+            Self::Own { source, .. } => source.clean(text),
+            Self::Part(_) => text.trim().to_owned(),
+        }
+    }
+
     async fn import(&self, data: BoxRead, most: u64) -> Result<()> {
-        let (engine, spec) = (&self.database.engine, &self.database.spec);
         // The command only sees that its input ended.
         let failed = Arc::new(OnceLock::new());
         let data = note_error(at_most(data, most), failed.clone());
-        let command = engine.import(spec);
-        let mut output = self.host.exec_stream_with(&spec.name, &command, Some(data)).await?;
+        let mut output = match self {
+            Self::Own { source, .. } => {
+                let (engine, spec) = (&source.database.engine, &source.database.spec);
+                source.host.exec_stream_with(&spec.name, &engine.import(spec), Some(data)).await?
+            }
+            Self::Part(reader) => reader.import(data).await?,
+        };
         let read = copy(&mut output, &mut sink()).await;
         match failed.get() {
             None => {}
@@ -227,7 +291,10 @@ impl Source {
             let reason = self.clean(&error.to_string());
             Error::conflict(format!("The file could not be read: {reason}"))
         })?;
-        self.wait().await
+        match self {
+            Self::Own { source, .. } => source.wait().await,
+            Self::Part(_) => Ok(()),
+        }
     }
 }
 

@@ -8,6 +8,7 @@ use clap::Subcommand;
 use podnest_actions::{
     Action, Actor, Cx, LOCAL_SERVER, Outcome,
     areas::{
+        dashboard_addresses::SetDashboardAddresses,
         system::{OwnDomains, SignEverybodyOut, remember_dashboard},
         tunnel::SwitchTunnelOff,
     },
@@ -37,6 +38,8 @@ pub enum Command {
     /// Switch the Cloudflare Tunnel off. While a lost one is on, the server lets no visitor in,
     /// so nobody could do it in the dashboard.
     TunnelOff,
+    /// Let everybody open the dashboard again, if the list of allowed IP addresses locked you out.
+    OpenDashboard,
     /// Fail if an app has a domain of its own that Podnest would take away from it with these ones,
     /// or if an app could get a name that the dashboard had.
     CheckDomains {
@@ -73,6 +76,11 @@ pub async fn main(config: &Config, command: Command) -> Result<()> {
         Command::ChangeEmail { old, new } => recover::change_email(&cx, &old, &new).await,
         Command::CopyDatabase => copy_database::run(config, &cx).await,
         Command::TunnelOff => tunnel_off(config, &cx).await,
+        Command::OpenDashboard => {
+            change(&cx, SetDashboardAddresses { allow: Vec::new(), from: None }).await?;
+            println!("Everybody can open the dashboard again, usually within a few seconds.");
+            Ok(())
+        }
         Command::CheckDomains { back, dashboard, apps } => {
             let names = OwnDomains { dashboard, apps };
             if back {

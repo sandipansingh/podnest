@@ -5,7 +5,9 @@ mod world;
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        backups::{CreateBackup, CreateStore, Fields, PODNEST, RestoreData, VerifyBackup},
+        backups::{
+            CreateBackup, CreateStore, Fields, PODNEST, RestoreData, StopBackup, VerifyBackup,
+        },
         compose::{ChangeCompose, CreateCompose, Stack, StartCompose, StopCompose},
         deploys::{CreateDeploy, StartApp, StopApp, Waking, wake},
         volumes::CreateVolume,
@@ -336,6 +338,55 @@ fn a_project_never_stays_down_because_of_a_backup() {
         compose::repair(&world.engine).await.unwrap();
         assert_eq!((runs(&web), runs(&helper)), (None, None));
     });
+}
+
+#[test]
+fn an_app_runs_again_soon_after_its_backup_was_stopped() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("photos").await;
+        world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        // More than a connection takes by itself, so that Docker waits for the place too.
+        inside(&one, "dd if=/dev/urandom of=large bs=1M count=30");
+
+        let slow = slow_place(&world).await;
+        world.act(CreateBackup::new(&app.id, &slow).offline(true)).await;
+        let newest = async || {
+            let rows = backups::Entity::find().order_by_desc(backups::Column::Id);
+            rows.one(world.cx.db.read()).await.unwrap().unwrap()
+        };
+        world.work.look().await.unwrap();
+        let helper = format!("backup-{}", app.id);
+        while runs(&helper).is_none() {
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert_ne!(runs(&one), Some(true), "it is offline for the backup");
+
+        world.act(StopBackup { id: newest().await.id }).await;
+        let back = async {
+            while runs(&one) != Some(true) {
+                world.work.look().await.unwrap();
+                sleep(Duration::from_millis(200)).await;
+            }
+        };
+        timeout(Duration::from_secs(25), back).await.expect("it runs again");
+        assert_eq!(runs(&helper), None);
+        assert_eq!(newest().await.state, BackupState::Failed);
+
+        // One that takes too long lets go of the files as fast.
+        world.act(CreateBackup::new(&app.id, &slow).offline(true)).await;
+        let late = newest().await.id;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let backups = Backups::new(&world.engine).resting_at_most(Duration::from_secs(3));
+        let stop = CancellationToken::new();
+        let making = timeout(Duration::from_secs(15), backups.make(&late, &stop));
+        let error = making.await.expect("it ends soon").unwrap_err().public_message();
+        assert!(error.contains("too slow"), "{error}");
+    }));
 }
 
 /// The file in the folder that stays.

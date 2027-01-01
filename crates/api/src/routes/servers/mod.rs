@@ -13,8 +13,8 @@ use axum::{
 use podnest_actions::{
     Target,
     areas::servers::{
-        AddServer, CheckServer, Credentials, DeleteServer, ServerRef, TrustNewKey, UpdateServer,
-        check_group, fingerprint,
+        AddServer, ChangeServerKey, CheckServer, Credentials, DeleteServer, ServerRef, TrustNewKey,
+        UpdateServer, check_group, fingerprint,
     },
     areas::teams::given,
     instance_team,
@@ -49,6 +49,7 @@ pub fn routes() -> Routes {
         .change::<DeleteServer>(routes!(delete))
         .change::<CheckServer>(routes!(check))
         .change::<TrustNewKey>(routes!(trust_new_key))
+        .change::<ChangeServerKey>(routes!(change_key))
 }
 
 /// Other teams see a shared server too, and so does everyone who can make something on it, but its
@@ -101,6 +102,8 @@ pub struct ServerDetails {
     pub server: Server,
     /// The line to add to `.ssh/authorized_keys` on the server.
     pub public_key: Option<String>,
+    /// The key that takes its place once it has signed in. Empty if none waits.
+    pub next_public_key: Option<String>,
     /// Of the server's own key, to compare with `ssh-keygen -l` there. Empty until the first
     /// connection.
     pub fingerprint: Option<String>,
@@ -217,6 +220,7 @@ async fn read(
         return Ok(Json(ServerDetails {
             server: without_address(row.into()),
             public_key: None,
+            next_public_key: None,
             fingerprint: None,
             checking: false,
             problem: None,
@@ -225,11 +229,12 @@ async fn read(
     }
     allowed?;
 
-    let (public_key, host_key, rented) = match row.kind {
-        ServerKind::Local => (None, None, None),
+    let (public_key, next_public_key, host_key, rented) = match row.kind {
+        ServerKind::Local => (None, None, None, None),
         _ => {
             let credentials = Credentials::open(&state.cx.secrets, &row)?;
-            (Some(credentials.public_key), credentials.host_key, credentials.rented)
+            let next = credentials.next.map(|next| next.public_key);
+            (Some(credentials.public_key), next, credentials.host_key, credentials.rented)
         }
     };
     let last = jobs::Entity::find()
@@ -240,6 +245,7 @@ async fn read(
     let is = |state| last.as_ref().is_some_and(|job| job.state == state);
     Ok(Json(ServerDetails {
         public_key,
+        next_public_key,
         fingerprint: host_key.as_deref().map(fingerprint).transpose()?,
         checking: is(JobState::Waiting) || is(JobState::Running),
         problem: if is(JobState::Failed) { last.and_then(|job| job.error) } else { None },
@@ -383,6 +389,34 @@ async fn trust_new_key(
     Body(new): Body<NewKey>,
 ) -> Result<ChangeAnswer<ServerRef>, ApiError> {
     caller.change(&state, plan, TrustNewKey { id, fingerprint: new.fingerprint }).await
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct OtherKey {
+    /// In OpenSSH's format, without a password. Empty makes a new key pair.
+    #[schema(value_type = Option<String>)]
+    pub private_key: Option<Secret>,
+    /// Takes the old key off the server once the new one works. Leave it there if other programs
+    /// sign in with it.
+    pub remove_old: bool,
+}
+
+/// Sign in to a server with another key
+///
+/// Podnest puts the new key on the server, and uses it only after it has signed in with it. If that
+/// fails, the old key stays. Read the server to see how it went.
+#[utoipa::path(post, path = "/servers/{id}/change-key", operation_id = "change_server_key",
+    params(("id" = String, Path)), request_body = OtherKey,
+    responses((status = 200, body = Changed<Id>)))]
+async fn change_key(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<OtherKey>,
+) -> Result<ChangeAnswer<ServerRef>, ApiError> {
+    let action = ChangeServerKey::new(id, new.private_key, new.remove_old)?;
+    caller.change(&state, plan, action).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

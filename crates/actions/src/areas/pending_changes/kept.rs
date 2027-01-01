@@ -17,7 +17,7 @@ use crate::areas::{
     deploys::scopes,
     gpu, host_network,
     services::SourceSpec,
-    volumes::{self, file_content},
+    volumes::{self, file_content, owner_text},
 };
 
 /// Both are in `settings`, followed by the ID of the deploy, a `:` and the ID of its service. What
@@ -215,7 +215,7 @@ pub struct Storage {
 struct Volume {
     name: String,
     path: String,
-    /// Of the text of a config file.
+    /// Of the text of a config file, or of who owns the files.
     mark: Option<String>,
 }
 
@@ -265,7 +265,7 @@ pub async fn storage_now(cx: &Cx, db: &impl ConnectionTrait, found: &Found) -> R
     for row in volumes::of(db, &found.service.id).await? {
         let mark = match row.kind {
             VolumeKind::File => Some(mark([file_content(cx, db, &row.id).await?.expose()])),
-            _ => None,
+            _ => owner_text(&row).map(|owner| mark([&*owner])),
         };
         storage.volumes.insert(row.id, Volume { name: row.name, path: row.mount_path, mark });
     }
