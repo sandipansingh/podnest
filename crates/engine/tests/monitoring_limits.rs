@@ -437,3 +437,27 @@ async fn a_server_says_nothing_about_an_app_that_runs_elsewhere() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn every_app_is_looked_at_however_many_there_are() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        set_live(&install, json!({ "memory_mb": 500 })).await;
+        let app = services::Entity::find_by_id(&install.service_id).one(install.db.read()).await;
+        let app = app.unwrap().unwrap();
+        let tx = install.db.begin_write().await.unwrap();
+        // All of them come before the app.
+        for number in 0..120 {
+            let mut row = app.clone().into_active_model().reset_all();
+            row.id = Set(format!("svc_00{number:03}"));
+            row.name = Set(format!("other-{number}"));
+            row.slug = Set(format!("other-{number}"));
+            row.live_deploy_id = Set(None);
+            row.insert(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        app_minutes(&install, 14, 480, 100).await;
+        assert_eq!(install.events().await, ["app.memory_high"]);
+    })
+    .await;
+}

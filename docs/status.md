@@ -87,8 +87,7 @@ job has begun:
 
 | What | State on 1 January, 14:00 IST |
 |---|---|
-| An off switch for features that are not proven by 3 January. Only Docker Swarm has one | 506 |
-| API-only mode | Being written, as a second pull request after the off switches |
+| API-only mode | 518. Not tried on a real server |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
 platforms for, and approved all of it. The list and its order are in the private pack. Ideas marked "after
