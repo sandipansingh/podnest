@@ -41,7 +41,9 @@ For a repository with several apps, set **Folder of the app**, such as `apps/web
 
 ## Where to build
 
-A server builds one app at a time, and the others wait, so a build is stopped after one hour.
+A server builds one app at a time, and the others wait. So a build is stopped after one hour, and it
+gets half of the server's memory (at least 1 GB, at most 8 GB). To change this, open the server, choose
+**Settings**, and set **Longest build** or **Memory for a build**.
 
 Apps are built on Podnest's own server. In the app's **Settings**, under **Where to build**, you can
 choose another place:

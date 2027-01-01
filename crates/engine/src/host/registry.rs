@@ -27,6 +27,9 @@ const KNOWN: [&str; 12] = [
     "registry.k8s.io",
 ];
 
+/// A registry that sends very slowly must not block a server's deploys.
+pub const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
+
 /// Who downloads an image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {

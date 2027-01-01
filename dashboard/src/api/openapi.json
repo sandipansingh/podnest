@@ -4975,6 +4975,22 @@
       },
       "EditServer": {
         "properties": {
+          "build_memory_mb": {
+            "description": "Between 256 and 1048576. `null` goes back to half of the server's memory",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "build_minutes": {
+            "description": "Between 1 and 1440. `null` goes back to an hour",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "builds_at_once": {
             "format": "int64",
             "type": [
@@ -12518,6 +12534,22 @@
             "items": {
               "description": "Other teams see a shared server too, but its address stays empty for them.",
               "properties": {
+                "build_memory_mb": {
+                  "description": "Memory for one build. Empty means half of the server's, at least 1024 and at most 8192.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "build_minutes": {
+                  "description": "After this, a build is stopped. Empty means 60.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "builds_at_once": {
                   "format": "int64",
                   "type": "integer"
@@ -15599,6 +15631,22 @@
       "Server": {
         "description": "Other teams see a shared server too, but its address stays empty for them.",
         "properties": {
+          "build_memory_mb": {
+            "description": "Memory for one build. Empty means half of the server's, at least 1024 and at most 8192.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "build_minutes": {
+            "description": "After this, a build is stopped. Empty means 60.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "builds_at_once": {
             "format": "int64",
             "type": "integer"
