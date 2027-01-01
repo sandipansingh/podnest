@@ -276,6 +276,18 @@ pub struct PullRequest {
     /// When it changed last, by the host's clock, in milliseconds. Messages can arrive in the wrong
     /// order.
     pub changed_at: Option<i64>,
+    /// The names of all its labels. `None` if the host does not tell them.
+    pub labels: Option<Vec<String>>,
+    /// Whether the message is only about its labels, so that there is nothing new to build.
+    pub relabeled: bool,
+}
+
+/// A label of a pull request.
+#[derive(Deserialize)]
+struct LabelAnswer {
+    // GitLab calls it a title.
+    #[serde(alias = "title")]
+    name: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

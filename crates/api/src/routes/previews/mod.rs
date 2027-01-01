@@ -12,9 +12,9 @@ use podnest_actions::{
         base_domains::Bases,
         previews::{
             ApprovePreview, Branches, ClosePreview, Copied, DataState, Details, HiddenData,
-            OF_BRANCH, PreviewsState, Refused, RetryPreviewData, SetPreviewData, SetPreviewVars,
-            SetPreviews, VarValue, Wanted, WantedVar, all_copied, all_details, hidden_data, pages,
-            preview_vars, refused,
+            OF_BRANCH, PreviewsState, Refused, RequestPreview, RetryPreviewData, SetPreviewData,
+            SetPreviewVars, SetPreviews, VarValue, Wanted, WantedVar, all_copied, all_details,
+            hidden_data, pages, preview_vars, refused,
         },
         services::{Found, free_domain},
     },
@@ -121,6 +121,8 @@ pub struct PreviewSettings {
     /// Whether a pull request gets one only if it changes something in the folders that the app
     /// watches. Without such folders it changes nothing
     pub only_touched: bool,
+    /// Only pull requests with this label get one. Empty if all do
+    pub label: Option<String>,
     /// Pull requests that have no preview of their newest commit, the newest first. Left out in the
     /// answer to a change
     #[serde(default)]
@@ -130,7 +132,9 @@ pub struct PreviewSettings {
 /// A pull request that got no preview, or no newer version of it. Its next push tries again
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct RefusedPull {
-    pub pull_request: u64,
+    /// Empty for a branch that a person asked for
+    pub pull_request: Option<u64>,
+    pub branch: Option<String>,
     /// Written by the author of the pull request, who may be a stranger
     pub title: String,
     pub reason: String,
@@ -138,8 +142,8 @@ pub struct RefusedPull {
 }
 
 impl From<Refused> for RefusedPull {
-    fn from(Refused { pull_request, title, reason, at }: Refused) -> Self {
-        Self { pull_request, title, reason, at }
+    fn from(Refused { pull_request, branch, title, reason, at }: Refused) -> Self {
+        Self { pull_request, branch, title, reason, at }
     }
 }
 
@@ -182,6 +186,8 @@ pub struct ChangePreviewSettings {
     pub branches: Option<BranchPreviews>,
     pub comments: Option<bool>,
     pub only_touched: Option<bool>,
+    /// Only pull requests with this label. An empty text means all of them
+    pub label: Option<String>,
 }
 
 impl From<Branches> for BranchPreviews {
@@ -232,6 +238,12 @@ pub struct NewPreviewEnvVars {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewPreview {
+    /// A branch of the app's repository
+    pub branch: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Approval {
     /// The commit you looked at. If the pull request has a newer one, this is refused
     pub commit_sha: String,
@@ -240,6 +252,7 @@ pub struct Approval {
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(list))
+        .change::<RequestPreview>(routes!(request))
         .read(routes!(settings))
         .change::<SetPreviews>(routes!(set))
         .read(routes!(vars))
@@ -343,6 +356,23 @@ impl Preview {
     }
 }
 
+/// Make a preview of a branch, also while previews are switched off
+///
+/// It shows up in the list a moment later. If it cannot be made, `refused` in the settings says why.
+/// It follows each push until the branch is deleted or the preview is closed.
+#[utoipa::path(post, path = "/services/{id}/previews", operation_id = "make_preview",
+    params(("id" = String, Path)), request_body = NewPreview,
+    responses((status = 200, body = Changed<Id>)))]
+async fn request(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewPreview>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, RequestPreview { service_id: id, branch: new.branch }).await
+}
+
 /// What of an app gets previews
 #[utoipa::path(get, path = "/services/{id}/previews/settings", operation_id = "read_preview_settings",
     params(("id" = String, Path)), responses((status = 200, body = PreviewSettings)))]
@@ -353,11 +383,12 @@ async fn settings(
 ) -> Answer<PreviewSettings> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    let Wanted { pulls: on, branches, comments, only_touched } = Wanted::read(db, &id).await?;
+    let Wanted { pulls: on, branches, comments, only_touched, label } =
+        Wanted::read(db, &id).await?;
     let data = hidden_data(db, &id).await?.map(Into::into);
     let refused = refused(&state.cx, db, &id).await?.into_iter().map(Into::into).collect();
     let branches = branches.into();
-    Ok(Json(PreviewSettings { on, branches, comments, data, only_touched, refused }))
+    Ok(Json(PreviewSettings { on, branches, comments, data, only_touched, label, refused }))
 }
 
 /// Change what of an app gets previews. Open ones that no longer fit are removed
@@ -381,6 +412,7 @@ async fn set(
                 branches: new.branches.map(Into::into),
                 comments: new.comments,
                 only_touched: new.only_touched,
+                label: new.label,
             },
         )
         .await

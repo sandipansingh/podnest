@@ -43,7 +43,7 @@ async fn look(engine: &Engine, job: Job) -> Result<()> {
     let Ok(found) = Found::find_active(db, &job.service_id).await else { return Ok(()) };
     let Some(source) = SourceSpec::find(db, &job.service_id).await? else { return Ok(()) };
     let wanted = Wanted::read(db, &job.service_id).await?;
-    if !wanted.pulls {
+    if !wanted.pulls || !wanted.takes(&job.pull) {
         return Ok(());
     }
     if wanted.only_touched && !source.watch_paths.is_empty() {

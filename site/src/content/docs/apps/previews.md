@@ -42,6 +42,50 @@ This works from version 0.1.5-preview.10.
   settings. Then tick **Only for pull requests that change what this app watches** on its **Previews**
   tab. A later push that touches the app still brings its preview.
 
+## Previews of stacked pull requests
+
+Only pull requests into the branch of the app get a preview. If yours build on each other, tick **Also pull
+requests into other branches** on the **Previews** tab. This works from version 0.1.5-preview.10.
+
+## Make a preview only when you ask for it
+
+This works from version 0.1.5-preview.10.
+
+- Write a label into **Only with this label**, such as `preview`. A pull request then gets its preview
+  when it gets that label, and loses it with the label. This works with GitHub, GitLab, Gitea and
+  Forgejo. At Gitea and Forgejo, tick the events of pull request labels in the webhook too.
+- Or leave previews off and choose **Make a preview** for one branch. The preview follows each push until
+  the branch is deleted or you remove it. The same from a script:
+
+```sh
+curl -X POST https://deploy.example.com/api/v1/services/<app ID>/previews \
+  -H "Authorization: Bearer $PODNEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{ "branch": "feature/search" }'
+```
+
+## Previews of an image that your CI builds
+
+This works from version 0.1.5-preview.10, for apps that run a finished image. Let the CI job push the image
+with a tag for the pull request, then ask Podnest for the preview:
+
+```sh
+curl --fail -X POST https://deploy.example.com/api/v1/services/<app ID>/previews \
+  -H "Authorization: Bearer $PODNEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{ "tag": "pr-12", "pull_request": 12 }'
+```
+
+- Call it again after each push. The preview then gets the newest image, also if the tag is the same.
+- Only the tag changes. It is always the image of the app itself.
+- The API key needs the rights to make services and to deploy. For a private registry, it also needs the
+  right to see connections.
+- When the pull request is closed, remove the preview:
+  `curl -X DELETE .../services/<app ID>/previews/pull-requests/12` with the same key.
+- If nobody calls for 14 days, Podnest removes it. Add `"days": 30` to choose another number, up to 90.
+- The preview gets the env vars of the app. Do not run this job for pull requests from forks, and keep the
+  API key in the secrets of your CI.
+
+Without CI, **Make a preview** on the **Previews** tab does the same.
+
 ## Give previews other env vars
 
 Under **Env vars only for previews**, add values that only previews get, such as the key of a test

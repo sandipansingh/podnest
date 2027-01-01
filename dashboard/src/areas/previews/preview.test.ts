@@ -133,3 +133,8 @@ test('the list of env vars for previews is sent whole, without the saved values'
   expect(varsWith(saved, [url])).toEqual([key, url])
   expect(varsWithout(saved, 'APP_URL')).toEqual([key])
 })
+
+test('a label is told when it is set and when it is taken away', () => {
+  expect(changedText('Web', { label: 'preview' })).toContain('with the label preview')
+  expect(changedText('Web', { label: '' })).toContain('any label or none')
+})

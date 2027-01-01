@@ -23,8 +23,11 @@ const KEPT_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refused {
-    pub pull_request: u64,
-    /// Written by the author, who may be a stranger.
+    /// Empty for a branch that a person asked for.
+    pub pull_request: Option<u64>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// Written by the author, who may be a stranger. Empty for a branch.
     pub title: String,
     pub reason: String,
     pub at: i64,
@@ -45,7 +48,28 @@ pub(super) async fn note(
     pull: &Pull,
     reason: Option<String>,
 ) -> Result<()> {
-    let same = |one: &Refused| one.pull_request == pull.number;
+    put(cx, service_id, Some(pull.number), None, short(&pull.title), reason).await
+}
+
+/// The same for a branch that a person asked for. Only `engine` calls it.
+pub async fn note_branch(
+    cx: &Cx,
+    service_id: &str,
+    branch: &str,
+    reason: Option<String>,
+) -> Result<()> {
+    put(cx, service_id, None, Some(branch.to_owned()), String::new(), reason).await
+}
+
+async fn put(
+    cx: &Cx,
+    service_id: &str,
+    pull_request: Option<u64>,
+    branch: Option<String>,
+    title: String,
+    reason: Option<String>,
+) -> Result<()> {
+    let same = |one: &Refused| one.pull_request == pull_request && one.branch == branch;
     // Nearly always there is nothing to change.
     if reason.is_none() && !refused(cx, cx.db.read(), service_id).await?.iter().any(same) {
         return Ok(());
@@ -54,8 +78,7 @@ pub(super) async fn note(
     let mut all = refused(cx, &*tx, service_id).await?;
     all.retain(|one| !same(one));
     if let Some(reason) = reason {
-        let (pull_request, title) = (pull.number, short(&pull.title));
-        all.insert(0, Refused { pull_request, title, reason, at: cx.clock.now_ms() });
+        all.insert(0, Refused { pull_request, branch, title, reason, at: cx.clock.now_ms() });
         all.truncate(MOST);
     }
     save(&tx, service_id, &all).await?;

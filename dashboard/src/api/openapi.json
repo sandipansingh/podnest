@@ -1653,6 +1653,13 @@
               "null"
             ]
           },
+          "label": {
+            "description": "Only pull requests with this label. An empty text means all of them",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "on": {
             "type": [
               "boolean",
@@ -2509,6 +2516,13 @@
                   {
                     "type": "null"
                   }
+                ]
+              },
+              "label": {
+                "description": "Only pull requests with this label get one. Empty if all do",
+                "type": [
+                  "string",
+                  "null"
                 ]
               },
               "on": {
@@ -10022,6 +10036,18 @@
         ],
         "type": "object"
       },
+      "NewPreview": {
+        "properties": {
+          "branch": {
+            "description": "A branch of the app's repository",
+            "type": "string"
+          }
+        },
+        "required": [
+          "branch"
+        ],
+        "type": "object"
+      },
       "NewPreviewEnvVar": {
         "description": "An env var that only previews get, as it is from now on",
         "properties": {
@@ -15825,6 +15851,13 @@
               }
             ]
           },
+          "label": {
+            "description": "Only pull requests with this label get one. Empty if all do",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "on": {
             "description": "Whether each pull request gets a preview",
             "type": "boolean"
@@ -16317,10 +16350,20 @@
             "format": "int64",
             "type": "integer"
           },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "pull_request": {
+            "description": "Empty for a branch that a person asked for",
             "format": "int64",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "reason": {
             "type": "string"
@@ -16331,7 +16374,6 @@
           }
         },
         "required": [
-          "pull_request",
           "title",
           "reason",
           "at"
@@ -44545,6 +44587,97 @@
           }
         },
         "summary": "The previews of an app, newest first"
+      },
+      "post": {
+        "description": "It shows up in the list a moment later. If it cannot be made, `refused` in the settings says why.\nIt follows each push until the branch is deleted or the preview is closed.",
+        "operationId": "make_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make a preview of a branch, also while previews are switched off",
+        "x-podnest-action": "previews.request",
+        "x-podnest-permission": "services.create"
       }
     },
     "/services/{id}/previews/data": {

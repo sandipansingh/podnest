@@ -163,6 +163,8 @@ fn pull(commit: &str) -> Pull {
         author: None,
         from_repo: None,
         changed_at: None,
+        labels: None,
+        relabeled: false,
     }
 }
 
@@ -1006,6 +1008,7 @@ async fn undo_brings_back_what_was_wanted() {
             branches: Some(Branches::default()),
             comments: Some(false),
             only_touched: Some(true),
+            label: None,
         };
         let outcome = run(&shop.cx, &shop.team.owner, change).await.unwrap();
         let Outcome::Done { audit_event_id, .. } = outcome else { panic!("it waits") };

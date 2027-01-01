@@ -56,6 +56,8 @@ impl Shop {
             author: None,
             from_repo: None,
             changed_at: None,
+            labels: None,
+            relabeled: false,
         };
         let new = UpdatePreview::new(app, "git", pull);
         run(&self.engine.cx, &Actor::system("git"), new).await.unwrap();

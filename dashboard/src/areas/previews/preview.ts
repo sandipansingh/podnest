@@ -77,7 +77,15 @@ export const urlsOf = ({ url, pages }: Preview) =>
   pages.length > 0 ? pages.map((page) => page.url) : url ? [url] : []
 
 /** What was switched, for the offer to undo it. */
-export function changedText(name: string, { on, comments, only_touched }: ChangePreviewSettings) {
+export function changedText(
+  name: string,
+  { on, comments, only_touched, label }: ChangePreviewSettings,
+) {
+  if (typeof label === 'string') {
+    return label
+      ? `${name} gets previews only for pull requests with the label ${label}.`
+      : `${name} gets previews for pull requests with any label or none.`
+  }
   if (typeof only_touched === 'boolean') {
     return only_touched
       ? `${name} gets previews only for pull requests that change what it watches.`

@@ -5,7 +5,7 @@ use podnest_actions::{
     areas::{
         previews::{
             BRANCHES, BranchJob, BranchPush, ClosePreview, SKIP_PREVIEW, UpdatePreview, Wanted,
-            all_details, open_of_branches, save_job,
+            all_details, note_branch, open_of_branches, save_job,
         },
         services::{Found, SourceSpec},
     },
@@ -51,7 +51,11 @@ async fn look(engine: &Engine, job: Job) -> Result<()> {
     let db = engine.cx.db.read();
     // It may be gone or changed since the push.
     let Ok(found) = Found::find_active(db, &job.service_id).await else { return Ok(()) };
-    if !Wanted::read(db, &job.service_id).await?.branches.on {
+    // A person can also ask for one while they are off, and it follows its branch.
+    if !Wanted::read(db, &job.service_id).await?.branches.on
+        && !job.pushes.iter().any(|push| push.asked)
+        && !open_of_branches(&engine.cx).await?.iter().any(|row| row.service_id == job.service_id)
+    {
         return Ok(());
     }
     let Some(source) = SourceSpec::find(db, &job.service_id).await? else { return Ok(()) };
@@ -62,7 +66,17 @@ async fn look(engine: &Engine, job: Job) -> Result<()> {
     let done = match list.await {
         Ok(heads) => compare(engine, &found, &source, &mut job, &heads, now).await,
         Err(error) => {
-            job.pushes.retain_mut(|push| wait(push, now));
+            let mut given_up = Vec::new();
+            job.pushes.retain_mut(|push| {
+                let waits = wait(push, now);
+                if !waits && push.asked {
+                    given_up.push(push.branch.clone());
+                }
+                waits
+            });
+            for branch in given_up {
+                tell(engine, &found, &branch, Some(error.public_message().to_string())).await?;
+            }
             // An unreachable host says nothing about what is gone.
             if job.pushes.is_empty() {
                 return Err(error);
@@ -130,7 +144,13 @@ async fn compare(
 
     let mut later = Vec::new();
     for mut push in std::mem::take(&mut job.pushes) {
-        if unclear || own == Some(&push.branch) {
+        let is_own = own == Some(&push.branch);
+        if push.asked {
+            let one = ask(engine, found, source, newest(&push.branch), is_own, &push.branch).await;
+            done = done.and(one);
+            continue;
+        }
+        if unclear || is_own {
             continue;
         }
         let newest = newest(&push.branch);
@@ -153,6 +173,33 @@ async fn compare(
     }
     job.pushes = later;
     done
+}
+
+/// Makes the preview that a person asked for, or says why there is none.
+async fn ask(
+    engine: &Engine,
+    found: &Found,
+    source: &SourceSpec,
+    newest: Option<&Commit>,
+    is_own: bool,
+    branch: &str,
+) -> Result<()> {
+    let reason = match newest {
+        None => Some("The repository has no such branch.".to_owned()),
+        Some(_) if is_own => Some("This is the branch of the app itself.".to_owned()),
+        Some(newest) if skips(engine, found, source, &newest.id).await => Some(
+            "The message of its newest commit says that it is not to be deployed, such as with \
+             [skip ci]."
+                .to_owned(),
+        ),
+        Some(newest) => make(engine, found, source, newest, "", true).await?,
+    };
+    tell(engine, found, branch, reason).await
+}
+
+/// Only for a branch that a person asked for.
+async fn tell(engine: &Engine, found: &Found, branch: &str, reason: Option<String>) -> Result<()> {
+    note_branch(&engine.cx, &found.service.id, branch, reason).await
 }
 
 /// Whether a commit says that it is not to be deployed. If that cannot be read, it is better to do it.
@@ -199,16 +246,28 @@ async fn update(
     newest: &Commit,
     title: &str,
 ) -> Result<()> {
+    // The next push tries again.
+    if let Some(reason) = make(engine, found, source, newest, title, false).await? {
+        tracing::warn!("no preview of branch {:?}: {reason}", newest.branch);
+    }
+    Ok(())
+}
+
+/// Gives the reason if it is refused, such as that there are too many.
+async fn make(
+    engine: &Engine,
+    found: &Found,
+    source: &SourceSpec,
+    newest: &Commit,
+    title: &str,
+    asked: bool,
+) -> Result<Option<String>> {
     let repo = source.repo.as_deref().unwrap_or_default();
     let update =
         UpdatePreview::of_branch(&found.service.id, repo, &newest.branch, &newest.id, title);
-    match run(&engine.cx, &Actor::system("git"), update).await {
-        // Such as too many. The next push tries again.
-        Err(Error::Conflict { message }) => {
-            tracing::warn!("no preview of branch {:?}: {message}", newest.branch);
-            Ok(())
-        }
-        done => done.map(drop),
+    match run(&engine.cx, &Actor::system("git"), update.asked(asked)).await {
+        Err(Error::Conflict { message }) => Ok(Some(message.to_string())),
+        done => done.map(|_| None),
     }
 }
 

@@ -71,16 +71,17 @@ async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose
   return connection.id
 }
 
-type Pull = { number: number; commit: string; from?: string; title?: string }
+type Pull = { number: number; commit: string; from?: string; title?: string; labels?: string[] }
 
 /** The signed message of the Git host about a pull request. */
 async function pull(page: Page, { url }: Podnest, connection: string, one: Pull, accepted = true) {
   const body = JSON.stringify({
-    action: 'synchronized',
+    action: one.labels ? 'label_updated' : 'synchronized',
     number: one.number,
     pull_request: {
       title: one.title ?? 'Make it blue',
       state: 'open',
+      labels: one.labels?.map((name) => ({ name })),
       head: {
         ref: 'blue',
         sha: one.commit,
@@ -387,4 +388,28 @@ test('previews get env vars of their own', async ({ page, podnest }) => {
   await expect(table.getByRole('row', { name: /KEY/ })).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(table.getByRole('row', { name: /KEY/ })).toBeVisible()
+})
+
+test('a preview comes with a label, or when somebody asks', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest)
+  await page.getByRole('button', { name: 'Make a preview' }).click()
+  const form = page.getByRole('dialog', { name: 'Make a preview of a branch' })
+  await form.getByRole('textbox', { name: 'Branch' }).fill('main')
+  await form.getByRole('button', { name: 'Make it' }).click()
+  await expect(form).toContainText('This is the branch of the app itself.')
+  await form.getByRole('textbox', { name: 'Branch' }).fill('blue')
+  await form.getByRole('button', { name: 'Make it' }).click()
+  await expect(page.getByText('The preview of blue is on its way.')).toBeVisible()
+
+  await switchOn(page)
+  const label = page.getByRole('textbox', { name: 'Only with this label' })
+  await label.fill('preview')
+  await page.getByRole('button', { name: 'Save label' }).click()
+  await expect(page.getByText('only for pull requests with the label preview')).toBeVisible()
+  await pull(page, podnest, git, { number: 7, commit: ONE }, false)
+  await pull(page, podnest, git, { number: 7, commit: ONE, labels: ['preview'] })
+  await expect(page.getByRole('link', { name: '#7 Make it blue' })).toBeVisible(SOON)
+  await page.reload()
+  await expect(label).toHaveValue('preview')
 })

@@ -174,7 +174,7 @@ async fn look(engine: &Engine) -> Result<()> {
         let Some(details) = details.remove(&row.id) else { continue };
         if row.closed_at.is_none() {
             let there = Found::find_active(db, &row.service_id).await.is_ok();
-            if !there || !Wanted::read(db, &row.service_id).await?.keeps(&row) {
+            if !there || !Wanted::read(db, &row.service_id).await?.keeps(&row, &details) {
                 let close = ClosePreview { id: row.id, changed_at: None };
                 run(&engine.cx, &Actor::system("previews"), close).await?;
             }

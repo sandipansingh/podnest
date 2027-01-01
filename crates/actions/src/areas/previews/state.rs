@@ -15,7 +15,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{data, files, refused, vars};
+use super::{Pull, data, files, refused, vars};
 use crate::{
     Cx,
     areas::{deploys::deploy_group, git::fits},
@@ -33,6 +33,8 @@ const BRANCHES: &str = "previews_branches:";
 const QUIET: &str = "previews_quiet:";
 /// With the ID of a service. See [`Wanted::only_touched`].
 const TOUCHED: &str = "previews_touched:";
+/// With the ID of a service. See [`Wanted::label`].
+const LABEL: &str = "previews_label:";
 /// With the ID of a preview. Holds [`Written`].
 const COMMENT: &str = "preview_comment:";
 /// With the ID of a preview. Holds [`Details`].
@@ -86,11 +88,20 @@ pub struct Wanted {
     /// watches. Left out while it is off, so that changes from before it can still be undone.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_touched: bool,
+    /// Only pull requests with this label get one. Left out for the same reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 impl Default for Wanted {
     fn default() -> Self {
-        Self { pulls: false, branches: Branches::default(), comments: true, only_touched: false }
+        Self {
+            pulls: false,
+            branches: Branches::default(),
+            comments: true,
+            only_touched: false,
+            label: None,
+        }
     }
 }
 
@@ -106,6 +117,9 @@ impl Wanted {
                 .unwrap_or_default(),
             comments: read(db, &format!("{QUIET}{service_id}")).await?.is_none(),
             only_touched: read(db, &format!("{TOUCHED}{service_id}")).await?.is_some(),
+            label: read(db, &format!("{LABEL}{service_id}"))
+                .await?
+                .and_then(|label| label.as_str().map(str::to_owned)),
         })
     }
 
@@ -114,13 +128,27 @@ impl Wanted {
         write(tx, &format!("{QUIET}{service_id}"), (!self.comments).then_some(json!(true))).await?;
         let touched = self.only_touched.then_some(json!(true));
         write(tx, &format!("{TOUCHED}{service_id}"), touched).await?;
+        let label = self.label.as_ref().map(|label| json!(label));
+        write(tx, &format!("{LABEL}{service_id}"), label).await?;
         let branches = (self.branches != Branches::default()).then(|| json!(self.branches));
         write(tx, &format!("{BRANCHES}{service_id}"), branches).await
     }
 
     /// Whether this preview may stay.
-    pub fn keeps(&self, row: &previews::Model) -> bool {
-        if row.pull_request == OF_BRANCH { self.branches.take(&row.branch) } else { self.pulls }
+    pub fn keeps(&self, row: &previews::Model, details: &Details) -> bool {
+        details.asked
+            || if row.pull_request == OF_BRANCH {
+                self.branches.take(&row.branch)
+            } else {
+                self.pulls
+            }
+    }
+
+    /// Whether the labels of a pull request let it have one.
+    pub fn takes(&self, pull: &Pull) -> bool {
+        let Some(wanted) = &self.label else { return true };
+        let wanted = wanted.to_lowercase();
+        pull.labels.iter().flatten().any(|label| label.trim().to_lowercase() == wanted)
     }
 }
 
@@ -153,6 +181,9 @@ pub struct Details {
     pub author: Option<String>,
     pub from_repo: Option<String>,
     pub from_fork: bool,
+    /// Whether a person asked for it, so that it stays although the app wants none like it.
+    #[serde(default)]
+    pub asked: bool,
     /// Only for a fork: the commit a person said yes to.
     pub approved: Option<String>,
     /// When it was changed last, by the host's clock.
@@ -318,6 +349,7 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
         BRANCHES,
         QUIET,
         TOUCHED,
+        LABEL,
         FORK,
         data::FROM,
         data::COPIED,

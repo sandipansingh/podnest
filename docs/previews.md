@@ -41,9 +41,53 @@ the app's settings. The tick is off at first, because a frontend may need the pr
   before.
 - If Podnest cannot compare them, it makes the preview.
 - Branches without a pull request are not compared.
-
 - The state of a preview is shown next to its commit as `podnest/<project>/<environment>/<app>/preview`, with
   the app's own environment. It is the same for every pull request, so GitHub can require it before a merge.
+
+## Pull requests into other branches
+
+An app gets previews of the pull requests into its own branch. If it has no branch, that is the main one
+of the repository. Bitbucket and Azure DevOps do not say which one that is, so there an app without a
+branch takes all pull requests.
+
+With the tick **Also pull requests into other branches** (`any_base`), it takes those into every branch.
+That is for stacked pull requests, where one goes into the branch of another. The tick is off at first.
+Apps without a branch that had previews before this choice existed took all of them, so it is on for them
+until somebody changes the preview settings.
+
+## Only when somebody asks for one
+
+- **A label.** With a text in **Only with this label**, a pull request gets its preview when it gets that
+  label, and loses it with the label. Upper and lower case do not matter. The field is empty at first,
+  which means every pull request. Previews that are open when you fill it in stay until something changes
+  on their pull request. GitHub, GitLab, Gitea and Forgejo tell Podnest about labels; Bitbucket and
+  Azure DevOps do not, so the field is refused there. At Gitea and Forgejo, the webhook must also send
+  the events of labels.
+- **A button.** **Make a preview** makes one of a branch, also while previews are off. It follows each
+  push until the branch is deleted or somebody removes it. If the branch gets a pull request, the preview
+  goes on with that one and ends with it. If it cannot be made, the tab says why.
+- **The API.** `POST /services/{id}/previews` with `{ "branch": "feature/search" }` does the same. It needs the
+  rights to make services and to deploy.
+
+A pull request from a fork still waits for an approval, with the label too.
+
+## Previews of a finished image
+
+An app that runs a finished image has no pull requests of its own. A CI job builds and pushes the image,
+then asks for the preview:
+
+- `POST /services/{id}/previews` with `{ "tag": "pr-12", "pull_request": 12, "days": 14 }`. The answer
+  holds the ID of the preview. The same number again deploys it again, also with the same tag, because
+  the image behind it can be newer.
+- `DELETE /services/{id}/previews/pull-requests/12` closes it. Without that, it is closed after `days`
+  without another call: 1 to 90, and 14 if it is left out.
+- Only the tag can be chosen. The name of the image always stays the app's own (`with_tag`).
+- The API key needs the rights to make services and to deploy. For a private registry it must also be allowed to read
+  that connection, as for changing the image by hand.
+- Such a preview gets the env vars of the app, and nobody approves it: whoever can push the image and has
+  the key decides what runs. So the CI job must not run for forks.
+- Podnest writes no comment, because it does not know which repository the image comes from.
+- Compose projects cannot do this, because their images are named in the file.
 
 ## Env vars only for previews
 

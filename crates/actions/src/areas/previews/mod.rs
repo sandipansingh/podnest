@@ -13,6 +13,7 @@ mod data;
 mod files;
 mod pulls;
 mod refused;
+mod request;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -45,7 +46,8 @@ pub use data::{
     all_copied, copied, data_done, hidden_data, newest_backup,
 };
 pub use pulls::{PULL, PullJob, SKIP_PREVIEW, received};
-pub use refused::{Refused, refused};
+pub use refused::{Refused, note_branch, refused};
+pub use request::RequestPreview;
 pub use state::{
     Branches, CLEAN, Details, NUMBER, OF_BRANCH, Wanted, all_details, clean_later, cleaned,
     comment_on, forget_lost, is_fork, save_comment,
@@ -77,6 +79,12 @@ pub struct Pull {
     pub from_repo: Option<String>,
     /// When it was changed last, by the host's clock.
     pub changed_at: Option<i64>,
+    /// The names of all its labels. `None` if the host does not tell them.
+    #[serde(default)]
+    pub labels: Option<Vec<String>>,
+    /// Whether the message is only about its labels, so that there is nothing new to build.
+    #[serde(default)]
+    pub relabeled: bool,
 }
 
 /// The apps and Compose projects whose code comes from this repository of a connection, or from any

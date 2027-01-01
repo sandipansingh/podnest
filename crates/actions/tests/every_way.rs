@@ -251,6 +251,8 @@ impl Shop {
                     author: None,
                     from_repo: None,
                     changed_at: None,
+                    labels: None,
+                    relabeled: false,
                 };
                 run(&self.cx, actor, UpdatePreview::new(&self.app, "gitea", pull)).await
             }

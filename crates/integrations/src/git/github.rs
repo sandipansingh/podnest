@@ -29,6 +29,7 @@ use serde::{
 use serde_json::{Value, json};
 use url::Url;
 
+use super::LabelAnswer;
 use super::{
     Branch, Comment, CommitState, CommitStatus, CommitTest, GitHost, HookEvent, JobHost,
     PullAnswer, PullRequest, PullState, Push, PushTarget, Repo, ShownPreview, StartWorkflow,
@@ -262,6 +263,8 @@ struct PullRequestAnswer {
     base: End,
     user: Option<User>,
     updated_at: Option<String>,
+    #[serde(default)]
+    labels: Vec<LabelAnswer>,
 }
 
 #[derive(Deserialize)]
@@ -356,13 +359,16 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         "opened" | "reopened" | "synchronize" | "closed" => true,
         // Another branch to merge into. GitHub does it too, when that branch was merged itself.
         "edited" => message.changes.is_some_and(|changes| changes.base.is_some()),
-        // Such as a new label. It changes nothing that is built.
+        "labeled" | "unlabeled" => true,
+        // Such as a new reviewer. It changes nothing that is built.
         _ => false,
     };
     if !counts {
         return Ok(None);
     }
-    let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
+    let relabeled = matches!(message.action.as_str(), "labeled" | "unlabeled");
+    let PullRequestAnswer { title, state, head, base, user, updated_at, labels } =
+        message.pull_request;
     if !is_commit(&head.sha) {
         return Err(unclear());
     }
@@ -380,6 +386,8 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         author: user.map(|user| user.login),
         from_repo,
         changed_at: moment(updated_at.as_deref()),
+        labels: Some(labels.into_iter().map(|label| label.name).collect()),
+        relabeled,
     })))
 }
 
@@ -1106,6 +1114,8 @@ pub(super) mod tests {
                 author: Some("ada".into()),
                 from_repo: from_repo.map(str::to_owned),
                 changed_at: Some(1_798_675_201_000),
+                labels: Some(Vec::new()),
+                relabeled: false,
             }))
         };
         // A deleted fork has no repository any more.
@@ -1115,10 +1125,23 @@ pub(super) mod tests {
             ("closed", "closed", own, expected(Some("acme/shop"), false)),
             ("opened", "open", fork, expected(Some("eve/shop"), true)),
             ("opened", "open", json!(null), expected(None, true)),
-            ("labeled", "open", json!(null), None),
+            ("assigned", "open", json!(null), None),
         ] {
             let body = pull_request(action, state, head);
             assert_eq!(signed("pull_request", &body).await.unwrap(), read, "{action}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_about_a_label_names_all_of_them() {
+        let mut body = pull_request("labeled", "open", json!({ "full_name": "acme/shop" }));
+        body["pull_request"]["labels"] = json!([{ "id": 1, "name": "bug" }, { "name": "preview" }]);
+        for (action, relabeled) in [("labeled", true), ("unlabeled", true), ("opened", false)] {
+            body["action"] = json!(action);
+            let read = signed("pull_request", &body).await.unwrap();
+            let Some(HookEvent::PullRequest(pull)) = read else { panic!("not read: {body}") };
+            assert_eq!(pull.relabeled, relabeled, "{action}");
+            assert_eq!(pull.labels.unwrap(), ["bug", "preview"]);
         }
     }
 
