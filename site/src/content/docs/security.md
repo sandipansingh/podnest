@@ -45,7 +45,7 @@ too, but only if the server knows just a private address and you did not give `-
 `--tls internal`, Podnest itself never asks.
 
 If the address changes while the server keeps running, Podnest notices after the next restart of the
-server.
+server. Inside an LXC container, such as on Proxmox, this can mean the next restart of its host.
 
 Everything else comes with what you set up. For example, a build downloads its packages, an app from
 an image asks that image's registry, and a backup goes to the storage you chose.
