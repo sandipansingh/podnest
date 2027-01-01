@@ -173,13 +173,17 @@ impl Place {
             }
         };
         let answer = host.exec_with(id, &inside(shell("env -0", &[]), user)).await;
+        let no_such_user = || {
+            let user = user.as_deref().unwrap_or_default();
+            Error::conflict(format!("This container has no user {user}."))
+        };
         let answer = answer.map_err(|error| match no_user(&error) {
-            true => Error::conflict(format!(
-                "This container has no user {}.",
-                user.as_deref().unwrap_or_default()
-            )),
+            true => no_such_user(),
             false => error,
         })?;
+        if answers_no_user(&answer) {
+            return Err(no_such_user());
+        }
         if answer.exit_code != 0 {
             return Err(Error::conflict(
                 "Commands need /bin/sh and env, and this container does not have them.",
@@ -245,7 +249,9 @@ impl Place {
             Self::Container { host, id, user } => {
                 match host.exec_with(id, &inside(command, user)).await {
                     // Without a shell no command ever started. A project may have such containers.
-                    Ok(answer) if no_shell(&answer) => return Ok(false),
+                    Ok(answer) if no_shell(&answer) || answers_no_user(&answer) => {
+                        return Ok(false);
+                    }
                     Ok(answer) => answer.out,
                     Err(error) if no_user(&error) => return Ok(false),
                     Err(error) => {
@@ -303,7 +309,15 @@ fn inside(command: Vec<String>, user: &Option<String>) -> ContainerCommand {
 
 /// Docker looks a name up in the container. Without such a user no command ever started there.
 fn no_user(error: &Error) -> bool {
-    let said = error.public_message();
+    names_no_user(&error.public_message())
+}
+
+/// Docker 28 writes it as if the command had said it.
+fn answers_no_user(answer: &ExecOutput) -> bool {
+    answer.exit_code == 126 && names_no_user(&String::from_utf8_lossy(&answer.out))
+}
+
+fn names_no_user(said: &str) -> bool {
     said.contains("unable to find user") || said.contains("unable to find group")
 }
 

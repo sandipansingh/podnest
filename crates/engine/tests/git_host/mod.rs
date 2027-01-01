@@ -239,7 +239,9 @@ pub async fn answer(
         }
         return axum::Json(json!({ "token": TOKEN })).into_response();
     }
-    if method == Method::POST && path.contains("/statuses/") {
+    let deployments = "/api/v3/repos/acme/shop/deployments";
+    let is_state = path.contains("/statuses") && !path.starts_with(deployments);
+    if method == Method::POST && is_state {
         if serves.refuses.load(Ordering::Relaxed) {
             return StatusCode::FORBIDDEN.into_response();
         }
@@ -260,7 +262,7 @@ pub async fn answer(
     {
         return axum::Json(serves.tests.answer(commit, what)).into_response();
     }
-    if let Some(rest) = path.strip_prefix("/api/v3/repos/acme/shop/deployments") {
+    if let Some(rest) = path.strip_prefix(deployments) {
         let query = uri.query().unwrap_or_default();
         return axum::Json(serves.deployments.answer(&method, rest, query, &body)).into_response();
     }

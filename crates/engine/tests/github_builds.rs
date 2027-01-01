@@ -360,7 +360,7 @@ fn github_builds_an_app_and_podnest_starts_it() {
         shop.app.open_env("OPEN", "it's $OPEN").await;
         shop.app.env("HIDDEN", "sesame").await;
         let dockerfile = format!(
-            "{}ARG GREETING \\\n  OPEN HIDDEN\n\
+            "{}ARG GREETING \\\n# a comment\n  OPEN HIDDEN\n\
              RUN printf '%s|' \"$OPEN\" \"$HIDDEN\" >/app/www/arguments\n\
              RUN --mount=type=secret,id=GREETING cp /run/secrets/GREETING /app/www/greeting\n\
              ARG PODNEST_COMMIT\nRUN echo $PODNEST_COMMIT >/app/www/commit\n",

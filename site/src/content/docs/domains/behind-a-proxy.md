@@ -5,7 +5,7 @@ sidebar:
   order: 6
 ---
 
-From version 0.1.5-preview.9. Without this setting, all visitors that come through another web server seem
+From version 0.1.5-preview.10. Without this setting, all visitors that come through another web server seem
 to have its address, in IP rules, in request logs and in your apps. If it also speaks HTTPS with them
 and plain HTTP with Podnest, they are led in a circle.
 

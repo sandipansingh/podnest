@@ -156,7 +156,8 @@ SQL
 SELECT format('CREATE DATABASE %I TEMPLATE template0 %s', :'new', d->>'options')
     FROM json_array_elements(:'about'::json->'databases') d WHERE d->>'name' = :'part' \gexec
 SQL
-    if ! pg_restore -d "$new" --exit-on-error || ! finish; then
+    # It sets search_path by itself. Some extensions, such as those of PostGIS, add to the usual one.
+    if ! PGOPTIONS= pg_restore -d "$new" --exit-on-error || ! finish; then
         drop "$new"
         exit 1
     fi
