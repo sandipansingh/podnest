@@ -31,7 +31,7 @@ export function Cards({ label, children }: { label?: string; children: ReactNode
   return (
     <ul
       aria-label={label}
-      className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4"
+      className="cards grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-4"
     >
       {children}
     </ul>
@@ -49,7 +49,7 @@ export function Card(props: {
   children?: ReactNode
 }) {
   return (
-    <li className="relative flex min-h-40 flex-col rounded-lg border border-line bg-raised p-5 shadow-card transition-colors hover:border-line-strong hover:bg-selected">
+    <li className="relative flex min-h-40 flex-col rounded-lg border border-line bg-raised p-5 shadow-card transition-[background-color,border-color,translate,scale] duration-200 ease-soft hover:border-line-strong hover:bg-selected motion-safe:hover:-translate-y-0.5 motion-safe:has-[a:active]:scale-[0.985]">
       <div className={`flex gap-3 ${props.about ? 'items-start' : 'items-center'}`}>
         {props.icon}
         <div className="min-w-0">
@@ -98,7 +98,10 @@ export function Meter(props: { label: string; part: number; text: string }) {
         <span className="tabular-nums">{props.text}</span>
       </div>
       <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-selected">
-        <div className="h-full bg-text" style={{ width: `${part * 100}%` }} />
+        <div
+          className="h-full origin-left bg-text motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-soft motion-safe:starting:scale-x-0"
+          style={{ transform: `scaleX(${part})` }}
+        />
       </div>
     </div>
   )
