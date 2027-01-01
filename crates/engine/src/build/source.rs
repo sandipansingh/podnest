@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use base64::{Engine, prelude::BASE64_STANDARD};
+use podnest_actions::areas::git::SKIP;
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_integrations::network::{Reach, Unreachable};
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -301,6 +302,11 @@ pub async fn common<'a>(
     tokio::time::timeout(LONGEST_FETCH, steps).await.map_err(|_| {
         Error::invalid("source", "Reading the history of the branch took over 15 minutes.")
     })?
+}
+
+/// Whether a commit says that it is not to be deployed.
+pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -> Result<bool> {
+    says(url, commit, &SKIP, reach).await
 }
 
 /// Whether the message of a commit has one of these words, in any case.
