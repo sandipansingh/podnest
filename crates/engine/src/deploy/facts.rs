@@ -94,7 +94,7 @@ fn commands_among(
 
 /// The app's oldest own domain, or else the address that every app has.
 /// None if visitors cannot open it.
-async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
+pub(crate) async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
     if Reach::of(&found.service) != Reach::Public {
         return Ok(None);
     }

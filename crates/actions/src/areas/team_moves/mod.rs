@@ -248,6 +248,7 @@ async fn kinds_in(tx: &WriteTx, project_id: &str) -> Result<Kinds> {
         "site_rules",
         "app_sleep",
         "self_heal",
+        "visited_pages",
         "deploy_times",
         "git_polls",
         "versions_kept",
