@@ -6096,6 +6096,13 @@
               "null"
             ]
           },
+          "on_sign_in_page": {
+            "description": "Show a button for it to everybody on the sign-in page. Only for the first team",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "settings": {
             "description": "Only what is different. An empty value keeps the old one"
           }
@@ -14781,6 +14788,13 @@
                 "name": {
                   "type": "string"
                 },
+                "on_sign_in_page": {
+                  "description": "Whether everybody sees a button for it on the sign-in page. Empty: this team cannot have\none, because it is not the first team of the install",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "ready": {
                   "description": "Whether people can sign in with it. A SAML connection first needs the provider's metadata",
                   "type": "boolean"
@@ -18873,7 +18887,7 @@
         "type": "string"
       },
       "SsoChoice": {
-        "description": "A company login that fits an email",
+        "description": "A company login to sign in with",
         "properties": {
           "id": {
             "description": "Go on at `/sso/{id}/start`",
@@ -18934,6 +18948,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "on_sign_in_page": {
+            "description": "Whether everybody sees a button for it on the sign-in page. Empty: this team cannot have\none, because it is not the first team of the install",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "ready": {
             "description": "Whether people can sign in with it. A SAML connection first needs the provider's metadata",
@@ -48829,6 +48850,26 @@
         "summary": "Change a company login",
         "x-podnest-action": "sso.update",
         "x-podnest-permission": "sso.update"
+      }
+    },
+    "/sso/buttons": {
+      "get": {
+        "operationId": "list_sso_buttons",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SsoChoice"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The company logins that the first team shows to everybody on the sign-in page"
       }
     },
     "/sso/find": {
