@@ -27,12 +27,14 @@ use crate::{
 };
 
 mod connect;
+mod paste;
 mod refs;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use connect::refuse_connected;
 pub use connect::{ConnectDatabase, DatabasePart, DisconnectDatabase, FromDatabase, NewVariable};
+pub use paste::{PasteEnvVars, PutBackEnvVars};
 pub use refs::fill as fill_others;
 pub(crate) use refs::uses_others;
 

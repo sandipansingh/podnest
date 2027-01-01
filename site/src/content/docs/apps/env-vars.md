@@ -13,6 +13,10 @@ A `${NAME}` becomes the value of that name from the same text, such as in
 changes of `DB_USER` do not count. The window says what it filled in and which names it did not find.
 To keep the text, use single quotes or write `\${NAME}`. A `$NAME` without braces always stays.
 
+To update many at once, paste the whole new file again. Before you save, the window says which names are
+new and which get another value. All of them are saved or none, and one **Undo** takes all back. Names
+that are not in the text stay, and so do values from a database or a secret store.
+
 - **Secret:** nobody can see the value again, only replace it.
 - **The build sees it too:** switch it off for a value that only the running app needs.
 - **Who gets them:** one app, or a wider group so several apps share them: an environment, a project
