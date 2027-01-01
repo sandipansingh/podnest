@@ -40,7 +40,7 @@ An environment without a choice of its own follows the project. So you can close
 New apps, Compose projects and previews are closed from their first deploy. A preview follows the environment of its app.
 
 An app can be stricter than its environment, never more open: a password on the app takes the place of the shared
-password, and an app with its own [login gate](/domains/addresses/) keeps it. Programs that call a closed app need the
+password, and an app with its own [login gate](/docs/domains/addresses/) keeps it. Programs that call a closed app need the
 password too, and with the sign-in they are refused. Think of webhooks and payment services.
 
 An app that you move to an environment without this is open again. Podnest says so before you confirm. A copy stays closed.
