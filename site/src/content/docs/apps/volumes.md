@@ -32,3 +32,4 @@ app after the first one was deleted.
 - The old and the new version use a volume together for some seconds during a deploy.
 - If your image does not run as root, a new folder can belong to root, unless the image already has
   that folder.
+- For files on a NAS or another server, see [a network disk](/docs/apps/ports-and-files/#a-network-disk-nfs-or-smb).
