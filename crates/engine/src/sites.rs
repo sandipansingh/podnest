@@ -157,10 +157,12 @@ async fn parts(
             let app = live.iter().find(|(service, _)| service.id == part.service_id);
             let mut to = None;
             if let Some((service, deploy)) = app {
-                // It may have gone to another team since then.
-                let team = Found::find_active(db, &service.id).await?.place.project.team_id;
+                // It may have gone to another team, or to the bin, since then.
+                let found = Found::find_active(db, &service.id).await.ok();
+                let team = owner.place.project.team_id.as_str();
+                let ours = found.is_some_and(|found| found.place.project.team_id == team);
                 // Its sign-in would lead back to the app that has the rest of the domain.
-                if team == owner.place.project.team_id && !guards.gates.contains(&service.id) {
+                if ours && !guards.gates.contains(&service.id) {
                     to = Some(if stopped.contains(&service.id) {
                         stopped_page()
                     } else {

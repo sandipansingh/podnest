@@ -149,9 +149,9 @@ export function AddDomain({ apps, taken, added, close }: AddProps) {
   )
 }
 
-type ChangeProps = { app: Service; domain: Domain; close: () => void }
+type ChangeProps = { app: Service; domain: Domain; showParts: () => void; close: () => void }
 
-export function ChangeDomain({ app, domain, close }: ChangeProps) {
+export function ChangeDomain({ app, domain, showParts, close }: ChangeProps) {
   const queries = useQueryClient()
   const [mistake, setMistake] = useState<ApiError>()
   const change = api.useMutation('patch', '/services/{id}/domains/{item}', {
@@ -214,6 +214,21 @@ export function ChangeDomain({ app, domain, close }: ChangeProps) {
             hint="The one that answers this domain. Leave it empty to use the one from the settings."
             error={error}
           />
+        )}
+        {!domain.redirect_to && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p>
+              <span className="font-medium">Other apps at paths</span>
+              <span className="block text-muted">
+                {domain.parts.length > 0
+                  ? domain.parts.map(({ path }) => path).join(', ')
+                  : `For one app at ${domain.host} and another at ${domain.host}/api.`}
+              </span>
+            </p>
+            <Button look="plain" onClick={showParts}>
+              {domain.parts.length > 0 ? 'Change' : 'Set up'}
+            </Button>
+          </div>
         )}
         <TextArea
           label="Headers"

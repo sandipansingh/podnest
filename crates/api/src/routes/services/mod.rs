@@ -24,8 +24,8 @@ use podnest_actions::{
         },
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps, went_back},
         domains::{
-            ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, GetCertificate, RemoveRecords,
-            StopCertificate, ChangeParts, SwitchDomain,
+            ChangeDomain, ChangeParts, CreateDomain, CreateRecords, DeleteDomain, GetCertificate,
+            RemoveRecords, StopCertificate, SwitchDomain,
         },
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromDatabase, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
