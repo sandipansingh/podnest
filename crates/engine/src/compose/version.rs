@@ -93,7 +93,10 @@ impl Version {
         let env = env.map(|text| settings.read_env_file(&text, &own)).transpose()?;
         let mut env = env.unwrap_or_default();
         env.extend(own);
-        let get = |name: &str| env.get(name).map(|value| value.expose().to_owned());
+        let get = |name: &str| {
+            let value = env.get(name).filter(|_| settings.reads(name));
+            value.map(|value| value.expose().to_owned())
+        };
         let project = Project::read(content.compose.expose(), &get)?;
         for (path, text) in &project.files {
             files.insert(path.clone(), text.expose().as_bytes().to_vec());
@@ -248,6 +251,20 @@ mod tests {
         assert_eq!(of(true), ["db:a$b/shop-a$b", "a$b"]);
         // A running database must not get another password.
         assert_eq!(of(false), ["db:a$b/$NAME", "$PASSWORD"]);
+    }
+
+    #[test]
+    fn a_version_from_before_profiles_runs_what_it_always_ran() {
+        let compose = "services: { web: { image: a }, mail: { image: b, profiles: [dev] } }";
+        let content = Content { compose: compose.into(), ..Default::default() };
+        let own = BTreeMap::from([("COMPOSE_PROFILES".to_owned(), Secret::from("dev"))]);
+        let services = |reads_profiles: bool| {
+            let settings = StackSettings { reads_profiles, ..Default::default() };
+            let version = Version::read("dep_1", settings, &content, own.clone()).unwrap();
+            version.project.services.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(services(false), ["web"]);
+        assert_eq!(services(true), ["mail", "web"]);
     }
 
     #[test]
