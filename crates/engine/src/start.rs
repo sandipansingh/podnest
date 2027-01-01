@@ -8,7 +8,7 @@ use std::{
     io::ErrorKind,
     os::unix::fs::PermissionsExt,
     path::Path as FilePath,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 
@@ -60,7 +60,15 @@ struct Engine {
     wake: Notify,
     /// Empty until it opens.
     database: Arc<OnceLock<Db>>,
+    /// Why the database does not open, if a person can do something about it.
+    problem: Mutex<Option<String>>,
     stop: CancellationToken,
+}
+
+impl Engine {
+    fn problem(&self) -> MutexGuard<'_, Option<String>> {
+        self.problem.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 /// `host` is the server Podnest runs on, and `servers` finds all of them by ID.
@@ -85,8 +93,14 @@ pub async fn run(
     let (database, terminals) = (Arc::new(OnceLock::new()), TaskTracker::new());
     let inspect =
         inspect::routes(servers.clone(), database.clone(), terminals.clone(), stop.clone());
-    let engine =
-        Arc::new(Engine { host, servers, wake: Notify::new(), database, stop: stop.clone() });
+    let engine = Arc::new(Engine {
+        host,
+        servers,
+        wake: Notify::new(),
+        database,
+        problem: Mutex::default(),
+        stop: stop.clone(),
+    });
     let app = Router::new()
         .route("/health", get(health))
         .route("/servers/{server}/containers/{id}/logs", get(logs))
@@ -142,6 +156,8 @@ async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
         match open(database_url).await {
             Ok(db) => break db,
             Err(error) => {
+                *engine.problem() =
+                    matches!(error, Error::Conflict { .. }).then(|| error.public_message());
                 // The same reason is logged once, not every two seconds.
                 let reason = error.to_string();
                 if reason != said {
@@ -207,7 +223,9 @@ async fn health(State(engine): State<Arc<Engine>>) -> Response {
             (503, "docker_unreachable", Some("Docker does not answer. Is it running?".into()))
         }
         _ if engine.database.get().is_none() => {
-            (503, "database_unreachable", Some("Podnest's database does not open.".into()))
+            let problem = engine.problem().clone();
+            let message = problem.unwrap_or_else(|| "Podnest's database does not open.".into());
+            (503, "database_unreachable", Some(message))
         }
         Ok(disk) => match disk.check_room_for_build() {
             Err(error) => (200, "disk_full", Some(error.public_message())),

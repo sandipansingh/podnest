@@ -1,6 +1,7 @@
 //! Brings Docker and Caddy back to what the database says, after a crash, a reboot, or a person
 //! who removed something by hand. The database is always right.
 
+mod copies;
 mod crashes;
 mod start;
 pub(crate) mod tell;

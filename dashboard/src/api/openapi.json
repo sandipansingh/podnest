@@ -7235,6 +7235,19 @@
         ],
         "type": "string"
       },
+      "MoveToTeam": {
+        "additionalProperties": false,
+        "properties": {
+          "team_id": {
+            "description": "The team that gets the project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id"
+        ],
+        "type": "object"
+      },
       "MyTeam": {
         "description": "One role you have. There can be several for one team, each for another project.",
         "properties": {
@@ -16303,6 +16316,80 @@
           "name",
           "slug",
           "require_sso"
+        ],
+        "type": "object"
+      },
+      "TeamMove": {
+        "description": "What a person sees before a project moves.",
+        "properties": {
+          "blockers": {
+            "description": "What somebody has to change first. As long as there is one, the project stays.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "prepare": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TeamMoveCleanUp",
+                "description": "What Podnest has to clean up before. Empty if there is nothing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparing": {
+            "description": "It is being cleaned up right now.",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why the last clean-up failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stays": {
+            "description": "What stays with the old team, or ends.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "What else to know.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "blockers",
+          "preparing",
+          "stays",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "TeamMoveCleanUp": {
+        "properties": {
+          "networks": {
+            "description": "So many environments get a new network. Their apps lose their connections for a moment.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "versions": {
+            "description": "So many earlier versions hold values of the old team, and are removed.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versions",
+          "networks"
         ],
         "type": "object"
       },
@@ -27303,6 +27390,224 @@
           }
         },
         "summary": "The services and domains of a project, and which service uses which"
+      }
+    },
+    "/projects/{id}/team-move": {
+      "get": {
+        "operationId": "read_team_move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The team that gets the project",
+            "in": "query",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamMove"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What stands in the way of moving a project to another team, and what stays behind"
+      },
+      "post": {
+        "operationId": "move_to_team",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveToTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Move a project to another team, with everything in it. Its apps go on running",
+        "x-podnest-action": "team_moves.move",
+        "x-podnest-permission": "projects.delete"
+      }
+    },
+    "/projects/{id}/team-move/prepare": {
+      "post": {
+        "operationId": "prepare_team_move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveToTeam"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Remove what a project must not take along to another team, such as earlier versions with shared\nenv vars",
+        "x-podnest-action": "team_moves.prepare",
+        "x-podnest-permission": "projects.delete"
       }
     },
     "/providers": {
