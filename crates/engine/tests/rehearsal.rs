@@ -111,7 +111,7 @@ impl<'a> Shop<'a> {
             CreateStore::new(world.team.id.clone(), StoreKind::Local, "Disk".into(), settings);
         let store = world.act(store).await.id;
         let shop = Self { app, world, kind, database, name, store };
-        shop.sql("CREATE TABLE items (name varchar(20))");
+        shop.sql("CREATE TABLE items (name varchar(40))");
         shop.sql("INSERT INTO items VALUES ('first')");
         shop
     }
@@ -248,12 +248,14 @@ fn without_a_copy_the_command_does_not_run() {
 }
 
 /// Waits until the command runs on the copy.
-async fn wait_for_command(deploy: &str) {
+async fn wait_for_command(world: &World, deploy: &str) {
     let name = format!("check-{deploy}-rehearsal-command");
     for _ in 0..600 {
         if world::runs(&name) == Some(true) {
             return;
         }
+        // The deploy has saved another job since.
+        world.work.look().await.unwrap();
         sleep(Duration::from_millis(100)).await;
     }
     panic!("{name} does not run");
@@ -271,8 +273,7 @@ fn no_copy_is_left_when_engine_is_killed_or_the_deploy_is_stopped() {
             shop.command("SELECT 1", "; sleep 5").await;
             id = shop.app.queue().await;
             (app, name) = (shop.app.id.clone(), shop.name.clone());
-            world.work.look().await.unwrap();
-            wait_for_command(&id).await;
+            wait_for_command(&world, &id).await;
             world.work.kill();
         }
         // It goes on from the start, and the deploy after it.
@@ -288,8 +289,7 @@ fn no_copy_is_left_when_engine_is_killed_or_the_deploy_is_stopped() {
 
         // Nobody comes back to this one: the job is given up, and the check of old copies finds it.
         let next = world.act(CreateDeploy::new(&app, None)).await.id;
-        world.work.look().await.unwrap();
-        wait_for_command(&next).await;
+        wait_for_command(&world, &next).await;
         world.work.kill();
         world.act(CancelDeploy { id: next.clone() }).await;
         assert_ne!(left(&next), "");
