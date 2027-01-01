@@ -5,7 +5,7 @@
 //! switch to another container changes a file and nothing else.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::Duration,
 };
 
@@ -15,6 +15,7 @@ use bollard::{
     exec::{StartExecOptions, StartExecResults},
     models::ExecConfig,
 };
+use podnest_actions::areas::site_rules::certificates::facts;
 use podnest_core::{OrInternal, Result};
 use serde_json::Value;
 use tokio::time::timeout;
@@ -174,19 +175,60 @@ async fn run(
         .internal()
 }
 
-/// The names that Caddy has a certificate for. Caddy writes the file last, when all is done.
-pub(super) async fn certificates(docker: &Docker, container: &str) -> Result<HashSet<String>> {
+/// From when until when a certificate is good, in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Life {
+    // First, because the one that ends last is the greatest.
+    pub ends_at: i64,
+    pub starts_at: i64,
+}
+
+/// Prints the name of every file, and the first certificate in those that `$WANTED` names.
+/// The others would only be much to read.
+const CERTIFICATES: &str = r#"cd /data/caddy/certificates 2>/dev/null || exit 0
+find . -name '*.crt' -exec awk '
+FNR == 1 { print FILENAME; name = FILENAME; sub(/.*\//, "", name); on = index(ENVIRON["WANTED"], " " name " ") }
+on { print }
+/-----END CERTIFICATE/ { on = 0 }
+' {} +"#;
+/// One variable may have 128 KB. For names after that, nobody knows when their certificates end.
+const MOST_WANTED: usize = 100 * 1024;
+
+/// The names that Caddy has a certificate for, and for how long if it is one of `wanted`. Of several
+/// for one name, it is the one that ends last. Caddy writes the file last, when all is done.
+pub(super) async fn certificates(
+    docker: &Docker,
+    container: &str,
+    wanted: impl IntoIterator<Item = String>,
+) -> Result<HashMap<String, Option<Life>>> {
     // `/data/caddy/certificates/<issuer>/<name>/<name>.crt`, where `wildcard_` stands for `*`.
-    let find = "cd /data/caddy/certificates 2>/dev/null || exit 0; find . -name '*.crt'";
-    let said = ask(docker, container, ["sh", "-c", find].map(str::to_owned).into())
+    let mut names = " ".to_owned();
+    for name in wanted {
+        if names.len() + name.len() < MOST_WANTED {
+            names += &name.replacen('*', "wildcard_", 1);
+            names += ".crt ";
+        }
+    }
+    let command = ["sh", "-c", CERTIFICATES].map(str::to_owned).into();
+    let said = ask_with(docker, container, command, vec![format!("WANTED={names}")])
         .await
         .with_context(|| format!("looking for certificates in the container {container}"))
         .internal()?;
-    let name = |line: &str| {
-        let name = line.trim().rsplit('/').next()?.strip_suffix(".crt")?;
-        Some(name.replacen("wildcard_", "*", 1))
-    };
-    Ok(said.lines().filter_map(name).collect())
+    Ok(read_certificates(&said))
+}
+
+fn read_certificates(said: &str) -> HashMap<String, Option<Life>> {
+    let mut all = HashMap::new();
+    for part in format!("\n{said}").split("\n./").skip(1) {
+        let (path, pem) = part.split_once('\n').unwrap_or((part, ""));
+        let name = path.trim().rsplit('/').next().and_then(|name| name.strip_suffix(".crt"));
+        let Some(name) = name else { continue };
+        let life = facts(pem).ok();
+        let life = life.map(|facts| Life { starts_at: facts.starts_at, ends_at: facts.expires_at });
+        let best = all.entry(name.replacen("wildcard_", "*", 1)).or_insert(life);
+        *best = Ord::max(*best, life);
+    }
+    all
 }
 
 /// What the scripts here work with.
@@ -195,10 +237,6 @@ fn places() -> Vec<String> {
 }
 
 /// Runs a command that has to work, and gives back what it says.
-async fn ask(docker: &Docker, container: &str, command: Vec<String>) -> anyhow::Result<String> {
-    ask_with(docker, container, command, places()).await
-}
-
 async fn ask_with(
     docker: &Docker,
     container: &str,

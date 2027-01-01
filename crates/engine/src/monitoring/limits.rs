@@ -1,5 +1,5 @@
-//! Servers and apps that run out of memory or processor time. It only reads what `usage` saved, so
-//! it knows nothing while monitoring is off.
+//! Servers and apps that run out of memory or processor time. It compares what `usage` measured in
+//! the last minutes, so it knows nothing while monitoring is off.
 
 use std::collections::HashSet;
 
@@ -18,9 +18,9 @@ use podnest_db::{
 use podnest_integrations::notifications::Level;
 
 use super::{
-    Watch, is_on,
-    servers::answers,
+    Meter, Watch,
     trouble::{Known, Subject, notice, team_of},
+    usage::Used,
 };
 
 const HIGH_PERCENT: i64 = 90;
@@ -31,6 +31,8 @@ const MINUTE_MS: i64 = 60 * 1000;
 const GAP_MS: i64 = 3 * MINUTE_MS;
 /// What goes up and down all the time is reported again after this, at the earliest.
 const QUIET_MS: i64 = 60 * MINUTE_MS;
+/// The longest time that a rule looks back.
+pub(super) const LONGEST_MS: i64 = What::Cpu.minutes() * MINUTE_MS;
 const MB: i64 = 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -41,14 +43,14 @@ enum What {
 
 impl What {
     /// How long it has to last. A build may keep a server busy for quite some time.
-    fn minutes(self) -> i64 {
+    const fn minutes(self) -> i64 {
         match self {
             Self::Memory => 10,
             Self::Cpu => 30,
         }
     }
 
-    fn used(self, sample: &usage_samples::Model) -> i64 {
+    fn used(self, sample: &Used) -> i64 {
         match self {
             Self::Memory => sample.memory_bytes,
             Self::Cpu => sample.cpu_milli,
@@ -107,19 +109,6 @@ impl One<'_> {
             }
         }
     }
-
-    /// What was measured since then, the oldest first.
-    async fn samples(&self, watch: &Watch<'_>, since: i64) -> Result<Vec<usage_samples::Model>> {
-        let mine = match self {
-            Self::Server(server) => usage_samples::Column::ServerId.eq(&server.id),
-            Self::Service(service) => usage_samples::Column::ServiceId.eq(&service.id),
-        };
-        let samples = usage_samples::Entity::find()
-            .filter(mine)
-            .filter(usage_samples::Column::At.gte(since))
-            .order_by_asc(usage_samples::Column::At);
-        Ok(samples.all(watch.db.usage()).await?)
-    }
 }
 
 /// `None` if the service, its environment or its project is in the bin.
@@ -157,7 +146,7 @@ impl Rule {
         &self,
         watch: &Watch<'_>,
         one: One<'_>,
-        samples: &[usage_samples::Model],
+        samples: &[Used],
         most: i64,
     ) -> Result<()> {
         let now = watch.clock.now_ms();
@@ -248,7 +237,8 @@ impl Limits {
     }
 }
 
-pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> {
+/// All rules, first those of servers.
+async fn rules(watch: &Watch<'_>) -> Result<[[Rule; 2]; 2]> {
     let stops = "When none is left, Linux stops apps on it.";
     let slow = "Its apps may be slow.";
     let of_servers = [
@@ -261,14 +251,22 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
         Rule::load(watch, What::Memory, ["app.memory_high", "app.memory_ok"], stops).await?,
         Rule::load(watch, What::Cpu, ["app.cpu_high", "app.cpu_ok"], slow).await?,
     ];
-    if !is_on(watch).await? {
-        for rule in of_servers.iter().chain(&of_services) {
-            rule.known.forget(watch, |_| true).await?;
-        }
-        return Ok(());
+    Ok([of_servers, of_services])
+}
+
+/// While nobody measures, nobody knows whether it is over.
+pub async fn forget(watch: &Watch<'_>) -> Result<()> {
+    for rule in rules(watch).await?.iter().flatten() {
+        rule.known.forget(watch, |_| true).await?;
     }
+    Ok(())
+}
+
+/// `servers` are those that answer.
+pub async fn check(watch: &Watch<'_>, servers: &[servers::Model], meter: &Meter) -> Result<()> {
+    let [of_servers, of_services] = rules(watch).await?;
     let servers_done = check_servers(watch, servers, &of_servers).await;
-    servers_done.and(check_services(watch, &of_services).await)
+    servers_done.and(check_services(watch, meter, &of_services).await)
 }
 
 async fn check_servers(
@@ -276,24 +274,34 @@ async fn check_servers(
     servers: &[servers::Model],
     [memory, cpu]: &[Rule; 2],
 ) -> Result<()> {
-    let since = watch.clock.now_ms() - What::Cpu.minutes() * MINUTE_MS;
-    for server in servers.iter().filter(|server| answers(server)) {
+    for server in servers {
         let one = One::Server(server);
-        let samples = one.samples(watch, since).await?;
+        let samples = usage_samples::Entity::find()
+            .filter(usage_samples::Column::ServerId.eq(&server.id))
+            .filter(usage_samples::Column::At.gte(watch.clock.now_ms() - LONGEST_MS))
+            .order_by_asc(usage_samples::Column::At)
+            .all(watch.db.usage())
+            .await?;
         let Some(last) = samples.last() else { continue };
-        memory.look(watch, one, &samples, last.memory_total_bytes.unwrap_or_default()).await?;
-        cpu.look(watch, one, &samples, last.cpu_total_milli.unwrap_or_default()).await?;
+        let (all_memory, all_cpu) = (last.memory_total_bytes, last.cpu_total_milli);
+        let used = |sample: &usage_samples::Model| Used {
+            at: sample.at,
+            cpu_milli: sample.cpu_milli,
+            memory_bytes: sample.memory_bytes,
+        };
+        let samples: Vec<Used> = samples.iter().map(used).collect();
+        memory.look(watch, one, &samples, all_memory.unwrap_or_default()).await?;
+        cpu.look(watch, one, &samples, all_cpu.unwrap_or_default()).await?;
     }
     Ok(())
 }
 
-async fn check_services(watch: &Watch<'_>, [memory, cpu]: &[Rule; 2]) -> Result<()> {
+async fn check_services(watch: &Watch<'_>, meter: &Meter, [memory, cpu]: &[Rule; 2]) -> Result<()> {
     let db = watch.db.read();
-    let since = watch.clock.now_ms() - What::Cpu.minutes() * MINUTE_MS;
     let mut quiet = stopped_apps(db).await?;
     quiet.extend(asleep_apps(db).await?);
     let services = services::Entity::find().filter(services::Column::DeletedAt.is_null());
-    let (mut with_memory, mut with_cpu) = (HashSet::new(), HashSet::new());
+    let mut watched = HashSet::new();
     for service in services.all(db).await? {
         if quiet.contains(&service.id) {
             continue;
@@ -308,15 +316,21 @@ async fn check_services(watch: &Watch<'_>, [memory, cpu]: &[Rule; 2]) -> Result<
             }
         };
         let one = One::Service(&service);
-        let samples = one.samples(watch, since.max(limits.since)).await?;
-        memory.look(watch, one, &samples, limits.memory_bytes).await?;
-        with_memory.insert(service.id.clone());
+        // Old versions that somebody opened and one-off commands have limits of their own.
+        let live = service.live_deploy_id.as_deref();
+        let samples = meter.used(&service.id, live, limits.since);
+        memory.look(watch, one, samples, limits.memory_bytes).await?;
         if let Some(most) = limits.cpu_milli {
-            cpu.look(watch, one, &samples, most).await?;
-            with_cpu.insert(service.id.clone());
+            cpu.look(watch, one, samples, most).await?;
+        } else if cpu.known.has(&one.subject()) && active(watch, &service.id).await?.is_some() {
+            let title = format!("{} may use more processor time", service.name);
+            let text = "It has no limit of its own any more.".to_owned();
+            let notice = notice(watch, cpu.fine, Level::Success, title, text);
+            cpu.known.close(watch, &one.subject(), notice).await?;
         }
+        watched.insert(service.id.clone());
     }
-    for (rule, watched) in [(memory, &mut with_memory), (cpu, &mut with_cpu)] {
+    for rule in [memory, cpu] {
         for id in rule.known.services() {
             if watched.contains(id) && active(watch, id).await?.is_none() {
                 watched.remove(id);

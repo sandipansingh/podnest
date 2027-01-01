@@ -45,6 +45,9 @@ pub struct Check {
     /// Since when it waits for a certificate, although its app is live.
     #[serde(default)]
     pub no_certificate_since: Option<i64>,
+    /// When the certificate that Podnest got for it ends, if there should be a new one for long.
+    #[serde(default)]
+    pub not_renewed_ends_at: Option<i64>,
 }
 
 /// The last checks of these domains, by ID. One that nobody looked at yet is missing.

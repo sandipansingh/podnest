@@ -120,6 +120,7 @@ test('an alert about a domain names it', () => {
   expect(said('domain.away:shop.com', 'Shop')).toBe('shop.com does not lead here as it should')
   expect(said('domain.away:shop.com', 'Shop', 'closed')).toBe('shop.com did not lead here')
   expect(said('domain.no_certificate:shop.com', 'Shop')).toBe('shop.com has no certificate')
+  expect(said('domain.not_renewed:shop.com', 'Shop')).toBe('shop.com gets no new certificate')
   expect(said('domain.certificate_ending:crt_1', 'Shop')).toBe('A certificate of Shop ends soon')
   expect(said('domain.certificate_last_days:crt_1', undefined, 'closed')).toBe(
     'A certificate almost ended',

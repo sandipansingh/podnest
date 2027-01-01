@@ -1,5 +1,6 @@
 //! Finds sites, disks and servers in trouble, and tells the team. `check` runs once a minute, and
-//! so does `Meter::measure`, which saves what apps and servers use.
+//! so does `Meter::measure`, which saves what apps and servers use, and compares it with what there
+//! is.
 //!
 //! `check` keeps nothing in memory. What has to be remembered is in the database: the last answers
 //! of a site in `uptime_checks`, and what the team already knows in `alerts`.
@@ -7,7 +8,7 @@
 //! `space::check` measures the disk space of the apps for which a person asked for it.
 //!
 //! Lost servers and full disks are always looked for. Sites are only asked, and usage is only
-//! measured and compared with what there is, while the setting `monitoring.enabled` is `true`.
+//! measured, while the setting `monitoring.enabled` is `true`.
 
 mod disks;
 mod limits;
@@ -67,9 +68,8 @@ pub async fn check(watch: &Watch<'_>) -> Result<()> {
     let all = Servers::find().all(watch.db.read()).await?;
     let lost = servers::check(watch, &all).await;
     let full = disks::check(watch, &all).await;
-    let limits = limits::check(watch, &all).await;
     let down = sites::check(watch, &all).await;
-    lost.and(full).and(limits).and(down)
+    lost.and(full).and(down)
 }
 
 /// Whether the setting `monitoring.enabled` is on.

@@ -1,10 +1,10 @@
 //! Tells a team about its domains before visitors notice: one that does not lead here any more, one
-//! that gets no certificate, and a certificate of its own that ends soon.
+//! that gets no certificate or no new one in time, and a certificate of its own that ends soon.
 //!
 //! It asks nobody. It reads what `domains` found out and what the certificates say, and keeps
 //! nothing in memory.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use podnest_actions::{
     Cx,
@@ -31,6 +31,8 @@ const HOUR: i64 = 60 * 60 * 1000;
 const DAY: i64 = 24 * HOUR;
 /// The names of all alerts here start with this, and end with a colon and what they are about.
 const OURS: &str = "domain.";
+const ENDING: &str = "domain.certificate_ending:";
+const LAST_DAYS: &str = "domain.certificate_last_days:";
 
 inventory::submit! {
     Every {
@@ -94,9 +96,10 @@ pub async fn check(cx: &Cx) -> Result<()> {
     }
     // The domain was deleted, or uses another certificate.
     for alert in &known {
-        let key = (alert.rule.clone(), alert.service_id.clone().unwrap_or_default());
-        if !looks.contains_key(&key) {
-            close(&cx.db, &*cx.clock, alert, None).await?;
+        let service_id = alert.service_id.clone().unwrap_or_default();
+        if !looks.contains_key(&(alert.rule.clone(), service_id.clone())) {
+            let other = another(cx, &rows, &alert.rule, &service_id, &looks).await?;
+            close(&cx.db, &*cx.clock, alert, other.as_ref()).await?;
         }
     }
     failed.map_or(Ok(()), Err)
@@ -137,9 +140,9 @@ fn at_domain(cx: &Cx, row: &domains::Model, check: &Check, looks: &mut Looks) {
         Some(since) if check.checked_at - since >= HOUR => State::Wrong,
         Some(_) => State::Unsure,
     };
-    let mut add = |kind: &str, state, wrong: Notice, fine: Notice| {
+    let mut add = |kind: &str, state, wrong: Notice, fine: Option<Notice>| {
         let service_id = row.service_id.clone();
-        let look = Look { service_id: service_id.clone(), state, wrong, fine: Some(fine) };
+        let look = Look { service_id: service_id.clone(), state, wrong, fine };
         looks.insert((format!("{OURS}{kind}:{host}"), service_id), look);
     };
     let why = check.problem.clone().unwrap_or_default();
@@ -153,13 +156,13 @@ fn at_domain(cx: &Cx, row: &domains::Model, check: &Check, looks: &mut Looks) {
             format!("{host} does not lead here as it should"),
             format!("Visitors may not find the site. {why}"),
         ),
-        notice(
+        Some(notice(
             cx,
             "domain.back",
             Level::Success,
             format!("{host} leads here again"),
             String::new(),
-        ),
+        )),
     );
     let certificate = match state(check.no_certificate_since) {
         // The other message has the reason.
@@ -176,17 +179,82 @@ fn at_domain(cx: &Cx, row: &domains::Model, check: &Check, looks: &mut Looks) {
             format!("{host} has no certificate"),
             format!("Browsers do not open the site. {why}"),
         ),
-        notice(
+        Some(notice(
             cx,
             "domain.certificate_ok",
             Level::Success,
             format!("{host} has a certificate"),
             String::new(),
+        )),
+    );
+    add(
+        "not_renewed",
+        match check.not_renewed_ends_at {
+            None => State::Fine,
+            // The domain has to lead here first, and that has a message.
+            Some(_) if check.away_since.is_some() => State::Unsure,
+            Some(_) => State::Wrong,
+        },
+        notice(
+            cx,
+            "domain.not_renewed",
+            Level::Error,
+            format!("{host} gets no new certificate"),
+            format!("Browsers do not open the site without one. {why}"),
         ),
+        // Once it ended, there is a message about that.
+        check.ready.then(|| {
+            notice(
+                cx,
+                "domain.certificate_ok",
+                Level::Success,
+                format!("{host} has a new certificate"),
+                String::new(),
+            )
+        }),
     );
 }
 
-/// The certificates that people brought and that a domain uses. Podnest renews its own.
+/// What to say if the app's domains go on without the certificate of this alert. Nothing if none is
+/// left, or if the new one ends soon too, which has a message of its own.
+async fn another(
+    cx: &Cx,
+    rows: &[domains::Model],
+    rule: &str,
+    service_id: &str,
+    looks: &Looks,
+) -> Result<Option<Notice>> {
+    let of_certificate = |rule: &str| rule.starts_with(ENDING) || rule.starts_with(LAST_DAYS);
+    let is_wrong = |((rule, service), look): (&(String, String), &Look)| {
+        service == service_id && of_certificate(rule) && matches!(look.state, State::Wrong)
+    };
+    let hosts = hosts_of(rows.iter().filter(|row| row.service_id == service_id));
+    if !of_certificate(rule)
+        || hosts.is_empty()
+        || looks.iter().any(is_wrong)
+        || !is_active(cx, service_id).await?
+    {
+        return Ok(None);
+    }
+    let title = "A certificate that ends soon is not used any more".to_owned();
+    let text = format!("{} went on to another one.", hosts.join(", "));
+    Ok(Some(notice(cx, "domain.certificate_replaced", Level::Success, title, text)))
+}
+
+fn hosts_of<'a>(rows: impl Iterator<Item = &'a domains::Model>) -> Vec<&'a str> {
+    rows.map(|row| &*row.host).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+/// `false` if the service, its environment or its project is in the bin.
+async fn is_active(cx: &Cx, service_id: &str) -> Result<bool> {
+    match Found::find_active(cx.db.read(), service_id).await {
+        Ok(_) => Ok(true),
+        Err(Error::NotFound { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The certificates that people brought and that a domain uses. `at_domain` is about the others.
 async fn at_certificates(
     cx: &Cx,
     rows: &[domains::Model],
@@ -194,8 +262,14 @@ async fn at_certificates(
     looks: &mut Looks,
 ) -> Result<()> {
     let mut used: HashMap<&str, Vec<&domains::Model>> = HashMap::new();
+    let mut active = HashMap::new();
     for row in rows {
-        if let Some(id) = &row.certificate_id {
+        let Some(id) = &row.certificate_id else { continue };
+        if !active.contains_key(&row.service_id) {
+            active.insert(&row.service_id, is_active(cx, &row.service_id).await?);
+        }
+        // Nobody hears anything about what is in the bin, so it must not stand for the others.
+        if active[&row.service_id] {
             used.entry(id).or_default().push(row);
         }
     }
@@ -217,8 +291,7 @@ async fn at_certificates(
             .map_or(i64::MAX, |facts| facts.expires_at.saturating_sub(facts.starts_at));
         let soon = left <= (14 * DAY).min(whole / 3);
         let last_days = left <= (3 * DAY).min(whole / 10);
-        let [ending, last] = ["certificate_ending", "certificate_last_days"]
-            .map(|kind| format!("{OURS}{kind}:{}", certificate.id));
+        let [ending, last] = [ENDING, LAST_DAYS].map(|rule| format!("{rule}{}", certificate.id));
         let open = known.iter().filter(|alert| alert.rule == ending || alert.rule == last);
 
         let domains = &used[&*certificate.id];
@@ -234,14 +307,19 @@ async fn at_certificates(
             days => format!("{days} days"),
         };
         let ends = if left <= 0 { "has ended".to_owned() } else { format!("ends in {days}") };
-        let mut hosts: Vec<&str> = domains.iter().map(|row| &*row.host).collect();
-        hosts.sort_unstable();
-        hosts.dedup();
+        // A place that hears only about this app must not see the domains of others.
+        let hosts = hosts_of(domains.iter().filter(|row| row.service_id == service_id).copied());
+        let others = hosts_of(domains.iter().filter(|row| row.service_id != service_id).copied());
+        let others = match others.len() {
+            0 => String::new(),
+            1 => " and 1 domain of another app".to_owned(),
+            count => format!(" and {count} domains of other apps"),
+        };
         let wrong = || {
             let title = format!("The certificate {name} {ends}");
             let text = format!(
-                "It is used for {}. Replace it to go on with your own. Otherwise Podnest tries to \
-                 get one from Let's Encrypt shortly before the end.",
+                "It is used for {}{others}. Replace it to go on with your own. Otherwise Podnest \
+                 tries to get one from Let's Encrypt shortly before the end.",
                 hosts.join(", ")
             );
             notice(cx, "domain.certificate_ending", Level::Warning, title, text)

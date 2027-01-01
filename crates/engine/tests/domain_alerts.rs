@@ -77,10 +77,14 @@ impl Shop {
     }
 
     async fn add_domain(&self, id: &str, host: &str, status: &str) {
+        self.add_domain_of("svc_shop", id, host, status).await;
+    }
+
+    async fn add_domain_of(&self, service_id: &str, id: &str, host: &str, status: &str) {
         let tx = self.cx.db.begin_write().await.unwrap();
         let row = domains::ActiveModel {
             id: Set(id.into()),
-            service_id: Set("svc_shop".into()),
+            service_id: Set(service_id.into()),
             host: Set(host.into()),
             path: Set("/".into()),
             status: Set(status.into()),
@@ -295,7 +299,7 @@ async fn a_certificate_made_for_a_week_is_not_always_near_its_end() {
 }
 
 #[tokio::test]
-async fn a_certificate_that_no_domain_uses_is_nobodys_trouble() {
+async fn a_domain_that_goes_on_without_its_certificate_is_fine_again() {
     both(async |db| {
         let shop = Shop::new(db).await;
         shop.uses_certificate(365, 10).await;
@@ -308,7 +312,9 @@ async fn a_certificate_that_no_domain_uses_is_nobodys_trouble() {
                 .unwrap()
         })
         .await;
-        assert_eq!((shop.events().await.len(), shop.open().await), (1, 0));
+        let events = shop.events().await;
+        assert_eq!(events, ["domain.certificate_ending", "domain.certificate_replaced"]);
+        assert_eq!(shop.open().await, 0);
     })
     .await;
 }
@@ -346,6 +352,91 @@ async fn a_deleted_app_and_a_domain_that_still_waits_are_left_alone() {
         })
         .await;
         assert_eq!((shop.events().await.len(), shop.open().await), (1, 0));
+    })
+    .await;
+}
+
+/// One more app in the same project, whose domain was added first.
+async fn add_app(shop: &Shop) {
+    let tx = shop.cx.db.begin_write().await.unwrap();
+    let app = services::Entity::find_by_id("svc_shop").one(&*tx).await.unwrap().unwrap();
+    let mut other = app.into_active_model().reset_all();
+    other.id = Set("svc_first".into());
+    other.slug = Set("first".into());
+    services::Entity::insert(other).exec_without_returning(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+    shop.add_domain_of("svc_first", "dom_a", "first.test", ACTIVE).await;
+}
+
+async fn move_to_bin(shop: &Shop, service_id: &str) {
+    shop.change(async |tx| {
+        services::Entity::update_many()
+            .col_expr(services::Column::DeletedAt, Expr::value(1))
+            .filter(services::Column::Id.eq(service_id))
+            .exec(&**tx)
+            .await
+            .unwrap()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_in_the_bin_does_not_hide_a_certificate_that_others_use() {
+    both(async |db| {
+        let shop = Shop::new(db).await;
+        add_app(&shop).await;
+        move_to_bin(&shop, "svc_first").await;
+        shop.uses_certificate(365, 10).await;
+        assert_eq!(shop.events().await, ["domain.certificate_ending"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_next_app_hears_it_when_the_first_one_goes_to_the_bin() {
+    both(async |db| {
+        let shop = Shop::new(db).await;
+        add_app(&shop).await;
+        shop.uses_certificate(365, 10).await;
+        let alert = alerts::Entity::find().one(shop.cx.db.read()).await.unwrap().unwrap();
+        assert_eq!(alert.service_id.as_deref(), Some("svc_first"));
+        // Its places must not learn the domains of the other app.
+        let jobs = jobs::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        let said = jobs.iter().find_map(|job| job.payload.0["notice"]["text"].as_str()).unwrap();
+        assert!(said.contains("used for first.test and 1 domain of another app."), "{said}");
+
+        move_to_bin(&shop, "svc_first").await;
+        assert_eq!(shop.events().await, ["domain.certificate_ending", "domain.certificate_ending"]);
+        assert_eq!(shop.open().await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_certificate_that_podnest_cannot_renew_is_reported_once() {
+    both(async |db| {
+        let shop = Shop::new(db).await;
+        let ends_at = shop.now() + 14 * DAY;
+        let set = |ends_at| shop.found.lock().unwrap().not_renewed_ends_at = ends_at;
+        shop.found.lock().unwrap().ready = true;
+        set(Some(ends_at));
+        shop.finds(false, true).await;
+        shop.minutes(24 * 60).await;
+        shop.finds(false, true).await;
+        assert_eq!(
+            shop.told().await,
+            [("domain.not_renewed".into(), "shop.test gets no new certificate".into())]
+        );
+        set(None);
+        shop.finds(false, true).await;
+        assert_eq!(shop.events().await, ["domain.not_renewed", "domain.certificate_ok"]);
+
+        // It leads away, so nobody can renew it. That is one problem.
+        set(Some(ends_at));
+        shop.finds(true, true).await;
+        shop.minutes(60).await;
+        shop.finds(true, true).await;
+        assert_eq!(shop.events().await[2..], ["domain.away"]);
     })
     .await;
 }

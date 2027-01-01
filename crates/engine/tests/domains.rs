@@ -142,6 +142,37 @@ fn a_domain_goes_live_once_its_dns_leads_here() {
     });
 }
 
+#[test]
+fn a_certificate_that_caddy_cannot_renew_is_noticed_before_it_ends() {
+    run(async {
+        let (world, names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        names.leads("shop.test", &[SERVER]);
+        let id = world.act(CreateDomain::new(&app.id, "shop.test")).await.id;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        seen(&world, "shop.test").await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let check = row(&world, &id).await.1;
+        assert_eq!((check.ready, check.not_renewed_ends_at), (true, None));
+
+        // Caddy's own ones are good for 12 hours. Its clock stands still, so it renews nothing.
+        world.team.clock.advance(Duration::from_secs(10 * 60 * 60));
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let check = row(&world, &id).await.1;
+        let left = check.not_renewed_ends_at.unwrap() - check.checked_at;
+        assert!((1..=5 * 30 * 60 * 1000).contains(&left), "{left}");
+        assert!(check.ready && check.problem.unwrap().contains("there is no new one yet"));
+
+        world.team.clock.advance(Duration::from_secs(3 * 60 * 60));
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let check = row(&world, &id).await.1;
+        assert_eq!((check.ready, check.not_renewed_ends_at), (false, None));
+        assert_eq!(check.no_certificate_since, Some(check.checked_at));
+    });
+}
+
 /// The ID of a new certificate for this name, and what a visitor's browser sees of it.
 async fn bring_certificate(world: &World, host: &str) -> (String, Vec<u8>) {
     let made = rcgen::generate_simple_self_signed([host.to_owned()]).unwrap();

@@ -45,6 +45,7 @@ const ALERTS: Record<string, [now: string, before: string]> = {
   'cron.failed': ['A scheduled job fails', 'A scheduled job failed'],
   'domain.away': ['A domain does not lead here as it should', 'A domain did not lead here'],
   'domain.no_certificate': ['A domain has no certificate', 'A domain had no certificate'],
+  'domain.not_renewed': ['A domain gets no new certificate', 'A domain got no new certificate'],
   'domain.certificate_ending': ['A certificate ends soon', 'A certificate almost ended'],
   'domain.certificate_last_days': ['A certificate ends in days', 'A certificate almost ended'],
   'server.lost': ['Its server does not answer', 'Its server did not answer'],

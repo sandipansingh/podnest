@@ -2,7 +2,7 @@
 
 mod monitoring_common;
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use monitoring_common::{GB, Install};
 use podnest_actions::areas::{
@@ -51,15 +51,28 @@ async fn busy_minutes(install: &Install, count: usize, tenths: u64) {
     install.work().await;
 }
 
+async fn live_deploy(install: &Install) -> Option<String> {
+    let row = services::Entity::find_by_id(&install.service_id).one(install.db.read()).await;
+    row.unwrap().unwrap().live_deploy_id
+}
+
+/// The labels of a container of the app. A database has no deploy.
+fn labels(install: &Install, deploy_id: Option<String>) -> BTreeMap<String, String> {
+    let deploy = deploy_id.map(|id| ("dev.podnest.deploy".to_owned(), id));
+    let service = ("dev.podnest.service".to_owned(), install.service_id.clone());
+    [service].into_iter().chain(deploy).collect()
+}
+
 /// The app uses so much for so many minutes, in one container.
 async fn app_minutes(install: &Install, count: usize, memory_mb: u64, cpu_milli: u64) {
+    let labels = labels(install, live_deploy(install).await);
     for _ in 0..count {
         let before = install.host.usage.lock().unwrap().clone().unwrap_or_default();
         let before = before.first().map_or(0, |usage| usage.cpu_total_ns);
         *install.host.usage.lock().unwrap() = Some(vec![ContainerUsage {
             id: "a".into(),
             name: "podnest-a".into(),
-            labels: [("dev.podnest.service".into(), install.service_id.clone())].into(),
+            labels: labels.clone().into_iter().collect(),
             cpu_total_ns: before + cpu_milli * MINUTE / 1000,
             memory_bytes: memory_mb * MB,
             ..Default::default()
@@ -321,6 +334,56 @@ async fn switched_off_it_looks_at_nothing() {
         install.switch(false).await;
         minutes(&install, 1).await;
         assert_eq!(install.events().await, ["server.memory_high"]);
+        assert!(open_alerts(&install).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_old_version_and_a_command_beside_the_app_do_not_count() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        set_live(&install, json!({ "memory_mb": 500, "cpu_milli": 1000 })).await;
+        let live = live_deploy(&install).await;
+        let minutes = async |count: u64, live_mb: u64| {
+            for _ in 0..count {
+                let minute = install.clock.now_ms() as u64 / 60_000;
+                let one = |id: &str, deploy_id, memory_mb| ContainerUsage {
+                    id: id.into(),
+                    name: id.into(),
+                    labels: labels(&install, deploy_id).into_iter().collect(),
+                    cpu_total_ns: minute * MINUTE / 2,
+                    memory_bytes: memory_mb * MB,
+                    ..Default::default()
+                };
+                *install.host.usage.lock().unwrap() = Some(vec![
+                    one("live", live.clone(), live_mb),
+                    // Somebody opened it at its own address.
+                    one("old", Some("dpl_old".into()), 250),
+                    one("command", None, 250),
+                ]);
+                install.minute().await;
+            }
+            install.work().await;
+        };
+        minutes(40, 250).await;
+        assert_eq!(install.sent().await, []);
+        // And they do not hide that the live version is near its limit.
+        minutes(14, 480).await;
+        assert_eq!(install.events().await, ["app.memory_high"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_whose_limit_was_taken_away_is_fine_again() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        set_live(&install, json!({ "memory_mb": 500, "cpu_milli": 500 })).await;
+        app_minutes(&install, 35, 100, 495).await;
+        set_live(&install, json!({ "memory_mb": 500 })).await;
+        app_minutes(&install, 3, 100, 495).await;
+        assert_eq!(install.events().await, ["app.cpu_high", "app.cpu_ok"]);
         assert!(open_alerts(&install).await.is_empty());
     })
     .await;

@@ -93,6 +93,7 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
     return closed ? `${part} did not lead here` : `${part} does not lead here as it should`
   }
   if (rule === 'domain.no_certificate') return `${part} ${closed ? 'had' : 'has'} no certificate`
+  if (rule === 'domain.not_renewed') return `${part} ${closed ? 'got' : 'gets'} no new certificate`
   if (rule === 'domain.certificate_ending' || rule === 'domain.certificate_last_days') {
     return `A certificate${name ? ` of ${name}` : ''} ${closed ? 'almost ended' : 'ends soon'}`
   }

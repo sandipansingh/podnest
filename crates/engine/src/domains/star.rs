@@ -32,6 +32,8 @@ use crate::{Engine, routes::Certificate, work::Every};
 /// The account of a team at Let's Encrypt is a row with this and its ID. Let's Encrypt remembers
 /// for some weeks what an account showed, so no two teams may share one.
 const ACME: &str = "domain_acme:";
+/// A certificate for Caddy that is from here has this and the ID of its domain as its ID.
+pub(super) const ID: &str = "star:";
 /// Teams that get their certificates side by side. Each mostly waits for others.
 const TEAMS_AT_ONCE: usize = 32;
 /// Nothing new is started for a team after this. The others are first in the next round, because
@@ -209,7 +211,7 @@ pub(crate) async fn certificates(
         let Some(made) = kept.certificate.filter(|made| made.is_good(base, now)) else { continue };
         match facts(&made.chain) {
             Ok(facts) => {
-                let id = format!("star:{}", row.id);
+                let id = format!("{ID}{}", row.id);
                 let new = Certificate { id, chain: made.chain, key: made.key, facts };
                 all.push((one.team_id.clone(), new));
             }
