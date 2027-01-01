@@ -9,13 +9,10 @@ Somebody can find a hole in a program long after you deployed it. Podnest can lo
 compares the programs in the images of running apps, databases and Compose projects with a public
 list of known holes. Nothing about your apps leaves the server.
 
-**Experimental**, from version 0.1.5-preview.4. Not tried on a real server.
+**Experimental**, from version 0.1.5-preview.4. Tried on one real server with 0.1.5-preview.5.
 
-## A known fault in preview 4
-
-In 0.1.5-preview.4 a check can fail with **The list of known holes could not be downloaded**. It can
-happen on a server with a slow disk, and trying again probably does not help. Fixed in
-0.1.5-preview.5: [update Podnest](/docs/operate/update/).
+In 0.1.5-preview.4 the check can run out of memory. [Update Podnest](/docs/operate/update/) to get the
+fix.
 
 ## Switch it on
 

@@ -17,6 +17,7 @@ description: Get a message by email, chat or webhook when something goes wrong.
 | Discord | A channel's webhook address |
 | Telegram | A bot token from @BotFather and the chat ID. A topic ID for groups with topics |
 | Microsoft Teams | The webhook address of a channel's workflow |
+| Google Chat | The webhook address of a space |
 | Mattermost | A webhook address |
 | Lark | A custom bot's webhook address, and its signing secret if signature checks are on |
 | ntfy | A topic, and your server's address if you run your own |
@@ -25,6 +26,10 @@ description: Get a message by email, chat or webhook when something goes wrong.
 | Webhook | Any address. Podnest sends JSON with `POST`. With a signing secret, the header `X-Podnest-Signature` holds `sha256=` and the HMAC of the body |
 
 Addresses that lead to the server itself are refused.
+
+**Google Chat** is experimental and comes after version 0.1.5-preview.5. On a computer, open the menu
+of the space, choose **Apps & integrations**, and make a webhook there. This needs a paid Google
+Workspace account that allows webhooks.
 
 ## Add a place
 

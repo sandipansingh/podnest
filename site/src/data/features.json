@@ -368,7 +368,7 @@
         "proof": "Automatic tests with a stand-in provider; never tried with a real one"
       },
       {
-        "name": "Secrets from Vault, OpenBao, AWS, Azure and other stores",
+        "name": "Secrets from Vault, OpenBao, 1Password, AWS, Azure and other stores",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
@@ -383,12 +383,12 @@
         "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
-        "name": "DNS records at Cloudflare, Route 53 and other providers",
+        "name": "DNS records at Cloudflare, Route 53, Hetzner, Hostinger and other providers",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Teams, Mattermost, Ntfy, Gotify, Pushover, Lark and Resend notifications",
+        "name": "Teams, Google Chat, Mattermost, Ntfy, Gotify, Pushover, Lark and Resend notifications",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
