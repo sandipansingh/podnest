@@ -300,6 +300,7 @@ fn site(host: &str, to: SiteTarget) -> Site {
         host: host.into(),
         path: None,
         below: Vec::new(),
+        part: None,
         to,
         headers: BTreeMap::new(),
         gate: None,
@@ -649,6 +650,7 @@ async fn text_from_people_stays_text() {
         host: "site.test".into(),
         path: None,
         below: Vec::new(),
+        part: None,
         to: page(text),
         headers,
         gate: None,
@@ -1022,4 +1024,42 @@ async fn http3_is_only_announced_when_it_is_switched_on() {
         let told = told(host, "X-Other").await;
         assert!(told.len() == 1 && told[0].starts_with("h3="), "{host}: {told:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_apps_answer_at_paths_of_a_host() {
+    let world = world_with("front").await;
+    for app in ["api", "live"] {
+        world.start_app("prod", app, &[]).await;
+    }
+    let part = |path: &str, app: &str, strip: bool| Site {
+        path: Some(path.into()),
+        part: Some(strip),
+        ..world.app("site.test", "prod", app)
+    };
+    // The order does not matter: the longest path wins.
+    let sites = [
+        world.app("site.test", "prod", "front"),
+        part("/api", "api", true),
+        part("/api/live", "live", false),
+        Site { to: page("Closed"), ..part("/shut", "api", false) },
+    ];
+    world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+    for (path, body) in [
+        ("/", "front"),
+        ("/apis", "front"),
+        ("/api", "api"),
+        ("/api/users", "api"),
+        ("/api/live", "live"),
+        ("/api/live/now", "live"),
+    ] {
+        assert_eq!(world.get("site.test", path).await.unwrap().1, body, "{path}");
+    }
+    // `/headers` is a page of each app, so this shows which path the app saw.
+    assert!(world.get("site.test", "/api/headers").await.unwrap().1.contains("site.test"));
+    let (status, body) = world.get("site.test", "/shut/x").await.unwrap();
+    assert!(status == StatusCode::SERVICE_UNAVAILABLE && body.contains("Closed"));
+
+    // With HTTPS, Caddy refuses a config that names a host twice.
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
 }

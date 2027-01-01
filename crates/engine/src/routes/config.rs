@@ -1,6 +1,10 @@
 //! Turns sites into Caddy's own config, described at <https://caddyserver.com/docs/json/>.
 
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashSet},
+    net::Ipv4Addr,
+};
 
 use hyper::{
     StatusCode,
@@ -48,13 +52,24 @@ pub(super) struct Places<'a> {
 pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
-    sites.sort_by_key(|site| site.host.starts_with("*."));
-    let hosts: Vec<&str> = sites.iter().map(|site| &*site.host).collect();
+    // Of one host, the longest path comes first.
+    sites.sort_by_key(|site| {
+        let path = site.path.as_ref().filter(|_| site.part.is_some());
+        (site.host.starts_with("*."), Reverse(path.map_or(0, String::len)))
+    });
+    // Caddy refuses a name that is there twice.
+    let mut seen = HashSet::new();
+    let hosts: Vec<&str> =
+        sites.iter().map(|site| &*site.host).filter(|host| seen.insert(*host)).collect();
+    let parted: HashSet<&str> =
+        sites.iter().filter(|site| site.part.is_some()).map(|site| &*site.host).collect();
     let mut logs = request_logs::server_logs(&sites);
     let has_log = logs.is_some();
     let visits = app_sleep::add_logs(&sites, &mut logs);
-    let mut routes =
-        sites.into_iter().map(|site| route(site, tls, places)).collect::<Result<Vec<_>>>()?;
+    let mut routes = sites
+        .into_iter()
+        .map(|site| route(site, tls, places, parted.contains(&*site.host)))
+        .collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
         routes.insert(0, only_https_through(*from));
@@ -149,13 +164,21 @@ fn below_name(host: &str, number: usize) -> String {
     format!("{host},{number}")
 }
 
+/// The name of a site's own target. A path has no `+`, and a host has no `,`.
+fn name_of(site: &Site) -> String {
+    match (&site.part, &site.path) {
+        (Some(_), Some(path)) => format!("{},{}", site.host, path.replace('/', "+")),
+        _ => site.host.clone(),
+    }
+}
+
 /// Where each app answers. The config itself does not hold it, see `targets.rs`.
 pub(super) fn targets(sites: &[Site]) -> Targets {
     let mut targets = Targets::new();
     for site in sites {
         if let SiteTarget::App { environment_id, container, port } = &site.to {
             let address = format!("{container}.{}:{port}", network_name(environment_id));
-            targets.entry(file_name(&site.host)).or_insert(address);
+            targets.entry(file_name(&name_of(site))).or_insert(address);
             for (number, below) in site.below.iter().enumerate() {
                 let Below { container, port, .. } = below;
                 let address = format!("{container}.{}:{port}", network_name(environment_id));
@@ -271,11 +294,12 @@ fn nothing_here() -> Value {
     }]})
 }
 
-fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
+/// `parted` says whether other apps answer at the same host. Caddy names its logs by the host.
+fn route(site: &Site, tls: &Tls, places: &Places, parted: bool) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
     // Who may not visit is not logged either, or they could fill the log.
-    handle.extend((site.log.is_some() || site.sleep.is_some()).then(request_logs::skip));
+    handle.extend((site.log.is_some() || site.sleep.is_some() || parted).then(request_logs::skip));
     // Before everything else that answers.
     handle.extend(site_rules::addresses(&site.rules, places.unknown));
     handle.extend(site_rules::bots(&site.rules));
@@ -319,7 +343,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
         // Longer than `web` lets a request wait for the app.
         wake["transport"]["response_header_timeout"] = json!("60s");
         let wake = go_on_if_yes(wake, json!({ "handler": "vars" }));
-        handle.extend(app_sleep::steps(site, sleep, wake));
+        handle.extend(app_sleep::steps(site, sleep, wake, parted));
     }
     handle.push(match &site.to {
         SiteTarget::App { environment_id, container, port } => {
@@ -328,13 +352,20 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             if *port == 0 {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
-            let app = proxy(&placeholder(&site.host), tls);
+            let app = proxy(&placeholder(&name_of(site)), tls);
             let share = |app| places.shares.share(container, app);
             let with_pages = |app| site_rules::with_pages(&site.rules, app, share);
-            let whole = with_pages(app);
+            let mut whole = with_pages(app);
+            if let (Some(true), Some(path)) = (site.part, &site.path) {
+                check_path(path)?;
+                let strip = json!({
+                    "handler": "rewrite", "strip_path_prefix": path.trim_end_matches('/')
+                });
+                whole = json!({ "handler": "subroute", "routes": [{ "handle": [strip, whole] }] });
+            }
             let mut parts: Vec<_> = site.below.iter().enumerate().collect();
             // Caddy takes the first match, so `/api/live` comes before `/api`.
-            parts.sort_by_key(|(_, below)| std::cmp::Reverse(below.path.len()));
+            parts.sort_by_key(|(_, below)| Reverse(below.path.len()));
             let mut routes = Vec::new();
             for (number, below) in parts {
                 check_name(&below.container)?;
@@ -637,6 +668,7 @@ mod tests {
             path: None,
             to,
             below: Vec::new(),
+            part: None,
             headers: BTreeMap::new(),
             gate: None,
             log: None,

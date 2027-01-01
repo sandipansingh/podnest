@@ -24,6 +24,9 @@ pub struct Site {
     pub to: SiteTarget,
     /// Only for an app: the paths that other containers in its network answer.
     pub below: Vec<Below>,
+    /// Set if this is another app at `path` of a host that has a site of its own. Then it says
+    /// whether the app does not see the path.
+    pub part: Option<bool>,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,
     /// The service whose login gate is in front of this address, whatever the target is. `web`

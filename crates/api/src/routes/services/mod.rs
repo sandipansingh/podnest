@@ -25,7 +25,7 @@ use podnest_actions::{
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps, went_back},
         domains::{
             ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, GetCertificate, RemoveRecords,
-            StopCertificate, SwitchDomain,
+            StopCertificate, ChangeParts, SwitchDomain,
         },
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromDatabase, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
@@ -221,6 +221,7 @@ pub fn routes() -> Routes {
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))
         .change::<SwitchDomain>(routes!(domains::switch))
+        .change::<ChangeParts>(routes!(domains::change_parts))
         .change::<DeleteDomain>(routes!(domains::delete))
         .change::<CreateRecords>(routes!(domains::create_records))
         .change::<RemoveRecords>(routes!(domains::remove_records))

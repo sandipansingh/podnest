@@ -292,6 +292,7 @@ impl World {
             },
             path: None,
             below: Vec::new(),
+            part: None,
             headers: BTreeMap::new(),
             gate: None,
             rules,

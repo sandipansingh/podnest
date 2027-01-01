@@ -5,6 +5,7 @@
 
 mod check;
 mod names;
+mod parts;
 mod proof;
 mod records;
 mod star;
@@ -42,6 +43,7 @@ use crate::{
 pub use check::{Check, checks, forget, save};
 pub(crate) use names::check_path;
 pub use names::{check_headers, read_host, read_name, star_covers, star_of};
+pub use parts::{ChangeParts, Part, parts_of};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use records::{
     CreateRecords, DnsAccount, MadeRecord, Records, RecordsLeft, RemoveRecords, all_records,
@@ -80,6 +82,9 @@ pub struct CreateDomain {
     /// Only an undo of a deletion sets it.
     #[serde(default)]
     is_off: bool,
+    /// The same.
+    #[serde(default)]
+    parts: Vec<Part>,
 }
 
 impl CreateDomain {
@@ -96,6 +101,7 @@ impl CreateDomain {
             certificate_id: None,
             access_rules: json!({}),
             is_off: false,
+            parts: Vec::new(),
         }
     }
 
@@ -177,6 +183,7 @@ impl Action for CreateDomain {
             access_rules: Set(Json(self.access_rules.clone())),
             status: Set(WAITING.to_owned()),
             is_off: Set(self.is_off),
+            parts: Set(Json(json!(self.parts))),
         })
         .exec_without_returning(&**tx)
         .await?;
@@ -339,6 +346,7 @@ impl Action for DeleteDomain {
             "certificate_id": row.certificate_id,
             "access_rules": row.access_rules.0,
             "is_off": row.is_off,
+            "parts": row.parts.0,
         });
         domains::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         forget(tx, &self.id).await?;

@@ -10,8 +10,9 @@ use podnest_actions::{
     areas::{
         app_sleep,
         deploys::{Addresses, stopped_apps},
+        domains::parts_of,
         gate, request_logs,
-        services::Reach,
+        services::{Found, Reach},
         site_rules::{self, Rules},
         system::dashboard_names,
     },
@@ -21,7 +22,9 @@ use podnest_db::{
     entities::{deploys, domains, environments, projects, services},
     kinds::ServiceKind,
     sea_orm::{ColumnTrait, EntityTrait, ExprTrait, QueryFilter},
+    values::Json,
 };
+use serde_json::json;
 
 use crate::{
     Engine, compose, deploy,
@@ -87,6 +90,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             path: None,
             to: SiteTarget::Deploys,
             below: Vec::new(),
+            part: None,
             headers,
             gate: None,
             log: None,
@@ -97,9 +101,11 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     for site in compose::addresses(engine, server_id, &guards).await? {
         add(site);
     }
+    let mut parts = parts(engine, server_id, &live, &stopped, &guards).await?;
     // Whatever the database says. Browsers may still send their sign-ins to these.
     for host in dashboard_names(engine.cx.db.read()).await? {
         sites.remove(&host);
+        parts.retain(|part| part.host != host);
     }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
@@ -107,11 +113,91 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         let (headers, rules) = Default::default();
         let (gate, log, sleep) = (None, None, None);
         let to = SiteTarget::Dashboard;
-        let dashboard =
-            Site { host, path: None, to, below: Vec::new(), headers, gate, log, sleep, rules };
+        let dashboard = Site {
+            host,
+            path: None,
+            to,
+            below: Vec::new(),
+            part: None,
+            headers,
+            gate,
+            log,
+            sleep,
+            rules,
+        };
+        parts.retain(|part| part.host != dashboard.host);
         sites.insert(dashboard.host.clone(), dashboard);
     }
-    Ok(sites.into_values().collect())
+    Ok(sites.into_values().chain(parts).collect())
+}
+
+/// The other apps at paths of domains. Each has the rules of its own service, like at any address.
+async fn parts(
+    engine: &Engine,
+    server_id: &str,
+    live: &[(services::Model, deploys::Model)],
+    stopped: &HashSet<String>,
+    guards: &Guards,
+) -> Result<Vec<Site>> {
+    let db = engine.cx.db.read();
+    let shared = domains::Entity::find()
+        .filter(domains::Column::Status.eq("active"))
+        .filter(domains::Column::IsOff.eq(false))
+        .filter(domains::Column::RedirectTo.is_null())
+        .filter(domains::Column::Parts.ne(Json(json!([]))))
+        .all(db)
+        .await?;
+    let mut sites = Vec::new();
+    for domain in shared {
+        let Ok(owner) = Found::find_active(db, &domain.service_id).await else { continue };
+        if owner.service.server_id != server_id {
+            continue;
+        }
+        for part in parts_of(&domain) {
+            let app = live.iter().find(|(service, _)| service.id == part.service_id);
+            let mut to = None;
+            if let Some((service, deploy)) = app {
+                // It may have gone to another team since then.
+                let team = Found::find_active(db, &service.id).await?.place.project.team_id;
+                // Its sign-in would lead back to the app that has the rest of the domain.
+                if team == owner.place.project.team_id && !guards.gates.contains(&service.id) {
+                    to = Some(if stopped.contains(&service.id) {
+                        stopped_page()
+                    } else {
+                        self::app(service, deploy, part.port.map(i64::from))
+                    });
+                }
+            }
+            let (host, path) = (domain.host.clone(), Some(part.path));
+            let site = match to {
+                Some(to) => guards.site(&part.service_id, host, to, BTreeMap::new()),
+                // Never the other app: it would get what was meant for this one.
+                None => Site { host, ..not_here() },
+            };
+            sites.push(Site { path, part: Some(part.strip), ..site });
+        }
+    }
+    Ok(sites)
+}
+
+fn not_here() -> Site {
+    Site {
+        host: String::new(),
+        path: None,
+        to: SiteTarget::Page(StaticPage {
+            status: 503,
+            title: "This part of the site is not available".into(),
+            message: "Its app does not run here, or it has a login gate.".into(),
+            refresh_seconds: None,
+        }),
+        below: Vec::new(),
+        part: None,
+        headers: BTreeMap::new(),
+        gate: None,
+        log: None,
+        sleep: None,
+        rules: Rules::default(),
+    }
 }
 
 /// What stands in front of every address of a service: its login gate and its rules. An address
@@ -167,7 +253,18 @@ impl Guards {
         // One that sleeps when this is switched off still has to wake up.
         let sleep = (now || self.may_sleep.contains(service_id))
             .then(|| Sleep { service_id: service_id.to_owned(), now });
-        Site { host, path: None, to, below: Vec::new(), headers, gate, log, sleep, rules }
+        Site {
+            host,
+            path: None,
+            to,
+            below: Vec::new(),
+            part: None,
+            headers,
+            gate,
+            log,
+            sleep,
+            rules,
+        }
     }
 }
 
@@ -205,6 +302,8 @@ pub(crate) fn switched_off(domain: domains::Model) -> Site {
             message: "Its owner can switch it on again.".into(),
             refresh_seconds: None,
         }),
+        below: Vec::new(),
+        part: None,
         headers: BTreeMap::new(),
         gate: None,
         log: None,

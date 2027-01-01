@@ -386,6 +386,7 @@ async fn serves_an_app(install: Install) {
         host: "shop.test".into(),
         path: None,
         below: Vec::new(),
+        part: None,
         to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
         headers: BTreeMap::new(),
         gate: None,
