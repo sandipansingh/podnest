@@ -23,8 +23,10 @@ go build -o ~/.podnest/bin/terraform-provider-podnest .
 
 ## Sign in
 
-Set `PODNEST_ENDPOINT` to your dashboard's address and `PODNEST_TOKEN` to an
+Set `PODNEST_ENDPOINT` to your dashboard's address, such as `https://deploy.example.com`, and `PODNEST_TOKEN` to an
 [API key](/docs/teams/api-keys/).
+
+To find the ID of your team, run `podnest api GET /teams`.
 
 ## Use it
 
@@ -51,6 +53,31 @@ resource "podnest_project" "shop" {
   name    = "Shop"
 }
 ```
+
+An app in the same file:
+
+```hcl
+resource "podnest_app" "web" {
+  environment_id = podnest_project.shop.production_environment_id
+  name           = "web"
+  source         = { kind = "image", repo = "nginx:1.29" }
+  settings       = jsonencode({ port = 80, memory_mb = 256 })
+}
+
+resource "podnest_env_var" "key" {
+  service_id = podnest_app.web.id
+  name       = "API_KEY"
+  value      = var.api_key
+}
+
+variable "api_key" {
+  type      = string
+  sensitive = true
+}
+```
+
+`apply` saves the app and its settings, but **does not deploy it**. Deploy it in the dashboard or with
+`podnest deploy -s web`, also after a change.
 
 For Pulumi:
 
