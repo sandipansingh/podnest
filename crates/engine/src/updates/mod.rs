@@ -2,6 +2,8 @@
 //! file next to its socket, and systemd on the server then runs `podnest-admin`, which writes how it
 //! went into another file there. See install/README.md. `web` can only read that folder.
 
+mod newest;
+
 use std::{fs, io::ErrorKind, path::Path, time::Duration};
 
 use anyhow::Context;
@@ -10,8 +12,9 @@ use podnest_actions::{
     areas::{notifications, system::UpdatePodnest},
     instance_team, run,
 };
-use podnest_core::{Error, Result, new_id};
+use podnest_core::{Error, Result, is_newer, new_id};
 use podnest_db::{
+    WriteTx,
     entities::{jobs, settings},
     queue::{Job, JobKind},
     sea_orm::{
@@ -21,7 +24,7 @@ use podnest_db::{
 };
 use podnest_integrations::notifications::{Level, Notice};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     Engine,
@@ -31,6 +34,15 @@ use crate::{
 /// Off when missing.
 const AUTOMATIC: &str = "updates.automatic";
 const AUTOMATIC_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether to ask for the newest version once a day. Off when missing.
+const LOOK: &str = "updates.look";
+/// The newest version, and when it was asked for: `{"version": "0.2.0", "at": 1}`. `web` shows it.
+const NEWEST: &str = "updates.newest";
+/// The version that the first team was told about last.
+const TOLD_READY: &str = "updates.told_ready";
+const READY: &str = "server.update_ready";
+const IMAGE: &str = "ghcr.io/sandipansingh/podnest";
 
 /// The version whose failed update the first team was told about last.
 const TOLD: &str = "updates.told_failed";
@@ -63,6 +75,11 @@ inventory::submit! {
         tell_failure(&engine).await?;
         automatic(&engine).await
     }) }
+}
+
+// On its own, because a registry can take long to answer.
+inventory::submit! {
+    Every { name: "updates.look", seconds: 600, run: |engine| Box::pin(async move { look(&engine).await }) }
 }
 
 /// The job is done as soon as the server is asked, because the server then stops engine.
@@ -129,6 +146,63 @@ async fn tell_failure(engine: &Engine) -> Result<()> {
     {
         return Ok(());
     }
+    let title = format!("The update of Podnest to {} failed", status.tried);
+    tell(engine, (TOLD, tried), (FAILED, Level::Error), title, status.message).await
+}
+
+/// Asks for the newest version if that is switched on and a day is over.
+async fn look(engine: &Engine) -> Result<()> {
+    if setting(engine, LOOK).await? != Some(Value::Bool(true)) {
+        return Ok(());
+    }
+    let now = engine.cx.clock.now_ms();
+    let before = setting(engine, NEWEST).await?.unwrap_or_default();
+    if before["at"].as_i64().is_some_and(|at| now - at < AUTOMATIC_EVERY.as_millis() as i64) {
+        return Ok(());
+    }
+    let image = engine.own_image.get().cloned().or_else(|| std::env::var("PODNEST_IMAGE").ok());
+    let image = format!("{}:latest", image.as_deref().unwrap_or(IMAGE));
+    let found = match newest::newest(&image).await {
+        // What is no version is not shown to anybody.
+        Ok(found) if is_newer(&found, "0.0.0") => Value::String(found),
+        Ok(_) => before["version"].clone(),
+        // The server may be offline. It asks again the next day.
+        Err(error) => {
+            tracing::warn!("could not ask for the newest version: {}", error.public_message());
+            before["version"].clone()
+        }
+    };
+    let tx = engine.cx.db.begin_write().await?;
+    save(&tx, NEWEST, json!({ "version": found, "at": now })).await?;
+    tx.commit().await?;
+
+    let running = env!("CARGO_PKG_VERSION");
+    let Some(version) = found.as_str().filter(|version| is_newer(version, running)) else {
+        return Ok(());
+    };
+    // Automatic updates install it by themselves, and tell if that fails.
+    if setting(engine, AUTOMATIC).await? == Some(Value::Bool(true))
+        || setting(engine, TOLD_READY).await?.as_ref() == Some(&found)
+    {
+        return Ok(());
+    }
+    let title = format!("Podnest {version} is out");
+    let text = format!(
+        "This server runs {running}. Update it in the settings, or with \"podnest-admin update\" \
+         on the server. Your sites keep running."
+    );
+    tell(engine, (TOLD_READY, found.clone()), (READY, Level::Info), title, text).await
+}
+
+/// Sends a message to the first team, and notes in the same step what it was told.
+async fn tell(
+    engine: &Engine,
+    told: (&str, Value),
+    (event, level): (&str, Level),
+    title: String,
+    text: String,
+) -> Result<()> {
+    let cx = &engine.cx;
     let team = match instance_team(cx.db.read()).await {
         Ok(team) => team,
         // Podnest is not set up yet.
@@ -137,28 +211,33 @@ async fn tell_failure(engine: &Engine) -> Result<()> {
     };
     let dashboard = engine.config.dashboard_domain.as_deref();
     let notice = Notice {
-        event: FAILED.to_owned(),
-        level: Level::Error,
-        title: format!("The update of Podnest to {} failed", status.tried),
-        text: status.message,
+        event: event.to_owned(),
+        level,
+        title,
+        text,
         facts: Vec::new(),
         url: dashboard.map(|domain| format!("https://{domain}/settings/updates")),
-        at_ms: now,
+        at_ms: cx.clock.now_ms(),
     };
     let tx = cx.db.begin_write().await?;
+    save(&tx, told.0, told.1).await?;
+    notifications::send(&tx, &*cx.clock, &team, &notice).await?;
+    tx.commit().await
+}
+
+async fn save(tx: &WriteTx, key: &str, value: Value) -> Result<()> {
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
-        key: Set(TOLD.to_owned()),
-        value: Set(Some(Json(tried))),
+        key: Set(key.to_owned()),
+        value: Set(Some(Json(value))),
         ..Default::default()
     })
     .on_conflict(
         OnConflict::column(settings::Column::Key).update_column(settings::Column::Value).to_owned(),
     )
-    .exec_without_returning(&*tx)
+    .exec_without_returning(&**tx)
     .await?;
-    notifications::send(&tx, &*cx.clock, &team, &notice).await?;
-    tx.commit().await
+    Ok(())
 }
 
 async fn setting(engine: &Engine, key: &str) -> Result<Option<Value>> {

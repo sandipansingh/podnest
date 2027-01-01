@@ -17,6 +17,11 @@ Hosted sites keep running. Podnest copies its database first. If the new version
 old one comes back by itself. You can also update in the dashboard: **Settings**,
 then **General**, on the **Updates** tab.
 
+**Say when a new version is out**, on the same tab, is off at first. Once a day, Podnest then asks the
+registry with its images which version is the newest, and shows it there. The places that hear about
+`server.*` get one message for each version. Podnest sends nothing about your server, but the registry sees
+its address, as with every download.
+
 **Automatic updates**, on the same tab, look for a new version once a day. From version 0.1.5-preview.9,
 one that did not start, or that you went back from, is left out and the next one is tried. If you go
 back to a version before that, automatic updates wait until you have updated by hand once. The places under

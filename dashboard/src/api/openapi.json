@@ -18776,6 +18776,13 @@
           "engine": {
             "$ref": "#/components/schemas/EngineHealth"
           },
+          "newest": {
+            "description": "A newer version than the one that runs. Only known with the setting `updates.look`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "update": {
             "oneOf": [
               {

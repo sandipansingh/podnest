@@ -46,6 +46,9 @@ pub struct Engine {
     /// The image that scans others. Only tests set it, before the first scan.
     #[doc(hidden)]
     pub scanner: OnceLock<String>,
+    /// The image of Podnest itself, without a tag. Only tests set it.
+    #[doc(hidden)]
+    pub own_image: OnceLock<String>,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -82,6 +85,7 @@ impl Engine {
             moving: RwLock::default(),
             taken: std::sync::Mutex::default(),
             scanner: OnceLock::new(),
+            own_image: OnceLock::new(),
             routing: Mutex::default(),
             soon: std::sync::Mutex::default(),
             checking: Checking::default(),
