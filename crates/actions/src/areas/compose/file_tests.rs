@@ -15,7 +15,7 @@ fn read(text: &str) -> Project {
 fn refused(lines: &str) -> String {
     let lines = lines.replace('\n', "\n    ");
     let text = format!("services:\n  app:\n    image: app:1\n    {lines}\n");
-    match read_with(&text, &[]) {
+    match read_with(&text, &[]).and_then(|project| project.check_inside(0)) {
         Err(error) => error.public_message(),
         Ok(_) => panic!("it was accepted: {lines}"),
     }
@@ -465,6 +465,37 @@ fn limits_give_no_power_over_the_server() {
 }
 
 #[test]
+fn a_build_has_a_stage_and_secrets_by_name() {
+    let file = r#"
+services:
+  web:
+    build:
+      context: .
+      target: ${STAGE}
+      secrets: [ token, { source: note, target: other } ]
+secrets:
+  token: { environment: TOKEN }
+  note: { file: ./note.txt }
+  away: { external: true }
+"#;
+    let of = |text: &str| read_with(text, &[("TOKEN", "abc"), ("STAGE", "web-1.2")]);
+    let mut project = of(file).unwrap();
+    let build = project.services.remove("web").unwrap().build.unwrap();
+    assert_eq!(build.target.as_deref(), Some("web-1.2"));
+    assert!(matches!(&build.secrets["token"], BuildSecret::Text(text) if text.expose() == "abc"));
+    assert!(matches!(&build.secrets["other"], BuildSecret::Path(path) if path == "note.txt"));
+    for (from, to, why) in [
+        ("${STAGE}", "--opt", "target"),
+        ("target: other", "target: \"a,src=/etc/x\"", "secrets"),
+        ("[ token,", "[ away,", "external"),
+        ("[ token,", "[ nobody,", "nobody"),
+    ] {
+        let error = of(&file.replace(from, to)).unwrap_err().public_message();
+        assert!(error.contains(why), "{error}");
+    }
+}
+
+#[test]
 fn a_build_cannot_change_how_it_is_built() {
     for lines in [
         "build: { context: ., args: { BUILDKIT_CACHE_MOUNT_NS: podnest-app/svc_1 } }",
@@ -616,4 +647,68 @@ services:
     for own in ["web", "second", "older", "other", "plain", "prod", "nobody"] {
         assert_eq!(project.built_by(own), None, "{own}");
     }
+}
+
+#[test]
+fn a_service_need_not_wait_for_one_that_is_left_out() {
+    let file = r#"
+services:
+  web:
+    image: a
+    depends_on:
+      db: { condition: service_started }
+      mail: { condition: service_healthy, required: false }
+      gone: { required: false }
+  db: { image: a }
+  mail: { image: a, profiles: [dev, test] }
+"#;
+    let without = read(file);
+    assert_eq!(without.services["web"].after.keys().collect::<Vec<_>>(), ["db"]);
+    assert!(!without.services.contains_key("mail"));
+    for chosen in ["dev", "other, test", "*"] {
+        let with = read_with(file, &[("COMPOSE_PROFILES", chosen)]).unwrap();
+        assert_eq!(with.services["web"].after["mail"], After::Healthy, "{chosen}");
+        assert!(with.notes.is_empty(), "{:?}", with.notes);
+    }
+    assert!(!read_with(file, &[("COMPOSE_PROFILES", "de")]).unwrap().services.contains_key("mail"));
+    // One that it does need.
+    let needs = file.replace(", required: false }", " }");
+    assert!(read_with(&needs, &[]).unwrap_err().public_message().contains("left out"));
+}
+
+#[test]
+fn a_path_can_lead_above_the_file_as_far_as_the_repository_goes() {
+    let project = read(
+        r#"
+services:
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    env_file: [ ../app.env, a/../own.env ]
+    volumes: [ "../../conf/./x:/conf", "./own:/own" ]
+  second: { build: { context: ../app, dockerfile: ../docker/Dockerfile } }
+  third: { build: { context: ./app, dockerfile: ../Dockerfile.app } }
+  fourth: { build: { dockerfile_inline: "FROM a" } }
+"#,
+    );
+    let build = |name: &str| project.services[name].build.as_ref().unwrap();
+    assert_eq!(shown_path(&build("web").context), "..");
+    assert_eq!(build("web").dockerfile, Dockerfile::Context("deploy/Dockerfile".into()));
+    let Dockerfile::Project(path) = &build("second").dockerfile else { panic!("not outside") };
+    assert_eq!(shown_path(path), "../docker/Dockerfile");
+    assert_eq!(build("third").dockerfile, Dockerfile::Project("Dockerfile.app".into()));
+    assert_eq!(build("fourth").dockerfile, Dockerfile::Text("FROM a".into()));
+    let web = &project.services["web"];
+    let files: Vec<_> = web.env_files.iter().map(|file| shown_path(&file.path)).collect();
+    assert_eq!(files, ["../app.env", "./own.env"]);
+    assert!(
+        matches!(&web.mounts[0].from, From::Project(path) if above(path) == Some((2, "conf/x")))
+    );
+    assert!(project.check_inside(2).is_ok());
+    for levels in [0, 1] {
+        let error = project.check_inside(levels).unwrap_err().public_message();
+        assert!(error.contains("outside the project"), "{error}");
+    }
+    // Who writes the inner form by hand gets no further.
+    let by_hand = read("services: { web: { image: a, volumes: ['./.podnest/above/1/x:/x'] } }");
+    assert!(by_hand.check_inside(0).is_err());
 }

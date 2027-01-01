@@ -4,7 +4,7 @@
 //! thought of is refused too, so a new one in Docker Compose can never open a hole here.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, LazyCell, RefCell},
     collections::{BTreeMap, BTreeSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
@@ -24,6 +24,9 @@ const MOST_SERVICES: usize = 100;
 /// Of one service, on Docker Swarm.
 const MOST_COPIES: u32 = 100;
 const LONGEST_MESSAGE: usize = 1000;
+
+/// The env var with the profiles that start.
+pub(in crate::areas) const PROFILES: &str = "COMPOSE_PROFILES";
 
 /// Rights every container has anyway, so asking for them changes nothing.
 pub(in crate::areas) const USUAL_RIGHTS: &[&str] = &[
@@ -122,6 +125,8 @@ pub struct Service {
     pub ports: Vec<PublishedPort>,
     pub expose: Vec<u16>,
     pub after: BTreeMap<String, After>,
+    /// Those in `after` that may be missing.
+    optional: BTreeSet<String>,
     pub health: Option<Health>,
     /// Other names of this service inside the project.
     pub names: Vec<String>,
@@ -155,9 +160,29 @@ pub struct Service {
 pub struct Build {
     /// Inside the project. Empty is the project's own folder.
     pub context: String,
-    /// Inside the context.
-    pub dockerfile: String,
+    pub dockerfile: Dockerfile,
     pub args: BTreeMap<String, String>,
+    /// The stage to stop at, or else the last one.
+    pub target: Option<String>,
+    /// What the file passes on by name. Only the steps that ask for one see it.
+    pub secrets: BTreeMap<String, BuildSecret>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dockerfile {
+    /// A path inside the context.
+    Context(String),
+    /// A path in the project, outside the context.
+    Project(String),
+    /// It is in the Compose file itself.
+    Text(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum BuildSecret {
+    Text(Secret),
+    /// A file of the project.
+    Path(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -345,11 +370,20 @@ impl Project {
             return Err(wrong(format!("The file has more than {MOST_SERVICES} services.")));
         }
         let known = Known::read(raw, env)?;
+        // As in Docker Compose, this variable says which profiles start.
+        let chosen = LazyCell::new(|| env(PROFILES).unwrap_or_default());
+        let starts = |raw: &Value| {
+            let own = raw.get("profiles").and_then(Value::as_array).filter(|all| !all.is_empty());
+            own.is_none_or(|own| {
+                let mut chosen = chosen.split(',').map(str::trim);
+                chosen.any(|one| one == "*" || own.iter().any(|own| own == one))
+            })
+        };
         for (name, raw) in services {
             check_name(name)?;
             let mut reader = Reader { name, env, known: &known, project: &mut project };
             // Not started by Docker Compose either, unless a person asks for its profile.
-            if raw.get("profiles").and_then(Value::as_array).is_some_and(|all| !all.is_empty()) {
+            if !starts(raw) {
                 reader.note("is left out, because it is in a profile");
                 continue;
             }
@@ -363,6 +397,7 @@ impl Project {
         if project.services.is_empty() {
             return Err(wrong("The file has no services that start by themselves."));
         }
+        project.forget_optional();
         project.check_order(services)?;
         project.mark_tasks();
         for kind in ["secrets", "configs"] {
@@ -439,6 +474,35 @@ impl Project {
         ports.filter_map(PublishedPort::opens).collect()
     }
 
+    /// Fails if a path leads further up than `levels` folders above the Compose file.
+    pub fn check_inside(&self, levels: usize) -> Result<()> {
+        for (name, service) in &self.services {
+            let mut paths: Vec<(&str, &str)> = Vec::new();
+            if let Some(build) = &service.build {
+                paths.push(("build", &build.context));
+                if let Dockerfile::Project(path) = &build.dockerfile {
+                    paths.push(("dockerfile", path));
+                }
+                paths.extend(build.secrets.values().filter_map(|secret| match secret {
+                    BuildSecret::Path(path) => Some(("secrets", path.as_str())),
+                    BuildSecret::Text(_) => None,
+                }));
+            }
+            paths.extend(service.env_files.iter().map(|file| ("env_file", file.path.as_str())));
+            paths.extend(service.mounts.iter().filter_map(|mount| match &mount.from {
+                From::Project(path) => Some(("volumes", path.as_str())),
+                _ => None,
+            }));
+            let is_outside = |path: &str| above(path).is_some_and(|(up, _)| up > levels);
+            if let Some((key, _)) = paths.into_iter().find(|(_, path)| is_outside(path)) {
+                return Err(wrong(format!(
+                    "The service {name} uses a path in {key} that is outside the project."
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Fails if a port has an address in front that Podnest would have to ignore. Only for a project
     /// whose ports are opened.
     pub fn check_ports(&self) -> Result<()> {
@@ -498,6 +562,15 @@ impl Project {
         match only(&|service| service.expose.clone()) {
             (1, web) => web,
             _ => None,
+        }
+    }
+
+    /// Nobody waits for a service that does not start, if the file says that it may be missing.
+    fn forget_optional(&mut self) {
+        let there: BTreeSet<_> = self.services.keys().cloned().collect();
+        for service in self.services.values_mut() {
+            let optional = &service.optional;
+            service.after.retain(|name, _| there.contains(name) || !optional.contains(name));
         }
     }
 
@@ -602,7 +675,7 @@ impl Known {
             for (name, options) in map(raw.get(kind), kind)? {
                 let get = |key: &str| options.get(key).and_then(Value::as_str);
                 let content = if let Some(path) = get("file") {
-                    match project_path(&fill(path, env)?) {
+                    match path_from_file(&fill(path, env)?) {
                         Some(path) => Content::Path(path),
                         None => Content::Not("is outside the project's folder".into()),
                     }
@@ -674,7 +747,14 @@ impl Reader<'_> {
                         service.expose.push(port.ok_or_else(|| self.not_right(key))?);
                     }
                 }
-                "depends_on" => service.after = self.after(value)?,
+                "depends_on" => {
+                    service.after = self.after(value)?;
+                    let may_be_missing = |(name, options): (&String, &Value)| {
+                        (options.get("required")? == false).then(|| name.clone())
+                    };
+                    let all = value.as_object().into_iter().flatten();
+                    service.optional = all.filter_map(may_be_missing).collect();
+                }
                 "healthcheck" => service.health = Some(self.health(value)?),
                 "container_name" => {
                     let name = self.text(key, value)?;
@@ -778,8 +858,10 @@ impl Reader<'_> {
     fn build(&self, value: &Value) -> Result<Build> {
         let mut build = Build {
             context: String::new(),
-            dockerfile: "Dockerfile".into(),
+            dockerfile: Dockerfile::Context("Dockerfile".into()),
             args: BTreeMap::new(),
+            target: None,
+            secrets: BTreeMap::new(),
         };
         let context = |text: String| {
             let remote = text.contains("://") || text.starts_with("git@");
@@ -795,7 +877,21 @@ impl Reader<'_> {
         for (key, value) in options {
             match key.as_str() {
                 "context" => build.context = context(self.text(key, value)?)?,
-                "dockerfile" => build.dockerfile = self.inside(key, &self.text(key, value)?)?,
+                "dockerfile" => {
+                    let path = self.inside(key, &self.text(key, value)?)?;
+                    build.dockerfile = if above(&path).is_none() {
+                        Dockerfile::Context(path)
+                    } else {
+                        let start = options.get("context").map(|value| self.text(key, value));
+                        let start = start.transpose()?.unwrap_or_default();
+                        let path = format!("{start}/{}", self.text(key, value)?);
+                        let path = path.strip_prefix('/').unwrap_or(&path);
+                        Dockerfile::Project(self.inside(key, path)?)
+                    };
+                }
+                "dockerfile_inline" => {
+                    build.dockerfile = Dockerfile::Text(self.text(key, value)?);
+                }
                 "args" => {
                     build.args = self.pairs(key, value)?.into_iter().collect();
                     // They change how it is built. One opens the build cache of other projects.
@@ -804,6 +900,21 @@ impl Reader<'_> {
                         let message =
                             format!("has the build argument {name}, which is not allowed");
                         return Err(self.wrong(message));
+                    }
+                }
+                "target" => {
+                    let stage = self.text(key, value)?;
+                    let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+                    let starts = stage.starts_with(|c: char| c.is_ascii_alphanumeric());
+                    if !stage.is_empty() && !(starts && stage.chars().all(plain)) {
+                        return Err(self.not_right(key));
+                    }
+                    build.target = Some(stage).filter(|stage| !stage.is_empty());
+                }
+                "secrets" => {
+                    for value in self.list(key, value)? {
+                        let (name, secret) = self.build_secret(value)?;
+                        build.secrets.insert(name, secret);
                     }
                 }
                 "labels" | "cache_from" | "cache_to" | "pull" | "tags" | "platforms"
@@ -816,6 +927,28 @@ impl Reader<'_> {
             }
         }
         Ok(build)
+    }
+
+    /// The name that the Dockerfile uses, and the value.
+    fn build_secret(&self, value: &Value) -> Result<(String, BuildSecret)> {
+        let of = |name: &str| value.get(name).and_then(Value::as_str);
+        let name = value.as_str().or_else(|| of("source"));
+        let name = name.ok_or_else(|| self.not_right("secrets"))?;
+        let target = of("target").unwrap_or(name);
+        // It is an argument of the build program.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+        if target.is_empty() || !target.chars().all(plain) {
+            return Err(self.not_right("secrets"));
+        }
+        let secret = match self.known.files.get(&("secrets", name.to_owned())) {
+            None => return Err(self.wrong(format!("uses {name}, which is not in secrets"))),
+            Some(Content::Not(why)) => {
+                return Err(self.wrong(format!("uses {name} from secrets, which {why}")));
+            }
+            Some(Content::Path(path)) => BuildSecret::Path(path.clone()),
+            Some(Content::Text(text)) => BuildSecret::Text(text.clone()),
+        };
+        Ok((target.to_owned(), secret))
     }
 
     fn variables(&self, value: &Value) -> Result<BTreeMap<String, Secret>> {
@@ -1292,7 +1425,7 @@ impl Reader<'_> {
     }
 
     fn inside(&self, key: &str, path: &str) -> Result<String> {
-        project_path(path)
+        path_from_file(path)
             .ok_or_else(|| self.wrong(format!("uses a path in {key} that is outside the project")))
     }
 
@@ -1344,6 +1477,50 @@ fn server_path(path: &str) -> Option<String> {
     let parts: Vec<_> = parts.collect();
     let odd = path.chars().any(|c| c.is_control() || c == ':') || parts.contains(&"..");
     (!odd).then(|| format!("/{}", parts.join("/")))
+}
+
+/// What is above the folder of the Compose file, by how many folders up it starts. It is a path in
+/// the project like all others, so nothing else has to know that it came from above.
+const ABOVE: &str = ".podnest/above/";
+
+/// A path that a Compose file names. It may lead out of the file's own folder, which only a
+/// repository allows: `Project::check_inside`.
+fn path_from_file(path: &str) -> Option<String> {
+    let mut rest = path;
+    let mut inside = Vec::new();
+    let mut up = 0;
+    if path.starts_with('/') {
+        return None;
+    }
+    while !rest.is_empty() {
+        let (part, after) = rest.split_once('/').unwrap_or((rest, ""));
+        match part {
+            "" | "." => {}
+            ".." if inside.is_empty() => up += 1,
+            ".." => _ = inside.pop(),
+            part => inside.push(part),
+        }
+        rest = after;
+    }
+    let inside = project_path(&inside.join("/"))?;
+    let path = if up == 0 { inside } else { format!("{ABOVE}{up}/{inside}") };
+    Some(path.trim_end_matches('/').to_owned())
+}
+
+/// How many folders above the Compose file a path starts, and the rest of it. Nothing for one that
+/// is in the file's own folder.
+pub fn above(path: &str) -> Option<(usize, &str)> {
+    let path = path.strip_prefix(ABOVE)?;
+    let (up, rest) = path.split_once('/').unwrap_or((path, ""));
+    Some((up.parse().ok().filter(|up| *up > 0)?, rest))
+}
+
+/// A path of the project as a person writes it, such as `./conf` or `../conf`.
+pub fn shown_path(path: &str) -> String {
+    match above(path) {
+        Some((up, rest)) => format!("{}{rest}", "../".repeat(up)).trim_end_matches('/').to_owned(),
+        None => format!("./{path}"),
+    }
 }
 
 /// A path without `.` that stays inside the project. Empty is the project's folder itself.

@@ -571,6 +571,81 @@ volumes: { data: {} }
     });
 }
 
+#[test]
+fn a_build_can_stop_at_a_stage_and_ask_for_named_secrets() {
+    run(async {
+        let world = World::new().await;
+        let file = r#"
+services:
+  web:
+    build: { context: ., target: page, secrets: [ token, { source: text, target: other } ] }
+    expose: [80]
+secrets:
+  token: { environment: NPM_TOKEN }
+  text: { file: ./note.txt }
+"#;
+        let mut stack = Stack::new(file);
+        let dockerfile = "FROM busybox:1.37 AS page\n\
+            RUN --mount=type=secret,id=token --mount=type=secret,id=other mkdir /www; \
+            cd /run/secrets; cat token other | wc -c > /www/index.html\n\
+            CMD [\"httpd\", \"-f\", \"-h\", \"/www\"]\nFROM page\nRUN false\n";
+        stack.files.insert("Dockerfile".into(), dockerfile.into());
+        stack.files.insert("note.txt".into(), "12345".into());
+        stack.env.insert("NPM_TOKEN".into(), "abcdefg".into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        shop.works().await;
+        assert_eq!(shop.visit("/").await, ok("12"));
+    });
+}
+
+#[test]
+fn a_compose_file_in_a_folder_uses_the_folder_above_it() {
+    run(async {
+        let world = World::new().await;
+        let repo = world.app("code").await;
+        let file = r#"
+services:
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    env_file: ../app.env
+    expose: [80]
+    volumes: [ "../conf:/conf:ro", "./own:/own:ro" ]
+  second:
+    build: { context: ../app, dockerfile: ../deploy/Dockerfile.second }
+"#;
+        let serve = "CMD echo $GREETING > /www/greeting; exec httpd -f -h /www\n";
+        repo.push(&[
+            ("deploy/compose.yaml", file),
+            ("deploy/Dockerfile", &format!("FROM busybox:1.37\nCOPY app /www\n{serve}")),
+            ("deploy/Dockerfile.second", "FROM busybox:1.37\nCOPY . /app\nCMD sleep 1000\n"),
+            ("deploy/own/a", "own"),
+            ("app/index.html", "from above"),
+            ("app.env", "GREETING=hello\n"),
+            ("conf/a", "conf"),
+        ]);
+        let mut stack = Stack::new("");
+        stack.path = Some("deploy/compose.yaml".into());
+        let mut new = CreateCompose::new(&world.environment, "shop", stack);
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(repo.repo());
+        new.source = Some(source);
+        let shop = Shop::from(&world, new).await;
+        shop.works().await;
+        assert_eq!(shop.visit("/").await, ok("from above"));
+        assert_eq!(shop.visit("/greeting").await, ok("hello"));
+        assert_eq!(shop.sh("web", "cat /conf/a /own/a"), "confown");
+        assert_eq!(shop.sh("second", "cat /app/index.html"), "from above");
+
+        for outside in ["../../conf:/conf", "../../../etc:/conf"] {
+            repo.push(&[("deploy/compose.yaml", &file.replace("../conf:/conf", outside))]);
+            let failed = shop.deploy().await;
+            let why = failed.reason.unwrap();
+            assert!(why.contains("outside the project"), "{why}");
+        }
+        assert_eq!(shop.visit("/").await, ok("from above"));
+    });
+}
+
 /// Another container asks the server at its address in Docker's network, so it is a stranger there.
 fn from_outside(port: u16) -> String {
     let gateway = "ip route | awk '/default/ { print $3 }'";
@@ -804,6 +879,40 @@ fn repair_follows_the_database() {
         names.sort_unstable();
         let data = ("data", "/var/lib/postgresql/data");
         assert_eq!(names, [data, ("pages", "/www"), ("project files", "")]);
+    });
+}
+
+/// A version from before Podnest read `COMPOSE_PROFILES` has no images for the services in it.
+#[test]
+fn an_old_version_starts_no_profile_by_itself() {
+    run(async {
+        let world = World::new().await;
+        let mail = site("mail").replace("services:\n  web:", "  mail:\n    profiles: [dev]");
+        let mut stack = Stack::new(format!("{}{mail}", site("page")));
+        stack.env.insert("COMPOSE_PROFILES".into(), "dev".into());
+        stack.web = vec![Web::new("web", 80)];
+        let shop = Shop::new(&world, "shop", stack).await;
+        let first = shop.works().await;
+        assert_eq!(runs(&shop.container("mail")), Some(true));
+
+        let mut settings = first.settings.0.clone();
+        let all = settings.as_object_mut().unwrap();
+        assert!(all.remove("reads_profiles").is_some());
+        all["images"].as_object_mut().unwrap().remove("mail");
+        let mut row = first.into_active_model();
+        row.settings = Set(Json(settings));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        docker(&["rm", "-f", &shop.container("mail")]);
+        // Here the page still knows the name of the other one. Before, it never did.
+        compose::repair(&world.engine).await.unwrap();
+        let web = shop.docker_id("web");
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!((runs(&shop.container("mail")), shop.docker_id("web")), (None, web));
+
+        shop.works().await;
+        assert_eq!(runs(&shop.container("mail")), Some(true));
     });
 }
 

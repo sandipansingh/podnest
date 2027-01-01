@@ -523,7 +523,8 @@ impl Action for ChangeCompose {
         }
         if let Some(text) = &self.compose {
             let (web, folders) = (&settings.web, &settings.server_folders);
-            let checked = check_file(text.expose(), web, folders, settings.open_ports, &|_| None)?;
+            let checked =
+                check_file(text.expose(), web, folders, settings.open_ports, 0, &|_| None)?;
             after["images"] = json!(checked.images);
             after["source"] = json!(SourceSpec::of(SourceKind::Inline));
             // Its env vars are sealed, so it is not known here which are missing.
@@ -810,6 +811,7 @@ pub async fn save_version(
             (name.clone(), value)
         })
         .collect();
+    let settings = StackSettings { reads_profiles: true, ..stack.seal(cx, service_id)? };
     let id = new_id("dep");
     deploys::Entity::insert(deploys::ActiveModel {
         id: Set(id.clone()),
@@ -820,7 +822,7 @@ pub async fn save_version(
         reason: Set(Some("It has not been started.".to_owned())),
         url_id: Set(new_url_id()),
         env_sealed: Set(Some(seal_env(cx, &id, &env)?)),
-        settings: Set(Json(stack.seal(cx, service_id)?.to_json())),
+        settings: Set(Json(settings.to_json())),
         trigger: Set(DeployTrigger::Manual),
         ..Default::default()
     })

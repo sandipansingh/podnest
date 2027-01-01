@@ -33,7 +33,7 @@ use super::{
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        compose::{Project, Web, fill as fill_text},
+        compose::{PROFILES, Project, Web, fill as fill_text},
         deploys::{Hidden, open_env, scopes},
         env_vars::{CreateEnvVar, open},
         services::Found,
@@ -548,6 +548,8 @@ fn used_in(compose: &str) -> Result<BTreeSet<String>> {
         Some("1".to_owned())
     })?;
     let mut used = used.into_inner();
+    // Without it, only what has no profile starts.
+    used.remove(PROFILES);
     used.retain(|name| {
         !compose.contains(&format!("${{{name}:-")) && !compose.contains(&format!("${{{name}-"))
     });

@@ -63,6 +63,13 @@ pub enum Method {
         /// The stage to stop at, or else the last one.
         stage: Option<String>,
     },
+    /// A Dockerfile that is not in the app's folder, by its text.
+    Written {
+        text: String,
+        /// What is in the `.dockerignore` of its own, if it has one.
+        ignore: Option<String>,
+        stage: Option<String>,
+    },
     /// Serves a folder of finished files.
     Static {
         dir: String,
@@ -224,7 +231,7 @@ impl Builder {
         check(req)?;
         let root = source::folder(&req.source, &req.root_dir)?;
         let has_dockerfile = match &req.method {
-            Method::Dockerfile { .. } => true,
+            Method::Dockerfile { .. } | Method::Written { .. } => true,
             Method::Auto => root.join(dockerfile::DEFAULT).exists(),
             Method::Static { .. }
             | Method::Railpack
@@ -277,6 +284,9 @@ impl Builder {
         let recipe = match &req.method {
             Method::Dockerfile { path, stage } => {
                 Some(dockerfile::recipe(root, path, stage.as_deref())?)
+            }
+            Method::Written { text, ignore, stage } => {
+                Some(dockerfile::written(root, text, ignore.as_deref(), stage.as_deref()))
             }
             Method::Auto if root.join(dockerfile::DEFAULT).exists() => {
                 Some(dockerfile::recipe(root, dockerfile::DEFAULT, None)?)

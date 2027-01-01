@@ -1030,7 +1030,7 @@ fn limited(image: Option<String>, req: &BuildRequest) -> Error {
     let error = registry::limited(&image, req.bases.iter().any(of_registry));
     // Podnest chooses the images of the other methods.
     let is_theirs = match &req.method {
-        Method::Dockerfile { .. } => true,
+        Method::Dockerfile { .. } | Method::Written { .. } => true,
         Method::Auto => req.source.join(&req.root_dir).join(dockerfile::DEFAULT).exists(),
         _ => false,
     };

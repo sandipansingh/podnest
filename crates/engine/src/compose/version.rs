@@ -85,7 +85,10 @@ impl Version {
             .map(|bytes| read_env_file(&String::from_utf8_lossy(bytes)))
             .unwrap_or_default();
         env.extend(own);
-        let get = |name: &str| env.get(name).map(|value| value.expose().to_owned());
+        let get = |name: &str| {
+            let value = env.get(name).filter(|_| settings.reads(name));
+            value.map(|value| value.expose().to_owned())
+        };
         let project = Project::read(content.compose.expose(), &get)?;
         for (path, text) in &project.files {
             files.insert(path.clone(), text.expose().as_bytes().to_vec());
@@ -192,6 +195,20 @@ fn fill_known(text: &str, env: &BTreeMap<String, Secret>, left: &mut usize) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_from_before_profiles_runs_what_it_always_ran() {
+        let compose = "services: { web: { image: a }, mail: { image: b, profiles: [dev] } }";
+        let content = Content { compose: compose.into(), ..Default::default() };
+        let own = BTreeMap::from([("COMPOSE_PROFILES".to_owned(), Secret::from("dev"))]);
+        let services = |reads_profiles: bool| {
+            let settings = StackSettings { reads_profiles, ..Default::default() };
+            let version = Version::read("dep_1", settings, &content, own.clone()).unwrap();
+            version.project.services.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(services(false), ["web"]);
+        assert_eq!(services(true), ["mail", "web"]);
+    }
 
     #[test]
     fn only_known_names_in_braces_are_filled_in() {

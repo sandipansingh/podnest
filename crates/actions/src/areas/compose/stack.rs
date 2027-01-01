@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::file::{From as Source, Project, project_path, read_env_file, server_folder};
+use super::file::{
+    From as Source, PROFILES, Project, project_path, read_env_file, server_folder, shown_path,
+};
 use crate::{
     Cx,
     areas::{domains::read_name, services::BaseImage},
@@ -149,6 +151,7 @@ impl Stack {
             &self.web,
             &self.server_folders,
             self.open_ports,
+            0,
             &env,
         )?;
         // A file that comes with it is no data, also where nobody wrote `:ro`.
@@ -218,12 +221,14 @@ pub fn missing_warning(missing: &BTreeSet<String>) -> Option<String> {
     })
 }
 
-/// Missing values are no mistake yet, because they can still be added.
+/// Missing values are no mistake yet, because they can still be added. `levels` is how many folders
+/// of the repository are above the file.
 pub fn check_file(
     text: &str,
     web: &[Web],
     server_folders: &[String],
     open_ports: bool,
+    levels: usize,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Checked> {
     let mut warnings = Vec::new();
@@ -233,6 +238,7 @@ pub fn check_file(
         warnings.push(error.public_message());
         project.map_err(|_| error)
     })?;
+    project.check_inside(levels)?;
     // With values that are still missing, an address may be a wrong guess. The deploy knows it.
     if open_ports && warnings.is_empty() {
         project.check_ports()?;
@@ -263,14 +269,14 @@ pub fn check_file(
         .services
         .iter()
         .map(|(name, service)| {
-            let build = service.build.as_ref().map(|build| format!("./{}", build.context));
+            let build = service.build.as_ref().map(|build| shown_path(&build.context));
             (name.clone(), build.or_else(|| service.image.clone()).unwrap_or_default())
         })
         .collect();
     let mounts = project.services.values().flat_map(|service| &service.mounts);
     let data = mounts.filter(|mount| !mount.read_only).filter_map(|mount| match &mount.from {
         Source::Volume(name) => Some(name.clone()),
-        Source::Project(path) => Some(format!("./{path}")),
+        Source::Project(path) => Some(shown_path(path)),
         Source::Server(_) => None,
     });
     Ok(Checked { images, data: data.collect(), warnings, missing: project.missing })
@@ -379,6 +385,10 @@ pub struct StackSettings {
     /// still the same keeps running.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub image_ids: BTreeMap<String, String>,
+    /// Only in a deploy: `COMPOSE_PROFILES` chooses services. Versions from before run without them,
+    /// and have no images for them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reads_profiles: bool,
     /// The network name by which visitors reach a service that replaced another without a stop.
     /// The others have the name of their container.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -405,6 +415,7 @@ impl Default for StackSettings {
             restarted_at: None,
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
+            reads_profiles: false,
             doors: BTreeMap::new(),
         }
     }
@@ -527,6 +538,11 @@ impl StackSettings {
         let bytes = serde_json::to_vec(content).internal()?;
         self.sealed = Some(cx.secrets.seal(&bytes, &place(service_id))?);
         Ok(())
+    }
+
+    /// Whether this version fills in the variable.
+    pub fn reads(&self, name: &str) -> bool {
+        self.reads_profiles || name != PROFILES
     }
 
     /// Empty if the file comes from Git and was not fetched yet.

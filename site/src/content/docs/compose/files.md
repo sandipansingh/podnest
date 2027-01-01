@@ -8,12 +8,16 @@ control over the server. A key it does not know is refused too, and the message 
 
 ## Accepted
 
-`image`, `build` (from the project's own folder), `command`, `entrypoint`, `environment`,
+`image`, `build` (from the project's own folder, with `context`, `dockerfile`, `dockerfile_inline`,
+`args`, `target` and `secrets`), `command`, `entrypoint`, `environment`,
 `env_file`, `volumes`, `tmpfs`, `secrets`, `configs`, `ports`, `expose`, `depends_on`, `healthcheck`,
 `restart`, `networks`, `links`, `container_name`, `hostname`, `user`, `working_dir`, `deploy`,
 `mem_limit`, `cpus`, `shm_size`, `ulimits`, `sysctls`, `extra_hosts`, `init`, `tty`, `stdin_open`,
 `read_only`, `stop_signal`, `stop_grace_period`, `cap_drop` and `profiles`. Some of them accept only
 safe values.
+
+In a repository, a path may lead above the folder of the Compose file, as in `../conf`, but not out of
+the repository or out of the folder that you chose in it.
 
 A service without `build` whose `image` another service builds runs that same image. It is never
 downloaded then. A build gets only the environment variables that **The build sees it too** is on for,
@@ -21,7 +25,8 @@ and what `args` names.
 
 When a container has to end, it gets 10 seconds, or its `stop_grace_period` of up to 10 minutes.
 
-A service in a profile is left out.
+A service in a profile is left out, unless the environment variable `COMPOSE_PROFILES` names the
+profile. It can name several, as in `debug,mail`, or all with `*`.
 
 Some keys are left out with a note, because Podnest decides them or they make no difference. Examples
 are `logging`, `labels`, `dns`, `platform`, `pull_policy` and `scale`. Each service runs as one
