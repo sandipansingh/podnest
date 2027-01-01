@@ -11,7 +11,7 @@ use podnest_actions::{
     areas::{
         compose::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, RestartCompose, ShowCompose,
-            Shown, Stack, StackSettings, Web, databases_in, page_addresses,
+            Shown, Stack, StackSettings, UsedVolume, Web, databases_in, page_addresses, volumes_in,
         },
         services::{BaseImage, BuildPlace, Found, SourceSpec, free_domain},
         swarm,
@@ -126,10 +126,24 @@ pub struct ComposeDatabase {
     pub engine: String,
 }
 
+/// A volume of a Compose project, in one of the services that use it
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ComposeVolume {
+    /// Its name in the Compose file
+    pub name: String,
+    /// The service in the file that uses it
+    pub service: String,
+    /// Where the service sees it, such as `/var/lib/postgresql/data`
+    pub path: String,
+    /// The service cannot write there
+    pub read_only: bool,
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(services))
         .read(routes!(databases))
+        .read(routes!(volumes))
         .change::<CreateCompose>(routes!(create))
         .change::<ChangeCompose>(routes!(change))
         .change::<DeleteCompose>(routes!(delete))
@@ -229,6 +243,32 @@ async fn databases(
     let show =
         |(name, engine): (String, Inside)| ComposeDatabase { name, engine: engine.name().into() };
     Ok(Json(Page { items: found.map(show).collect(), next: None }))
+}
+
+/// The volumes of a Compose project, once for each service that uses one
+///
+/// Those of the live version, so there are none before the first deploy.
+#[utoipa::path(get, path = "/compose/{id}/volumes", operation_id = "list_compose_volumes",
+    params(("id" = String, Path)), responses((status = 200, body = Page<ComposeVolume>)))]
+async fn volumes(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Page<ComposeVolume>> {
+    let db = state.cx.db.read();
+    let Found { service, place } = Found::find_active(db, &id).await?;
+    caller.require("services.read", &place.target("service", &id))?;
+    if !matches!(service.kind, ServiceKind::Compose | ServiceKind::Template) {
+        return Err(Error::not_found("service").into());
+    }
+    let show = |UsedVolume { name, service, path, read_only }| ComposeVolume {
+        name,
+        service,
+        path,
+        read_only,
+    };
+    let items = volumes_in(&state.cx, db, &service).await?.into_iter().map(show).collect();
+    Ok(Json(Page { items, next: None }))
 }
 
 /// Create a Compose project. It runs with its first deploy

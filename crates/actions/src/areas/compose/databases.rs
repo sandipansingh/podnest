@@ -1,4 +1,4 @@
-//! The databases that a project brings itself.
+//! What holds the data of a project: its volumes, and the databases that it brings itself.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +10,7 @@ use podnest_db::{
 };
 use podnest_integrations::databases::Inside;
 
-use super::{Project, StackSettings};
+use super::{Project, StackSettings, file::From};
 use crate::{Cx, areas::deploys::open_env};
 
 impl Project {
@@ -26,21 +26,55 @@ impl Project {
     }
 }
 
+/// A volume in the live version of a project, and a service that uses it.
+pub struct UsedVolume {
+    pub name: String,
+    pub service: String,
+    /// Where the service sees it.
+    pub path: String,
+    pub read_only: bool,
+}
+
+/// Every use of a volume in the live version of a project, by the volume's name. Empty before the
+/// first version is live, because then there are none.
+pub async fn volumes_in(
+    cx: &Cx,
+    db: &impl ConnectionTrait,
+    service: &services::Model,
+) -> Result<Vec<UsedVolume>> {
+    let Some((_, project)) = live_project(cx, db, service).await? else { return Ok(Vec::new()) };
+    let mut all = Vec::new();
+    for (service, part) in project.services {
+        for mount in part.mounts {
+            let From::Volume(name) = mount.from else { continue };
+            let (path, read_only) = (mount.target, mount.read_only);
+            all.push(UsedVolume { name, service: service.clone(), path, read_only });
+        }
+    }
+    all.sort_by(|a, b| (&a.name, &a.service, &a.path).cmp(&(&b.name, &b.service, &b.path)));
+    Ok(all)
+}
+
 /// The databases in the live version of a project that Podnest can copy while they run.
 pub async fn databases_in(
     cx: &Cx,
     db: &impl ConnectionTrait,
     service: &services::Model,
 ) -> Result<Vec<(String, Inside)>> {
-    let Some(live) = &service.live_deploy_id else { return Ok(Vec::new()) };
-    let Some(live) = deploys::Entity::find_by_id(live).one(db).await? else {
-        return Ok(Vec::new());
-    };
-    let settings = StackSettings::read(&live.settings.0)?;
+    let live = live_project(cx, db, service).await?;
     // A swarm chooses the server and the name of each container.
-    if settings.swarm {
-        return Ok(Vec::new());
-    }
+    let live = live.filter(|(settings, _)| !settings.swarm);
+    Ok(live.map(|(_, project)| project.databases()).unwrap_or_default())
+}
+
+async fn live_project(
+    cx: &Cx,
+    db: &impl ConnectionTrait,
+    service: &services::Model,
+) -> Result<Option<(StackSettings, Project)>> {
+    let Some(live) = &service.live_deploy_id else { return Ok(None) };
+    let Some(live) = deploys::Entity::find_by_id(live).one(db).await? else { return Ok(None) };
+    let settings = StackSettings::read(&live.settings.0)?;
     let content = settings.open(cx, &service.id)?;
     // An image can have its version in a variable.
     let own: BTreeMap<String, Secret> =
@@ -57,7 +91,11 @@ pub async fn databases_in(
     let get = |name: &str| {
         env.get(name).filter(|_| settings.reads(name)).map(|value| value.expose().to_owned())
     };
-    // A file that cannot be read did not become live.
     let project = Project::read(content.compose.expose(), &get);
-    Ok(project.map(|project| project.databases()).unwrap_or_default())
+    // A file that cannot be read did not become live.
+    let Ok(mut project) = project else { return Ok(None) };
+    if !settings.own_volumes {
+        project.share_volumes();
+    }
+    Ok(Some((settings, project)))
 }

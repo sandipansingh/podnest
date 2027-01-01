@@ -46,7 +46,7 @@ use crate::{
     instance_team, register_action,
 };
 
-pub use databases::databases_in;
+pub use databases::{UsedVolume, databases_in, volumes_in};
 pub use env_file::{read_env_file, read_old_env_file};
 pub use file::*;
 pub use fill::fill;

@@ -82,6 +82,11 @@ You can stop, start and restart the whole project, or restart one of its service
 stays. Deleting it stops all services, and its addresses no longer answer. You can restore it from the
 bin for a while.
 
+## Volumes
+
+Once the project is live, its **Overview** lists its volumes, and for each one the service that uses
+it and the folder it has there.
+
 ## Backups
 
 The project's **Backups** tab saves its volumes, from version 0.1.5-preview.2. A newer version can

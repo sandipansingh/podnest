@@ -3054,6 +3054,34 @@
         ],
         "type": "object"
       },
+      "ComposeVolume": {
+        "description": "A volume of a Compose project, in one of the services that use it",
+        "properties": {
+          "name": {
+            "description": "Its name in the Compose file",
+            "type": "string"
+          },
+          "path": {
+            "description": "Where the service sees it, such as `/var/lib/postgresql/data`",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "The service cannot write there",
+            "type": "boolean"
+          },
+          "service": {
+            "description": "The service in the file that uses it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "service",
+          "path",
+          "read_only"
+        ],
+        "type": "object"
+      },
       "ConfigFileContent": {
         "properties": {
           "content": {
@@ -10840,6 +10868,52 @@
                 "name",
                 "state",
                 "restarts"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_ComposeVolume": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A volume of a Compose project, in one of the services that use it",
+              "properties": {
+                "name": {
+                  "description": "Its name in the Compose file",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Where the service sees it, such as `/var/lib/postgresql/data`",
+                  "type": "string"
+                },
+                "read_only": {
+                  "description": "The service cannot write there",
+                  "type": "boolean"
+                },
+                "service": {
+                  "description": "The service in the file that uses it",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "service",
+                "path",
+                "read_only"
               ],
               "type": "object"
             },
@@ -22932,6 +23006,34 @@
         "summary": "Show the pasted Compose file and its files, to edit them",
         "x-podnest-action": "compose.show",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/compose/{id}/volumes": {
+      "get": {
+        "description": "Those of the live version, so there are none before the first deploy.",
+        "operationId": "list_compose_volumes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ComposeVolume"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The volumes of a Compose project, once for each service that uses one"
       }
     },
     "/connections": {

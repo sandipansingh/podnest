@@ -306,6 +306,17 @@ test('each service has a state and a log, and the project is stopped and started
       },
     }),
   )
+  await page.route(/\/api\/v1\/compose\/\w+\/volumes$/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { name: 'data', service: 'db', path: '/var/lib/postgresql/data', read_only: false },
+          { name: 'data', service: 'web', path: '/backup', read_only: true },
+        ],
+        next: null,
+      },
+    }),
+  )
   const asked: string[] = []
   await page.route(/\/api\/v1\/services\/\w+\/logs\?/, (route) => {
     const name = new URL(route.request().url()).searchParams.get('service') ?? ''
@@ -331,6 +342,9 @@ test('each service has a state and a log, and the project is stopped and started
     'href',
     'https://stack.apps.test',
   )
+  const volumes = page.getByRole('table', { name: 'Volumes' }).getByRole('row')
+  await expect(volumes.nth(1)).toContainText('datadb/var/lib/postgresql/data')
+  await expect(volumes.nth(2)).toContainText('/backup (only reads)')
 
   await page.getByRole('link', { name: 'Log of db' }).click()
   await expect(page.getByText('hello from db')).toBeVisible()
