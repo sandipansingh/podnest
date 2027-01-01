@@ -437,6 +437,7 @@ function List({ app, project }: { app: Service; project: Project }) {
     { refetchInterval: 5_000 },
   )
   const may = useMay(app, project)
+  const mayMake = may('services.create') && may('deploys.create')
   const [making, setMaking] = useState(false)
   return (
     <section aria-labelledby="previews-open" className="flex flex-col gap-3">
@@ -444,7 +445,7 @@ function List({ app, project }: { app: Service; project: Project }) {
         <h2 id="previews-open" className="font-medium">
           Open previews
         </h2>
-        {may('services.create') && (canHear(app.source) || ofImage(app.source)) && (
+        {mayMake && (canHear(app.source) || ofImage(app.source)) && (
           <Button look="plain" onClick={() => setMaking(true)}>
             Make a preview
           </Button>
