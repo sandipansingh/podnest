@@ -225,7 +225,7 @@ test("an install says how much memory it needs, and warns if the server has less
   uses_mb = null;
   await page.reload();
   await expect(page.getByRole("button", { name: "Install" })).toBeVisible();
-  await expect(page.getByText("Memory after its start")).toHaveCount(0);
+  await expect(page.getByText("at the start")).toHaveCount(0);
   expect(asked).toHaveLength(before);
 });
 
