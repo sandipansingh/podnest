@@ -961,7 +961,7 @@ async fn only_a_listed_proxy_is_believed_about_its_visitors() {
     ]);
     docker(&["exec", "--privileged", &proxy, "sh", "-c", &own, &caddy_in_front]);
     let back = ["ip", "route", "add", outside, "via", &address];
-    docker(&[&["exec", "--privileged", &caddy_name][..], &back].concat());
+    docker(&[&["exec", "--privileged", "--user", "0", &caddy_name][..], &back].concat());
     let from_proxy = |path: &str, headers: &[(&str, &str)]| {
         let connection =
             format!("HTTPConnection('site.test', 80, timeout=10, source_address=('{outside}', 0))");
