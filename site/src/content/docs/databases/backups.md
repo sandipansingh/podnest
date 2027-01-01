@@ -9,6 +9,11 @@ leaves the server, so the place that keeps it cannot read it.
 An app's files are backed up separately: see [volumes](/docs/apps/volumes/). For a database that runs
 inside a Compose project, see [below](#a-database-inside-a-compose-project).
 
+It holds the one database that Podnest made. If somebody makes a second database or another user in the
+same server, those are not in it. The backup and its plan then name them, and your team gets a message
+when a planned backup leaves out something new. Move such data into a database of its own, or copy it
+yourself.
+
 First [add a place](/docs/databases/backup-stores/) where backups are kept.
 
 ## Back up now

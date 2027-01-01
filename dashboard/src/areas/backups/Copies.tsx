@@ -33,6 +33,7 @@ import {
   checkLines,
   checkWarning,
   failures,
+  leftOutText,
   mainStatus,
   reasons,
   restoreProblem,
@@ -116,6 +117,7 @@ function Copy(props: {
   const status = mainStatus(backup)
   const warning = checkWarning(backup)
   const restored = restoredText(backup)
+  const leftOut = backup.state === 'done' && leftOutText(backup.left_out)
   const about = [
     ofOne && backup.part && `Only the database ${backup.part}`,
     reasons[backup.reason],
@@ -224,6 +226,7 @@ function Copy(props: {
           {word}: <span className="font-mono text-[13px]">{detail}</span>
         </p>
       ))}
+      {leftOut && <p className={`text-warn wrap-anywhere ${under}`}>{leftOut}</p>}
       {warning && (
         <p role="alert" className={`text-failed ${under}`}>
           {warning}

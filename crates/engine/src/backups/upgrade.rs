@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Backups, Source,
+    left_out::{first, in_words},
     restore::sentence,
     verify::{LOOK_AT_DISK_EVERY, check_disk, memory, name, no_room, note_errors, remove},
 };
@@ -35,8 +36,6 @@ use crate::{
     work::Handler,
 };
 
-/// How long a database may take to list what a copy leaves out.
-const LIST_WITHIN: Duration = Duration::from_secs(120);
 const LET_GO: Duration = Duration::from_secs(10);
 
 inventory::submit! {
@@ -193,26 +192,13 @@ impl Backups<'_> {
 
 /// Other databases and users in the same server would be lost without a word.
 async fn refuse_left_out(source: &Source) -> Result<()> {
-    let OpenDatabase { engine, spec } = &source.database;
-    let Some(command) = engine.left_out(spec) else { return Ok(()) };
-    let out = timeout(LIST_WITHIN, source.host.exec_with(&spec.name, &command))
-        .await
-        .map_err(|_| Error::conflict("The database does not say what else is in it."))??;
-    if out.exit_code != 0 {
-        let reason = source.clean(&String::from_utf8_lossy(&out.err));
-        return Err(Error::conflict(format!("Its contents could not be listed: {reason}")));
-    }
-    let all = String::from_utf8_lossy(&out.out);
-    let mut lines: Vec<_> = all.lines().filter(|line| !line.trim().is_empty()).collect();
-    let more = lines.len().saturating_sub(5);
-    lines.truncate(5);
-    if lines.is_empty() {
+    let all = source.left_out().await?;
+    if all.is_empty() {
         return Ok(());
     }
-    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
     Err(Error::conflict(format!(
-        "Somebody made more in it than Podnest copies: {}{more}. An update would lose that. Move it \
-         into a database of its own and delete it here first.",
-        lines.join(", ")
+        "Somebody made more in it than Podnest copies: {}. An update would lose that. Move it into a \
+         database of its own and delete it here first.",
+        in_words(&first(all, 5))
     )))
 }

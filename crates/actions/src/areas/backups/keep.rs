@@ -346,6 +346,7 @@ mod tests {
             verified_at: None,
             verify_result: None,
             expires_at,
+            left_out: None,
         }
     }
 

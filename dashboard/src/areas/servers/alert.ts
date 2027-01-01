@@ -8,7 +8,10 @@ export const GROUPS = [
     label:
       'An app keeps crashing, hangs, runs out of memory or processor time, takes too much disk space or has a new security hole, or is fine again',
   },
-  { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
+  {
+    event: 'backup.*',
+    label: 'A backup failed, leaves something out or cannot be restored, or works again',
+  },
   { event: 'deploy.*', label: 'A deploy failed or went back, or an image has a newer version' },
   {
     event: 'server.*',

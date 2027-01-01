@@ -1,6 +1,9 @@
 use sea_orm::entity::prelude::*;
 
-use crate::kinds::{BackupReason, BackupState};
+use crate::{
+    kinds::{BackupReason, BackupState},
+    values::Json,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "backups")]
@@ -20,6 +23,8 @@ pub struct Model {
     pub verified_at: Option<i64>,
     pub verify_result: Option<String>,
     pub expires_at: Option<i64>,
+    /// What else the database's server held, such as `the database old`. Empty if nobody asked.
+    pub left_out: Option<Json>,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]
