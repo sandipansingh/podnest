@@ -486,7 +486,8 @@ fn a_stack_from_git_keeps_its_folder_and_file() {
 }
 
 fn task(fields: Value) -> Value {
-    let mut task = json!({ "uuid": "t", "name": "Nightly", "command": "run", "frequency": "daily" });
+    let mut task =
+        json!({ "uuid": "t", "name": "Nightly", "command": "run", "frequency": "daily" });
     task.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
     task
 }
@@ -532,7 +533,7 @@ fn a_task_that_does_not_fit_is_listed_with_the_reason() {
         assert!(noted(&found, reason), "{:?}", found.notes);
     }
     let found = app_with_task(json!({ "enabled": false }));
-    assert!(found.crons.len() == 1 && noted(&found, "switched off in Coolify too: Nightly"));
+    assert!(found.crons.len() == 1 && noted(&found, "Was switched off in Coolify too: Nightly"));
 
     let found = app_with(json!({ "git_repository": "a/b", "tasks": [task(json!({}))] }));
     assert_eq!(found.crons[0].time_zone, "UTC");
@@ -560,7 +561,12 @@ fn a_task_of_a_stack_finds_its_part() {
         }));
         let part = found.crons.first().map(|cron| cron.part.as_deref().unwrap());
         assert_eq!(part, expected, "{container}");
-        assert_eq!(noted(&found, "which part"), expected.is_none(), "{:?}", found.notes);
+        assert_eq!(
+            noted(&found, "which part of the project"),
+            expected.is_none(),
+            "{:?}",
+            found.notes
+        );
     }
 
     // An app from a Compose file has its parts only in the file.

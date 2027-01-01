@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
-    compose::{Stack, Web, project_path},
+    compose::{Project, Stack, Web, project_path},
+    crons::CronSpec,
     databases::Limits,
     imports::{
         Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
@@ -134,19 +135,105 @@ fn finish(
     found.env.retain(|own| !env.vars.iter().any(|var| var.name == own.name));
     found.env.extend(env.vars);
     match row.rows("tasks") {
-        Some(tasks) => {
-            let names: Vec<_> = tasks.iter().map(name).collect();
-            if !names.is_empty() {
-                let names = names.join(", ");
-                found.notes.push(format!("Its scheduled tasks are not brought over: {names}."));
-            }
-        }
+        Some(all) => tasks(row, &all, &mut found),
         None => found.notes.push(
             "This version of Coolify does not tell whether it has scheduled tasks. Check it there."
                 .into(),
         ),
     }
     found
+}
+
+/// Coolify's words for a schedule.
+const SCHEDULES: [(&str, &str); 6] = [
+    ("every_minute", "* * * * *"),
+    ("hourly", "0 * * * *"),
+    ("daily", "0 0 * * *"),
+    ("weekly", "0 0 * * 0"),
+    ("monthly", "0 0 1 * *"),
+    ("yearly", "0 0 1 1 *"),
+];
+/// In seconds, for a task that does not say.
+const TASK_LIMIT: i64 = 300;
+const DAY_MINUTES: i64 = 24 * 60;
+
+/// Its scheduled tasks, or why one cannot come over. Podnest checks their times later.
+fn tasks(row: &Row, all: &[Row], found: &mut FoundService) {
+    let parts = matches!(found.what, What::Compose { .. }).then(|| parts(row));
+    let zone = row.text("server_timezone");
+    let mut off = Vec::new();
+    for task in all {
+        let name = name(task);
+        let mut left_out =
+            |why: &str| found.notes.push(format!("Its scheduled task {name} is left out. {why}"));
+        let Some(command) = task.text("command") else {
+            left_out("Coolify does not show its command.");
+            continue;
+        };
+        if task.flag("use_shell") == Some(false) {
+            left_out("It ran without a shell, and a scheduled job here needs one.");
+            continue;
+        }
+        let part = match &parts {
+            None => None,
+            Some(parts) => match part(parts, task.text("container"), row.text("uuid")) {
+                Some(part) => Some(part),
+                None => {
+                    left_out("Coolify does not say which part of the project runs it.");
+                    continue;
+                }
+            },
+        };
+        let times = task.text("frequency").unwrap_or_default();
+        let plain = times.strip_prefix('@').unwrap_or(times);
+        let known = SCHEDULES.iter().find(|(word, _)| *word == plain);
+        let times = known.map_or(times, |(_, schedule)| schedule);
+        let mut cron = CronSpec::new(&name, times, command);
+        cron.time_zone = zone.unwrap_or("UTC").to_owned();
+        cron.part = part;
+        let limit = task.number("timeout").unwrap_or(TASK_LIMIT).clamp(1, DAY_MINUTES * 60);
+        cron.limit_minutes = (limit + 59) / 60;
+        if task.flag("enabled") == Some(false) {
+            off.push(name);
+        }
+        found.crons.push(cron);
+    }
+    if !off.is_empty() {
+        found.notes.push(format!("Was switched off in Coolify too: {}.", off.join(", ")));
+    }
+    if zone.is_none() && !found.crons.is_empty() {
+        found.notes.push(
+            "Coolify does not tell the time zone of its scheduled tasks. Here it is UTC, so check \
+             their times."
+                .into(),
+        );
+    }
+}
+
+/// The names of the containers of a stack, as in its Compose file.
+fn parts(row: &Row) -> Vec<String> {
+    let lists = ["applications", "databases"].map(|list| row.rows(list).unwrap_or_default());
+    let names: Vec<_> = lists.iter().flatten().filter_map(|part| part.owned("name")).collect();
+    if !names.is_empty() {
+        return names;
+    }
+    // Apps have them only in the file. Missing values do not matter for the names.
+    let text = without_own_keys(row.text("docker_compose_raw").unwrap_or_default());
+    let file = Project::read(&text, &|_| Some("1".to_owned()));
+    file.map(|file| file.services.into_keys().collect()).unwrap_or_default()
+}
+
+/// The part that Coolify runs a task in. It ignores the name if there is only one, and the name can
+/// also be that of a container, such as `web-<uuid>` or `web-<uuid>-120000`.
+fn part(parts: &[String], container: Option<&str>, uuid: Option<&str>) -> Option<String> {
+    if let [only] = parts {
+        return Some(only.clone());
+    }
+    let container = container?;
+    let end = uuid.and_then(|uuid| container.find(&format!("-{uuid}")));
+    let name = &container[..end.unwrap_or(container.len())];
+    // A file that cannot be read has none, and then the name is all there is.
+    (parts.is_empty() || parts.iter().any(|part| part == name)).then(|| name.to_owned())
 }
 
 fn app(row: &Row, git: &[Row], shared: &mut bool) -> FoundService {
