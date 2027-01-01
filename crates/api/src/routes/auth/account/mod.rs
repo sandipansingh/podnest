@@ -16,8 +16,9 @@ use podnest_actions::{
     areas::{
         account::{
             AccountMail, AccountMailRef, AskForNewEmail, ChangeOwnEmail, ChangeOwnName,
-            NewEmailAsked, ResetForgottenPassword, SetAccountMail, account_mail,
-            account_mail_target, email_connections, is_run_by_company, look_at,
+            NewEmailAsked, ResetForgottenPassword, SetAccountMail, SetSignInDays, account_mail,
+            account_mail_target, email_connections, is_run_by_company, look_at, sign_in_days,
+            sign_in_days_target,
         },
         password::AccountRef,
     },
@@ -53,6 +54,8 @@ pub fn routes() -> Routes {
         .change::<ChangeOwnEmail>(routes!(change_email))
         .read(routes!(read_account_mail))
         .change::<SetAccountMail>(routes!(set_account_mail))
+        .read(routes!(read_sign_in_days))
+        .change::<SetSignInDays>(routes!(set_sign_in_days))
 }
 
 // --- A forgotten password ----------------------------------------------------------------------
@@ -418,4 +421,40 @@ async fn set_account_mail(
     Body(given): Body<SetAccountMailTo>,
 ) -> Result<ChangeAnswer<AccountMailRef>, ApiError> {
     caller.change(&state, plan, SetAccountMail::new(given.target_id, given.mark)).await
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SignInDays {
+    /// 1, 7, 30 or 90
+    pub days: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SignInDaysChanged {
+    /// Pass it to `POST /audit-events/{id}/undo` to take the change back.
+    pub audit_event_id: String,
+}
+
+/// How many days people stay signed in
+#[utoipa::path(get, path = "/sign-in-days", operation_id = "read_sign_in_days",
+    responses((status = 200, body = SignInDays)))]
+async fn read_sign_in_days(State(state): State<AppState>, caller: Caller) -> Answer<SignInDays> {
+    let db = state.cx.db.read();
+    caller.require("settings.read", &sign_in_days_target(db).await?)?;
+    Ok(Json(SignInDays { days: sign_in_days(db).await? }))
+}
+
+/// Choose how many days people stay signed in
+///
+/// For everybody here. A shorter time also counts for who is signed in now, a longer one from their
+/// next sign-in on. Without this setting it is 30 days.
+#[utoipa::path(put, path = "/sign-in-days", operation_id = "set_sign_in_days",
+    request_body = SignInDays, responses((status = 200, body = SignInDaysChanged)))]
+async fn set_sign_in_days(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(plan): Query<PlanOnly>,
+    Body(SignInDays { days }): Body<SignInDays>,
+) -> Result<ChangeAnswer<()>, ApiError> {
+    caller.change(&state, plan, SetSignInDays { days }).await
 }
