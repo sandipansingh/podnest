@@ -92,6 +92,44 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   await expect(page.getByRole('link', { name: 'Orders' })).toBeVisible()
 })
 
+test('vector search is chosen by name, and fits the version', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await page.getByRole('link', { name: 'New database' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Shop DB')
+  await page.getByText('More choices').click()
+  const extras = page.getByLabel('Extras')
+  await extras.selectOption('Vector search (pgvector)')
+  await page.getByRole('radio', { name: 'MySQL' }).check({ force: true })
+  await expect(extras).toHaveCount(0)
+  await page.getByRole('radio', { name: 'PostgreSQL' }).check({ force: true })
+  await extras.selectOption('Vector search (pgvector)')
+  // The choice stays, with the image of the other version.
+  await page.getByLabel('Version').selectOption('17')
+  await expect(extras).toHaveValue('pgvector/pgvector:pg17')
+  const sent = page.waitForRequest((request) => request.method() === 'POST')
+  await page.getByRole('button', { name: 'Create database' }).click()
+  expect((await sent).postDataJSON()).toMatchObject({
+    database: { engine: 'postgres', version: '17' },
+    settings: { image: 'pgvector/pgvector:pg17' },
+  })
+  await page.getByRole('link', { name: 'Open the database' }).click()
+
+  await parts(page).getByRole('link', { name: 'Settings' }).click()
+  await expect(extras).toHaveValue('pgvector/pgvector:pg17')
+  await expect(page.getByLabel('Own image', { exact: true })).toHaveCount(0)
+  await extras.selectOption('Own image')
+  const own = page.getByLabel('Own image', { exact: true })
+  await own.fill('someone/postgres:17')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText('First run DROP EXTENSION IF EXISTS vector in the database')
+  await question.getByRole('button', { name: 'Save and restart' }).click()
+  await expect(question).toHaveCount(0)
+  await page.reload()
+  await expect(extras).toHaveValue('own')
+  await expect(own).toHaveValue('someone/postgres:17')
+})
+
 test('a problem is shown at its field, also when that was hidden', async ({ page, podnest }) => {
   await start(page, podnest)
   await page.getByRole('link', { name: 'New database' }).click()

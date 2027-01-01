@@ -528,13 +528,18 @@ mod tests {
 
     impl Container {
         fn start(db: &DbSpec) -> Self {
+            let image = Postgres.container(db).unwrap().image;
+            Self::start_image(db, &image)
+        }
+
+        fn start_image(db: &DbSpec, image: &str) -> Self {
             let spec = Postgres.container(db).unwrap();
             let mut docker = Command::new("docker");
             docker.args(["run", "-d", "--rm", "--tmpfs", &spec.mounts[0].target]);
             for (name, value) in &spec.env {
                 docker.arg("-e").arg(format!("{name}={}", value.expose()));
             }
-            let out = docker.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
+            let out = docker.arg(image).args(spec.command.iter().flatten()).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let container = Self(String::from_utf8(out.stdout).unwrap().trim().to_owned());
             container.wait(db);
@@ -727,6 +732,43 @@ mod tests {
             container.ok(&Postgres.restore(&usual), &copy);
             let usual = DbSpec { username: "stranger".into(), ..usual };
             assert_eq!(container.query(&usual, "s", "SELECT 1").unwrap(), "1");
+        }
+    }
+
+    /// The images behind "Extras" in the dashboard, in dashboard/src/areas/databases/extras.ts.
+    #[test]
+    fn what_extras_save_comes_back() {
+        for (version, image, name, make, ask) in [
+            (
+                "18",
+                "pgvector/pgvector:pg18",
+                "vector",
+                "CREATE TABLE t (id int, v vector(2)); CREATE INDEX ON t USING hnsw (v vector_l2_ops);
+                 INSERT INTO t VALUES (1, '[1,1]'), (2, '[9,9]')",
+                "SELECT id FROM t ORDER BY v <-> '[8,8]' LIMIT 1",
+            ),
+            (
+                "17",
+                "postgis/postgis:17-3.6",
+                "postgis",
+                "CREATE TABLE t (id int, v geometry(Point)); CREATE INDEX ON t USING gist (v);
+                 INSERT INTO t VALUES (1, 'POINT(1 1)'), (2, 'POINT(9 9)')",
+                "SELECT id FROM t ORDER BY v <-> 'POINT(8 8)'::geometry LIMIT 1",
+            ),
+        ] {
+            let db = sample(version);
+            let real = Container::start_image(&db, image);
+            let query = |on: &Container, sql: &str| on.query(&db, db.password.expose(), sql);
+            query(&real, &format!("CREATE EXTENSION IF NOT EXISTS {name}; {make}")).unwrap();
+            let copy = real.ok(&Postgres.dump(&db), b"");
+            query(&real, "DELETE FROM t WHERE id = 2").unwrap();
+            real.ok(&Postgres.restore(&db), &copy);
+            assert_eq!(query(&real, ask).unwrap(), "2", "{image}");
+            // As in the check of a backup.
+            let empty = Container::start_image(&db, image);
+            empty.ok(&Postgres.restore(&db), &copy);
+            empty.ok(&Postgres.check(&db), b"");
+            assert_eq!(query(&empty, ask).unwrap(), "2", "{image}");
         }
     }
 
