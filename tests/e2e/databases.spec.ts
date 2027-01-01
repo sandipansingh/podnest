@@ -41,6 +41,7 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   await expect(page.getByText('postgres://app:PASSWORD@shop-db:5432/app')).toBeVisible()
   await expect(page.getByText(secret)).toHaveCount(0)
   await expect(page.getByText(`podnest login ${podnest.url}`)).toBeVisible()
+  await expect(page.getByText('podnest db shop-db', { exact: true })).toBeVisible()
   await expect(page.getByText('podnest dev', { exact: true })).toBeVisible()
 
   await parts(page).getByRole('link', { name: 'Settings' }).click()
