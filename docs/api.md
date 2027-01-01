@@ -122,6 +122,11 @@ back together with its database, and after that until automatic deploys are resu
   in there for the first time without an invite. It is empty at first, so they need one. Only an
   email counts that the provider has checked, of one of its domains, and that has no account here.
   It cannot be a role with every right, or a domain of a public mail service.
+- **Helping somebody who cannot sign in:** `POST /people/{user_id}/password-link` gives a link for a
+  new password, which works once, for a day. `POST /people/{user_id}/reset-two-factor` switches off
+  the codes and removes the passkeys. Both need every right in the first team and in each team of
+  that person, and a sign-in from the last 10 minutes. They are refused for Owners and for accounts
+  that a company manages.
 - **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
   first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
   shows where it sends emails. It needs every right in the first team. If the settings of that target

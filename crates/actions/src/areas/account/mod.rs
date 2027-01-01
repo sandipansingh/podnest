@@ -1,6 +1,8 @@
 //! A person's own name and email, a password that they forgot, and which email connection Podnest
 //! writes to people with.
 
+mod help;
+
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, new_id};
 use podnest_db::{
@@ -24,6 +26,8 @@ use super::{
 use crate::{
     Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, instance_team, mark, register_action,
 };
+
+pub use help::{HelpWithLostPhone, HelpWithPassword};
 
 /// The row in `settings` that names the connection.
 const KEY: &str = "account_mail";
@@ -420,11 +424,20 @@ pub struct ResetForgottenPassword {
     /// The one from when the link was made, so that it works only once.
     #[serde(with = "podnest_core::secret::for_sealing")]
     old_hash: Secret,
+    /// Who made the link, if it was not sent by email.
+    #[serde(default)]
+    made_by: Option<String>,
 }
 
 impl ResetForgottenPassword {
-    pub fn new(user: users::Model, old_hash: String, new_hash: String) -> Self {
+    pub fn new(
+        user: users::Model,
+        old_hash: String,
+        new_hash: String,
+        made_by: Option<String>,
+    ) -> Self {
         Self {
+            made_by,
             user_id: user.id,
             email: user.email,
             new_hash: new_hash.into(),
@@ -449,12 +462,16 @@ impl Action for ResetForgottenPassword {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         check_is_own(tx, &self.user_id).await?;
         let user = find_user(tx, &self.user_id).await?;
-        let hash = user.password_hash.as_ref().map(|hash| hash.as_str());
-        if user.email != self.email || hash != Some(self.old_hash.expose()) {
+        // Empty for an account without a password, which only an Owner can help.
+        let hash = user.password_hash.as_ref().map(|hash| hash.as_str()).unwrap_or_default();
+        if user.email != self.email || hash != self.old_hash.expose() {
             return Err(Error::conflict("This link was used already. Ask for a new one."));
         }
+        if let Some(maker) = &self.made_by {
+            help::check_may_still_help(tx, maker, &self.user_id).await?;
+        }
         Ok(Change {
-            after: json!({ "password": "changed", "with": "a link in an email" }),
+            after: json!({ "password": "changed", "with": "a link" }),
             warnings: vec!["You are signed out everywhere.".to_owned()],
             ..Default::default()
         })

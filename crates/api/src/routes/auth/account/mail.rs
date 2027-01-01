@@ -127,6 +127,20 @@ pub fn password_changed() -> Notice {
     notice("Your password was changed", text.to_owned())
 }
 
+pub fn owner_made_a_link() -> Notice {
+    let text = "The owner of this Podnest made a link with which you can choose a new password for \
+                your account. They send it to you themselves.\n\nIf you did not ask for that, talk \
+                to them.";
+    notice("A link for a new password was made for you", text.to_owned())
+}
+
+pub fn owner_reset_codes() -> Notice {
+    let text = "The owner of this Podnest switched off the two-factor codes of your account and \
+                removed its passkeys. You were signed out everywhere. Sign in with your password, \
+                and set up new ones.\n\nIf you did not ask for that, talk to them.";
+    notice("Your two-factor codes were switched off", text.to_owned())
+}
+
 pub fn code(code: &str) -> Notice {
     let (first, second) = code.split_at(code.len() / 2);
     let text = format!(

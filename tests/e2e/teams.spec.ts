@@ -144,6 +144,27 @@ test('accounts are deleted by their person, or by the owner once they are in no 
   await expect(page.getByText('You are the last Owner of the team')).toBeVisible()
 })
 
+test('the owner helps somebody who forgot their password', async ({ page, podnest, browser }) => {
+  await start(page, podnest)
+  const bob = await join(browser, await invite(page, 'bob@example.com', 'Member'), 'Bob')
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Help Ada to sign in' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Help Bob to sign in' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByRole('button', { name: 'Remove codes and passkeys' }).click()
+  await expect(form.getByText('has neither two-factor codes nor passkeys')).toBeVisible()
+  await form.getByRole('button', { name: 'Make a link for a new password' }).click()
+  const link = await form.getByLabel('Link for a new password', { exact: true }).inputValue()
+  await bob.goto(link)
+  await bob.getByLabel('New password').fill('another long password')
+  await bob.getByRole('button', { name: 'Save new password' }).click()
+  await bob.getByRole('link', { name: 'Sign in' }).click()
+  await bob.getByLabel('Email').fill('bob@example.com')
+  await bob.getByLabel('Password').fill('another long password')
+  await bob.getByRole('button', { name: 'Sign in' }).click()
+  await expect(bob.getByRole('heading', { name: 'Projects', level: 1 })).toBeVisible()
+})
+
 test('an Admin is only offered what they may give', async ({ page, podnest, browser }) => {
   const team = await start(page, podnest)
   const bob = await join(browser, await invite(page, 'bob@example.com', 'Admin'), 'Bob')
