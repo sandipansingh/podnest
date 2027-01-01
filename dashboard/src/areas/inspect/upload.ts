@@ -36,8 +36,8 @@ export function useUploads({ serviceId, volumeId, folder }: Place, done: () => v
       const url = contentUrl(serviceId, volumeId, inside(folder, file.name))
       try {
         await sendFile(url, file, control.signal, (percent) => setSending({ ...now, percent }))
-      } catch (error) {
-        if (!control.signal.aborted) setError(named(error, file, files.length))
+      } catch (failure) {
+        if (!control.signal.aborted) setError(named(failure, file, files.length))
         break
       }
     }

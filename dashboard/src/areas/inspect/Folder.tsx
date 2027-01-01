@@ -59,14 +59,14 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
   const uploads = useUploads({ serviceId, volumeId: volume.id, folder }, () => void reload())
 
   function choose(event: ChangeEvent<HTMLInputElement>, items: Entry[]) {
-    const files = [...(event.target.files ?? [])]
+    const picked = [...(event.target.files ?? [])]
     // So that the same file can be chosen again.
     event.target.value = ''
-    if (files.length === 0) return
+    if (picked.length === 0) return
     uploads.reset()
-    const replaced = files.map(({ name }) => name).filter((it) => items.some((e) => e.name === it))
-    if (replaced.length > 0) setChosen({ files, replaced })
-    else void uploads.send(files)
+    const replaced = picked.map(({ name }) => name).filter((it) => items.some((e) => e.name === it))
+    if (replaced.length > 0) setChosen({ files: picked, replaced })
+    else void uploads.send(picked)
   }
 
   function go(path: string) {
@@ -219,7 +219,7 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
             {uploads.sending.of > 1 && ` (${uploads.sending.at} of ${uploads.sending.of})`}:{' '}
             {uploads.sending.percent}%
           </output>
-          <Button look="plain" onClick={uploads.stop}>
+          <Button look="warn-soft" onClick={uploads.stop}>
             Stop
           </Button>
         </div>
