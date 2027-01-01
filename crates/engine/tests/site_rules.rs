@@ -23,6 +23,7 @@ const DOCKERFILE: &str = "FROM python:3.14-alpine\nCOPY app.py /\nCMD [\"python\
 
 /// `/as/<type>` answers with a long text of that type, `/slowly/<type>` with four parts that come one
 /// by one, and `/socket` says back what it gets after it switched to another protocol.
+/// `/gone` closes its port for good, while its container goes on.
 /// `/404` answers with the error 404, and everything else with the request it got.
 const APP: &str = r#"
 import json, os, time
@@ -37,6 +38,8 @@ class App(BaseHTTPRequestHandler):
         kind = self.path.split("?")[0].split("/", 2)
         if kind[1] in ("as", "slowly"):
             return self.typed(kind[2], kind[1] == "slowly")
+        if kind[1] == "gone":
+            os.execvp("sleep", ["sleep", "9999"])
         if kind[1] == "socket":
             self.send_response(101)
             self.send_header("Upgrade", "websocket")
@@ -683,7 +686,8 @@ async fn maintenance_hides_the_app(shop: &Shop<'_>) {
 
 async fn an_app_that_is_down_shows_the_own_page(shop: &Shop<'_>) {
     shop.rules(|rules| rules.pages = Some(one("502", ODD))).await;
-    docker(&["stop", "-t", "0", &shop.app.live().await.unwrap()]);
+    // With its container stopped, the repair that runs every minute would bring it back.
+    assert_eq!(shop.get(OPEN[0], "/gone").await.status(), 502);
     assert_eq!(shop.open("GET", "/").await, (502, ODD.to_owned()));
     assert_eq!(shop.get(OPEN[0], "/").await.status(), 502);
     // Also when there is a page, but not for this error.

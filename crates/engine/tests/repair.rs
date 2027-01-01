@@ -4,7 +4,10 @@ mod world;
 
 use std::time::Duration;
 
-use podnest_actions::areas::services::{DeleteService, RestoreService};
+use podnest_actions::areas::{
+    deploys::set_stopped,
+    services::{DeleteService, RestoreService},
+};
 use podnest_db::{
     entities::{deploys, jobs, services},
     kinds::{DeployState, JobState},
@@ -35,6 +38,29 @@ fn a_deleted_container_comes_back() {
         }
         // Nothing to do is nothing done.
         assert_eq!(repair(&world.engine).await.unwrap(), Default::default());
+    });
+}
+
+/// The repair waits for the database between its look and the start. Exactly then, a person stops
+/// the app, whose job finds nothing that runs.
+#[test]
+fn an_app_that_is_stopped_while_it_is_repaired_does_not_run() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("one");
+        let live = app.deploy().await.id;
+        docker(&["rm", "-f", &live]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let person = async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            set_stopped(&tx, &app.id, true).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let (report, ()) = tokio::join!(repair(&world.engine), person);
+        assert_eq!(report.unwrap(), Default::default());
+        // It was there for a moment, or this test did not hit the gap.
+        assert_eq!(runs(&live), Some(false));
     });
 }
 
