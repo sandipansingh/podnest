@@ -17,7 +17,7 @@ use crate::host::DiskSpace;
 
 const FULL_PERCENT: u64 = 80;
 /// Lower than `FULL_PERCENT`, so that a disk around the limit does not send message after message.
-const ROOM_PERCENT: u64 = 75;
+pub(crate) const ROOM_PERCENT: u64 = 75;
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> {
