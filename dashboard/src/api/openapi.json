@@ -3459,11 +3459,18 @@
             "type": "array"
           },
           "certificate": {
-            "description": "With this file, a program can check that it talks to this database, such as with\n`sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without\nTLS",
+            "description": "With this file, a program can check that it talks to this database, such as with\n`sslmode=verify-full` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without\nTLS",
             "type": [
               "string",
               "null"
             ]
+          },
+          "certificate_names": {
+            "description": "The addresses that the certificate is good for. If a program uses another one, it can only\ncheck who signed it, such as with `sslmode=verify-ca`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "database_name": {
             "type": [
@@ -3543,6 +3550,7 @@
           "port",
           "tls",
           "tls_only",
+          "certificate_names",
           "url_without_password",
           "is_file",
           "folders",
@@ -8406,6 +8414,18 @@
           "schedule",
           "command"
         ],
+        "type": "object"
+      },
+      "NewDatabaseCertificate": {
+        "properties": {
+          "address": {
+            "description": "A domain or an IP address that programs use, in addition to the one that Podnest shows",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NewDatabaseFolder": {
@@ -22963,6 +22983,99 @@
         "summary": "Make a backup from a file",
         "x-podnest-action": "backups.from_file",
         "x-podnest-permission": "backups.create"
+      }
+    },
+    "/databases/{id}/certificate": {
+      "post": {
+        "description": "For one that is older than the address of the server, or if programs use another address. Programs\nthat check the old one need the new one. The database restarts.",
+        "operationId": "renew_database_certificate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDatabaseCertificate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make a new certificate for a database that is open to the internet",
+        "x-podnest-action": "databases.renew_certificate",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/connection": {
