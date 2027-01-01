@@ -182,6 +182,10 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
   let sizes = 0
   let address = ''
   let leave = () => {}
+  const refused: string[] = []
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) refused.push(message.text())
+  })
   await page.routeWebSocket(/\/terminal\?/, (socket) => {
     address = socket.url()
     if (refuse) {
@@ -247,6 +251,8 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
     'The terminal closed right after it opened. The last it said: This account is not available.',
   )
   expect(problems).toEqual([])
+  // Also after other sizes, the browser never had to refuse a style.
+  expect(refused).toEqual([])
 })
 
 const appTerminal = async (page: Page, podnest: Podnest) => {
