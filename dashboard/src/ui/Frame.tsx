@@ -1,13 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, LogOut, type LucideIcon, Menu, Search, Settings, X } from 'lucide-react'
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { type Area, areas } from '../areas'
 import { CodesNeeded } from '../areas/account/CodesNeeded'
 import { Load, Problem } from '.'
 import { Logo } from './branding'
 import { UndoNotice } from './changes'
+import { useSlide } from './slide'
 import { Bar } from './Trail'
 import { closeUndo } from './undo'
 
@@ -60,7 +61,7 @@ export function Frame({ children }: { children: ReactNode }) {
           </button>
         </div>
         <div
-          className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 ${open ? '' : 'max-md:hidden'}`}
+          className={`flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 max-md:motion-safe:animate-rise ${open ? '' : 'max-md:hidden'}`}
         >
           <button
             type="button"
@@ -110,8 +111,10 @@ export function Frame({ children }: { children: ReactNode }) {
 }
 
 function MainMenu() {
+  const menu = useRef<HTMLElement>(null)
+  useSlide(menu, 'Main', '::before')
   return (
-    <nav aria-label="Main" className="flex flex-1 flex-col gap-0.5">
+    <nav ref={menu} aria-label="Main" className="isolate flex flex-1 flex-col gap-0.5">
       {linked('main').map((area) => (
         <Item key={area.path} to={area.path} icon={area.icon}>
           {area.title}
@@ -129,12 +132,14 @@ function MainMenu() {
 /** Stands in the place of the main menu, so that both stay short. */
 function SettingsMenu() {
   const groups = [...new Set(settings.map((area) => area.group))]
+  const menu = useRef<HTMLElement>(null)
+  useSlide(menu, 'Settings', '::before')
   return (
     <>
       <Item to="/projects" icon={ArrowLeft}>
         Back to dashboard
       </Item>
-      <nav aria-label="Settings" className="flex flex-1 flex-col gap-4">
+      <nav ref={menu} aria-label="Settings" className="isolate flex flex-1 flex-col gap-4">
         {groups.map((group) => (
           <div key={group} className="flex flex-col gap-0.5">
             <p className="px-3 py-1.5 text-[13px] text-asleep/70">{group}</p>
@@ -152,13 +157,17 @@ function SettingsMenu() {
   )
 }
 
+// The ground of the chosen one is a part of its own, so that it can slide to the next. See `useSlide`.
+const mark =
+  'before:absolute before:inset-0 before:-z-10 before:origin-top-left before:rounded-md before:bg-selected'
+
 function Item(props: { to: string; icon?: LucideIcon | undefined; children: string }) {
   const Icon = props.icon
   return (
     <Link
       to={props.to}
-      className="flex h-9 items-center gap-3 rounded-md px-3 font-medium -outline-offset-2 transition-colors"
-      activeProps={{ className: 'bg-selected text-text' }}
+      className="relative flex h-9 items-center gap-3 rounded-md px-3 font-medium -outline-offset-2 transition-colors"
+      activeProps={{ className: `text-text ${mark}` }}
       inactiveProps={{ className: 'text-muted hover:bg-raised hover:text-text' }}
     >
       {Icon && <Icon size={17} className="shrink-0" />}
