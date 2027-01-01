@@ -189,7 +189,8 @@ start() {
   if uses_ipv6 || shows_ipv6_visitors; then keep_ipv6_routes; fi
   # Of an update that was killed, a half made container can be left under such a name. Compose would take that
   # away and call it done, without starting the real one.
-  docker ps -aq --filter 'name=_podnest-(web|engine|caddy|postgres)$' | xargs -r docker rm -f >/dev/null
+  docker ps -aq --filter 'name=^[0-9a-f]{12}_podnest-(web|engine|caddy|postgres)$' --filter status=created \
+    --filter label=com.docker.compose.project=podnest-system | xargs -r docker rm -f >/dev/null
   if uses_postgres; then
     compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
   fi
