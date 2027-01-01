@@ -14,6 +14,7 @@ import { AskAgain, useAgain } from '../account/again'
 import { readAll, useRefresh } from '../projects/data'
 import { openLoginPage } from '../sign-in/leave'
 import { domainsIn, filledIn } from './connection'
+import { useRoles } from './data'
 import { Copy, FormWindow, Section } from './parts'
 import UserSync from './UserSync'
 
@@ -172,6 +173,7 @@ const FIELDS = [
   'idp_issuer',
   'idp_sign_in_url',
   'idp_certificates',
+  'join_role_id',
 ]
 
 function Basics({ connection, error }: { connection?: SsoConnection; error: unknown }) {
@@ -290,6 +292,8 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
   const remove = api.useMutation('delete', '/sso-connections/{id}', {
     onSuccess: done(`The company login ${name} was deleted.`),
   })
+  const roles = useRoles(team.id)
+  const role = roles.data?.find((one) => one.id === connection.join_role_id)
   const again = useAgain()
   const link = useMutation({
     mutationFn: async () => {
@@ -312,6 +316,11 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
             <p className="text-muted wrap-anywhere">
               {KINDS[kind]} for {connection.domains.join(', ')}
             </p>
+            {connection.join_role_id && roles.data && (
+              <p className="text-muted wrap-anywhere">
+                New people join as {role?.name ?? 'a role that is gone, so nobody can'}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap gap-2">
             {enabled && ready && (
@@ -375,6 +384,8 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
               body: {
                 name: String(form.get('name')),
                 domains: domainsIn(String(form.get('domains'))),
+                // The field is missing until the roles are there.
+                join_role_id: form.get('join_role_id')?.toString(),
                 ...(Object.keys(settings).length > 0 && { settings }),
               },
             })
@@ -385,6 +396,24 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
             <OidcFields connection={connection} error={change.error} />
           ) : (
             <SamlFields connection={connection} error={change.error} />
+          )}
+          {roles.data && (
+            <Select
+              label="People who are new here"
+              name="join_role_id"
+              defaultValue={role?.id ?? ''}
+              hint="Everybody whom your provider lets in with an email of these domains can join. Only add domains that belong to you."
+              error={change.error}
+            >
+              <option value="">Need an invite</option>
+              {roles.data
+                .filter((one) => !one.permissions.some((given) => /^\*(\.\*)?$/.test(given)))
+                .map((one) => (
+                  <option key={one.id} value={one.id}>
+                    Join as {one.name}
+                  </option>
+                ))}
+            </Select>
           )}
           <p className="text-muted">
             With another issuer or certificate, people who connected their account to more than one

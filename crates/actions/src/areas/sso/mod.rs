@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, secret::for_sealing};
 use podnest_db::{
     WriteTx,
-    entities::{linked_accounts, sso_connections, teams},
+    entities::{linked_accounts, roles, sso_connections, teams},
     kinds::SsoKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -26,6 +26,36 @@ pub type Settings = BTreeMap<String, Secret>;
 
 /// Never shown again after they were saved.
 const HIDDEN: [&str; 2] = ["client_secret", "private_key"];
+
+/// The setting with the role that people get who sign in here for the first time without an invite.
+/// Without it, nobody joins like that.
+pub const JOIN_ROLE: &str = "join_role_id";
+
+/// Anybody can get an email there, so everybody would be let in.
+const PUBLIC_MAIL: [&str; 22] = [
+    "gmail.com",
+    "googlemail.com",
+    "outlook.com",
+    "hotmail.com",
+    "live.com",
+    "msn.com",
+    "yahoo.com",
+    "ymail.com",
+    "icloud.com",
+    "me.com",
+    "mac.com",
+    "aol.com",
+    "proton.me",
+    "protonmail.com",
+    "gmx.com",
+    "gmx.net",
+    "gmx.de",
+    "web.de",
+    "mail.com",
+    "zoho.com",
+    "yandex.com",
+    "qq.com",
+];
 
 /// Who the provider is. Whoever can change these decides whose answers count.
 const PROVIDER: [&str; 3] = ["issuer", "idp_issuer", "idp_certificates"];
@@ -179,15 +209,38 @@ impl Action for ChangeConnection {
         if self.made_from.as_ref().is_some_and(|from| *from != before) {
             return Err(Error::conflict("Somebody else changed this company login just now."));
         }
+        let (settings, domains) = (unpack(&self.settings)?, clean_domains(&self.domains)?);
+        let off = row.enabled && !self.enabled;
+        let mut warnings = if off { without(tx, &row).await? } else { Vec::new() };
+        // Not for a mere switching off, which must always work.
+        if let Some(role_id) = settings.get(JOIN_ROLE)
+            && !off
+        {
+            let role = join_role(tx, &row.team_id, role_id.expose()).await?;
+            let role = role.ok_or_else(|| {
+                let message = "Choose a role of this team that does not give every right.";
+                Error::invalid(JOIN_ROLE, message)
+            })?;
+            if let Some(public) = domains.iter().find(|one| PUBLIC_MAIL.contains(&one.as_str())) {
+                let message = format!(
+                    "Anybody can get an email at {public}, so everybody could join. Remove this \
+                     domain, or let people join only with an invite."
+                );
+                return Err(Error::invalid("domains", message));
+            }
+            warnings.push(format!(
+                "Everybody whom the provider lets in with an email at {} joins this team as {}.",
+                domains.join(", "),
+                role.name
+            ));
+        }
         let after = json!({
             "kind": row.kind,
             "name": clean_name(&self.name)?,
-            "domains": clean_domains(&self.domains)?,
+            "domains": domains,
             "enabled": self.enabled,
-            "settings": shown(&unpack(&self.settings)?),
+            "settings": shown(&settings),
         });
-        let off = row.enabled && !self.enabled;
-        let warnings = if off { without(tx, &row).await? } else { Vec::new() };
         Ok(Change { before, after, warnings })
     }
 
@@ -263,6 +316,17 @@ impl Action for DeleteConnection {
         sso_connections::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         Ok((Ref { id: self.id.clone() }, undo))
     }
+}
+
+/// The role for new people, if it is one of this team and does not give every right. Asked again at
+/// each sign-in, because a role can change or go.
+pub async fn join_role(tx: &WriteTx, team_id: &str, id: &str) -> Result<Option<roles::Model>> {
+    let role = roles::Entity::find_by_id(id).one(&**tx).await?;
+    Ok(role.filter(|role| {
+        let given = role.permissions.0.as_array().map(Vec::as_slice).unwrap_or_default();
+        role.team_id.as_deref().is_none_or(|team| team == team_id)
+            && !given.iter().any(|one| one == "*" || one == "*.*")
+    }))
 }
 
 /// Whoever chooses the provider can let it name anyone in the team, also an Owner. So this takes

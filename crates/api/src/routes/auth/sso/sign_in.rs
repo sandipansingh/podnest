@@ -19,7 +19,7 @@ use podnest_actions::{
     Actor, ActorKind, Change, Target,
     areas::{
         password::strict_teams,
-        sso::{Settings, account_names, open, target},
+        sso::{JOIN_ROLE, Settings, account_names, join_role, open, target},
         two_factor::team::{before_joining, required_of},
     },
     instance_team, record,
@@ -27,7 +27,9 @@ use podnest_actions::{
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{invites, linked_accounts, members, scim_users, sessions, sso_connections, users},
+    entities::{
+        invites, linked_accounts, members, roles, scim_users, sessions, sso_connections, users,
+    },
     kinds::SsoKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -360,7 +362,8 @@ async fn finish(
     let done_with_it = cookie(row.kind, "");
     let result = async {
         let who = ask_provider(state, &row, &settings, waiting.step, said).await?;
-        let admitted = admit(state, &row, &who, waiting.purpose, ip.known(), visitor).await;
+        let admitted =
+            admit(state, &row, &settings, &who, waiting.purpose, ip.known(), visitor).await;
         admitted.map_err(|problem| (problem, None))
     };
     let (problem, reason) = match result.await {
@@ -458,6 +461,7 @@ enum Admitted {
 async fn admit(
     state: &AppState,
     row: &sso_connections::Model,
+    settings: &Settings,
     who: &Who,
     purpose: Purpose,
     ip: Option<IpAddr>,
@@ -480,7 +484,7 @@ async fn admit(
             Admitted::Connected
         }
         Purpose::SignIn { invite } => {
-            let user_id = recognize(&tx, row, who, invite, ip, now).await?;
+            let user_id = recognize(&tx, row, settings, who, invite, ip, now).await?;
             let actor = Actor::person(&user_id, ip);
             let change = Change { after: json!({ "connection": row.name }), ..Default::default() };
             let strict = strict_teams(&*tx, &user_id).await?;
@@ -534,6 +538,7 @@ async fn connect(
 async fn recognize(
     tx: &WriteTx,
     row: &sso_connections::Model,
+    settings: &Settings,
     who: &Who,
     invite: Option<String>,
     ip: Option<IpAddr>,
@@ -609,7 +614,15 @@ async fn recognize(
             user.id
         }
         None => {
-            let invite = invite.ok_or(Problem::Unknown)?;
+            // Only for an email that has no account yet. With one, it could be somebody whom the
+            // team has removed, or somebody else who made the account.
+            let role = match (&invite, settings.get(JOIN_ROLE)) {
+                (None, Some(role)) => join_role(tx, &row.team_id, role.expose()).await?,
+                _ => None,
+            };
+            if invite.is_none() && role.is_none() {
+                return Err(Problem::Unknown);
+            }
             if known.is_some() {
                 return Err(Problem::Taken);
             }
@@ -623,7 +636,11 @@ async fn recognize(
             })
             .exec_without_returning(&**tx)
             .await?;
-            join(tx, &invite, &user_id, ip, now).await?;
+            match (&invite, role) {
+                (Some(invite), _) => join(tx, invite, &user_id, ip, now).await?,
+                (None, Some(role)) => join_without_invite(tx, row, &role, &user_id, ip).await?,
+                (None, None) => return Err(Problem::Unknown),
+            }
             user_id
         }
     };
@@ -673,6 +690,29 @@ async fn join(
     let after = json!({ "email": invite.email, "role_id": invite.role_id });
     let change = Change { after, ..Default::default() };
     record(tx, &Actor::person(user_id, ip), "invites.accept", &target, &change).await?;
+    Ok(())
+}
+
+async fn join_without_invite(
+    tx: &WriteTx,
+    row: &sso_connections::Model,
+    role: &roles::Model,
+    user_id: &str,
+    ip: Option<IpAddr>,
+) -> Result<(), Problem> {
+    before_joining(tx, &row.team_id, user_id).await?;
+    members::Entity::insert(members::ActiveModel {
+        id: Set(new_id("mbr")),
+        team_id: Set(row.team_id.clone()),
+        user_id: Set(user_id.to_owned()),
+        role_id: Set(role.id.clone()),
+        ..Default::default()
+    })
+    .exec_without_returning(&**tx)
+    .await?;
+    let after = json!({ "connection": row.name, "role": role.name, "role_id": role.id });
+    let change = Change { after, ..Default::default() };
+    record(tx, &Actor::person(user_id, ip), "sso.join", &about(row, user_id), &change).await?;
     Ok(())
 }
 

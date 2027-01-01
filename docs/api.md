@@ -112,6 +112,10 @@ back together with its database, and after that until automatic deploys are resu
 - **Your own name and email:** `PATCH /me` changes the name. `POST /me/email` sends a code to the new
   address and gives a `ticket`. It needs a sign-in from the last 10 minutes. The ticket and the code
   go to `POST /me/email/confirm` within 15 minutes.
+- **Joining with a company login:** `join_role_id` of a company login is the role of people who sign
+  in there for the first time without an invite. It is empty at first, so they need one. Only an
+  email counts that the provider has checked, of one of its domains, and that has no account here.
+  It cannot be a role with every right, or a domain of a public mail service.
 - **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
   first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
   shows where it sends emails. It needs every right in the first team. If the settings of that target
