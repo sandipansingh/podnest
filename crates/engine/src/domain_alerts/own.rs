@@ -115,9 +115,15 @@ pub async fn check(engine: &Engine) -> Result<()> {
                 (None, Some(alert)) => {
                     close(&cx.db, &*cx.clock, alert, Some(&fine(engine, rule, server))).await?;
                 }
-                (Some(names), None) => {
-                    let count = names.values().filter(|since| now - **since >= HOUR).count();
-                    if count == 0 {
+                (Some(names), alert) => {
+                    let ready = names.values().map(|since| since + HOUR).filter(|at| *at <= now);
+                    let count = ready.clone().count();
+                    // More may have joined since the team was told.
+                    let is_new = alert.is_none_or(|alert| {
+                        let told_at = alert.opened_at;
+                        now - told_at >= DAY && ready.clone().any(|at| at > told_at)
+                    });
+                    if count == 0 || !is_new {
                         continue;
                     }
                     let why = if engine.config.tls_internal { INTERNAL } else { PORTS };
@@ -127,9 +133,12 @@ pub async fn check(engine: &Engine) -> Result<()> {
                         _ => of_apps(count, &server.name, why),
                     };
                     let wrong = notice(cx, rule, Level::Error, title, text);
+                    if let Some(alert) = alert {
+                        close(&cx.db, &*cx.clock, alert, None).await?;
+                    }
                     open(&cx.db, &*cx.clock, &team, rule, subject, &wrong).await?;
                 }
-                _ => {}
+                (None, None) => {}
             }
         }
     }

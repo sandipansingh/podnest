@@ -120,3 +120,50 @@ fn a_certificate_that_never_comes_is_told_too() {
         assert_eq!(world.told_of("server.certificate_ok").await.len(), 1);
     });
 }
+
+/// One address that never gets a certificate must not hide that the others lose theirs.
+#[test]
+fn more_apps_without_a_certificate_are_told_again_but_once_a_day() {
+    run(async {
+        let world = World::new().await;
+        world.wants(json!(["server.*"])).await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        let mut tries = 0;
+        while world.certificate("shop.apps.test").await.is_none() {
+            tries += 1;
+            assert!(tries < 60, "no certificate");
+            sleep(Duration::from_millis(250)).await;
+        }
+        // Caddy does not know this one, as if Let's Encrypt refused it.
+        app.domain("a.b.apps.test").await;
+        let told = async || {
+            let told = world.told_of("server.apps_certificate").await;
+            let texts = told.iter().map(|told| told["text"].as_str().unwrap().to_owned());
+            texts.collect::<Vec<_>>()
+        };
+        looks(&world, 3).await;
+        assert_eq!(told().await.len(), 1);
+
+        // The other one joins when Caddy's certificate gets old, after about 10 hours.
+        looks(&world, 40).await;
+        assert_eq!(told().await.len(), 1, "it is less than a day since the last message");
+        looks(&world, 10).await;
+        let all = told().await;
+        assert_eq!(all.len(), 2);
+        assert!(all[1].contains("2 addresses"), "{all:?}");
+        assert_eq!(open(&world).await, ["server.apps_certificate"]);
+
+        looks(&world, 60).await;
+        assert_eq!(told().await.len(), 2, "nothing new joined");
+        app.domain("c.d.apps.test").await;
+        looks(&world, 2).await;
+        assert_eq!(told().await.len(), 2, "it may just be new");
+        looks(&world, 1).await;
+        let all = told().await;
+        assert_eq!(all.len(), 3);
+        assert!(all[2].contains("3 addresses"), "{all:?}");
+        assert_eq!(world.told_of("server.certificate_ok").await.len(), 0);
+    });
+}
