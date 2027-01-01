@@ -227,6 +227,14 @@ test('the build keeps the movement of the pictures readable for browsers', () =>
   assert.doesNotMatch(css, /animation:[^;}]*view\(/);
 });
 
+test('words that light up while scrolling do not make Safari draw the page again', () => {
+  const script = readFileSync(join(root, 'src/scripts/site.ts'), 'utf8');
+  const read = script.slice(script.indexOf("all('[data-read]')"), script.indexOf('// On the other pages'));
+  assert.doesNotMatch(read, /style\.opacity/);
+  assert.match(read, /toggle\('reads'/);
+  assert.match(readFileSync(join(root, 'src/styles/site.css'), 'utf8'), /\.reads \{[^}]*will-change: transform/);
+});
+
 test('every page offers favicon.ico as its only tab icon', () => {
   for (const file of htmlFiles()) assert.doesNotMatch(readFileSync(file, 'utf8'), /<link[^>]*href="\/favicon\.svg/, relative(dist, file));
 });
