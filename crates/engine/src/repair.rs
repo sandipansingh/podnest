@@ -213,10 +213,14 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         found.service.server_id = server_id.to_owned();
         let started = async {
             let row = deploy::renew_for(engine, &found, row, &missing).await?;
-            deploy::start_these(engine, &found, &row, &missing, &held).await
+            let started = deploy::start_these(engine, &found, &row, &missing, &held).await;
+            // Also after an error, because some of the containers may run.
+            let off = deploy::stop_if_off(engine, &*host, &row).await?;
+            started.map(|_| off)
         };
         match started.await {
-            Ok(_) => report.started.push(row.id.clone()),
+            Ok(true) => {}
+            Ok(false) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
             Err(error) => tracing::error!("{} is live but cannot start: {error}", row.id),
         }

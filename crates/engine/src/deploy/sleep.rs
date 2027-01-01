@@ -5,6 +5,7 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use podnest_actions::areas::{
     app_sleep::is_asleep,
+    backups::is_going_back,
     deploys::{RUNNING, is_stopped, switch_group},
     services::{AppSettings, Found},
 };
@@ -50,6 +51,26 @@ pub(crate) async fn stop_version(host: &dyn Host, row: &deploys::Model) -> Resul
     });
     let stopped: Result<Vec<bool>> = join_all(stops).await.into_iter().collect();
     Ok(stopped?.contains(&true))
+}
+
+/// For those who start a live version without waiting in line with the switches of its app. Whoever
+/// stops the app does not wait for them, and may have found nothing that runs yet. So they ask again
+/// when it runs: it stops if a person stopped or deleted the app meanwhile, or if the app goes back
+/// with its database, which nobody may write to now. Returns whether it is off.
+pub(crate) async fn stop_if_off(
+    engine: &Engine,
+    host: &dyn Host,
+    row: &deploys::Model,
+) -> Result<bool> {
+    let (db, id) = (engine.cx.db.read(), &row.service_id);
+    let service = services::Entity::find_by_id(id).one(db).await?;
+    let off = service.is_none_or(|service| service.deleted_at.is_some())
+        || is_stopped(db, id).await?
+        || is_going_back(db, id).await?;
+    if off {
+        stop_version(host, row).await?;
+    }
+    Ok(off)
 }
 
 async fn stop_one(host: &dyn Host, name: &str, time: Duration) -> Result<()> {

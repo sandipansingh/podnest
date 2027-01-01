@@ -75,7 +75,7 @@ pub(crate) use ports::is_busy;
 pub use rollback::rollback;
 pub(crate) use rollback::wake;
 pub use sleep::sleep_later;
-pub(crate) use sleep::{GRACE_MS, stop_container, stop_time, stop_version};
+pub(crate) use sleep::{GRACE_MS, stop_container, stop_if_off, stop_time, stop_version};
 pub(crate) use stores::{newer_env, renew, renew_for, save_newer};
 pub use switch::switch_to;
 pub use upload::remove_old as remove_old_uploads;

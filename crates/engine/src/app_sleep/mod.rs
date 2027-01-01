@@ -271,12 +271,9 @@ async fn wake_up(engine: &Engine, job: &Job) -> Result<()> {
         },
         _ => Ok(()),
     };
-    // The way back stops every version once, and this one may have started right after that.
-    if is_going_back(db, id).await?
-        && let Some(live) = &service.live_deploy_id
-    {
+    if let Some(live) = &service.live_deploy_id {
         let row = deploy::find(engine, live).await?;
-        deploy::stop_version(&*engine.host(&service.server_id).await?, &row).await?;
+        deploy::stop_if_off(engine, &*engine.host(&service.server_id).await?, &row).await?;
     }
     engine.apply_routes(&service.server_id).await?;
     woken
