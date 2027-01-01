@@ -35,7 +35,7 @@ A database gets 1 GB of memory unless you choose another limit.
 | [Access from the internet](/docs/databases/access/) | Opening it to programs elsewhere, and changing the password |
 | [Backups](/docs/databases/backups/) | Copies by hand or on a schedule |
 | [Restore and checks](/docs/databases/restore/) | Bringing data back, and knowing that a backup works |
-| [Where backups are kept](/docs/databases/backup-stores/) | A folder, S3, SFTP or WebDAV |
+| [Where backups are kept](/docs/databases/backup-stores/) | A folder, S3, SFTP, WebDAV, Azure or Google Drive |
 
 A database can also be stopped, started and restarted from its page.
 
