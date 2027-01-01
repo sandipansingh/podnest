@@ -24,13 +24,15 @@ use super::addresses::Renamed;
 use crate::{
     Cx,
     areas::{
+        app_sleep,
         compose::{Content, Project, StackSettings},
         databases::{APPLY, password_place},
-        deploy_keys, deploy_waits,
+        deploy_keys, deploy_times, deploy_waits, disk,
         env_vars::{open, place},
-        gate, notes, ports,
+        gate, git_polls, image_updates, log_export, notes, old_logs, ports, previews, request_logs,
+        self_heal,
         services::{free_slug, open_dockerfile, seal_dockerfile},
-        site_rules,
+        site_rules, spread,
         volumes::{file_content, save_file},
     },
 };
@@ -132,6 +134,16 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
             warnings.push(format!("The ports that \"{name}\" opens on the server stay with it."));
         }
     }
+    for service in copied.clone() {
+        let off = off_in_copy(tx, &service.id).await?;
+        if !off.is_empty() {
+            warnings.push(format!(
+                "These are off in the copy of \"{}\": {}. Switch on there what you need.",
+                service.name,
+                off.join(", ")
+            ));
+        }
+    }
     let files = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.is_in(ids.clone()))
         .filter(volumes::Column::DeletedAt.is_null())
@@ -155,6 +167,24 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
         warnings.push("Backup plans are not copied.".to_owned());
     }
     Ok(warnings)
+}
+
+/// What the original does and its copy does not. Each of these sends data somewhere, keeps data of
+/// visitors, takes the app offline, or makes more of it, so a person decides it for each app.
+async fn off_in_copy(tx: &WriteTx, id: &str) -> Result<Vec<&'static str>> {
+    let db = &**tx;
+    let previews = previews::Wanted::read(db, id).await?;
+    let updates = image_updates::wanted(db, id).await?.mode;
+    let all = [
+        (app_sleep::of(db, id).await?.is_some(), "sleep without visitors"),
+        (!spread::copies_of(db, id).await?.is_empty(), "copies on other servers"),
+        (previews.pulls || previews.branches.on, "previews"),
+        (updates != image_updates::Mode::Off, "looking for a new image"),
+        (request_logs::is_on(db, id).await?, "the request log"),
+        (old_logs::of(db, id).await?.is_some_and(|keep| keep.on), "keeping older logs"),
+        (!log_export::of(db, id).await?.is_empty(), "sending its log to other places"),
+    ];
+    Ok(all.into_iter().filter(|(on, _)| *on).map(|(_, what)| what).collect())
 }
 
 /// One run of copying. First everything is copied, then `finish` writes the env vars, because only
@@ -253,6 +283,10 @@ impl Copy {
         site_rules::copy(cx, tx, &old.id, id).await?;
         deploy_waits::copy(tx, &old.id, id).await?;
         deploy_keys::copy(cx, tx, &old.id, id).await?;
+        deploy_times::copy(tx, &old.id, id).await?;
+        git_polls::copy(tx, &old.id, id).await?;
+        self_heal::copy(tx, &old.id, id).await?;
+        disk::copy(cx, tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
         if let Some(scope) = self.scopes.last_mut() {
             scope.own = own;
