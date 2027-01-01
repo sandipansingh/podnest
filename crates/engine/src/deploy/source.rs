@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, path::Path};
 use podnest_actions::{
     areas::{
         connections::{find_in_team, open},
+        deploy_keys,
         git::fits,
         previews::is_fork,
         services::{BaseImage, Found, PrivateSubmodule, SourceSpec},
@@ -23,7 +24,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     build::{
-        Access, BuildRequest, Builder, Commit, LIMIT, Method, commits, fetch, is_on, newest, tags,
+        Access, BuildRequest, Builder, Commit, LIMIT, Method, Repository, SshKey, commits, fetch,
+        host_key, is_on, newest, tags,
     },
     git,
     host::{
@@ -275,7 +277,7 @@ pub async fn get(
 /// The branch or tag through which the service follows a commit. `None` means that it does not. The
 /// name is empty for the repository's main branch.
 pub(crate) async fn followed(
-    url: &Secret,
+    url: &Repository,
     source: &SourceSpec,
     commit: &str,
     reach: Reach,
@@ -292,7 +294,7 @@ pub(crate) async fn followed(
 /// The commits of the tags that a service follows, the highest version first. If the service also
 /// names a branch, only tags on that branch count.
 pub(crate) async fn fitting_tags(
-    url: &Secret,
+    url: &Repository,
     source: &SourceSpec,
     pattern: &str,
     reach: Reach,
@@ -322,7 +324,11 @@ pub(crate) async fn reach(engine: &Engine, found: &Found) -> Result<Reach> {
 
 /// Where Git finds the code. For a private repository it holds a token, which may last only an
 /// hour, so ask again for each deploy. `build` keeps it away from logs and command lines.
-pub(crate) async fn address(engine: &Engine, found: &Found, source: &SourceSpec) -> Result<Secret> {
+pub(crate) async fn address(
+    engine: &Engine,
+    found: &Found,
+    source: &SourceSpec,
+) -> Result<Repository> {
     let repo = source.repo.as_deref().unwrap_or_default();
     match (source.kind, &source.connection_id) {
         (SourceKind::Git | SourceKind::Github, Some(id)) => {
@@ -332,11 +338,43 @@ pub(crate) async fn address(engine: &Engine, found: &Found, source: &SourceSpec)
                     "source",
                     format!("The connection has no repository \"{repo}\"."),
                 )),
-                url => url,
+                url => url.map(Into::into),
             }
         }
-        (SourceKind::Git, None) => Ok(repo.into()),
-        (SourceKind::Github, None) => Ok(format!("https://github.com/{repo}.git").into()),
+        (SourceKind::Git, None) => {
+            let key = deploy_key(engine, found, source).await?;
+            Ok(Repository { url: repo.into(), key })
+        }
+        (SourceKind::Github, None) => {
+            Ok(Secret::from(format!("https://github.com/{repo}.git")).into())
+        }
         (SourceKind::Image | SourceKind::Upload | SourceKind::Inline, _) => Err(Error::NotBuiltYet),
     }
+}
+
+/// The key that a person made for this address. At the first use, it also remembers the key of the
+/// Git server. Without a key, `build` says what to do.
+async fn deploy_key(engine: &Engine, found: &Found, source: &SourceSpec) -> Result<Option<SshKey>> {
+    let id = &found.service.id;
+    if !source.is_over_ssh() {
+        return Ok(None);
+    }
+    let Some(key) = deploy_keys::of(engine.cx.db.read(), id).await? else { return Ok(None) };
+    if !key.is_for(source) {
+        let message = format!(
+            "The deploy key is for {}, and the app has another address now. Remove the key in the \
+             settings, make a new one and add it at the Git host.",
+            key.repo
+        );
+        return Err(Error::invalid("source", message));
+    }
+    let private = key.private(&engine.cx, id)?;
+    let host_key = match key.host_key {
+        Some(known) => known,
+        None => {
+            let shown = host_key(&key.repo.into(), reach(engine, found).await?).await?;
+            deploy_keys::remember_host(&engine.cx, id, &key.public_key, &shown).await?
+        }
+    };
+    Ok(Some(SshKey { private, host_key }))
 }

@@ -1604,11 +1604,15 @@ async fn what_podnest_saw_is_forgotten_and_what_a_person_chose_goes_along() {
             all.setting(format!("{key}:{}", all.app), json!({})).await;
         }
         all.setting(format!("git_polls:{}", all.app), json!(15)).await;
+        all.setting(format!("deploy_keys:{}", all.app), json!({ "sealed": "v1:x" })).await;
+        let stays = all.look().await.stays;
+        assert!(stays.iter().any(|one| one.contains("deploy keys")), "{stays:?}");
         all.go(all.away()).await;
         for (key, stays) in [
             ("hole_watch_app", false),
             ("image_seen", false),
             ("git_polls_looked", false),
+            ("deploy_keys", false),
             ("git_polls", true),
             ("self_heal", true),
             ("self_heal_seen", true),

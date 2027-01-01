@@ -31,15 +31,18 @@ pub(crate) mod output;
 mod private;
 mod railpack;
 mod source;
+mod ssh;
 mod static_site;
 mod upload;
 
 pub use access::Access;
 pub(crate) use buildkit::IMAGE as BUILDKIT_IMAGE;
 pub use source::{
-    Commit, Heads, commits, differ, fetch, heads, history, is_on, newest, says_skip, tags,
+    Commit, Heads, Repository, commits, differ, fetch, heads, history, is_on, newest, says_skip,
+    tags,
 };
 pub(crate) use source::{file, folder};
+pub use ssh::{SshKey, host_key};
 pub(crate) use static_site::{DOCKERFILE as STATIC_DOCKERFILE, caddyfile as static_caddyfile};
 pub use upload::{LARGEST_UPLOAD, unpack};
 

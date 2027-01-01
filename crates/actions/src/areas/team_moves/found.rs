@@ -34,7 +34,8 @@ use crate::{
 ///
 /// What `hole_watch` found names the server, also an earlier one. The next check finds it again, and
 /// tells the new team.
-const CUT_SETTINGS: [&str; 9] = [
+const CUT_SETTINGS: [&str; 10] = [
+    DEPLOY_KEYS,
     "log_export",
     "domain_records",
     IMAGE_UPDATES,
@@ -46,6 +47,8 @@ const CUT_SETTINGS: [&str; 9] = [
     "hole_watch_app",
 ];
 const IMAGE_UPDATES: &str = "image_updates";
+/// It opens code of the old team.
+const DEPLOY_KEYS: &str = "deploy_keys";
 
 /// How the notes of `pending_changes` begin, followed by the ID of a version and of its service.
 const NOTES: [&str; 2] = ["asked_with:", "storage_of:"];
@@ -607,6 +610,15 @@ impl Found {
             all.push(format!(
                 "{} came from a template of this team, and gets no more updates from it.",
                 made.join(", ")
+            ));
+        }
+        let keys = self.settings.iter().filter(|(name, ..)| name == DEPLOY_KEYS);
+        let keys: Vec<_> = keys.map(|(_, id, _)| self.name_of(id)).collect();
+        if !keys.is_empty() {
+            all.push(format!(
+                "The deploy keys of {} are deleted. The new team has to make its own before the \
+                 next deploy.",
+                keys.join(", ")
             ));
         }
         if self.settings.iter().any(|(name, _, _)| name == "old_logs") {

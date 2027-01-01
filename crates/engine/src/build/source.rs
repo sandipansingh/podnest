@@ -4,7 +4,6 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     io::{Read, Seek, Write},
-    net::IpAddr,
     os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     process::Stdio,
@@ -23,6 +22,7 @@ use url::Url;
 use super::{
     gate::{self, Gate},
     lfs::{Pointer, Store, Total, names},
+    ssh::{self, Ssh, SshKey},
 };
 
 /// A clone that takes longer than this hangs.
@@ -50,11 +50,49 @@ pub struct Commit {
     pub in_lfs: bool,
 }
 
+/// Where a repository is, with what opens it.
+#[derive(Clone, Debug)]
+pub struct Repository {
+    /// May hold a token.
+    pub url: Secret,
+    /// Only for an address that uses SSH.
+    pub key: Option<SshKey>,
+}
+
+impl From<Secret> for Repository {
+    fn from(url: Secret) -> Self {
+        Self { url, key: None }
+    }
+}
+
+/// The same, borrowed. An address alone is enough for what needs no key.
+#[derive(Clone, Copy)]
+pub struct At<'a> {
+    url: &'a Secret,
+    key: Option<&'a SshKey>,
+}
+
+impl<'a> From<&'a Secret> for At<'a> {
+    fn from(url: &'a Secret) -> Self {
+        Self { url, key: None }
+    }
+}
+
+impl<'a> From<&'a Repository> for At<'a> {
+    fn from(Repository { url, key }: &'a Repository) -> Self {
+        Self { url, key: key.as_ref() }
+    }
+}
+
 /// The newest commit of a branch, or of the repository's main branch.
 ///
 /// `reach` says what the team that gave the address may connect to.
-pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<Commit> {
-    let remote = Remote::parse(url)?;
+pub async fn newest<'a>(
+    url: impl Into<At<'a>>,
+    branch: Option<&str>,
+    reach: Reach,
+) -> Result<Commit> {
+    let remote = Remote::at(url.into())?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let wanted = match branch {
@@ -107,8 +145,8 @@ fn too_long(what: &str) -> Error {
 }
 
 /// Every branch with its newest commit.
-pub async fn heads(url: &Secret, reach: Reach) -> Result<Heads> {
-    let remote = Remote::parse(url)?;
+pub async fn heads<'a>(url: impl Into<At<'a>>, reach: Reach) -> Result<Heads> {
+    let remote = Remote::at(url.into())?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let args = ["ls-remote", "--symref", "--", &remote.address, "HEAD", "refs/heads/*"];
@@ -127,8 +165,8 @@ pub async fn heads(url: &Secret, reach: Reach) -> Result<Heads> {
 }
 
 /// The commits of all tags, the highest version first. `v2-rc1` comes after `v2`.
-pub async fn tags(url: &Secret, reach: Reach) -> Result<Vec<Commit>> {
-    let remote = Remote::parse(url)?;
+pub async fn tags<'a>(url: impl Into<At<'a>>, reach: Reach) -> Result<Vec<Commit>> {
+    let remote = Remote::at(url.into())?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let args = ["-c", "versionsort.suffix=-", "ls-remote", "--tags", "--sort=-version:refname"];
@@ -160,19 +198,34 @@ pub async fn tags(url: &Secret, reach: Reach) -> Result<Vec<Commit>> {
 ///
 /// Git servers such as GitHub also give out the commits of forks under the address of the original
 /// repository, so a commit that can be fetched may come from a stranger.
-pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str, reach: Reach) -> Result<bool> {
+pub async fn is_on<'a>(
+    url: impl Into<At<'a>>,
+    branch: Option<&str>,
+    commit: &str,
+    reach: Reach,
+) -> Result<bool> {
+    let url = url.into();
     let newest = newest(url, branch, reach).await?;
     Ok(newest.id == commit || history(url, &newest.id, reach).await?.contains(commit))
 }
 
 /// All commits of a branch, or of the repository's main branch.
-pub async fn commits(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<HashSet<String>> {
+pub async fn commits<'a>(
+    url: impl Into<At<'a>>,
+    branch: Option<&str>,
+    reach: Reach,
+) -> Result<HashSet<String>> {
+    let url = url.into();
     history(url, &newest(url, branch, reach).await?.id, reach).await
 }
 
 /// This commit and all before it.
-pub async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet<String>> {
-    let remote = Remote::parse(url)?;
+pub async fn history<'a>(
+    url: impl Into<At<'a>>,
+    newest: &str,
+    reach: Reach,
+) -> Result<HashSet<String>> {
+    let remote = Remote::at(url.into())?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let steps = async {
@@ -190,8 +243,8 @@ pub async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet
 
 /// Whether the files of two commits differ in one of these places. They are written as in Git, and
 /// a `!` in front leaves one out. A `/` in front changes nothing, because all start at the top.
-pub async fn differ(
-    url: &Secret,
+pub async fn differ<'a>(
+    url: impl Into<At<'a>>,
     old: &str,
     new: &str,
     places: &[String],
@@ -204,7 +257,7 @@ pub async fn differ(
             None => format!(":(glob){}", place.trim_start_matches('/')),
         })
         .collect();
-    let remote = Remote::parse(url)?;
+    let remote = Remote::at(url.into())?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let steps = async {
@@ -228,8 +281,8 @@ const SKIP: [&str; 3] = ["--grep=[skip ci]", "--grep=[ci skip]", "--grep=[skip d
 /// Whether a commit says that it is not to be deployed.
 ///
 /// Git looks for that itself, because whoever can push decides how long a message is.
-pub async fn says_skip(url: &Secret, commit: &str, reach: Reach) -> Result<bool> {
-    let remote = Remote::parse(url)?;
+pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -> Result<bool> {
+    let remote = Remote::at(url.into())?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let steps = async {
@@ -255,15 +308,15 @@ async fn empty(git: &Git<'_>) -> Result<(), GitFailure> {
 
 /// Gets the files of one commit, without its history. `into` is an empty folder.
 ///
-/// Submodules are fetched like a stranger would: without the token, without SSH keys, and never from
+/// Submodules are fetched like a stranger would: without the token, without the deploy key, and never from
 /// a private network. Whoever can push to this repository, or open a pull request, chooses their
 /// addresses, and could otherwise read everything else that Podnest can. Only `private`, the
 /// addresses that a person allowed, are fetched with the sign-in that each of them holds.
 ///
 /// `url` is `https://`, `http://`, `ssh://` or `user@host:path`, and may hold a token.
 /// `commit` is the full hash. Neither the token nor the address appears in an error.
-pub async fn fetch(
-    url: &Secret,
+pub async fn fetch<'a>(
+    url: impl Into<At<'a>>,
     commit: &str,
     into: &Path,
     reach: Reach,
@@ -272,7 +325,7 @@ pub async fn fetch(
     if !matches!(commit.len(), 40 | 64) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::invalid("commit", "The commit must be a full commit hash."));
     }
-    let remote = Remote::parse(url)?;
+    let remote = Remote::at(url.into())?;
     let git = Git::new(&remote, into, reach).await?;
 
     let steps = async {
@@ -574,7 +627,7 @@ fn empty_folder(root: &Path, path: &str) -> Result<PathBuf> {
 }
 
 /// A Git address split into what may be seen and what may not.
-struct Remote {
+pub(super) struct Remote {
     address: String,
     config: Secret,
     /// The header that signs in, which is also in `config`.
@@ -583,11 +636,17 @@ struct Remote {
     exact: bool,
     hidden: Vec<String>,
     /// Host and port, if it is reached with SSH.
-    ssh: Option<(String, u16)>,
+    pub(super) ssh: Option<(String, u16)>,
+    /// What signs in with SSH. Nothing that the code names ever gets it.
+    key: Option<SshKey>,
 }
 
 impl Remote {
-    fn parse(url: &Secret) -> Result<Self> {
+    fn at(At { url, key }: At) -> Result<Self> {
+        Ok(Self { key: key.cloned(), ..Self::parse(url)? })
+    }
+
+    pub(super) fn parse(url: &Secret) -> Result<Self> {
         let wrong = || Error::invalid("source", "This is not a Git address Podnest can use.");
         let text = url.expose();
         let Ok(mut parsed) = Url::parse(text) else {
@@ -607,6 +666,7 @@ impl Remote {
                 exact: false,
                 hidden: vec![],
                 ssh: Some((name.into(), 22)),
+                key: None,
             });
         };
         if !matches!(parsed.scheme(), "https" | "http" | "ssh") {
@@ -627,6 +687,7 @@ impl Remote {
             exact: false,
             hidden: vec![text.into()],
             ssh,
+            key: None,
         };
         let has_login = !parsed.username().is_empty() || parsed.password().is_some();
         if matches!(parsed.scheme(), "https" | "http") && has_login {
@@ -710,6 +771,7 @@ impl Remote {
             exact: self.exact,
             hidden: self.hidden.clone(),
             ssh: None,
+            key: None,
         }
     }
 
@@ -738,7 +800,7 @@ struct Git<'a> {
     reach: Reach,
     gate: Gate,
     /// What Git uses for SSH. Without it, SSH is switched off.
-    ssh: Option<String>,
+    ssh: Option<Ssh>,
 }
 
 impl<'a> Git<'a> {
@@ -753,7 +815,14 @@ impl<'a> Git<'a> {
             Some((host, port)) => {
                 // The first one that answers, because SSH gets only one.
                 let found = gate::connect(reach, host, *port).await.map_err(unreachable)?;
-                Some(ssh_command(host, *port, found.peer_addr()?.ip()))
+                let key = remote.key.as_ref().ok_or_else(|| {
+                    Error::invalid(
+                        "source",
+                        "This address uses SSH, which needs a deploy key. Make one in the \
+                         settings, under Deploy key.",
+                    )
+                })?;
+                Some(Ssh::new(key, *port, found.peer_addr()?.ip())?)
             }
         };
         Ok(Self { config, folder, remote, reach, gate, ssh })
@@ -763,7 +832,9 @@ impl<'a> Git<'a> {
         let mut command = Command::new("git");
         command.env_clear();
         if let Some(ssh) = &self.ssh {
-            command.env("GIT_SSH_COMMAND", ssh).env("GIT_ALLOW_PROTOCOL", "https:http:ssh");
+            command
+                .env("GIT_SSH_COMMAND", &ssh.command)
+                .env("GIT_ALLOW_PROTOCOL", "https:http:ssh");
         } else {
             command.env("GIT_ALLOW_PROTOCOL", "https:http");
         }
@@ -878,18 +949,16 @@ impl<'a> Git<'a> {
     }
 
     fn failure(&self, text: String) -> GitFailure {
-        GitFailure { text, problem: self.gate.problem(), may_quote: self.reach.first_team }
+        GitFailure {
+            text,
+            problem: self.gate.problem(),
+            may_quote: self.reach.first_team,
+            over_ssh: self.ssh.is_some(),
+        }
     }
 }
 
-/// Every connection goes to the one address that was checked, whatever host is asked for.
-fn ssh_command(host: &str, port: u16, ip: IpAddr) -> String {
-    // The name under which SSH keeps the server's key. With an alias it leaves out the port.
-    let name = if port == 22 { host.to_owned() } else { format!("[{host}]:{port}") };
-    format!("ssh -F none -o BatchMode=yes -o HostName={ip} -o 'HostKeyAlias={name}'")
-}
-
-fn unreachable(problem: Unreachable) -> Error {
+pub(super) fn unreachable(problem: Unreachable) -> Error {
     let message = match problem.refusal("The Git server") {
         Some(refusal) => refusal.public_message(),
         None => "The Git server could not be reached. Check the address.".into(),
@@ -903,6 +972,7 @@ struct GitFailure {
     problem: Option<Unreachable>,
     /// Others could use Git's words to read what Podnest can reach and they cannot.
     may_quote: bool,
+    over_ssh: bool,
 }
 
 impl GitFailure {
@@ -935,6 +1005,11 @@ impl GitFailure {
                 "commit",
                 format!("The commit {short} is not in the repository any more."),
             );
+        }
+        if self.over_ssh
+            && let Some(error) = ssh::explain(&text)
+        {
+            return error;
         }
         let no_access = [
             "authentication failed",
@@ -1239,18 +1314,12 @@ mod tests {
     }
 
     #[test]
-    fn ssh_goes_only_to_the_address_that_was_checked() {
+    fn an_ssh_address_names_its_server() {
         let ssh = |url: &str| parse(url).ssh.unwrap();
         assert_eq!(ssh("git@git.test:a/b.git"), ("git.test".into(), 22));
         assert_eq!(ssh("ssh://git@git.test:2222/a.git"), ("git.test".into(), 2222));
         assert_eq!(ssh("ssh://git@[2606:4700::1]/a.git"), ("2606:4700::1".into(), 22));
         assert!(parse("https://git.test/a.git").ssh.is_none());
-        assert_eq!(
-            ssh_command("git.test", 22, "1.2.3.4".parse().unwrap()),
-            "ssh -F none -o BatchMode=yes -o HostName=1.2.3.4 -o 'HostKeyAlias=git.test'"
-        );
-        let other_port = ssh_command("git.test", 2222, "1.2.3.4".parse().unwrap());
-        assert!(other_port.ends_with(" -o 'HostKeyAlias=[git.test]:2222'"), "{other_port}");
         // Git gives the command to a shell.
         for url in ["ssh://git@a$(id)/b.git", "ssh://git@a;id/b.git", "git@a`id`:b.git"] {
             assert!(Remote::parse(&url.into()).is_err(), "{url}");
