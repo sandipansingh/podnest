@@ -98,7 +98,7 @@ ask "SELECT CONCAT('the user ', user, '@', host) FROM mysql.user
 "#;
 /// Takes out what only the server that made the file can do: its own names for the database and for
 /// users, and its place among replicas. Those are on lines of their own, never beside rows.
-const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
+pub(super) const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
     -e '/^\/\*M?!999999\\- enable the sandbox mode/d' \
     -e '/^SET @@GLOBAL.GTID_PURGED/,/;[[:space:]]*$/d' \
     -e '/^SET (@MYSQLDUMP_TEMP_LOG_BIN|@@SESSION.SQL_LOG_BIN)/d' \

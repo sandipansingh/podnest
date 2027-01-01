@@ -858,6 +858,47 @@ test('a file becomes a backup of a database', async ({ browserName, page, podnes
   expect(sent).toEqual([`sto_1: ${body}`, `sto_1: ${body}`])
 })
 
+test('a file goes into one database of a project', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await standIn(page, { services: [shop] })
+  const databases = [
+    { name: 'db', engine: 'PostgreSQL' },
+    { name: 'wp', engine: 'MariaDB' },
+  ]
+  await page.route(/\/api\/v1\/compose\/svc_5\/databases$/, (route) =>
+    route.fulfill({ json: { items: databases, next: null } }),
+  )
+  await page.route(/\/api\/v1\/compose\/svc_5\/services$/, (route) =>
+    route.fulfill({ json: { items: [], next: null } }),
+  )
+  const sent: string[] = []
+  await page.route(/\/api\/v1\/databases\/svc_5\/backup-from-file/, async (route) => {
+    const { searchParams } = new URL(route.request().url())
+    if (searchParams.get('plan') === 'true') {
+      const warnings = [`The data in ${searchParams.get('part')} in shop does not change yet.`]
+      return route.fulfill({
+        json: { plan_id: null, change: { before: null, after: {}, warnings } },
+      })
+    }
+    sent.push(`${searchParams.get('part')}, ${searchParams.get('database')}`)
+    return route.fulfill({ json: { id: 'bkp_3', audit_event_id: 'evt_1' } })
+  })
+  await page.goto(`${podnest.url}/compose/svc_5/backups`)
+  await page.getByRole('button', { name: 'Load a file' }).click()
+  const form = page.getByRole('dialog')
+  await expect(form).toContainText('The data in db in shop does not change yet.')
+  await expect(form).toContainText('pg_dump')
+  await form.getByLabel('Into which database').selectOption('wp (MariaDB)')
+  await expect(form).toContainText('The data in wp in shop does not change yet.')
+  await expect(form).toContainText('mysqldump')
+  await form.getByLabel('Name inside the server').fill(' blog ')
+  const file = { name: 'old.sql', mimeType: 'text/plain', buffer: Buffer.from('SELECT 1;') }
+  await form.getByLabel('File').setInputFiles(file)
+  await form.getByRole('button', { name: 'Send file' }).click()
+  await expect(form).toBeHidden()
+  expect(sent).toEqual(['wp, blog'])
+})
+
 test('a place that does not work is marked, not chosen first, and removed only after a question', async ({
   page,
   podnest,

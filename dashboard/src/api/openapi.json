@@ -25929,7 +25929,7 @@
     },
     "/databases/{id}/backup-from-file": {
       "post": {
-        "description": "The body is a file of at most 5 GB that the database's own tools made, such as `pg_dump`,\n`mysqldump` or `mongodump --archive`. It may be gzipped. **The database does not change.** The file\nis read in a separate container, and becomes a backup with the reason `upload`. Its `state` says how\nfar that is, and its `error` what was wrong with the file. Restore that backup to put the data into\nthe database. An AI cannot use this.",
+        "description": "The body is a file of at most 5 GB that the database's own tools made, such as `pg_dump`,\n`mysqldump` or `mongodump --archive`. It may be gzipped. **The database does not change.** The file\nis read in a separate container, and becomes a backup with the reason `upload`. Its `state` says how\nfar that is, and its `error` what was wrong with the file. Restore that backup to put the data into\nthe database. For a database inside a Compose project, give the ID of the project and the `part`. An AI cannot use this.",
         "operationId": "create_backup_from_file",
         "parameters": [
           {
@@ -25945,6 +25945,24 @@
             "in": "query",
             "name": "store_id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this database inside a Compose project, by its name in the Compose file. Then the ID is\nthat of the project",
+            "in": "query",
+            "name": "part",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name of the database inside that server, if it holds several",
+            "in": "query",
+            "name": "database",
+            "required": false,
             "schema": {
               "type": "string"
             }

@@ -89,7 +89,7 @@ function ServiceBackups(props: {
               Make a plan
             </Button>
           )}
-          {ready && mayLoad(can, source) && (
+          {ready && part && mayLoad(can, part) && (
             <Button look="plain" onClick={() => setOpen('file')}>
               <Upload size={16} />
               Load a file

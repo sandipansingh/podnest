@@ -90,6 +90,8 @@ test('taking an app offline and moving data need more than the right to backups'
   expect(mayDownload(having('backups.restore', 'volumes.update'), { team_id: 'a' })).toBe(false)
   expect(mayLoad(having('backups.create'), db)).toBe(false)
   expect(mayLoad(having('backups.create', 'databases.update'), db)).toBe(true)
+  expect(mayLoad(having('backups.create', 'databases.update'), part)).toBe(false)
+  expect(mayLoad(having('backups.create', 'services.update'), part)).toBe(true)
   expect(mayLoad(() => true, app)).toBe(false)
   expect(mayLoad(() => true, { ...db, engine: 'sqlite' })).toBe(false)
 })
@@ -115,5 +117,5 @@ test('a database inside a project is named, and needs no right to stop the proje
   // Only a project has databases inside.
   expect(targetsOf(sources, db, 'a', 'db').map(({ id }) => id)).toEqual(['copy'])
   expect(targetsOf(sources, undefined, 'a', 'db').map(({ id }) => id)).toEqual(['s', 'copy'])
-  expect(mayLoad(() => true, db)).toBe(false)
+  expect(mayLoad(() => true, db)).toBe(true)
 })

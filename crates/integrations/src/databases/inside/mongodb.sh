@@ -77,12 +77,7 @@ drop() {
     run "db.getSiblingDB(get('PODNEST_NAME')).dropDatabase();"
 }
 
-case $1 in
-ready)
-    # While the image sets itself up, it answers on 127.0.0.1 only.
-    js --host 127.0.0.2 --eval 'db.adminCommand({ ping: 1 })' > /dev/null
-    ;;
-look)
+list() {
     run "admin.adminCommand({ listDatabases: 1, nameOnly: true }).databases
         .map(function (one) { return one.name; })
         .filter(function (name) {
@@ -94,10 +89,49 @@ look)
             }
             print(name);
         });"
+}
+
+case $1 in
+ready)
+    # While the image sets itself up, it answers on 127.0.0.1 only.
+    js --host 127.0.0.2 --eval 'db.adminCommand({ ping: 1 })' > /dev/null
+    ;;
+main)
+    printf '%s\n%s\n' "$PODNEST_USER" "$(setting MONGO_INITDB_DATABASE)"
+    ;;
+look)
+    list
     printf '%s\n' "$out"
     ;;
 dump)
     tool mongodump --db="$PODNEST_PART" --archive --gzip
+    ;;
+import)
+    copy=$(mktemp "$file.XXXXXX")
+    log=$(mktemp "$file.XXXXXX")
+    trap 'rm -f "$copy" "$log"' EXIT
+    cat > "$copy"
+    fail() { printf '%s\n' "$1" >&2; exit 1; }
+    if [ "$(od -An -tx1 -N4 "$copy" | tr -d ' ')" != 6de29981 ]; then
+        fail 'This is not an archive of MongoDB. Make one with "mongodump --archive --gzip".'
+    fi
+    load() {
+        tool mongorestore --archive="$copy" --stopOnError --nsExclude='admin.*' \
+            --nsExclude='config.*' --nsExclude='local.*' "$@" 2> "$log" ||
+            fail "$(grep -iE 'fail|error' "$log" | tail -n 3)"
+    }
+    load
+    list
+    if [ -z "$out" ]; then fail 'There are no collections in this file.'; fi
+    if ! printf '%s\n' "$out" | grep -qxF -e "$PODNEST_PART"; then
+        if [ "$(printf '%s\n' "$out" | wc -l)" != 1 ]; then
+            fail "The file holds several databases: $(printf '%s' "$out" | tr '\n' ' '). None of them is \
+$PODNEST_PART."
+        fi
+        held=$out
+        drop "$held"
+        load --nsFrom="$held.\$collection\$" --nsTo="$PODNEST_PART.\$collection\$"
+    fi
     ;;
 load)
     # Into a spare database first, so that a damaged copy changes nothing. Then again in place of the

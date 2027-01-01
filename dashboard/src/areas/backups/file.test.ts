@@ -1,9 +1,11 @@
 import { expect, test } from 'vitest'
-import { downloadUrl, fileHint, problemOf, readHint } from './file'
+import { downloadUrl, fileHint, kindOf, problemOf, readHint } from './file'
 
 test('each kind of database says which files it reads', () => {
   expect(fileHint('postgres')).toContain('pg_dump')
   expect(fileHint('mongodb')).toContain('mongodump --archive')
+  expect(fileHint(kindOf('PostgreSQL'))).toContain('pg_dump')
+  expect(fileHint(kindOf('MariaDB'))).toContain('mariadb-dump')
   expect(fileHint('something-new')).toMatch(/^Only a backup that you downloaded from Podnest/)
 })
 

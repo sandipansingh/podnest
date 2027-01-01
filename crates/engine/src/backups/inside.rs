@@ -94,6 +94,17 @@ async fn copy_of(
             "This server holds too many databases and accounts to copy them this way.",
         ));
     }
+    written(host, kind, container, part, about)
+}
+
+/// The same for what `about` says. The container must hold that.
+fn written(
+    host: Arc<dyn Host>,
+    kind: Inside,
+    container: String,
+    part: String,
+    about: String,
+) -> Result<BoxRead> {
     let parts = kind.parts(&about)?;
     let engine = kind.id().to_owned();
     let contents = Contents { podnest_database: 1, engine, part, about: about.clone() };
@@ -122,6 +133,32 @@ async fn copy_of(
         .chain(parts.try_flatten())
         .chain(stream::iter([Ok(Bytes::from_static(END))]));
     Ok(Box::pin(StreamReader::new(Box::pin(all))))
+}
+
+/// An empty database that reads a file of somebody, for one in a project that runs.
+pub(super) struct Reader {
+    pub host: Arc<dyn Host>,
+    pub trial: Trial,
+    /// Of the real one, but only the database that the file is for. So its owner, its rights and its
+    /// settings stay as they are.
+    about: String,
+    database: String,
+    part: String,
+}
+
+impl Reader {
+    pub async fn import(&self, data: BoxRead) -> Result<BoxRead> {
+        let (host, container) = (&*self.host, &self.trial.spec.name);
+        ask(host, container, &self.trial.kind.prepare(&self.about)).await?;
+        let command = self.trial.kind.import(&self.about, &self.database);
+        host.exec_stream_with(container, &command, Some(data)).await
+    }
+
+    pub fn dump(&self) -> Result<BoxRead> {
+        let (host, kind) = (self.host.clone(), self.trial.kind);
+        let (container, part) = (self.trial.spec.name.clone(), self.part.clone());
+        written(host, kind, container, part, self.about.clone())
+    }
 }
 
 /// The rest of a backup, one part after the other.
@@ -334,6 +371,45 @@ impl Backups<'_> {
             restart().await?;
         }
         Err(error)
+    }
+}
+
+impl Backups<'_> {
+    /// `database` is where the file goes, if the server holds several.
+    pub(super) async fn reader(
+        &self,
+        service: &services::Model,
+        part: &str,
+        database: Option<&str>,
+    ) -> Result<Reader> {
+        let InProject { host, database: real, .. } = self.in_project(service, part).await?;
+        let (kind, container) = (real.kind, &*real.container);
+        let about = ask(&*host, container, &kind.look()).await?.trim_end().to_owned();
+        let main = ask(&*host, container, &kind.main()).await?;
+        let mut main = main.lines();
+        let admin = main.next().unwrap_or_default();
+        let database = match (database, &*kind.names(&about)) {
+            (Some(database), _) => database.to_owned(),
+            (None, [one]) => one.clone(),
+            (None, []) => match main.next().filter(|name| !name.is_empty()) {
+                Some(name) => name.to_owned(),
+                None => {
+                    return Err(Error::conflict(format!(
+                        "The server {part} holds no database yet. Say how the one from the file is called."
+                    )));
+                }
+            },
+            (None, several) => {
+                return Err(Error::conflict(format!(
+                    "The server {part} holds several databases: {}. Say which one the file is for.",
+                    several.join(", ")
+                )));
+            }
+        };
+        let about = kind.only(&about, &database, admin)?;
+        let mut trial = Trial::find(self.engine, service, part).await?;
+        trial.spec.env = kind.empty_of(&new_id("pw").into(), admin);
+        Ok(Reader { host, trial, about, database, part: part.to_owned() })
     }
 }
 
