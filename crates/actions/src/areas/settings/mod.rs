@@ -24,6 +24,9 @@ pub use logo::Logo;
 
 /// The settings that can be changed, with what each one must be.
 const KNOWN: &[(&str, Kind)] = &[
+    // Whether Podnest asks Cloudflare for the server's address after a restart of the server, to
+    // warn when it changed. On when missing.
+    ("address.look", Kind::Switch),
     // Own colors in the dashboard, such as `{ "button": "#ff5500" }`.
     ("colors", Kind::Colors),
     // Whether a deploy stops if its image has a critical hole that a newer version closes. Off when
