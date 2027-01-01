@@ -22,7 +22,7 @@ Only an owner of the first team can add a server that every team may use.
 
 ## A server that only another server reaches
 
-From version 0.1.5-preview.10. Some servers have only a private address, and you sign in to them from
+From version 0.1.5-preview.11. Some servers have only a private address, and you sign in to them from
 another one. Podnest can do the same:
 
 1. Add the server in between first, and check it.
@@ -41,7 +41,7 @@ For a server that you already have, change it under **Settings**, then check the
 
 ## Change the key of Podnest
 
-From version 0.1.5-preview.10. Do this if somebody else may have the key that Podnest signs in with, such
+From version 0.1.5-preview.11. Do this if somebody else may have the key that Podnest signs in with, such
 as one that you pasted. Your apps stay where they are, and keep running.
 
 Open the server, then **Settings**, and choose **Change key**. Podnest makes a new key, or takes one of
