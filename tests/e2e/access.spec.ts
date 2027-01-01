@@ -210,3 +210,32 @@ test('the history is searched, saved, checked and taken back', async ({ page, po
   await expect(page.getByRole('link', { name: 'First' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Second' })).toHaveCount(0)
 })
+
+test('the menu and the search leave out pages without a right to them', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const menu = page.getByRole('navigation', { name: 'Main' })
+  await expect(menu.getByRole('link', { name: 'Servers' })).toBeVisible()
+  await page.route('**/api/v1/me', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    json.teams[0] = { ...json.teams[0], permissions: ['*.read'], project_id: 'prj_1' }
+    await route.fulfill({ response, json })
+  })
+  await page.reload()
+  await expect(menu.getByRole('link', { name: 'Databases' })).toBeVisible()
+  await expect(menu.getByRole('link', { name: 'Servers' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Search' }).click()
+  await page.getByRole('dialog').getByRole('combobox').fill('serv')
+  await expect(page.getByRole('dialog').getByText('One-click services')).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('Servers', { exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // Without the general page, the settings begin with the person.
+  await menu.getByRole('link', { name: 'Settings' }).click()
+  await expect(page).toHaveURL(/\/account$/)
+  const settings = page.getByRole('navigation', { name: 'Settings' })
+  await expect(settings.getByRole('link', { name: 'Teams' })).toBeVisible()
+  await expect(settings.getByRole('link', { name: 'General' })).toHaveCount(0)
+})
