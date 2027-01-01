@@ -13,8 +13,11 @@ so treat pushes as experimental.
 This needs a connection to your Git host, with its messages switched on. In the app's **Settings**,
 choose **Deploy when someone pushes**:
 
-- **New commits on the branch**, or
-- **A new tag**. The highest version deploys, not the tag pushed last.
+- **New commits on the branch**,
+- **A new tag**. The highest version deploys, not the tag pushed last. Or
+- **Nothing, only when I press Deploy**. Pushes and tags are ignored, and Podnest does not look for
+  new commits. **Deploy**, the API and deploy hooks still work, and previews go on. Compose projects
+  do not have this choice yet.
 
 With **Only if one of these changed**, list folders or files, one on each line, such as `apps/web`.
 They count from the top of the repository, not from the app's folder. A `!` in front leaves one out.

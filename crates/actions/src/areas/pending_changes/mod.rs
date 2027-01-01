@@ -38,7 +38,7 @@ pub use kept::{Storage, save_storage, storage_now};
 pub use who::By;
 
 /// These count from the moment they are saved.
-const AT_ONCE: [&str; 3] = ["undo_on_errors", "stop_first", "newest_build_only"];
+const AT_ONCE: [&str; 4] = ["undo_on_errors", "stop_first", "newest_build_only", "deploy_by_hand"];
 /// Too long to show in a list.
 const LONG: [&str; 1] = ["patch"];
 /// These hold a sealed text, because it can hold passwords. They only show that they changed.

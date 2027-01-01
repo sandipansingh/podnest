@@ -484,6 +484,37 @@ fn a_tag_has_to_be_on_the_branch_if_there_is_one() {
 }
 
 #[test]
+fn an_app_that_is_deployed_by_hand_ignores_pushes() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        shop.pushed(&shop.app.push_text("one")).await;
+        shop.shows("/", "one").await;
+        shop.app.set("deploy_by_hand", json!(true)).await;
+        let answer = shop.send(shop.message("main", &shop.app.push_text("two"))).await;
+        assert_eq!(answer, (200, json!({ "accepted": false })));
+        shop.wait().await;
+        assert_eq!(shop.deploys().await.len(), 1);
+        // A person still gets the newest commit.
+        shop.app.deploy().await;
+        shop.shows("/", "two").await;
+        // One that was pushed just before, and waits.
+        shop.app.set("deploy_by_hand", json!(false)).await;
+        shop.app.push_text("three");
+        let push = PushJob { service_id: shop.app.id.clone(), ..Default::default() };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        enqueue(&tx, LOCAL_SERVER, &push, world.cx.clock.now_ms()).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.app.set("deploy_by_hand", json!(true)).await;
+        shop.wait().await;
+        assert_eq!(shop.deploys().await.len(), 2);
+        shop.app.set("deploy_by_hand", json!(false)).await;
+        shop.pushed(&shop.app.push_text("four")).await;
+        shop.shows("/", "four").await;
+    });
+}
+
+#[test]
 fn only_changes_in_the_chosen_folders_deploy() {
     run(async {
         let world = World::new().await;

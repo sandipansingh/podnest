@@ -24,7 +24,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Actor, Change, Cx,
-    areas::{connections::is_github_com, previews, services::Found},
+    areas::{
+        connections::is_github_com,
+        previews,
+        services::{Found, is_by_hand},
+    },
     record,
 };
 
@@ -149,7 +153,10 @@ pub async fn received(
         // It first takes over what has changed in its app. See `areas::previews::pushed`.
         let of_branch = found.place.environment.kind == EnvironmentKind::Preview
             && previews::is_of_branch(cx.db.read(), &found.place.environment.id).await?;
-        if found.place.project.team_id == connection.team_id && !of_branch {
+        if found.place.project.team_id == connection.team_id
+            && !of_branch
+            && !is_by_hand(&found.service)
+        {
             services.push((found, source.branch, follows));
         }
     }

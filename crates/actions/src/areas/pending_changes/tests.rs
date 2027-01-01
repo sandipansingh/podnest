@@ -169,8 +169,9 @@ async fn what_engine_writes_into_a_version_is_no_change() {
         // Said, but the same as the default. A setting that is new in Podnest looks like this.
         shop.set("memory_mb", json!(512)).await;
         assert_eq!(shop.seen().await, NOTHING);
-        // It counts at once.
+        // They count at once.
         shop.set("undo_on_errors", json!(true)).await;
+        shop.set("deploy_by_hand", json!(true)).await;
         assert_eq!(shop.seen().await, NOTHING);
     })
     .await;

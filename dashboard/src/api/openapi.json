@@ -505,6 +505,11 @@
               "null"
             ]
           },
+          "deploy_by_hand": {
+            "default": false,
+            "description": "Nothing that is pushed starts a deploy, and Podnest does not look for new commits. A person,\nthe API and deploy hooks still deploy. Previews go on.",
+            "type": "boolean"
+          },
           "docker": {
             "$ref": "#/components/schemas/DockerOptions",
             "default": {}

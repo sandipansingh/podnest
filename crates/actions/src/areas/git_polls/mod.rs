@@ -11,7 +11,7 @@ use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     WriteTx,
     entities::{services, settings},
-    kinds::{EnvironmentKind, SourceKind},
+    kinds::{EnvironmentKind, ServiceKind, SourceKind},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
     },
@@ -25,7 +25,7 @@ use crate::{
     areas::{
         deploy_keys,
         environments::Place,
-        services::{Found, SourceSpec},
+        services::{Found, SourceSpec, is_by_hand},
     },
     register_action,
 };
@@ -156,8 +156,8 @@ pub fn why_not(place: &Place, source: Option<&SourceSpec>) -> Option<&'static st
     (!from_git).then_some("Podnest can only look for new commits on a branch of a Git repository.")
 }
 
-/// What a look has to know about a service. Its settings can be megabytes, and a round is every
-/// minute, so they are left out.
+/// What a look has to know about a service. The settings of a Compose project can be megabytes, and a
+/// round is every minute, so they are left out.
 pub struct Follower {
     pub server_id: String,
     pub team_id: String,
@@ -167,14 +167,22 @@ pub struct Follower {
 }
 
 impl Follower {
-    /// `None` if Podnest cannot look for it, or if it is in the bin.
+    /// `None` if Podnest cannot or should not look for it, or if it is in the bin.
     pub async fn find(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<Self>> {
         let row = services::Entity::find_by_id(service_id)
             .filter(services::Column::DeletedAt.is_null())
             .select_only()
             .columns([services::Column::EnvironmentId, services::Column::ServerId])
-            .into_tuple::<(String, String)>();
-        let Some((environment_id, server_id)) = row.one(db).await? else { return Ok(None) };
+            .column(services::Column::Kind)
+            .into_tuple::<(String, String, ServiceKind)>();
+        let Some((environment_id, server_id, kind)) = row.one(db).await? else { return Ok(None) };
+        if kind == ServiceKind::App {
+            let app = services::Entity::find_by_id(service_id).one(db).await?;
+            // What is new stays unseen, so that it is found when the app gets pushes again.
+            if app.is_none_or(|app| is_by_hand(&app)) {
+                return Ok(None);
+            }
+        }
         // It can be deleted for good right now, and that must not stop the looks of others.
         let Ok(place) = Place::find(db, &environment_id).await else { return Ok(None) };
         let source = SourceSpec::find(db, service_id).await?;
