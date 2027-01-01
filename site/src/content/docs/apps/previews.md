@@ -30,6 +30,22 @@ This works from version 0.1.5-preview.8.
   settings. Then tick **Only for pull requests that change what this app watches** on its **Previews**
   tab. A later push that touches the app still brings its preview.
 
+## Make a preview only when you ask for it
+
+This works from version 0.1.5-preview.8.
+
+- Write a label into **Only with this label**, such as `preview`. A pull request then gets its preview
+  when it gets that label, and loses it with the label. This works with GitHub, GitLab, Gitea and
+  Forgejo. At Gitea and Forgejo, tick the events of pull request labels in the webhook too.
+- Or leave previews off and choose **Make a preview** for one branch. The preview follows each push until
+  the branch is deleted or you remove it. The same from a script:
+
+```sh
+curl -X POST https://deploy.example.com/api/v1/services/<app ID>/previews \
+  -H "Authorization: Bearer $PODNEST_API_KEY" -H "Content-Type: application/json" \
+  -d '{ "branch": "feature/search" }'
+```
+
 ## Give previews other env vars
 
 Under **Env vars only for previews**, add values that only previews get, such as the key of a test

@@ -3,9 +3,10 @@ import { type FormEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Preview, Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Panel, Problem } from '../../ui'
+import { Button, Empty, Field, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { Check, Select, TextArea } from '../../ui/fields'
+import { Check, focus, Select, TextArea } from '../../ui/fields'
+import { Window } from '../../ui/Window'
 import { ago, isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { PreviewData, Retry } from './PreviewData'
@@ -118,7 +119,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
         Previews of pull requests
       </h2>
       <Load query={settings}>
-        {({ on, comments, data, only_touched }) => (
+        {({ on, comments, data, only_touched, label }) => (
           <Panel>
             <div className="flex flex-col items-start gap-3">
               <p>
@@ -167,7 +168,36 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                   onChange={() => change.mutate({ ...here, body: { only_touched: !only_touched } })}
                 />
               )}
-              {Boolean(failed) && !asking && <Problem error={failed} />}
+              {on && hears && (
+                <form
+                  key={label ?? ''}
+                  className="flex w-full max-w-120 flex-col items-start gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const form = new FormData(event.currentTarget)
+                    change.mutate({ ...here, body: { label: String(form.get('label')).trim() } })
+                  }}
+                >
+                  <div className="w-full">
+                    <Field
+                      label="Only with this label"
+                      name="label"
+                      defaultValue={label ?? ''}
+                      placeholder="Empty: every pull request"
+                      autoComplete="off"
+                      disabled={!may('services.update')}
+                      hint="A pull request gets its preview with the label, and loses it with the label. Works with GitHub, GitLab, Gitea and Forgejo."
+                      error={change.error}
+                    />
+                  </div>
+                  {may('services.update') && (
+                    <Button type="submit" look="plain" disabled={change.isPending}>
+                      Save label
+                    </Button>
+                  )}
+                </form>
+              )}
+              {Boolean(failed) && !asking && <Problem error={failed} fields={['label']} />}
               {may('services.update') && (on || hears) && (
                 <Button look={on ? 'warn-soft' : 'go-soft'} onClick={() => setAsking(true)}>
                   {on ? 'Switch previews off' : 'Switch previews on'}
@@ -374,14 +404,13 @@ function Refused({ app }: { app: Service }) {
       </h2>
       <Panel>
         <ul className="flex flex-col gap-3">
-          {refused.map(({ pull_request, title, reason, at }) => (
-            <li key={pull_request} className="wrap-anywhere">
-              <span className="font-medium">
-                #{pull_request} {title}
-              </span>
+          {refused.map(({ pull_request, branch, title, reason, at }) => (
+            <li key={pull_request ?? branch} className="wrap-anywhere">
+              <span className="font-medium">{branch ?? `#${pull_request} ${title}`}</span>
               <p className="text-failed">{reason}</p>
               <p className="text-muted">
-                Last tried {ago(at, settings.dataUpdatedAt)}. Its next push tries again.
+                Last tried {ago(at, settings.dataUpdatedAt)}.
+                {!branch && ' Its next push tries again.'}
               </p>
             </li>
           ))}
@@ -400,11 +429,20 @@ function List({ app, project }: { app: Service; project: Project }) {
     { refetchInterval: 5_000 },
   )
   const may = useMay(app, project)
+  const [making, setMaking] = useState(false)
   return (
     <section aria-labelledby="previews-open" className="flex flex-col gap-3">
-      <h2 id="previews-open" className="font-medium">
-        Open previews
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="previews-open" className="font-medium">
+          Open previews
+        </h2>
+        {may('services.create') && canHear(app.source) && (
+          <Button look="plain" onClick={() => setMaking(true)}>
+            Make a preview
+          </Button>
+        )}
+      </div>
+      {making && <Make app={app} close={() => setMaking(false)} />}
       <Load query={previews}>
         {({ items }) =>
           items.length === 0 ? (
@@ -426,6 +464,55 @@ function List({ app, project }: { app: Service; project: Project }) {
         }
       </Load>
     </section>
+  )
+}
+
+/** Asks for the preview of one branch, also while previews are off. */
+function Make({ app, close }: { app: Service; close: () => void }) {
+  const refresh = useRefresh()
+  const make = api.useMutation('post', '/services/{id}/previews', {
+    onSuccess: async (answer, { body }) => {
+      offerUndo(`The preview of ${body.branch} is on its way.`, answer)
+      await refresh()
+      close()
+    },
+  })
+  return (
+    <Window title="Make a preview of a branch" close={close}>
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const branch = String(new FormData(event.currentTarget).get('branch')).trim()
+          make.mutate({ params: { path: { id: app.id } }, body: { branch } })
+        }}
+      >
+        <Field
+          label="Branch"
+          name="branch"
+          required
+          ref={focus}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="feature/search"
+          hint="The preview follows each push until the branch is deleted or you remove it."
+          error={make.error}
+        />
+        <p className="text-muted">
+          The branch runs with the env vars of this {thingOf(app)}. {liveData(app)}
+        </p>
+        <Problem error={make.error} fields={['branch']} />
+        <div className="flex justify-end gap-2">
+          <Button look="quiet" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={make.isPending}>
+            Make it
+          </Button>
+        </div>
+      </form>
+    </Window>
   )
 }
 

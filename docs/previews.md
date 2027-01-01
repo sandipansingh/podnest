@@ -42,6 +42,20 @@ the app's settings. The tick is off at first, because a frontend may need the pr
 - If Podnest cannot compare them, it makes the preview.
 - Branches without a pull request are not compared.
 
+## Only when somebody asks for one
+
+- **A label.** With a text in **Only with this label**, a pull request gets its preview when it gets that
+  label, and loses it with the label. Upper and lower case do not matter. The field is empty at first,
+  which means every pull request. Previews that are open when you fill it in stay until something changes
+  on their pull request. GitHub, GitLab, Gitea and Forgejo tell Podnest about labels; Bitbucket and
+  Azure DevOps do not, so the field is refused there. At Gitea and Forgejo, the webhook must also send
+  the events of labels.
+- **A button.** **Make a preview** makes one of a branch, also while previews are off. It follows each
+  push until the branch is deleted or somebody removes it. If it cannot be made, the tab says why.
+- **The API.** `POST /services/{id}/previews` with `{ "branch": "feature/search" }` does the same.
+
+A pull request from a fork still waits for an approval, with the label too.
+
 ## Env vars only for previews
 
 Under **Env vars only for previews** on the **Previews** tab, a preview gets other values than the app, such

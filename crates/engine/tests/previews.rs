@@ -13,8 +13,8 @@ use podnest_actions::{
         deploys::CreateDeploy,
         env_vars::CreateEnvVar,
         previews::{
-            ApprovePreview, BRANCHES, Branches, Details, SetPreviewVars, SetPreviews, VarValue,
-            WantedVar, all_details,
+            ApprovePreview, BRANCHES, Branches, Details, RequestPreview, SetPreviewVars,
+            SetPreviews, VarValue, WantedVar, all_details, refused,
         },
         volumes::{CreateFile, WriteConfigFile},
     },
@@ -780,6 +780,39 @@ fn a_team_with_many_apps_asks_for_one_after_another() {
         let mut both = [shop.app.id.clone(), other.id.clone()];
         both.sort();
         assert_eq!(apps, both);
+    });
+}
+
+#[test]
+fn a_person_gets_the_preview_of_a_branch_while_previews_are_off() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        world.act(SetPreviews::of_pulls(shop.app.id.clone(), false)).await;
+        let ask = async |branch: &str| {
+            let (service_id, branch) = (shop.app.id.clone(), branch.to_owned());
+            world.act(RequestPreview { service_id, branch }).await;
+            world.finish().await;
+            refused(&world.cx, world.cx.db.read(), &shop.app.id).await.unwrap()
+        };
+        let [never] = ask("never-was").await.try_into().unwrap();
+        assert_eq!(never.branch.as_deref(), Some("never-was"));
+        assert!(never.reason.contains("no such branch"), "{}", never.reason);
+
+        change(&shop, "blue one");
+        assert_eq!(ask("blue").await, [never]);
+        remember(&shop).await;
+        shop.shows_at(OF_BRANCH, "/", "blue one").await;
+        // It follows its branch, and ends with it.
+        let two = change(&shop, "blue two");
+        push(&shop, "blue", &two).await;
+        shop.shows_at(OF_BRANCH, "/", "blue two").await;
+        git(&shop.app.folder, &["checkout", "-q", "-f", "main"]);
+        git(&shop.app.folder, &["branch", "-q", "-D", "blue"]);
+        let message = deleted_message("github", HOOK_SECRET, &shop.repo, "blue");
+        assert_eq!(shop.send(message).await.0, 200);
+        shop.wait().await;
+        assert!(preview(&shop).await.0.closed_at.is_some());
     });
 }
 
