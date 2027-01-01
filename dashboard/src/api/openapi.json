@@ -575,6 +575,11 @@
               "null"
             ]
           },
+          "newest_build_only": {
+            "default": false,
+            "description": "A new push also stops a build of this app that an older push started. Off, the older one still\ngoes live first. A deploy whose image is finished always goes on.",
+            "type": "boolean"
+          },
           "only_jobs": {
             "default": false,
             "description": "Nothing of it runs but its scheduled jobs, each in a container of its own made from the live\nversion. A deploy then only builds the new version. Needs `reach` to be `nobody`.",
@@ -2432,6 +2437,40 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_MadeWebhook": {
+        "allOf": [
+          {
+            "properties": {
+              "created": {
+                "description": "`false` if the Git host did not answer within 15 seconds. It may still be created after that.",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "The connection",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "created"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_NewDeployKey": {
         "allOf": [
           {
@@ -4152,11 +4191,18 @@
             "type": "array"
           },
           "certificate": {
-            "description": "With this file, a program can check that it talks to this database, such as with\n`sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without\nTLS",
+            "description": "With this file, a program can check that it talks to this database, such as with\n`sslmode=verify-full` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without\nTLS",
             "type": [
               "string",
               "null"
             ]
+          },
+          "certificate_names": {
+            "description": "The addresses that the certificate is good for. If a program uses another one, it can only\ncheck who signed it, such as with `sslmode=verify-ca`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "database_name": {
             "type": [
@@ -4236,6 +4282,7 @@
           "port",
           "tls",
           "tls_only",
+          "certificate_names",
           "url_without_password",
           "is_file",
           "folders",
@@ -8520,6 +8567,23 @@
         ],
         "type": "object"
       },
+      "MadeWebhook": {
+        "properties": {
+          "created": {
+            "description": "`false` if the Git host did not answer within 15 seconds. It may still be created after that.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The connection",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created"
+        ],
+        "type": "object"
+      },
       "MainAddress": {
         "properties": {
           "host": {
@@ -9544,6 +9608,18 @@
         "required": [
           "allow"
         ],
+        "type": "object"
+      },
+      "NewDatabaseCertificate": {
+        "properties": {
+          "address": {
+            "description": "A domain or an IP address that programs use, in addition to the one that Podnest shows",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NewDatabaseFolder": {
@@ -10690,6 +10766,18 @@
         ],
         "type": "object"
       },
+      "NewWebhook": {
+        "properties": {
+          "repo": {
+            "description": "The name that `GET /connections/{id}/repos` gives, such as `acme/shop`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
+        ],
+        "type": "object"
+      },
       "NewerCertificate": {
         "properties": {
           "chain": {
@@ -10925,6 +11013,25 @@
         },
         "required": [
           "environment_id"
+        ],
+        "type": "object"
+      },
+      "OtherKey": {
+        "properties": {
+          "private_key": {
+            "description": "In OpenSSH's format, without a password. Empty makes a new key pair.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remove_old": {
+            "description": "Takes the old key off the server once the new one works. Leave it there if other programs\nsign in with it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "remove_old"
         ],
         "type": "object"
       },
@@ -17774,6 +17881,13 @@
               },
               "fingerprint": {
                 "description": "Of the server's own key, to compare with `ssh-keygen -l` there. Empty until the first\nconnection.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "next_public_key": {
+                "description": "The key that takes its place once it has signed in. Empty if none waits.",
                 "type": [
                   "string",
                   "null"
@@ -25360,6 +25474,99 @@
         "summary": "Try a connection now"
       }
     },
+    "/connections/{id}/webhooks": {
+      "post": {
+        "description": "Only at GitLab, Gitea and Forgejo. One that already goes to this Podnest is replaced. If the\nconnection has no hook secret yet, it gets one. If the host refuses it, the error says why.",
+        "operationId": "create_webhook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_MadeWebhook"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Create the webhook of a repository at its Git host",
+        "x-podnest-action": "git.create_webhook",
+        "x-podnest-permission": "connections.update"
+      }
+    },
     "/crons": {
       "get": {
         "operationId": "list_crons",
@@ -25701,6 +25908,99 @@
         "summary": "Make a backup from a file",
         "x-podnest-action": "backups.from_file",
         "x-podnest-permission": "backups.create"
+      }
+    },
+    "/databases/{id}/certificate": {
+      "post": {
+        "description": "For one that is older than the address of the server, or if programs use another address. Programs\nthat check the old one need the new one. The database restarts.",
+        "operationId": "renew_database_certificate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDatabaseCertificate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make a new certificate for a database that is open to the internet",
+        "x-podnest-action": "databases.renew_certificate",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/connection": {
@@ -35324,6 +35624,99 @@
         "x-podnest-permission": "servers.update"
       }
     },
+    "/servers/{id}/change-key": {
+      "post": {
+        "description": "Podnest puts the new key on the server, and uses it only after it has signed in with it. If that\nfails, the old key stays. Read the server to see how it went.",
+        "operationId": "change_server_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtherKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Sign in to a server with another key",
+        "x-podnest-action": "servers.change_key",
+        "x-podnest-permission": "servers.update"
+      }
+    },
     "/servers/{id}/check": {
       "post": {
         "description": "It installs Docker if it is missing. Read the server to see how it went.",
@@ -43746,7 +44139,7 @@
     },
     "/services/{id}/logs": {
       "get": {
-        "description": "Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000\nlines, or as many as `lines` says, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.\n\nA database writes data of failed queries to its log, so that one needs `databases.update` as\nwell, and an AI cannot read it.",
+        "description": "Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000\nlines, or as many as `lines` says, or after the one in `Last-Event-ID`, and goes on with the\nnext version after a deploy.\n\nA database writes data of failed queries to its log, so that one needs `databases.update` as\nwell, and an AI cannot read it.",
         "operationId": "get_services_id_logs",
         "parameters": [
           {

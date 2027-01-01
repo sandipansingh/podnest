@@ -456,8 +456,8 @@ export function GitFields({ source, error, branches = [], noun = 'app' }: GitPro
   )
 }
 
-/** What of a repository deploys the app by itself. */
-export function DeployWhen(props: { source: SourceSpec; byHand: boolean; error: unknown }) {
+/** What of a repository deploys the app by itself. Without `byHand`, "nothing" is no choice. */
+export function DeployWhen(props: { source: SourceSpec; byHand?: boolean; error: unknown }) {
   const { source, byHand, error } = props
   const [on, setOn] = useState(byHand ? 'hand' : source.tag_pattern ? 'tag' : 'push')
   return (
@@ -475,7 +475,9 @@ export function DeployWhen(props: { source: SourceSpec; byHand: boolean; error: 
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>
-        <option value="hand">Nothing, only when I press Deploy</option>
+        {byHand !== undefined && (
+          <option value="hand">Nothing, only when I press Deploy</option>
+        )}
       </Select>
       {on === 'hand' ? null : on === 'tag' ? (
         <Field
