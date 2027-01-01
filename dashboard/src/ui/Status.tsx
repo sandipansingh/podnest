@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 /** The only colors of the dashboard. They stand for these four, and never without a word. */
 export type Look = 'live' | 'building' | 'failed' | 'asleep'
 
@@ -28,6 +30,11 @@ type StatusProps = {
 }
 
 export function Status({ look, children, quiet, still, announce }: StatusProps) {
+  const [first] = useState(look)
+  const [changed, setChanged] = useState(false)
+  if (!changed && look !== first) setChanged(true)
+  // Only when it went live while someone looks, not when the page opens.
+  const wentLive = changed && look === 'live'
   return (
     <span
       role={announce ? 'status' : undefined}
@@ -36,7 +43,7 @@ export function Status({ look, children, quiet, still, announce }: StatusProps) 
     >
       <span
         aria-hidden="true"
-        className={`size-1.5 rounded-full bg-current ${look === 'building' && !still ? 'motion-safe:animate-pulse' : ''}`}
+        className={`size-1.5 rounded-full bg-current ${look === 'building' && !still ? 'motion-safe:animate-pulse' : ''} ${wentLive ? 'relative after:absolute after:inset-0 after:rounded-full after:bg-current motion-safe:after:animate-ring' : ''}`}
       />
       {children}
     </span>
