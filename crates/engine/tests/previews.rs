@@ -332,6 +332,7 @@ fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
             comments: Some(false),
             only_touched: None,
             label: None,
+            any_base: None,
         };
         world.act(quiet).await;
         let before = comments(&shop).len();

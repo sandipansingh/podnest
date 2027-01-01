@@ -226,6 +226,7 @@ struct PushMessage {
 #[derive(Deserialize)]
 struct Named {
     full_name: String,
+    default_branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -372,7 +373,7 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
     if !is_commit(&head.sha) {
         return Err(unclear());
     }
-    let repo = message.repository.full_name;
+    let Named { full_name: repo, default_branch: main } = message.repository;
     let from_repo = head.repo.map(|head| head.full_name);
     Ok(Some(HookEvent::PullRequest(PullRequest {
         from_fork: from_repo.as_ref() != Some(&repo),
@@ -388,6 +389,7 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         changed_at: moment(updated_at.as_deref()),
         labels: Some(labels.into_iter().map(|label| label.name).collect()),
         relabeled,
+        main,
     })))
 }
 
@@ -1094,7 +1096,7 @@ pub(super) mod tests {
                 "head": { "ref": "search", "sha": NEXT, "repo": head_repo },
                 "base": { "ref": "main", "sha": MAIN, "repo": { "full_name": "acme/shop" } },
             },
-            "repository": { "full_name": "acme/shop" },
+            "repository": { "full_name": "acme/shop", "default_branch": "trunk" },
         })
     }
 
@@ -1116,6 +1118,7 @@ pub(super) mod tests {
                 changed_at: Some(1_798_675_201_000),
                 labels: Some(Vec::new()),
                 relabeled: false,
+                main: Some("trunk".into()),
             }))
         };
         // A deleted fork has no repository any more.

@@ -186,7 +186,9 @@ pub async fn received(
             continue;
         }
         let wanted = Wanted::read(db, &app.id).await?;
-        let follows = source.branch.is_none_or(|branch| branch == pull.into);
+        // An app without a branch follows the main one.
+        let own = source.branch.or_else(|| pull.main.clone());
+        let follows = wanted.any_base || own.is_none_or(|branch| branch == pull.into);
         // What a person asked for follows its pull request, whatever the app wants.
         let asked = match &open {
             Some(row) => {

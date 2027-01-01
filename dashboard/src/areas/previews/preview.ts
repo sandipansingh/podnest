@@ -87,12 +87,17 @@ export const urlsOf = ({ url, pages }: Preview) =>
 /** What was switched, for the offer to undo it. */
 export function changedText(
   name: string,
-  { on, comments, only_touched, label }: ChangePreviewSettings,
+  { on, comments, only_touched, label, any_base }: ChangePreviewSettings,
 ) {
   if (typeof label === 'string') {
     return label
       ? `${name} gets previews only for pull requests with the label ${label}.`
       : `${name} gets previews for pull requests with any label or none.`
+  }
+  if (typeof any_base === 'boolean') {
+    return any_base
+      ? `${name} gets previews for pull requests into any branch.`
+      : `${name} gets previews only for pull requests into its own branch.`
   }
   if (typeof only_touched === 'boolean') {
     return only_touched

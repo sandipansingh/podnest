@@ -127,6 +127,8 @@ pub struct PreviewSettings {
     pub only_touched: bool,
     /// Only pull requests with this label get one. Empty if all do
     pub label: Option<String>,
+    /// Whether pull requests into other branches than the one of the app get one too
+    pub any_base: bool,
     /// Pull requests that have no preview of their newest commit, the newest first. Left out in the
     /// answer to a change
     #[serde(default)]
@@ -192,6 +194,7 @@ pub struct ChangePreviewSettings {
     pub only_touched: Option<bool>,
     /// Only pull requests with this label. An empty text means all of them
     pub label: Option<String>,
+    pub any_base: Option<bool>,
 }
 
 impl From<Branches> for BranchPreviews {
@@ -436,12 +439,21 @@ async fn settings(
 ) -> Answer<PreviewSettings> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    let Wanted { pulls: on, branches, comments, only_touched, label } =
+    let Wanted { pulls: on, branches, comments, only_touched, label, any_base } =
         Wanted::read(db, &id).await?;
     let data = hidden_data(db, &id).await?.map(Into::into);
     let refused = refused(&state.cx, db, &id).await?.into_iter().map(Into::into).collect();
     let branches = branches.into();
-    Ok(Json(PreviewSettings { on, branches, comments, data, only_touched, label, refused }))
+    Ok(Json(PreviewSettings {
+        on,
+        branches,
+        comments,
+        data,
+        only_touched,
+        label,
+        any_base,
+        refused,
+    }))
 }
 
 /// Change what of an app gets previews. Open ones that no longer fit are removed
@@ -466,6 +478,7 @@ async fn set(
                 comments: new.comments,
                 only_touched: new.only_touched,
                 label: new.label,
+                any_base: new.any_base,
             },
         )
         .await

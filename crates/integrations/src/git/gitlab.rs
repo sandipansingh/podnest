@@ -101,6 +101,7 @@ struct PushMessage {
 #[derive(Deserialize)]
 struct HookProject {
     path_with_namespace: String,
+    default_branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -211,6 +212,7 @@ fn read_merge_request(message: MergeMessage) -> Result<Option<HookEvent>> {
         changed_at: moment(request.updated_at.as_deref()),
         labels: request.labels.map(|all| all.into_iter().map(|label| label.name).collect()),
         relabeled,
+        main: message.project.default_branch,
     })))
 }
 
@@ -657,7 +659,7 @@ mod tests {
     fn merge(action: &str, state: &str, source: u64) -> Value {
         json!({
             "object_kind": "merge_request",
-            "project": {"path_with_namespace": "acme/web/shop"},
+            "project": {"path_with_namespace": "acme/web/shop", "default_branch": "trunk"},
             "object_attributes": {
                 "iid": 7,
                 "title": "New cart",
@@ -691,6 +693,7 @@ mod tests {
             changed_at: Some(1_798_675_201_000),
             labels: None,
             relabeled: false,
+            main: Some("trunk".into()),
         };
         assert_eq!(
             read(merge("open", "opened", 1)).await.unwrap(),

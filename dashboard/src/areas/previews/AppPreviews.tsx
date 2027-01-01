@@ -122,7 +122,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
         Previews of pull requests
       </h2>
       <Load query={settings}>
-        {({ on, comments, data, only_touched, label }) => (
+        {({ on, comments, data, only_touched, label, any_base }) => (
           <Panel>
             <div className="flex flex-col items-start gap-3">
               <p>
@@ -175,6 +175,15 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                   checked={only_touched}
                   disabled={change.isPending || !may('services.update')}
                   onChange={() => change.mutate({ ...here, body: { only_touched: !only_touched } })}
+                />
+              )}
+              {on && hears && (
+                <Check
+                  label="Also pull requests into other branches"
+                  hint={`Such as one into the branch of another pull request. Without it, only those into the branch of this ${thing} get a preview.`}
+                  checked={any_base}
+                  disabled={change.isPending || !may('services.update')}
+                  onChange={() => change.mutate({ ...here, body: { any_base: !any_base } })}
                 />
               )}
               {on && hears && (

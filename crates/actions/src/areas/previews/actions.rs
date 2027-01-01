@@ -47,6 +47,7 @@ pub struct PreviewsState {
     pub comments: bool,
     pub only_touched: bool,
     pub label: Option<String>,
+    pub any_base: bool,
 }
 
 /// Says what of a service gets previews. What is empty stays as it is. Open previews that are no
@@ -66,6 +67,9 @@ pub struct SetPreviews {
     /// Only pull requests with this label. An empty text means all of them.
     #[serde(default)]
     pub label: Option<String>,
+    /// Also pull requests into other branches than the one of the app.
+    #[serde(default)]
+    pub any_base: Option<bool>,
 }
 
 impl SetPreviews {
@@ -85,6 +89,10 @@ impl SetPreviews {
         Self { label: Some(label.into()), ..Self::none(service_id) }
     }
 
+    pub fn of_any_base(service_id: impl Into<String>, any_base: bool) -> Self {
+        Self { any_base: Some(any_base), ..Self::none(service_id) }
+    }
+
     fn none(service_id: impl Into<String>) -> Self {
         Self {
             service_id: service_id.into(),
@@ -93,6 +101,7 @@ impl SetPreviews {
             comments: None,
             only_touched: None,
             label: None,
+            any_base: None,
         }
     }
 
@@ -101,6 +110,7 @@ impl SetPreviews {
         after.pulls = self.on.unwrap_or(before.pulls);
         after.comments = self.comments.unwrap_or(before.comments);
         after.only_touched = self.only_touched.unwrap_or(before.only_touched);
+        after.any_base = self.any_base.unwrap_or(before.any_base);
         if let Some(label) = &self.label {
             let label = label.trim();
             if label.chars().count() > LONGEST_LABEL || label.chars().any(char::is_control) {
@@ -206,13 +216,14 @@ impl Action for SetPreviews {
             comments: Some(before.comments),
             only_touched: Some(before.only_touched),
             label: Some(before.label.unwrap_or_default()),
+            any_base: Some(before.any_base),
         };
         let undo = Undo::Run { action: Self::NAME, args: json!(back), expects: json!(after) };
         if !after.pulls {
             refused::forget_all(tx, &self.service_id).await?;
         }
-        let Wanted { pulls: on, branches, comments, only_touched, label } = after;
-        Ok((PreviewsState { on, branches, comments, only_touched, label }, undo))
+        let Wanted { pulls: on, branches, comments, only_touched, label, any_base } = after;
+        Ok((PreviewsState { on, branches, comments, only_touched, label, any_base }, undo))
     }
 }
 
@@ -288,6 +299,7 @@ impl UpdatePreview {
             changed_at: None,
             labels: None,
             relabeled: false,
+            main: None,
         };
         // The host matters only for forks.
         Self::new(service_id, "", pull)

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::{Pull, data, files, refused, vars};
 use crate::{
     Cx,
-    areas::{deploys::deploy_group, git::fits},
+    areas::{deploys::deploy_group, git::fits, services::SourceSpec},
 };
 
 /// The name of the job's handler in `engine`, which removes the containers, images and network of
@@ -35,6 +35,8 @@ const QUIET: &str = "previews_quiet:";
 const TOUCHED: &str = "previews_touched:";
 /// With the ID of a service. See [`Wanted::label`].
 const LABEL: &str = "previews_label:";
+/// With the ID of a service. See [`Wanted::any_base`].
+const ANY_BASE: &str = "previews_any_base:";
 /// With the ID of a preview. Holds [`Written`].
 const COMMENT: &str = "preview_comment:";
 /// With the ID of a preview. Holds [`Details`].
@@ -91,6 +93,10 @@ pub struct Wanted {
     /// Only pull requests with this label get one. Left out for the same reason.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Also pull requests into other branches than the one of the app, such as one into the branch of
+    /// another pull request. Left out for the same reason.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub any_base: bool,
 }
 
 impl Default for Wanted {
@@ -101,6 +107,7 @@ impl Default for Wanted {
             comments: true,
             only_touched: false,
             label: None,
+            any_base: false,
         }
     }
 }
@@ -108,8 +115,19 @@ impl Default for Wanted {
 impl Wanted {
     pub async fn read(db: &impl ConnectionTrait, service_id: &str) -> Result<Self> {
         let branches = read(db, &format!("{BRANCHES}{service_id}")).await?;
+        let pulls = read(db, &format!("{ON}{service_id}")).await?.is_some();
+        let any_base = match read(db, &format!("{ANY_BASE}{service_id}")).await? {
+            Some(any_base) => any_base == json!(true),
+            // Switched on before there was this choice. An app without a branch took all of them
+            // then, and keeps them until somebody chooses.
+            None if pulls => SourceSpec::find(db, service_id)
+                .await?
+                .is_some_and(|source| source.branch.is_none()),
+            None => false,
+        };
         Ok(Self {
-            pulls: read(db, &format!("{ON}{service_id}")).await?.is_some(),
+            pulls,
+            any_base,
             branches: branches
                 .map(serde_json::from_value)
                 .transpose()
@@ -130,6 +148,8 @@ impl Wanted {
         write(tx, &format!("{TOUCHED}{service_id}"), touched).await?;
         let label = self.label.as_ref().map(|label| json!(label));
         write(tx, &format!("{LABEL}{service_id}"), label).await?;
+        let any_base = (self.pulls || self.any_base).then(|| json!(self.any_base));
+        write(tx, &format!("{ANY_BASE}{service_id}"), any_base).await?;
         let branches = (self.branches != Branches::default()).then(|| json!(self.branches));
         write(tx, &format!("{BRANCHES}{service_id}"), branches).await
     }
@@ -356,6 +376,7 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
         QUIET,
         TOUCHED,
         LABEL,
+        ANY_BASE,
         FORK,
         data::FROM,
         data::COPIED,

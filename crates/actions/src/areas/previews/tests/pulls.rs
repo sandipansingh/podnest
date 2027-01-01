@@ -546,3 +546,42 @@ async fn who_may_not_deploy_cannot_ask_for_an_image() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_stacked_pull_request_gets_a_preview_only_if_wanted() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let main = || Some("main".to_owned());
+        let stacked = |number| Pull { into: "search".into(), main: main(), ..numbered(number) };
+        let normal = |number| Pull { into: "main".into(), main: main(), ..numbered(number) };
+        let follow = async |branch: Option<&str>| {
+            let source = SourceSpec::find(shop.cx.db.read(), &shop.app).await.unwrap().unwrap();
+            let mut change = ChangeService::new(&shop.app);
+            change.source = Some(SourceSpec { branch: branch.map(str::to_owned), ..source });
+            shop.act(change).await;
+        };
+        for branch in [Some("main"), None] {
+            follow(branch).await;
+            assert_eq!(shop.hear(&stacked(1)).await, 0, "{branch:?}");
+        }
+        assert_eq!(shop.hear(&normal(2)).await, 1);
+        shop.act(SetPreviews::of_any_base(&shop.app, true)).await;
+        assert_eq!(shop.hear(&stacked(3)).await, 1);
+        follow(Some("main")).await;
+        assert_eq!(shop.hear(&stacked(4)).await, 1);
+        // An open one stays with its pull request.
+        shop.act(SetPreviews::of_any_base(&shop.app, false)).await;
+        assert_eq!(shop.hear(&Pull { commit: TWO.into(), ..stacked(4) }).await, 1);
+        assert_eq!(shop.hear(&stacked(5)).await, 0);
+
+        // Previews from before this choice go on as they were.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let key = format!("previews_any_base:{}", shop.app);
+        state::write(&tx, &key, None).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(shop.hear(&stacked(6)).await, 0);
+        follow(None).await;
+        assert_eq!(shop.hear(&stacked(6)).await, 1);
+    })
+    .await;
+}

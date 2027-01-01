@@ -148,3 +148,8 @@ test('an image gets previews by its tag, and they end by themselves', () => {
   expect(endOf(preview({ tag: 'pr-7', closes_at: end }))).toContain('January 15')
   expect(endOf(preview())).toBeUndefined()
 })
+
+test('it is told which pull requests count by their target', () => {
+  expect(changedText('Web', { any_base: true })).toContain('into any branch')
+  expect(changedText('Web', { any_base: false })).toContain('into its own branch')
+})
