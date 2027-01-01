@@ -324,7 +324,9 @@ deploy. Custom domains do the same. Both follow the pointer on deploy and rollba
   oldest sleeps first.
 - An old deploy wakes with the env vars it was built with, which are production ones. The
   docs warn about apps that run jobs or migrations on start.
-- Images are kept for the live deploy and the last 10 ready ones **(call, adjustable)**.
+- Images are kept for the live deploy and the last 10 ready ones. A person can choose another number
+  for the install or one app. When a disk is 85% full, `engine` makes room: first leftovers and the build
+  cache, then the oldest versions that a commit can bring back. The live one and the one before stay.
   Older URLs show "expired", and can be rebuilt from the commit.
 
 ### Rollback

@@ -1697,6 +1697,36 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_GitPollState": {
+        "allOf": [
+          {
+            "properties": {
+              "every_minutes": {
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Id": {
         "allOf": [
           {
@@ -2325,6 +2355,46 @@
             },
             "required": [
               "provider"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_StartedDeploys": {
+        "allOf": [
+          {
+            "properties": {
+              "skipped": {
+                "description": "These got none",
+                "items": {
+                  "$ref": "#/components/schemas/SkippedDeploy"
+                },
+                "type": "array"
+              },
+              "started": {
+                "description": "Each got a deploy, which waits for its turn",
+                "items": {
+                  "$ref": "#/components/schemas/StartedDeploy"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "started",
+              "skipped"
             ],
             "type": "object"
           },
@@ -4616,6 +4686,20 @@
         ],
         "type": "object"
       },
+      "EditGitPoll": {
+        "properties": {
+          "every_minutes": {
+            "description": "5, 15 or 60. Empty switches it off",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "EditLimit": {
         "description": "`null` takes one limit away. What is missing stays as it is.",
         "properties": {
@@ -5932,6 +6016,55 @@
         ],
         "type": "object"
       },
+      "GitPoll": {
+        "properties": {
+          "cannot": {
+            "description": "Why Podnest cannot look for new commits here. Empty if it can",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "every_minutes": {
+            "description": "5, 15 or 60. Empty if it is off, as by default",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "looked_at": {
+            "description": "When Podnest looked last",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last look did not work. After that, Podnest looks less often",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "GitPollState": {
+        "properties": {
+          "every_minutes": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "GithubForm": {
         "properties": {
           "action": {
@@ -6808,6 +6941,71 @@
         ],
         "type": "object"
       },
+      "KeptVersions": {
+        "properties": {
+          "kept": {
+            "description": "The number for this app. Empty means that the usual one counts",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "usual": {
+            "description": "What counts for apps without a number of their own",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "usual"
+        ],
+        "type": "object"
+      },
+      "LastCleaning": {
+        "description": "How the last cleaning of a server ended.",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "freed_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "problem": {
+            "description": "What did not work, in words for people",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "used_percent": {
+            "description": "How full the disk was afterwards. Empty if it could not be read",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "versions": {
+            "description": "How many earlier versions of apps were removed",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "freed_bytes",
+          "versions"
+        ],
+        "type": "object"
+      },
       "LastDeploy": {
         "properties": {
           "id": {
@@ -7087,6 +7285,24 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "MakingRoom": {
+        "properties": {
+          "rules": {
+            "$ref": "#/components/schemas/Rules"
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/ServerRoom"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rules",
+          "servers"
         ],
         "type": "object"
       },
@@ -8049,6 +8265,18 @@
         "required": [
           "name"
         ],
+        "type": "object"
+      },
+      "NewDeploys": {
+        "properties": {
+          "only_not_live": {
+            "description": "Leave out those that visitors see already. Without it, they get a new deploy too",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NewDomain": {
@@ -14265,6 +14493,34 @@
         ],
         "type": "object"
       },
+      "Rules": {
+        "additionalProperties": false,
+        "description": "The rules of the whole install.",
+        "properties": {
+          "automatic": {
+            "description": "Whether Podnest makes room by itself when a disk is this full",
+            "type": "boolean"
+          },
+          "kept": {
+            "description": "How many earlier versions of each app stay besides the live one, from 1 to 50",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "percent": {
+            "description": "From 50 to 95",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kept",
+          "automatic",
+          "percent"
+        ],
+        "type": "object"
+      },
       "SafetyChange": {
         "description": "What can be changed.",
         "oneOf": [
@@ -15231,6 +15487,37 @@
         ],
         "type": "string"
       },
+      "ServerRoom": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastCleaning",
+                "description": "Empty if Podnest never had to"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "working": {
+            "description": "Podnest is making room there now",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "working"
+        ],
+        "type": "object"
+      },
       "ServerSafety": {
         "properties": {
           "problem": {
@@ -15993,6 +16280,26 @@
         ],
         "type": "object"
       },
+      "SkippedDeploy": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why, in words for people",
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "name",
+          "reason"
+        ],
+        "type": "object"
+      },
       "SourceKind": {
         "enum": [
           "github",
@@ -16196,6 +16503,48 @@
         },
         "required": [
           "deploy_id"
+        ],
+        "type": "object"
+      },
+      "StartedDeploy": {
+        "properties": {
+          "deploy_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "name",
+          "deploy_id"
+        ],
+        "type": "object"
+      },
+      "StartedDeploys": {
+        "properties": {
+          "skipped": {
+            "description": "These got none",
+            "items": {
+              "$ref": "#/components/schemas/SkippedDeploy"
+            },
+            "type": "array"
+          },
+          "started": {
+            "description": "Each got a deploy, which waits for its turn",
+            "items": {
+              "$ref": "#/components/schemas/StartedDeploy"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "started",
+          "skipped"
         ],
         "type": "object"
       },
@@ -17839,6 +18188,21 @@
         "required": [
           "ports"
         ],
+        "type": "object"
+      },
+      "WantedVersions": {
+        "additionalProperties": false,
+        "properties": {
+          "kept": {
+            "description": "From 1 to 50. Empty takes the usual number",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "WantedWatch": {
@@ -23447,6 +23811,99 @@
         "x-podnest-permission": "environments.update"
       }
     },
+    "/environments/{id}/deploys": {
+      "post": {
+        "description": "Every app and Compose project gets a deploy of its newest code. What cannot be deployed now is\nleft out, such as an app that somebody stopped. `warnings` of a look first (`?plan=true`) say\nwhich ones and why.",
+        "operationId": "deploy_environment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDeploys"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_StartedDeploys"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Deploy everything in an environment",
+        "x-podnest-action": "deploys.create_all",
+        "x-podnest-permission": "deploys.create"
+      }
+    },
     "/environments/{id}/duplicate": {
       "post": {
         "operationId": "duplicate_environment",
@@ -24706,6 +25163,107 @@
         "summary": "Change a limit. What runs already goes on",
         "x-podnest-action": "limits.change",
         "x-podnest-permission": "limits.update"
+      }
+    },
+    "/make-room": {
+      "get": {
+        "description": "Only for the first team of the install.",
+        "operationId": "read_make_room",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakingRoom"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How Podnest keeps the disks of the servers free"
+      },
+      "put": {
+        "description": "`kept` is for each app that has no number of its own. A smaller number deletes the versions above\nit after 10 minutes. The version before the live one always stays.",
+        "operationId": "set_make_room",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rules"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose how many earlier versions stay, and when Podnest makes room by itself",
+        "x-podnest-action": "make_room.set",
+        "x-podnest-permission": "settings.update"
       }
     },
     "/me": {
@@ -31374,6 +31932,89 @@
         "summary": "The images of your projects on this server"
       }
     },
+    "/servers/{id}/make-room": {
+      "post": {
+        "description": "Podnest deletes the build cache and the images that failed deploys left behind. If the disk is\nstill too full, the oldest versions of the apps go too. Podnest never touches volumes, or\nanything that it did not make.",
+        "operationId": "make_room",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make room on the disk of a server now",
+        "x-podnest-action": "make_room.now",
+        "x-podnest-permission": "system.update"
+      }
+    },
     "/servers/{id}/remove-from-cloud": {
       "post": {
         "description": "It stays in the list until the cloud has deleted it. If the cloud refuses, the server says why.",
@@ -36173,6 +36814,124 @@
         "summary": "The content of a file"
       }
     },
+    "/services/{id}/git-poll": {
+      "get": {
+        "operationId": "read_git_poll",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitPoll"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether Podnest looks for new commits by itself, and how the last look went"
+      },
+      "put": {
+        "description": "For apps whose Git host cannot reach Podnest. All rules for pushes count here too.",
+        "operationId": "set_git_poll",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditGitPoll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_GitPollState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Look for new commits every few minutes and deploy them, or not any more",
+        "x-podnest-action": "git_polls.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
     "/services/{id}/github-workflow": {
       "get": {
         "operationId": "github_workflow",
@@ -36581,6 +37340,124 @@
         },
         "summary": "Tell the team about newer versions of an image, or also deploy them at an hour you choose",
         "x-podnest-action": "image_updates.change",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/kept-versions": {
+      "get": {
+        "operationId": "read_kept_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptVersions"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many earlier versions of an app stay on its server"
+      },
+      "put": {
+        "description": "These are the versions that you can go back to at once. A smaller number deletes the ones above\nit after 10 minutes. The version before the live one always stays.",
+        "operationId": "keep_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WantedVersions"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose how many earlier versions of an app stay on its server",
+        "x-podnest-action": "versions.keep",
         "x-podnest-permission": "services.update"
       }
     },

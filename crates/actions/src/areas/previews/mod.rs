@@ -26,6 +26,7 @@ use crate::{
     Actor, Cx,
     areas::{
         compose::{StackSettings, Web, address},
+        connections::is_github_com,
         services::{Found, Reach},
     },
     run,
@@ -125,7 +126,7 @@ async fn apps_of(
 ) -> Result<Vec<(Found, sources::Model)>> {
     let db = cx.db.read();
     let mut wanted = Condition::any().add(sources::Column::ConnectionId.eq(&connection.id));
-    if connection.provider == "github" {
+    if is_github_com(&cx.secrets, connection) {
         // A public repository needs no connection to be read.
         let open = Condition::all()
             .add(sources::Column::Kind.eq(SourceKind::Github))

@@ -26,6 +26,8 @@ pub const FROM_FILE: &str = "backups.from_file";
 /// Such a backup is in a folder of its own, which is the service's name with this at the end. Then
 /// nobody who only sees the files takes it for data that was in the service.
 pub const FROM_FILE_FOLDER: &str = ".files";
+/// The start of the group of these jobs. The server follows.
+pub const FILES_GROUP: &str = "files:";
 /// The biggest file that is accepted, as it is sent.
 pub const LARGEST_FILE: u64 = 5 * 1024 * 1024 * 1024;
 /// Files of a team that `engine` did not read yet. Each one is on the disk until then.
@@ -162,7 +164,7 @@ impl Action for BackupFromFile {
                 "handler": FROM_FILE, "backup_id": self.id, "trial": format!("{}-file", self.id),
             }),
             // One at a time on a server, so that files never take all places of the real backups.
-            group_key: Some(format!("files:{server_id}")),
+            group_key: Some(format!("{FILES_GROUP}{server_id}")),
             server_id,
             run_at_ms: now,
         };

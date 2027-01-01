@@ -9,6 +9,8 @@ import { Status } from '../../ui/Status'
 import { Tabs } from '../../ui/Tabs'
 import { Tile } from '../../ui/Tile'
 import { type Item, places } from '../map/facts'
+import { DeployAll } from './DeployAll'
+import { hasMany } from './deploy-all'
 import { More, moreLook } from './More'
 import { projectTabs, Trail } from './tabs'
 
@@ -42,6 +44,12 @@ function Page({ project, data }: { project: Project; data: Data }) {
   const mayAddDatabase =
     place !== undefined &&
     can('databases.create', { ...project, project_id: project.id, environment_id: place.id })
+  // It belongs to the environment on the screen, so the other tabs do not have it.
+  const mayDeployAll =
+    path === undefined &&
+    place !== undefined &&
+    hasMany(place.items) &&
+    can('deploys.create', { ...project, project_id: project.id, environment_id: place.id })
   const mayAddEnvironment = can('environments.create', { ...project, project_id: project.id })
   return (
     <div>
@@ -53,6 +61,11 @@ function Page({ project, data }: { project: Project; data: Data }) {
         about={countOf(data)}
         actions={
           <>
+            {mayDeployAll && (
+              <div className="max-md:hidden">
+                <DeployAll key={place.id} place={place} />
+              </div>
+            )}
             {(mayAdd || mayAddDatabase) && (
               <More>
                 {mayAdd && (
@@ -81,6 +94,12 @@ function Page({ project, data }: { project: Project; data: Data }) {
           </>
         }
       >
+        {/* The bar on top has no room for it on a phone. */}
+        {mayDeployAll && (
+          <div className="md:hidden">
+            <DeployAll key={place.id} place={place} />
+          </div>
+        )}
         <Tabs
           label="Parts"
           tabs={[

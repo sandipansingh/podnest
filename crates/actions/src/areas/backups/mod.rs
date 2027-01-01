@@ -38,7 +38,9 @@ use crate::{
 
 pub use check_store::{CHECK_STORE, CheckStore, StoreChecked, check_soon, store_problems};
 pub use download::{DownloadBackup, file_name};
-pub use import::{BackupFromFile, FROM_FILE, FROM_FILE_FOLDER, LARGEST_FILE, dump_file, dumps};
+pub use import::{
+    BackupFromFile, FILES_GROUP, FROM_FILE, FROM_FILE_FOLDER, LARGEST_FILE, dump_file, dumps,
+};
 pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
 pub use recovery::{

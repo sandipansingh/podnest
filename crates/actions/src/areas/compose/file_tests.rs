@@ -152,6 +152,61 @@ fn variables_are_filled_like_docker_compose_does() {
 }
 
 #[test]
+fn variables_without_a_value_are_known() {
+    let text = r#"
+services:
+  web:
+    image: "wordpress:${TAG:-6}"
+    environment:
+      PASSWORD: ${DB_PASSWORD}
+      NAME: ${NAME-shop}
+      EMPTY: ${EMPTY}
+      EXTRA: ${EXTRA:+yes}
+      PRICE: $$COST
+      ADDRESS: mysql://$USER_NAME:${DB_PASSWORD}@db
+    x-note: ${NOTE}
+    # Podnest leaves labels out.
+    labels: ["traefik.http.routers.web.rule=Host(`${DOMAIN}`)"]
+  tool:
+    image: ${TOOL}
+    profiles: [tools]
+configs:
+  site: { content: "${TITLE}" }
+"#;
+    let missing = |env: &[(&str, &str)]| {
+        let missing = read_with(text, env).unwrap().missing;
+        missing.into_iter().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(missing(&[("EMPTY", "")]), "DB_PASSWORD TITLE USER_NAME");
+    let all = [("EMPTY", ""), ("DB_PASSWORD", "a"), ("USER_NAME", "b"), ("TITLE", "c")];
+    assert_eq!(missing(&all), "");
+}
+
+/// Looking for missing values must not get around the limit on what is filled in.
+#[test]
+fn a_long_value_that_is_used_often_is_not_copied_each_time() {
+    let long = "x".repeat(900 * 1024);
+    let text = format!("services: {{ a: {{ image: x, command: [{}] }} }}", "$A,".repeat(40_000));
+    let asked = Cell::new(0);
+    let env = |_: &str| {
+        asked.set(asked.get() + 1);
+        Some(long.clone())
+    };
+    let error = Project::read(&text, &env).unwrap_err();
+    assert!(error.public_message().contains("too large"), "{error}");
+    assert!(asked.get() < 10, "{}", asked.get());
+
+    let asked = Cell::new(0);
+    let env = |_: &str| {
+        asked.set(asked.get() + 1);
+        Some("x".to_owned())
+    };
+    let text = "services: { a: { image: x, command: [$A, $A, $A, $A] } }";
+    assert!(Project::read(text, &env).unwrap().missing.is_empty());
+    assert_eq!(asked.get(), 5, "4 to fill in, and 1 to see whether there is a value");
+}
+
+#[test]
 fn control_over_the_server_is_refused() {
     for (lines, word) in [
         ("privileged: true", "privileged"),

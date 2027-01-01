@@ -23,6 +23,27 @@ Your Git host shows next to each commit how its deploy went. Everyone who can re
 sees the names of the project, environment and app there, and the address of your dashboard. For a
 public repository that is everyone.
 
+## Without a webhook
+
+Use this if your Git host cannot reach Podnest, such as at home or behind a VPN, or if the app has
+only the address of a public repository. In the app's **Settings**, under **Without a webhook**,
+set **Look for new commits** to every 5 or 15 minutes, or every hour. It is off by default.
+
+- Podnest asks the Git host for the newest commit of the branch, or for its tags, and deploys what is
+  new. Everything else on this page counts as for a push, also `[skip ci]` and the tests.
+- If the newest commit was not deployed yet when you switch it on, or when you choose another branch,
+  Podnest deploys it. An app that was never deployed waits for a new commit, or for you.
+- It sees only the newest commit. If that one says `[skip ci]`, the ones before it wait too.
+- You can use it together with a webhook. A commit is still deployed only once.
+- If the Git host does not answer, the settings say why. Podnest then asks less often, at least every
+  6 hours, and goes on as before after the first good answer.
+- A look can come a few minutes late, because Podnest asks one Git host for at most 20 repositories a
+  minute, and for 10 of one team. Apps of one team with the same repository and branch
+  share one question.
+- **Everyone who can push to the branch decides what runs in the app.** You need the right to deploy to
+  switch it on.
+- A copy of an app does not look by itself, and neither does a preview. Switch it on for the copy.
+
 ## Only after the tests passed
 
 For apps from a GitHub connection. In the app's **Settings**, under **Tests**, switch on **Deploy a

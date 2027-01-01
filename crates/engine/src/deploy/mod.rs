@@ -389,7 +389,7 @@ async fn build(
     if !commit.branch.is_empty() {
         change.branch = Set(Some(commit.branch));
     }
-    let has_commit = !commit.id.is_empty();
+    let (has_commit, in_lfs) = (!commit.id.is_empty(), commit.in_lfs);
     if has_commit {
         change.commit_sha = Set(Some(commit.id));
     }
@@ -419,6 +419,11 @@ async fn build(
     }
     if wanted && !submodules.is_empty() {
         log.say("GitHub has no login for the private submodules, so this server builds it").await;
+        wanted = false;
+    }
+    if wanted && in_lfs {
+        log.say("GitHub's machine would not get the files in Git LFS, so this server builds it")
+            .await;
         wanted = false;
     }
     if wanted && !possible {

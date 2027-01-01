@@ -52,12 +52,13 @@ export const useApps = ({ environment_id, server_id }: Database) =>
     },
   })
 
-export const useDatabase = (id: string) =>
+export const useDatabase = (id: string, enabled = true) =>
   api.useQuery(
     'get',
     '/services/{id}',
     { params: { path: { id } } },
     {
+      enabled,
       select: (service) => service as Database,
       refetchInterval: ({ state }) =>
         pace(state.data ? [(state.data as Database).database.state] : []),

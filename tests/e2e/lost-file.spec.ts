@@ -26,7 +26,7 @@ async function openInvite(owner: Page, podnest: Podnest, browser: Browser) {
 }
 
 const join = (page: Page) => page.getByRole('button', { name: 'Create account and join' }).click()
-const teams = (page: Page) => page.getByRole('heading', { name: 'Teams', level: 1 })
+const projects = (page: Page) => page.getByRole('heading', { name: 'Projects', level: 1 })
 
 /** Loses a file of the dashboard as a bad connection does, and counts how often. */
 async function lose(page: Page, file: string, times = Infinity) {
@@ -45,9 +45,9 @@ test('a file that is lost once after joining does not stop the page', async ({
   browser,
 }) => {
   const page = await openInvite(owner, podnest, browser)
-  const lost = await lose(page, 'Teams', 1)
+  const lost = await lose(page, 'Projects', 1)
   await join(page)
-  await expect(teams(page)).toBeVisible()
+  await expect(projects(page)).toBeVisible()
   expect(lost.count).toBe(1)
 })
 
@@ -57,7 +57,7 @@ test('a file that stays lost leaves a page to go on from, and no loop', async ({
   browser,
 }) => {
   const page = await openInvite(owner, podnest, browser)
-  const lost = await lose(page, 'Teams')
+  const lost = await lose(page, 'Projects')
   await join(page)
   await expect(page.getByRole('heading', { name: 'This page did not load' })).toBeVisible()
   // The menu still works.
@@ -65,9 +65,9 @@ test('a file that stays lost leaves a page to go on from, and no loop', async ({
   await page.waitForTimeout(2_000)
   expect(lost.count).toBe(2)
 
-  await page.unroute('**/assets/Teams-*.js')
+  await page.unroute('**/assets/Projects-*.js')
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(teams(page)).toBeVisible()
+  await expect(projects(page)).toBeVisible()
 })
 
 test('a lost file before signing in leaves a page to go on from', async ({ page, podnest }) => {
@@ -86,11 +86,11 @@ test('after joining, there is a link in case the next page is slow', async ({
 }) => {
   const page = await openInvite(owner, podnest, browser)
   // The next page never comes.
-  await page.route('**/teams', () => {})
+  await page.route('**/projects', () => {})
   await join(page)
   await expect(page.getByText('You are in.')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'open your teams' })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'open your projects' })).toHaveAttribute(
     'href',
-    '/teams',
+    '/projects',
   )
 })

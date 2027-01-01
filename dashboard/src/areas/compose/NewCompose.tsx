@@ -1,4 +1,3 @@
-import { useMutation } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
@@ -7,6 +6,7 @@ import type { Environment, NewCompose as New, Project } from '../../api/schema'
 import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { GitFields } from '../projects/AppFields'
+import { useAskFirst } from '../projects/AskFirst'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { readEnvFile } from '../projects/env-file'
@@ -81,10 +81,19 @@ function NewForm({ project, environments }: { project: Project; environments: En
   const can = useCan()
   const settings = useShownSettings()
 
-  const create = useMutation<Made, Error, { body: New; deploy: boolean }>({
+  const [made, setMade] = useState<Made>()
+  const create = useAskFirst<{ body: New; deploy: boolean }>({
+    title: 'Create it like this?',
+    action: 'Create anyway',
     // Fails only if there is no project, so trying again never makes a second one.
-    mutationFn: async ({ body, deploy }) => {
-      const { data } = await client.POST('/compose', { body })
+    send: async ({ body, deploy }, plan) => {
+      const { data } = await client
+        .POST('/compose', { params: { query: { plan } }, body })
+        .catch((error: unknown) => {
+          if (error instanceof ApiError && MORE.includes(error.field ?? '')) setMore(true)
+          throw error
+        })
+      if (plan) return data
       const { id } = data as { id: string }
       try {
         if (deploy) {
@@ -95,12 +104,9 @@ function NewForm({ project, environments }: { project: Project; environments: En
         return { id, failed }
       }
     },
-    // It holds passwords.
-    gcTime: 0,
-    onError: (error) => {
-      if (error instanceof ApiError && MORE.includes(error.field ?? '')) setMore(true)
-    },
-    onSuccess: async ({ id, failed }) => {
+    done: async (answer) => {
+      const { id, failed } = answer as Made
+      setMade({ id, failed })
       if (!failed) await navigate({ to: `/compose/${id}` })
       await refresh()
     },
@@ -128,10 +134,9 @@ function NewForm({ project, environments }: { project: Project; environments: En
       body.path = form.path || null
       body.source = sourceOf(form, git.connection)
     }
-    create.mutate({ body, deploy: submitter?.dataset.deploy !== 'no' })
+    create.ask({ body, deploy: submitter?.dataset.deploy !== 'no' })
   }
 
-  const made = create.data
   if (made?.failed) {
     return (
       <Panel>
@@ -241,14 +246,15 @@ function NewForm({ project, environments }: { project: Project; environments: En
         <Problem error={error} fields={[...shown, ...settings]} />
         <div className="flex flex-wrap gap-2">
           {mayDeploy && (
-            <Button look="go" type="submit" disabled={create.isPending}>
+            <Button look="go" type="submit" disabled={create.pending}>
               Create and deploy
             </Button>
           )}
-          <Button type="submit" look="plain" data-deploy="no" disabled={create.isPending}>
+          <Button type="submit" look="plain" data-deploy="no" disabled={create.pending}>
             Create without deploying
           </Button>
         </div>
+        {create.question}
       </Card>
     </form>
   )

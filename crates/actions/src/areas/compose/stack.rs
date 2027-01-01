@@ -1,13 +1,13 @@
 //! What is saved about a Compose project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use podnest_core::{Error, OrInternal, Result, Secret, secret::for_sealing, slug};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::file::{Project, project_path, server_folder};
+use super::file::{Project, project_path, read_env_file, server_folder};
 use crate::{Cx, areas::services::BaseImage};
 
 const MOST_FILES: usize = 200;
@@ -110,7 +110,19 @@ impl Stack {
         let env = |name: &str| self.env.get(name).map(|value| value.expose().to_owned());
         self.settings().check()?;
         check_files(&self.files)?;
-        check_file(self.compose.expose(), &self.web, &self.server_folders, self.open_ports, &env)
+        let mut checked = check_file(
+            self.compose.expose(),
+            &self.web,
+            &self.server_folders,
+            self.open_ports,
+            &env,
+        )?;
+        // Like in Docker Compose, the file .env next to it has values too.
+        let beside = self.files.get(".env").map(|text| read_env_file(text.expose()));
+        for name in beside.unwrap_or_default().keys() {
+            checked.missing.remove(name);
+        }
+        Ok(checked)
     }
 
     /// Without the sealed part.
@@ -147,6 +159,21 @@ pub struct Checked {
     /// The image or the build folder of each service.
     pub images: BTreeMap<String, String>,
     pub warnings: Vec<String>,
+    /// The variables without a value.
+    pub missing: BTreeSet<String>,
+}
+
+/// What a missing value means. Some of them can be on purpose, so it is no mistake.
+pub fn missing_warning(missing: &BTreeSet<String>) -> Option<String> {
+    let names = missing.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+    let (have, they) = if missing.len() == 1 { ("has", "it is") } else { ("have", "they are") };
+    (!missing.is_empty()).then(|| {
+        format!(
+            "{names} {have} no value, so {they} empty in the file. Add a missing password before the \
+             first deploy, because a database keeps the one of its first start. For a $ that starts \
+             no name, write $$."
+        )
+    })
 }
 
 /// Missing values are no mistake yet, because they can still be added.
@@ -159,7 +186,8 @@ pub fn check_file(
 ) -> Result<Checked> {
     let mut warnings = Vec::new();
     let project = Project::read(text, env).or_else(|error| {
-        let project = Project::read(text, &|name| env(name).or_else(|| Some("1".to_owned())));
+        let made_up = |name: &str| env(name).or_else(|| Some("1".to_owned()));
+        let project = Project::read_with(text, &made_up, env);
         warnings.push(error.public_message());
         project.map_err(|_| error)
     })?;
@@ -197,7 +225,7 @@ pub fn check_file(
             (name.clone(), build.or_else(|| service.image.clone()).unwrap_or_default())
         })
         .collect();
-    Ok(Checked { images, warnings })
+    Ok(Checked { images, warnings, missing: project.missing })
 }
 
 /// Fails if a folder has a wrong path, or lies in another one that the app can write.

@@ -206,7 +206,10 @@ function Details({ app, project, base }: { app: Service; project: Project; base:
             )}
           </Item>
         )}
-        <Item icon={source?.kind === 'image' ? Package : CodeXml} title="Code">
+        <Item
+          icon={source?.kind === 'image' ? Package : CodeXml}
+          title={source?.kind === 'image' ? 'Image' : 'Code'}
+        >
           <span className="break-all">{sourceName(source)}</span>
           {source?.root_dir && <p className="text-muted">Folder {source.root_dir}</p>}
         </Item>

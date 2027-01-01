@@ -25,7 +25,9 @@ export function stepsOf({ servers, connections, projects, apps, domains, plans }
     },
     {
       title: 'Create an app',
-      about: 'From a Git repository or a Docker image.',
+      about: project
+        ? 'From a Git repository or a Docker image.'
+        : 'It goes into a project, so you create that first.',
       done: apps.length > 0,
       to: project ? `/projects/${project.id}/new-app` : '/projects/new',
     },

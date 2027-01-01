@@ -135,13 +135,16 @@ export function findOwn(all: TeamTemplate[], words: string): TeamTemplate[] {
 /** The same rules as the search of the API, but without waiting for it. */
 export function find(all: Template[], words: string, group: string): Template[] {
   const wanted = wordsOf(words)
+  // Whoever writes a name wants that one first, not all that mention it.
+  const inName = ({ name }: Template) =>
+    wanted.filter((word) => name.toLowerCase().includes(word)).length
   return all
     .filter((one) => !group || groupOf(one) === group)
     .filter(({ slug, name, description, tags }) => {
       const text = [slug, name, description, ...tags].join(' ').toLowerCase()
       return wanted.every((word) => text.includes(word))
     })
-    .toSorted((a, b) => a.name.localeCompare(b.name))
+    .toSorted((a, b) => inName(b) - inName(a) || a.name.localeCompare(b.name))
 }
 
 /** The groups that have a service, always in the same order. */

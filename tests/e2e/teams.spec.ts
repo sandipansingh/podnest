@@ -43,7 +43,8 @@ async function join(browser: Browser, link: string, name: string) {
   await page.getByLabel('Your name').fill(name)
   await page.getByLabel('Password').fill('a long enough password')
   await page.getByRole('button', { name: 'Create account and join' }).click()
-  await expect(page.getByRole('heading', { name: 'Teams', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Projects', level: 1 })).toBeVisible()
+  await openSettings(page, 'Teams')
   return page
 }
 
@@ -176,6 +177,8 @@ test('someone with an account joins a second team', async ({ page, podnest, brow
   await bob.goto(link)
   await expect(bob.getByText('Second team')).toBeVisible()
   await bob.getByRole('button', { name: 'Join' }).click()
+  await expect(bob).toHaveURL(/\/projects$/)
+  await bob.goto(`${podnest.url}/teams`)
   const main = bob.getByRole('main')
   await expect(main.getByRole('link', { name: 'Second team' })).toBeVisible()
   await expect(main.getByRole('link', { name: first })).toBeVisible()

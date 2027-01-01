@@ -216,6 +216,14 @@ async fn builder<'a>(engine: &Engine, id: &str, ssh: &'a SshHost) -> Result<&'a 
     ssh.builds.builder.get_or_try_init(make).await
 }
 
+/// Deletes what the builds on a server left behind. Podnest's own cache there, nothing else.
+pub(crate) async fn clear_cache(engine: &Engine, id: &str) -> Result<()> {
+    match engine.servers.ssh(id).await? {
+        Some(ssh) => builder(engine, id, &ssh).await?.clear_cache().await,
+        None => Ok(()),
+    }
+}
+
 /// The servers that can build this, the best one first.
 async fn find(
     engine: &Engine,
