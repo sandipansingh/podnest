@@ -1,6 +1,6 @@
 ---
 title: Where backups are kept
-description: Keep backups in a folder, S3 storage, SFTP or WebDAV.
+description: Keep backups in a folder, S3, SFTP, WebDAV, Azure or Google Drive.
 ---
 
 Open **Backups**, then **Where they are kept**, then **Add a place**. A place belongs to a team.
@@ -12,8 +12,8 @@ Podnest does not connect when you save a place. Make one backup and look at its 
 it works.
 
 :::caution
-S3, SFTP and WebDAV are **experimental**. They were tested against stand-ins, not with real
-accounts.
+S3, SFTP, WebDAV, Azure Blob Storage and Google Drive are **experimental**. Nobody has tried them
+with a real account yet.
 :::
 
 ## A folder on this server
@@ -58,6 +58,43 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 In Nextcloud the address looks like
 `https://cloud.example.com/remote.php/dav/files/NAME/backups`.
+
+## Azure Blob Storage
+
+Newer than 0.1.5-preview.4.
+
+| Field | What to enter |
+|---|---|
+| Storage account | Its name, as the Azure portal shows it |
+| Access key | One of the two under "Access keys". It opens the whole account, so use one that only holds backups |
+| Container | A container that is already there |
+| Folder | Optional, such as `podnest/main` |
+| Address | Empty for `https://ACCOUNT.blob.core.windows.net` |
+
+## Google Drive
+
+Newer than 0.1.5-preview.4. Use one of these two ways.
+
+**Your own Drive.** In Google Cloud, switch on the Drive API, publish your app and make a
+"Web application" client. Make a refresh token for it with the scope
+`https://www.googleapis.com/auth/drive.file`, for example in Google's OAuth Playground.
+
+| Field | What to enter |
+|---|---|
+| Folder name | Optional. Empty means `podnest-backups`. Podnest makes it, and sees no other files |
+| Client ID and Client secret | Those of your client |
+| Refresh token | The token you made |
+
+**A company's shared drive**, with a service account. A service account has no room of its own, so a
+normal folder does not work.
+
+| Field | What to enter |
+|---|---|
+| Service account key | The whole content of the key's JSON file |
+| Folder ID | The last part of the folder's web address. The account must be able to manage it |
+
+If the account may not delete for good there, old backups go to the drive's bin, which Google empties
+after 30 days.
 
 ## Addresses in a private network
 
