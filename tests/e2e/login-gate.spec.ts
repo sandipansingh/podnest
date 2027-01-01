@@ -429,6 +429,9 @@ async function theWholeStory() {
   }).toPass({ timeout: 10_000 })
   podnest.prepare(app, team)
 
+  // The app's container changed the addresses of the machine.
+  await quietNetwork()
+
   // The gate closes every address, at once.
   await call(admin, 'PUT', `/services/${app}/login-gate`, { on: true })
   const start = Date.now()
