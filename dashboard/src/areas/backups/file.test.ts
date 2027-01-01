@@ -1,10 +1,20 @@
 import { expect, test } from 'vitest'
-import { downloadUrl, fileHint, problemOf } from './file'
+import { downloadUrl, fileHint, problemOf, readHint } from './file'
 
 test('each kind of database says which files it reads', () => {
   expect(fileHint('postgres')).toContain('pg_dump')
   expect(fileHint('mongodb')).toContain('mongodump --archive')
   expect(fileHint('something-new')).toMatch(/^Only a backup that you downloaded from Podnest/)
+})
+
+test('a download says what the file is and how to read it', () => {
+  const of = (engine: string) => readHint({ kind: 'database', engine })
+  expect(of('postgres')?.what).toContain('not text')
+  expect(of('postgres')?.command).toContain('pg_restore')
+  expect(readHint({ kind: 'app' })?.command).toContain('tar')
+  expect(readHint({ kind: 'compose' })?.command).toContain('tar')
+  expect(of('something-new')).toBeUndefined()
+  expect(readHint(undefined)).toBeUndefined()
 })
 
 test('a refused file says why, also when something else than Podnest answers', () => {

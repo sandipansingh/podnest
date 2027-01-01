@@ -26,7 +26,7 @@ import {
   type useBackups,
   useRefresh,
 } from './data'
-import { downloadUrl, saveFile } from './file'
+import { downloadUrl, readHint, saveFile } from './file'
 import { More, MoreItem, SourceOptions, SourceTile } from './parts'
 import {
   canBeChecked,
@@ -243,7 +243,9 @@ function Copy(props: {
           close={close}
         />
       )}
-      {asks === 'download' && <Download backup={backup} name={name} from={at} close={close} />}
+      {asks === 'download' && (
+        <Download backup={backup} source={source} name={name} from={at} close={close} />
+      )}
       {asks === 'delete' && <Delete backup={backup} name={name} from={at} close={close} />}
     </li>
   )
@@ -361,8 +363,15 @@ function RestoreElsewhere(props: {
   )
 }
 
-function Download(props: { backup: Backup; name: string; from: string; close: () => void }) {
-  const { backup, name, from, close } = props
+function Download(props: {
+  backup: Backup
+  source: Source | undefined
+  name: string
+  from: string
+  close: () => void
+}) {
+  const { backup, source, name, from, close } = props
+  const hint = readHint(source)
   // Asked first, because a browser would save the text of an error as the file.
   const start = useMutation({
     mutationFn: () =>
@@ -387,6 +396,16 @@ function Download(props: { backup: Backup; name: string; from: string; close: ()
       <p>
         The file holds all data from {from}, and it is not encrypted. Whoever has it can read it.
       </p>
+      {hint && (
+        <div className="flex flex-col gap-2">
+          <p>{hint.what}</p>
+          {hint.command && (
+            <code className="rounded-md bg-raised px-3 py-2 font-mono text-[13px] wrap-anywhere">
+              {hint.command}
+            </code>
+          )}
+        </div>
+      )}
       <p>The history of the team shows that you downloaded it.</p>
     </Confirm>
   )

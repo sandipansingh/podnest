@@ -26,7 +26,7 @@ export function Window({ title, close, wide, children }: WindowProps) {
     <dialog
       {...dialog}
       aria-labelledby={id}
-      className={`m-auto w-[calc(100%-2rem)] rounded-lg border border-line-strong bg-panel p-6 whitespace-normal text-text shadow-over backdrop:bg-page/70 backdrop:backdrop-blur-[2px] ${wide ? 'max-w-2xl' : 'max-w-md'}`}
+      className={`window m-auto w-[calc(100%-2rem)] rounded-lg border border-line-strong bg-panel p-6 whitespace-normal text-text shadow-over backdrop:bg-page/70 backdrop:backdrop-blur-[2px] ${wide ? 'max-w-2xl' : 'max-w-md'}`}
     >
       <div className="flex flex-col gap-4">
         <h2 id={id} className="text-lg font-medium wrap-anywhere">
@@ -39,17 +39,25 @@ export function Window({ title, close, wide, children }: WindowProps) {
   )
 }
 
+type KeepTypedProps = {
+  keep: () => void
+  close: () => void
+  /** It is a page or a tab that somebody leaves, not a window. */
+  leaves?: boolean
+}
+
 /** Asks before typed text is lost. Escape means "Keep writing" here. */
-function KeepTyped({ keep, close }: { keep: () => void; close: () => void }) {
+export function KeepTyped({ keep, close, leaves }: KeepTypedProps) {
+  const action = leaves ? 'Leave' : 'Close'
   return (
-    <Window title="Close without saving?" close={keep}>
+    <Window title={`${action} without saving?`} close={keep}>
       <p className="text-muted">What you typed will be lost.</p>
       <div className="flex flex-wrap justify-end gap-2">
         <Button look="plain" onClick={keep}>
           Keep writing
         </Button>
         <Button look="danger" onClick={close}>
-          Close
+          {action}
         </Button>
       </div>
     </Window>
@@ -92,7 +100,7 @@ type SidePanelProps = {
 
 /**
  * A panel over the right side of a page, which stays usable beside it. Give it a `key` for what it
- * shows. On a phone it covers the page.
+ * shows. On a phone it covers the page. Like a window, it asks before typed text is lost.
  */
 export function SidePanel({ title, icon, status, actions, close, children }: SidePanelProps) {
   const id = useId()
@@ -144,7 +152,7 @@ export function SidePanel({ title, icon, status, actions, close, children }: Sid
             type="button"
             aria-label="Close"
             className="cursor-pointer rounded-sm p-2 text-muted hover:text-text"
-            onClick={close}
+            onClick={() => (typed() ? setAsks(true) : close())}
           >
             <X size={18} />
           </button>
