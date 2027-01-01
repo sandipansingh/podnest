@@ -2,6 +2,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::Read,
     path::Path,
 };
 
@@ -10,6 +12,7 @@ use podnest_core::{Error, Result, Secret};
 use super::{Recipe, source};
 
 pub const DEFAULT: &str = "Dockerfile";
+const MOST_BYTES: u64 = 1024 * 1024;
 
 pub fn recipe(root: &Path, path: &str, stage: Option<&str>) -> Result<Recipe> {
     let text = read(root, path)?;
@@ -45,8 +48,15 @@ pub fn written(root: &Path, text: &str, ignore: Option<&str>, stage: Option<&str
 }
 
 fn read(root: &Path, path: &str) -> Result<String> {
-    std::fs::read_to_string(source::file(root, path)?)
-        .map_err(|_| Error::invalid("source", format!("\"{path}\" could not be read.")))
+    let wrong = |why: &str| Error::invalid("source", format!("\"{path}\" {why}"));
+    let unread = |_| wrong("could not be read.");
+    let file = File::open(source::file(root, path)?).map_err(unread)?;
+    if file.metadata().map_err(unread)?.len() > MOST_BYTES {
+        return Err(wrong("is larger than 1 MB."));
+    }
+    let mut text = String::new();
+    file.take(MOST_BYTES).read_to_string(&mut text).map_err(unread)?;
+    Ok(text)
 }
 
 /// The values for the `ARG` lines of a Dockerfile, and the names there that are secret. Those get no
@@ -81,8 +91,10 @@ fn arguments(text: &str) -> BTreeSet<String> {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.starts_with('#'));
     while let Some(line) = lines.next() {
         let mut whole = line.to_owned();
-        while let Some(start) = whole.strip_suffix('\\') {
-            whole = format!("{start} {}", lines.next().unwrap_or_default());
+        while whole.ends_with('\\') {
+            whole.pop();
+            whole.push(' ');
+            whole.push_str(lines.next().unwrap_or_default());
         }
         let mut words = whole.split_whitespace();
         if words.next().is_some_and(|word| word.eq_ignore_ascii_case("ARG")) {
@@ -102,5 +114,23 @@ mod tests {
                     RUN echo \\\n ARG NO\nARGS NO\nENV NO=1\nARG D \\";
         let found: Vec<_> = arguments(text).into_iter().collect();
         assert_eq!(found, ["A", "B", "C", "D", "VERSION"]);
+    }
+
+    #[test]
+    fn a_long_dockerfile_is_read_quickly_and_a_larger_one_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |text: &str| std::fs::write(folder.path().join(DEFAULT), text).unwrap();
+        let line = "ARG A \\\n";
+        let mut text = line.repeat(MOST_BYTES as usize / line.len());
+        write(&text);
+        let start = std::time::Instant::now();
+        let names = arguments(&read(folder.path(), DEFAULT).unwrap());
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+        assert!(names.contains("A"));
+
+        text.push_str(line);
+        write(&text);
+        let error = read(folder.path(), DEFAULT).unwrap_err().public_message();
+        assert!(error.contains("larger than 1 MB"), "{error}");
     }
 }
