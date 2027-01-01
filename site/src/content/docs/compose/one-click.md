@@ -22,7 +22,7 @@ Podnest makes the passwords and shows them once. Save them then.
 
 ## Memory
 
-From version 0.1.5-preview.10, the page of a service says how much memory it used right after its start,
+From version 0.1.5-preview.11, the page of a service says how much memory it used right after its start,
 all its containers together. Podnest measured that in the start test. With data and visitors it needs
 more.
 

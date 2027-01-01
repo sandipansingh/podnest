@@ -34,7 +34,7 @@ Podnest restarts for that, which cuts off a running deploy. Your sites keep runn
 
 ## Change the key of Podnest
 
-From version 0.1.5-preview.10. Do this if somebody else may have the key that Podnest signs in with, such
+From version 0.1.5-preview.11. Do this if somebody else may have the key that Podnest signs in with, such
 as one that you pasted. Your apps stay where they are, and keep running.
 
 Open the server, then **Settings**, and choose **Change key**. Podnest makes a new key, or takes one of

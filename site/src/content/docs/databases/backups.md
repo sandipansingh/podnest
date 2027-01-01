@@ -69,7 +69,7 @@ If a planned backup fails, Podnest tries again after 10 minutes, then after 1 ho
 the first try took over 10 minutes.
 
 **To stop a backup** that waits or runs, choose **Stop** in its row (from version
-0.1.5-preview.10). What was copied so far is removed,
+0.1.5-preview.11). What was copied so far is removed,
 and an app or project that was offline for it runs again after a few seconds. Podnest does not try a
 stopped backup again, and a plan goes on at its next time. The copy from right before a restore cannot
 be stopped.
@@ -81,7 +81,7 @@ Set up notifications to get that message.
 ### Hear of it when the whole server is down
 
 If the server itself is down, Podnest cannot tell you that backups stopped. Another service can. From
-version 0.1.5-preview.10:
+version 0.1.5-preview.11:
 
 1. Make a check at a service such as healthchecks.io, Cronitor or Uptime Kuma, and copy its address.
 2. Open the plan and paste it under **Address to call after each good backup**.
@@ -114,10 +114,10 @@ the project builds from a Dockerfile.
   password. The others do not get it back.
 - MySQL, MariaDB and MongoDB are empty for a moment during a restore.
 - You can load a file of `pg_dump`, `mysqldump` or `mongodump` into it with **Load a file**, from version
-  0.1.5-preview.10. Podnest reads it in a separate container and makes a backup of it. Restore that backup
+  0.1.5-preview.11. Podnest reads it in a separate container and makes a backup of it. Restore that backup
   to use it. If the server holds several databases, say which one. Everything in the file then belongs to
   the account that the database belongs to now.
-- You can [download](/docs/databases/restore/#download-a-backup) them, from version 0.1.5-preview.10.
+- You can [download](/docs/databases/restore/#download-a-backup) them, from version 0.1.5-preview.11.
 - A plan for only the database does not back up the project's other files.
 - After a [lost server](/docs/operate/lost-server/), restore them yourself once the project runs.
 
