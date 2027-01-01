@@ -8,7 +8,7 @@ sidebar:
 If you forget to renew a domain, its sites and its mail stop, and somebody else can buy it. Podnest can
 warn you, also if you bought your domains at different companies.
 
-It comes with version 0.1.5-preview.11, and is **experimental**.
+It comes with version 0.1.5-preview.12, and is **experimental**.
 
 ## Switch it on
 

@@ -103,7 +103,7 @@ usual size. The older backups still have the data, until the plan deletes them.
 - If you deleted the data on purpose, you don't have to do anything. After a few more backups the new
   size is the usual one.
 
-This comes with version 0.1.5-preview.11.
+This comes with version 0.1.5-preview.12.
 
 ## Before each new version of an app
 
@@ -132,7 +132,7 @@ Podnest notices a place on the same server if it is a folder there, or if its ad
 servers or domains. It cannot notice every case, such as a name that somebody else gave to your server.
 So check that the places it names stand somewhere else.
 
-The page only reads. It comes with version 0.1.5-preview.11. You also need
+The page only reads. It comes with version 0.1.5-preview.12. You also need
 [the recovery file](/docs/operate/lost-server/) to open the backups on a new server.
 
 ## A database inside a Compose project

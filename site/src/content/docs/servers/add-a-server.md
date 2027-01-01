@@ -22,7 +22,7 @@ Only an owner of the first team can add a server that every team may use.
 
 ## A server that only another server reaches
 
-From version 0.1.5-preview.11. Some servers have only a private address, and you sign in to them from
+From version 0.1.5-preview.12. Some servers have only a private address, and you sign in to them from
 another one. Podnest can do the same:
 
 1. Add the server in between first, and check it.
