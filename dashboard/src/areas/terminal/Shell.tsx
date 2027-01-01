@@ -62,8 +62,7 @@ export function Shell({ path, container, title, name, again = false, onTyped, en
     })
     const fit = new FitAddon()
     terminal.loadAddon(fit)
-    terminal.open(element)
-    const removeStyles = applyStyles(element)
+    const removeStyles = applyStyles(element, () => terminal.open(element))
     fit.fit()
 
     let socket: WebSocket | undefined
