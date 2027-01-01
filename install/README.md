@@ -152,6 +152,7 @@ PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an i
 # or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
+PODNEST_THROWAWAY=yes install/tests/real-server.sh start # on a rented server: the public line, a restart and four power cuts
 ```
 
 `on-server.sh` uses a stand-in for the Podnest image (`tests/stand-in`), and refuses to run where Podnest is
