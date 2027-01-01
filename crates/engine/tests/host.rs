@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream::BoxStream};
 use podnest_core::{
     Config, ContainerCommand, ContainerSpec, Error, Extras, HealthTest, LogLine, Mount, Port,
-    Result, Secret, Stream, TestClock, VolumePart, new_id,
+    Result, Secret, Stream, TestClock, VolumeOwner, VolumeOwners, VolumePart, new_id,
 };
 use podnest_db::{
     Db,
@@ -526,6 +526,57 @@ async fn volumes_keep_their_data_and_are_labelled() {
     let second = host.start(&spec).await.unwrap();
     assert_eq!(sh(&host, &second, "cat /data/file").await.out, b"kept\n");
     assert_ne!(sh(&host, &second, "echo x > /data/file").await.exit_code, 0);
+}
+
+/// An image without root, and a volume at a folder that it does not have.
+#[tokio::test]
+async fn a_program_without_root_can_write_to_a_volume_that_it_owns() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let volume = new_id("vol");
+    let wait = "sleep 300";
+    let mut spec = env.spec("web", wait);
+    spec.mounts = vec![Mount { source: volume.clone(), target: "/data".into(), read_only: false }];
+    spec.extras.user = Some("1000:1000".into());
+    let id = host.start(&spec).await.unwrap();
+    assert_ne!(sh(&host, &id, "touch /data/mine").await.exit_code, 0, "nobody chose an owner");
+    host.remove(&id).await.unwrap();
+
+    // Files of root, a folder that only root may open, and a link out of the volume.
+    let mut root = env.spec("root", wait);
+    root.mounts = spec.mounts.clone();
+    let id = host.start(&root).await.unwrap();
+    let make = "mkdir -p /data/a/b && echo old > /data/a/b/file && chmod 700 /data/a \\
+        && ln -s /etc/passwd /data/link && touch '/data/-x y' /data/.hidden";
+    assert_eq!(sh(&host, &id, make).await.exit_code, 0);
+    host.remove(&id).await.unwrap();
+
+    let owner =
+        |user, group| VolumeOwners(vec![VolumeOwner { volume: volume.clone(), user, group }]);
+    spec.extras.owners = owner(1000, 1000);
+    let id = host.start(&spec).await.unwrap();
+    let write = "echo new >> /data/a/b/file && touch /data/mine && cat /data/a/b/file";
+    assert_eq!(sh(&host, &id, write).await.out, b"old\nnew\n");
+    let others = sh(&host, &id, "find /data ! -user 1000 -o ! -group 1000").await;
+    assert_eq!((others.exit_code, others.out), (0, vec![]));
+    host.remove(&id).await.unwrap();
+
+    // Once the folder has its owner, a start leaves the files alone.
+    let id = host.start(&root).await.unwrap();
+    assert_eq!(sh(&host, &id, "chown 7 /data/mine").await.exit_code, 0);
+    host.remove(&id).await.unwrap();
+    let id = host.start(&spec).await.unwrap();
+    assert_eq!(sh(&host, &id, "stat -c %u /data/mine").await.out, b"7\n");
+    host.remove(&id).await.unwrap();
+    spec.extras.owners = owner(1000, 1001);
+    let id = host.start(&spec).await.unwrap();
+    assert_eq!(sh(&host, &id, "stat -c %u:%g /data/mine").await.out, b"1000:1001\n");
+
+    // No helper stays, and nobody gets the files of another app.
+    assert!(!docker(&["ps", "-a", "--format", "{{.Names}}"]).contains("podnest-owner-vol"));
+    spec.name = format!("{}-2", spec.name);
+    spec.mounts.clear();
+    assert_eq!(host.start(&spec).await.unwrap_err().code(), "invalid");
 }
 
 #[tokio::test]

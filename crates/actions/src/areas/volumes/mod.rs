@@ -6,6 +6,7 @@
 
 mod file;
 mod folder;
+mod owner;
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +39,7 @@ pub(super) use folder::{beside_folders, has_folders, needs_for_version};
 pub use {
     file::{CreateFile, WriteConfigFile, content as file_content, save as save_file},
     folder::{AddServerFolder, is_from_before_folders, server_folder_of},
+    owner::{owner_of, owner_text},
 };
 
 const MOST: usize = 20;
@@ -78,6 +80,8 @@ pub struct CreateVolume {
     pub service_id: String,
     pub name: String,
     pub mount_path: String,
+    #[serde(default)]
+    pub owner: Option<String>,
 }
 
 impl CreateVolume {
@@ -91,7 +95,13 @@ impl CreateVolume {
             service_id: service_id.into(),
             name: name.into(),
             mount_path: mount_path.into(),
+            owner: None,
         }
+    }
+
+    /// Gives its files to a user and a group, such as `1000:1000`.
+    pub fn owned_by(self, owner: Option<String>) -> Self {
+        Self { owner, ..self }
     }
 }
 
@@ -102,6 +112,9 @@ pub struct ChangeVolume {
     pub id: String,
     pub name: Option<String>,
     pub mount_path: Option<String>,
+    /// An empty text means that Podnest leaves the files alone.
+    #[serde(default)]
+    pub owner: Option<String>,
 }
 
 /// Moves it to the bin. Its files stay for as long as the bin keeps it.
@@ -148,6 +161,9 @@ pub(super) fn describe(row: &volumes::Model) -> Value {
     if let Some((path, read_only)) = server_folder_of(row) {
         shown["server_path"] = json!(path);
         shown["read_only"] = json!(read_only);
+    }
+    if let Some(owner) = owner_text(row) {
+        shown["owner"] = json!(owner);
     }
     shown
 }
@@ -209,7 +225,7 @@ pub(super) async fn check_free(tx: &WriteTx, row: &volumes::Model) -> Result<()>
 
 impl CreateVolume {
     async fn row(&self, tx: &WriteTx) -> Result<volumes::Model> {
-        let row = volumes::Model {
+        let mut row = volumes::Model {
             id: self.id.clone(),
             service_id: self.service_id.clone(),
             name: clean_name(&self.name)?,
@@ -218,6 +234,7 @@ impl CreateVolume {
             marker_id: None,
             deleted_at: None,
         };
+        owner::set_owner(&mut row, self.owner.as_deref().unwrap_or_default())?;
         check_free(tx, &row).await?;
         Ok(row)
     }
@@ -242,10 +259,11 @@ impl Action for CreateVolume {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let after = describe(&self.row(tx).await?);
+        let row = self.row(tx).await?;
         let lost = "What the running app saved in this folder until then is not kept.";
-        let warnings = vec![WHEN.to_owned(), lost.to_owned()];
-        Ok(Change { after, warnings, ..Default::default() })
+        let mut warnings = vec![WHEN.to_owned(), lost.to_owned()];
+        warnings.extend(owner_of(&row).map(|_| owner::GIVES.to_owned()));
+        Ok(Change { after: describe(&row), warnings, ..Default::default() })
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -269,6 +287,9 @@ impl ChangeVolume {
         }
         if let Some(path) = &self.mount_path {
             after.mount_path = clean_path(path)?;
+        }
+        if let Some(owner) = &self.owner {
+            owner::set_owner(&mut after, owner)?;
         }
         check_free(tx, &after).await?;
         Ok((before, after))
@@ -295,7 +316,11 @@ impl Action for ChangeVolume {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (before, after) = self.rows(tx).await?;
         let moves = before.mount_path != after.mount_path;
-        let warnings = if moves { vec![WHEN.to_owned()] } else { Vec::new() };
+        let mut warnings = if moves { vec![WHEN.to_owned()] } else { Vec::new() };
+        if owner_of(&before) != owner_of(&after) {
+            let stays = "The files keep the owner that they have now.";
+            warnings.push(owner_of(&after).map_or(stays, |_| owner::GIVES).to_owned());
+        }
         Ok(Change { before: describe(&before), after: describe(&after), warnings })
     }
 
@@ -304,12 +329,15 @@ impl Action for ChangeVolume {
         let mut change = before.clone().into_active_model();
         change.name = Set(after.name.clone());
         change.mount_path = Set(after.mount_path.clone());
+        change.marker_id = Set(after.marker_id.clone());
         change.update(&**tx).await?;
+        let owner = self.owner.as_ref().map(|_| owner_text(&before).unwrap_or_default());
         let args = json!(Self {
             service_id: self.service_id.clone(),
             id: self.id.clone(),
             name: Some(before.name),
             mount_path: Some(before.mount_path),
+            owner,
         });
         let undo = Undo::Run { action: Self::NAME, args, expects: describe(&after) };
         Ok((Ref { id: self.id.clone() }, undo))

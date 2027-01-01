@@ -5,7 +5,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use podnest_core::{ContainerSpec, Error, Extras, Port, Result, container::is_private_folder};
+use podnest_core::{
+    ContainerSpec, Error, Extras, Port, Result, VolumeOwner, container::is_private_folder,
+};
 
 use crate::gpu::look::is_card_id;
 
@@ -84,6 +86,14 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
             }
         } else {
             check_volume(&mount.source)?;
+        }
+    }
+    // Anything else was not checked for the environment that it belongs to.
+    let mounted = |volume: &str| spec.mounts.iter().any(|mount| mount.source == volume);
+    for VolumeOwner { volume, .. } in &spec.extras.owners.0 {
+        check_volume(volume)?;
+        if !mounted(volume) {
+            return Err(Error::invalid("mounts", "Only a volume of the container has an owner."));
         }
     }
     check_extras(&spec.extras)

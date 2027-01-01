@@ -24,7 +24,7 @@ use crate::{
         services::{CreateService, SourceSpec},
         site_rules,
         teams::limits::{Amounts, CreateLimit},
-        volumes::CreateFile,
+        volumes::{CreateFile, CreateVolume},
     },
     preview, run,
     testing::Team,
@@ -280,6 +280,20 @@ async fn a_copied_database_has_its_own_empty_storage() {
 
         undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
         assert_eq!(shop.services(&shop.production).await.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copied_volume_keeps_its_owner() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let new = CreateVolume::new(&shop.app, "Uploads", "/uploads");
+        shop.go(new.owned_by(Some("1000:1001".into()))).await;
+        let (copy, _) = shop.go(DuplicateService::new(&shop.app, "test")).await;
+        let rows = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(copy.id));
+        let rows = rows.all(db.read()).await.unwrap();
+        assert_eq!(crate::areas::volumes::owner_of(&rows[0]), Some((1000, 1001)));
     })
     .await;
 }

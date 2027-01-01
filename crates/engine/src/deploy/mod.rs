@@ -40,7 +40,9 @@ use podnest_actions::{
         volumes,
     },
 };
-use podnest_core::{ContainerSpec, Error, Extras, Mount, Result, Secret};
+use podnest_core::{
+    ContainerSpec, Error, Extras, Mount, Result, Secret, VolumeOwner, VolumeOwners,
+};
 use podnest_db::{
     entities::deploys,
     kinds::{DeployState, ServiceKind, SourceKind, VolumeKind},
@@ -582,9 +584,17 @@ pub(crate) async fn spec(
     let command = settings.start_command;
     let db = engine.cx.db.read();
     let (mut mounts, mut parts, mut server_folders) = (Vec::new(), Vec::new(), false);
+    let mut owners = Vec::new();
     for volume in volumes::of(db, &found.service.id).await? {
         let source = match volume.kind {
-            VolumeKind::Volume => volume.id,
+            VolumeKind::Volume => {
+                owners.extend(volumes::owner_of(&volume).map(|(user, group)| VolumeOwner {
+                    volume: volume.id.clone(),
+                    user,
+                    group,
+                }));
+                volume.id
+            }
             VolumeKind::Database => databases::volume_of(db, &found.service, &volume).await?,
             VolumeKind::File => {
                 parts.push(files::part(volume));
@@ -601,10 +611,13 @@ pub(crate) async fn spec(
         };
         mounts.push(Mount { source, target: volume.mount_path, read_only: false });
     }
-    let storage: String = Sha256::digest(format!("{mounts:?}{parts:?}"))
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let mut storage = format!("{mounts:?}{parts:?}");
+    // Otherwise it stays as it was before volumes had owners.
+    if !owners.is_empty() {
+        storage.push_str(&format!("{owners:?}"));
+    }
+    let storage: String =
+        Sha256::digest(storage).iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(ContainerSpec {
         name: row.id.clone(),
         image: row.image.clone().ok_or_else(gone)?,
@@ -623,7 +636,7 @@ pub(crate) async fn spec(
             (STORAGE.to_owned(), storage),
         ]),
         restart: true,
-        extras: Extras { parts, ..settings.docker.extras() },
+        extras: Extras { parts, owners: VolumeOwners(owners), ..settings.docker.extras() },
         ..Default::default()
     })
 }

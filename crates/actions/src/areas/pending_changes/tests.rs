@@ -400,6 +400,7 @@ async fn a_volume_waits_until_the_container_is_made_again() {
             id: volume.clone(),
             name: name.map(Into::into),
             mount_path: path.map(Into::into),
+            owner: None,
         };
         shop.go(change(Some("files"), None)).await;
         assert_eq!(shop.seen().await, NOTHING);
@@ -407,6 +408,13 @@ async fn a_volume_waits_until_the_container_is_made_again() {
         let moved = one(PendingKind::Volume, "files", json!("/data"), json!("/files"));
         assert_eq!(shop.seen().await, moved);
         restart().await;
+
+        let owner = Some("1000".to_owned());
+        shop.go(ChangeVolume { owner, ..change(None, None) }).await;
+        let given = one(PendingKind::Volume, "files", json!("/files"), json!("/files"));
+        assert_eq!(shop.seen().await, given);
+        restart().await;
+        assert_eq!(shop.seen().await, NOTHING);
 
         let text = "password=hunter3".into();
         shop.go(WriteConfigFile { service_id: shop.app.clone(), id: file.clone(), content: text })
