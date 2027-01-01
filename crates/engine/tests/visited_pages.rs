@@ -66,7 +66,7 @@ fn a_version_that_loses_a_visited_page_does_not_go_live() {
         let works = says("200 OK");
         // Many apps only answer to their own name.
         let strict = format!(
-            "if [ \"$HTTP_HOST\" = shop.apps.test ] && [ -z \"$HTTP_COOKIE\" ]; then {works}; \
+            "if [ \"${{HTTP_HOST%%:*}}\" = shop.apps.test ] && [ -z \"$HTTP_COOKIE\" ]; then {works}; \
              else {}; fi",
             says("500 Wrong host")
         );

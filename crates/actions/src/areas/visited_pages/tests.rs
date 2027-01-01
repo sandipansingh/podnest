@@ -50,7 +50,7 @@ async fn it_is_off_until_an_admin_switches_it_on_and_undo_puts_it_back() {
         let done = run(&cx, &team.admin, set(&id, true, &[" /cart ", "", "/cart"])).await.unwrap();
         let Outcome::Done { audit_event_id, .. } = done else { panic!("it waits for approval") };
         assert_eq!(now().await, VisitedPages { on: true, skip: vec!["/cart".into()] });
-        assert_eq!(all(db.read()).await.unwrap(), [id.clone()]);
+        assert_eq!(all(db.read()).await.unwrap(), *std::slice::from_ref(&id));
         undo(&cx, &team.admin, &audit_event_id).await.unwrap();
         assert_eq!(now().await, VisitedPages::default());
         assert!(all(db.read()).await.unwrap().is_empty());
