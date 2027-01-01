@@ -116,6 +116,11 @@ pub struct AppSettings {
     pub deploy_by_hand: bool,
     #[serde(skip_serializing_if = "is_usual")]
     pub docker: Box<DockerOptions>,
+    /// The app speaks HTTP/2 without TLS on its port, as gRPC servers do, and nothing else there.
+    /// Visitors reach it over HTTPS. A deploy goes live when the app says hello in HTTP/2. Not with
+    /// several copies.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub grpc: bool,
 }
 
 fn is_usual(options: &DockerOptions) -> bool {
@@ -290,6 +295,7 @@ impl Default for AppSettings {
             only_jobs: false,
             stop_first: false,
             deploy_by_hand: false,
+            grpc: false,
         }
     }
 }
@@ -362,6 +368,18 @@ impl AppSettings {
             self.check_https()?;
         }
         self.docker.check(self.memory_mb)?;
+        if self.grpc && self.most_copies.unwrap_or(self.copies) > 1 {
+            return Err(wrong("grpc", "An app that speaks gRPC can only have one copy."));
+        }
+        if self.grpc && self.https_inside {
+            return Err(wrong(
+                "grpc",
+                "Podnest speaks gRPC with an app only without TLS, so switch off HTTPS inside.",
+            ));
+        }
+        if self.grpc && matches!(self.build, BuildMethod::Static { .. }) {
+            return Err(wrong("grpc", "A folder of finished files does not speak gRPC."));
+        }
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("start_command", "It is empty. Remove it to use the default."));
         }
@@ -621,6 +639,21 @@ mod tests {
             assert!(read(json!({ "start_arguments": wrong })).is_err(), "{wrong}");
         }
         assert!(read(json!({ "start_arguments": "a", "start_command": "b" })).is_err());
+    }
+
+    #[test]
+    fn grpc_is_off_at_first_and_has_one_copy() {
+        let read = |all: Value| AppSettings::read(&all);
+        assert!(!read(json!({})).unwrap().grpc);
+        assert_eq!(json!(AppSettings::default()).get("grpc"), None);
+        assert!(read(json!({ "grpc": true })).unwrap().grpc);
+        for more in
+            [json!({ "copies": 2 }), json!({ "most_copies": 3 }), json!({ "https_inside": true })]
+        {
+            let mut all = more;
+            all["grpc"] = json!(true);
+            assert!(read(all.clone()).is_err(), "{all}");
+        }
     }
 
     #[test]

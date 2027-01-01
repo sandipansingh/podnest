@@ -1176,6 +1176,32 @@ fn a_ready_made_image_goes_live_and_back() {
 }
 
 #[test]
+fn an_app_with_grpc_goes_live_only_if_it_speaks_http2() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let registry = Registry::start().await;
+        // The first words of every HTTP/2 server, and no answer to HTTP/1.
+        let hello = "CMD [\"nc\", \"-lk\", \"-p\", \"3000\", \"-e\", \"printf\", \
+                     \"\\\\000\\\\000\\\\000\\\\004\\\\000\\\\000\\\\000\\\\000\\\\000\"]";
+        let image = registry.publish_with("grpc:latest", "", hello);
+        let app = world.image_app("grpc", &image).await;
+        app.set("health_timeout_seconds", json!(3)).await;
+        let without = app.deploy().await;
+        assert_eq!(without.state, DeployState::Failed);
+        app.set("grpc", json!(true)).await;
+        let with = app.deploy().await;
+        assert_eq!(with.state, DeployState::Ready, "{:?}", with.reason);
+
+        let website = world.image_app("site", &registry.publish("site:latest", "a page")).await;
+        website.set("health_timeout_seconds", json!(3)).await;
+        website.set("grpc", json!(true)).await;
+        let refused = website.deploy().await;
+        assert_eq!(refused.state, DeployState::Failed);
+        assert!(refused.reason.unwrap().contains("does not speak HTTP/2"));
+    }));
+}
+
+#[test]
 fn only_images_of_a_registry_can_be_used() {
     run(async {
         let world = World::new().await;

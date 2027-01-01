@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use podnest_engine::routes::{Caddy, Site, SiteTarget, StaticPage, Tls};
+use podnest_engine::routes::{Below, Caddy, Site, SiteTarget, StaticPage, Tls};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -1104,6 +1104,40 @@ async fn only_the_fixed_files_of_the_dashboard_are_compressed() {
     socket.write_all(b"ls").await.unwrap();
     let size = timeout(Duration::from_secs(5), socket.read(&mut buffer)).await.unwrap().unwrap();
     assert_eq!(&buffer[..size], b"ls");
+}
+
+/// Another Caddy, which says how it was asked.
+const SAYS_HOW: &str = r#"{"admin":{"disabled":true},"apps":{"http":{"servers":{"app":{"listen":[":8080",":8081"],"protocols":["h1","h2c"],"automatic_https":{"disable":true},"routes":[{"handle":[{"handler":"static_response","body":"{http.request.proto}"}]}]}}}}}"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_app_with_grpc_is_asked_in_http2() {
+    let world = World::new().await;
+    world.add_environment("prod");
+    let network = format!("podnest-{}", world.environment("prod"));
+    for name in ["normal", "grpc"] {
+        let container = format!("{}-{name}", world.id);
+        let start = format!("echo '{SAYS_HOW}' > /app.json && exec caddy run --config /app.json");
+        let args = ["run", "-d", "--name", &container, "--network", &network, "--label", &world.id];
+        docker(&[&args[..], &[CADDY, "sh", "-c", &start]].concat());
+    }
+    world.caddy.join(&world.environment("prod")).await.unwrap();
+    let mut metrics = world.app("metrics.test", "prod", "grpc");
+    let SiteTarget::App { port, .. } = &mut metrics.to else { unreachable!() };
+    *port = 8081;
+    let mut normal = world.app("site.test", "prod", "normal");
+    for (path, port) in [("/calls", 8080), ("/metrics", 8081)] {
+        let container = format!("{}-grpc", world.id);
+        normal.below.push(Below { path: path.into(), strip: false, container, port, https: false });
+    }
+    let sites = [normal, world.app("grpc.test", "prod", "grpc"), metrics];
+    let grpc = [(format!("{}-grpc", world.id), 8080)].into();
+    world.caddy.clone().with_grpc(grpc).apply(&sites, &Tls::Off).await.unwrap();
+    world.wait_for(StatusCode::OK, "HTTP/1.1").await;
+    assert_eq!(world.get("grpc.test", "/").await.unwrap(), (StatusCode::OK, "HTTP/2.0".into()));
+    assert_eq!(world.get("metrics.test", "/").await.unwrap(), (StatusCode::OK, "HTTP/1.1".into()));
+    for (path, how) in [("/calls", "HTTP/2.0"), ("/metrics", "HTTP/1.1")] {
+        assert_eq!(world.get("site.test", path).await.unwrap(), (StatusCode::OK, how.into()));
+    }
 }
 
 /// Many providers let only TCP through to port 443. A browser that was told about HTTP/3 would try

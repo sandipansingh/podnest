@@ -1,6 +1,9 @@
 //! Turns sites into Caddy's own config, described at <https://caddyserver.com/docs/json/>.
 
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::Ipv4Addr,
+};
 
 use hyper::{
     StatusCode,
@@ -45,6 +48,8 @@ pub(super) struct Places<'a> {
     pub proxies: &'a [String],
     /// The apps that run on several servers.
     pub shares: &'a Shares,
+    /// The containers that speak HTTP/2 without TLS, and at which port.
+    pub grpc: &'a HashMap<String, u16>,
     /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
     /// Offers HTTP/3 next to the others.
@@ -377,7 +382,13 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             if *port == 0 {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
-            let app = with_https(proxy(&placeholder(&site.host), tls), *https);
+            let speak = |app, container: &String, port, https| {
+                with_grpc(
+                    with_https(app, https),
+                    !https && places.grpc.get(container) == Some(port),
+                )
+            };
+            let app = speak(proxy(&placeholder(&site.host), tls), container, port, *https);
             // The ways to copies speak plain HTTP at their end.
             let share = |app| if *https { app } else { places.shares.share(container, app) };
             let with_pages = |app| site_rules::with_pages(&site.rules, app, share);
@@ -393,7 +404,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
                 let strip = json!({ "handler": "rewrite", "strip_path_prefix": path });
                 let mut handle: Vec<_> = below.strip.then_some(strip).into_iter().collect();
                 let part = proxy(&placeholder(&below_name(&site.host, number)), tls);
-                handle.push(with_pages(with_https(part, below.https)));
+                handle.push(with_pages(speak(part, &below.container, &below.port, below.https)));
                 routes.push(json!({
                     "match": [{ "path": [path, format!("{path}/*")] }],
                     "handle": handle,
@@ -503,6 +514,14 @@ fn with_https(mut proxy: Value, https: bool) -> Value {
         proxy["transport"] = json!({ "protocol": "http", "tls": tls });
         // Over HTTPS, Caddy would put the name of the container here.
         proxy["headers"]["request"]["set"]["Host"] = json!(["{http.request.hostport}"]);
+    }
+    proxy
+}
+
+/// For an app that speaks HTTP/2 without TLS.
+fn with_grpc(mut proxy: Value, grpc: bool) -> Value {
+    if grpc {
+        proxy["transport"] = json!({ "protocol": "http", "versions": ["h2c"] });
     }
     proxy
 }
@@ -735,7 +754,7 @@ mod tests {
     }
 
     fn config_behind(proxies: &[String], sites: &[Site], tls: &Tls) -> Result<Value> {
-        let shares = Shares::default();
+        let (shares, grpc) = Default::default();
         let places = Places {
             web: WEB,
             here: HERE_WORD,
@@ -744,6 +763,7 @@ mod tests {
             proxies,
             certificates: &[],
             shares: &shares,
+            grpc: &grpc,
             http3: false,
         };
         super::config(sites, tls, &places)

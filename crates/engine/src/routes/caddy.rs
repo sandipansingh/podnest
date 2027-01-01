@@ -41,6 +41,7 @@ pub struct Caddy {
     proxies: Vec<String>,
     /// The apps that run on several servers.
     shares: Shares,
+    grpc: HashMap<String, u16>,
     http3: bool,
 }
 
@@ -75,6 +76,7 @@ impl Caddy {
             cloudflare: None,
             proxies: Vec::new(),
             shares: Shares::default(),
+            grpc: HashMap::new(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
@@ -128,6 +130,11 @@ impl Caddy {
         Self { shares, ..self }
     }
 
+    /// The containers of apps that speak HTTP/2 without TLS, as gRPC servers do, and at which port.
+    pub fn with_grpc(self, grpc: HashMap<String, u16>) -> Self {
+        Self { grpc, ..self }
+    }
+
     /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
     /// through, so it is off unless `PODNEST_HTTP3` is `on`.
     #[must_use]
@@ -171,6 +178,7 @@ impl Caddy {
                 proxies: &proxies,
                 certificates,
                 shares: &self.shares,
+                grpc: &self.grpc,
                 http3: self.http3,
             };
             config(sites, tls, &places)

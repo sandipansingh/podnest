@@ -90,6 +90,7 @@ export function settingsOf(form: Form) {
       deploy_by_hand: form.deploy_on === 'hand' ? true : null,
     }),
     undo_on_errors: form.undo_on_errors ? true : null,
+    grpc: form.grpc ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
   } satisfies {
