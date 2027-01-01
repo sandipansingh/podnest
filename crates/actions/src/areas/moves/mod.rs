@@ -17,7 +17,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 use crate::{
-    Action, Change, Cx, Ref, Risk, Target, Undo,
+    Action, Change, Cx, Feature, Ref, Risk, Target, Undo,
     areas::{
         backups::refuse_while_going_back,
         deploy_times::is_deploying,
@@ -203,6 +203,26 @@ impl MoveService {
 
 register_action!(MoveService);
 
+/// What a move needs in this version of Podnest. Going back to a server that it has just left always
+/// works.
+pub async fn needed(
+    db: &impl ConnectionTrait,
+    service: &services::Model,
+    to: &str,
+) -> Result<Vec<Feature>> {
+    if left(db, &service.id).await?.iter().any(|left| left.server_id == to) {
+        return Ok(Vec::new());
+    }
+    let keeps_data = service.kind != ServiceKind::App || has_volumes(db, &service.id).await?;
+    Ok(vec![if keeps_data { Feature::MoveData } else { Feature::MoveApp }])
+}
+
+/// Also counts those in the bin, because someone may want them back.
+pub async fn has_volumes(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(service_id));
+    Ok(volumes.one(db).await?.is_some())
+}
+
 /// Podnest's own server is called "This server" at first.
 fn in_a_sentence(name: &str) -> &str {
     if name == "This server" { "this server" } else { name }
@@ -225,6 +245,11 @@ impl Action for MoveService {
         Ok(database.then(|| ("databases.update".to_owned(), found.target())).into_iter().collect())
     }
 
+    async fn needs_feature(&self, tx: &WriteTx) -> Result<Vec<Feature>> {
+        let service = Found::find_active(&**tx, &self.id).await?.service;
+        needed(&**tx, &service, &self.server_id).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let Found { service, place } = Found::find_active(&**tx, &self.id).await?;
         let is_app = service.kind == ServiceKind::App;
@@ -244,9 +269,7 @@ impl Action for MoveService {
                 "This project runs on a Docker Swarm. Switch that off and deploy it first.",
             ));
         }
-        // Also those in the bin, because someone may want them back.
-        let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
-        let has_data = !is_app || volumes.one(&**tx).await?.is_some();
+        let has_data = !is_app || has_volumes(&**tx, &service.id).await?;
         if service.kind == ServiceKind::Template && TemplateSettings::of(&service)?.update.is_some()
         {
             return Err(Error::conflict("Its last update is not finished. Wait until it is."));

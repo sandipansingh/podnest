@@ -37,6 +37,7 @@ Errors always have one shape:
 | `conflict` | 409 | Something newer is in the way. The message says what |
 | `too_many` | 429 | Too many tries |
 | `not_built_yet` | 501 | Planned, not built |
+| `planned` | 501 | Built, but not ready in this version. `GET /system/features` lists these features. What already runs goes on |
 
 ## Routes
 
@@ -67,7 +68,7 @@ saved and deleted with `?path=`.
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Status pages | CRUD `/status-pages` · `POST /status-pages/{id}/notes` · `PUT` and `DELETE /status-pages/{id}/notes/{note}` · `GET /status/{id}`, which everyone can read without signing in while the page is on |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
-| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET` and `PUT /account-mail` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET` and `PUT /account-mail` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/features` (what this version leaves out) · `GET /system/version` · `POST /system/update` · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
 
 `GET /providers` describes every integration and the fields it needs, so the dashboard builds each
 form by itself. Adding an integration needs no dashboard work.

@@ -11,7 +11,7 @@ use podnest_db::{
 };
 use serde_json::json;
 
-use crate::{Actor, ActorKind, Cx, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, Registry, seed};
+use crate::{Actor, ActorKind, Cx, Features, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, Registry, seed};
 
 /// A team with one person of each built-in role, and a key of the owner that may do everything.
 pub struct Team {
@@ -38,6 +38,7 @@ impl Team {
             secrets: Arc::new(secrets),
             clock: clock.clone(),
             registry: Arc::new(Registry::collect()),
+            features: Features::all_on(),
         };
         let team = Self::add_with_clock(&cx, "team", clock).await;
         let tx = cx.db.begin_write().await.expect("write");

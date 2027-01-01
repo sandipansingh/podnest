@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use podnest_actions::{
-    Actor,
+    Actor, Feature,
     areas::{
         connections::{find_in_team, open},
         servers::{
@@ -105,6 +105,9 @@ impl Servers {
     ) -> Result<String> {
         let offer = if rented.is_too_old(self.cx.clock.now_ms()) {
             Err(Error::conflict("The order waited too long. Rent the server again."))
+        } else if let Err(planned) = self.cx.features.check(&[Feature::RentServer]) {
+            // It was agreed to before an update, which has left this out.
+            Err(planned)
         } else {
             self.offer(row, rented).await
         };

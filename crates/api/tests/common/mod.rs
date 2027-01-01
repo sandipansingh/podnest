@@ -109,6 +109,7 @@ impl Web {
             secrets: Arc::new(secrets),
             clock: Arc::new(podnest_core::SystemClock),
             registry: Arc::new(podnest_actions::Registry::collect()),
+            features: podnest_actions::Features::all_on(),
         };
         let web = Self::new(&cx);
         std::fs::write(web.folder.path().join("setup-token"), "right-token\n").unwrap();

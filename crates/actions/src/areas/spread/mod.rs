@@ -24,7 +24,7 @@ pub use key::{Key, NAME, forget_keys, keys};
 pub use state::{CopyState, State, save_states, states};
 
 use crate::{
-    Action, Change, Cx, Ref, Risk, Target, Undo,
+    Action, Change, Cx, Feature, Ref, Risk, Target, Undo,
     areas::{
         backups::refuse_while_going_back,
         deploys::switch_group,
@@ -134,6 +134,13 @@ impl Action for Spread {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(Found::find_active(&**tx, &self.id).await?.target())
+    }
+
+    /// An app that has copies already may lose some of them, or all.
+    async fn needs_feature(&self, tx: &WriteTx) -> Result<Vec<Feature>> {
+        let before = copies_of(&**tx, &self.id).await?;
+        let more = self.server_ids.iter().any(|id| !before.contains(id));
+        Ok(if more { vec![Feature::SeveralServers] } else { Vec::new() })
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

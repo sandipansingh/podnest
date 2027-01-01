@@ -11,12 +11,12 @@ use std::{
 
 use async_trait::async_trait;
 use podnest_actions::{
-    Cx, Outcome,
+    Actor, Cx, Feature, Features, Outcome,
     areas::{
         connections::{ChangeConnection, CreateConnection},
         servers::{
             Credentials, UpdateServer,
-            cloud::{Order, RentServer, Wanted},
+            cloud::{Order, RentServer, SaveOrder, Step, Wanted},
         },
     },
     run,
@@ -301,6 +301,47 @@ async fn another_price_than_the_agreed_one_buys_nothing() {
         *install.cloud.price.lock().unwrap() = Some("3.79 EUR".into());
         assert!(install.problem().await.contains("Nothing was ordered"));
         assert_eq!((install.sold(), install.order().await), (0, Order::Dropped));
+    })
+    .await;
+}
+
+/// A person agreed, and then an update left the ordering out.
+#[tokio::test]
+async fn an_order_that_was_not_sent_yet_is_dropped_by_a_version_without_orders() {
+    both(|db| async move {
+        let mut install = Install::new(db).await;
+        install.cx.features = Features::without(&[Feature::RentServer]);
+        install.servers = Install::engine(&install.cx);
+        let problem = install.problem().await;
+        assert!(problem.contains("Nothing was ordered"), "{problem}");
+        assert!(problem.contains("is planned"), "{problem}");
+        assert_eq!((install.sold(), install.order().await), (0, Order::Dropped));
+    })
+    .await;
+}
+
+/// It is paid for, so Podnest must go on with it.
+#[tokio::test]
+async fn an_order_that_was_sent_goes_on_in_a_version_without_orders() {
+    both(|db| async move {
+        let mut install = Install::new(db).await;
+        install.cloud.hangs.store(true, Ordering::SeqCst);
+        let cut = timeout(Duration::from_secs(1), install.servers.check(&install.id)).await;
+        assert!(cut.is_err());
+        install.cx.features = Features::without(&[Feature::RentServer]);
+        install.servers = Install::engine(&install.cx);
+        // Nobody knows whether it was bought, and the person is told.
+        assert!(install.problem().await.contains("Our cloud"));
+        assert_eq!(install.order().await, Order::Sent);
+
+        let save = |step| SaveOrder { id: install.id.clone(), step };
+        let engine = Actor::system("engine");
+        done(run(&install.cx, &engine, save(Step::Place("42".into()))).await);
+        install.servers.rent(&install.id).await.unwrap();
+        assert_eq!(install.row().await.unwrap().host.as_deref(), Some("203.0.113.7"));
+        install.servers.remove_from_cloud(&install.id).await.unwrap();
+        assert!(install.row().await.is_none());
+        assert_eq!(install.sold(), 1);
     })
     .await;
 }

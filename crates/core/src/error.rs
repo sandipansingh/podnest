@@ -17,6 +17,9 @@ pub enum Error {
     TooMany,
     #[error("not built yet")]
     NotBuiltYet,
+    /// It is built, but this version leaves it out. `what` starts the sentence "… is planned."
+    #[error("{what} is planned")]
+    Planned { what: String },
     #[error("{0:#}")]
     Internal(#[from] anyhow::Error),
 }
@@ -46,6 +49,7 @@ impl Error {
             Self::Conflict { .. } => "conflict",
             Self::TooMany => "too_many",
             Self::NotBuiltYet => "not_built_yet",
+            Self::Planned { .. } => "planned",
             Self::Internal(_) => "internal",
         }
     }
@@ -58,7 +62,7 @@ impl Error {
             Self::NotFound { .. } => 404,
             Self::Conflict { .. } => 409,
             Self::TooMany => 429,
-            Self::NotBuiltYet => 501,
+            Self::NotBuiltYet | Self::Planned { .. } => 501,
             Self::Internal(_) => 500,
         }
     }
@@ -72,6 +76,9 @@ impl Error {
             Self::NotFound { what } => format!("This {what} was not found."),
             Self::TooMany => "Too many tries. Please wait and try again.".into(),
             Self::NotBuiltYet => "This is planned, but not built yet.".into(),
+            Self::Planned { what } => {
+                format!("{what} is planned. It is not ready in this version of Podnest.")
+            }
             Self::Internal(error) if is_disk_full(error) => {
                 "A disk of the server is full, so this could not be saved. Free some space and try \
                  again."
@@ -134,6 +141,7 @@ mod tests {
             (Error::conflict("It was changed since."), "conflict", 409),
             (Error::TooMany, "too_many", 429),
             (Error::NotBuiltYet, "not_built_yet", 501),
+            (Error::Planned { what: "Moving an app".into() }, "planned", 501),
             (Error::Internal(anyhow!("x")), "internal", 500),
         ];
         for (error, code, status) in table {

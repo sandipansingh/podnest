@@ -48,6 +48,10 @@ export const test = base.extend<{ podnest: Podnest; domain: string; port: string
           if (port) found(port)
         })
       })
+      // The pages are tested with every feature, also with one that this version leaves out.
+      await page.route('**/api/v1/system/features', (route) =>
+        route.fulfill({ json: { planned: [] } }),
+      )
       await use({ url: `http://localhost:${listens}`, token })
       // The page may still ask through a test's own route, which would fail once `web` is gone.
       await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -67,6 +71,19 @@ export async function setUp(page: Page, podnest: Podnest) {
   await page.getByLabel('Password').fill(owner.password)
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+}
+
+/**
+ * For a test where the server really does what the page asks. If this version leaves all of these
+ * features out (`OFF` in crates/actions/src/features.rs), the server refuses, so there is nothing
+ * to try. Call it after `setUp`.
+ */
+export async function needsOneOf(page: Page, podnest: Podnest, features: string[]) {
+  const answer = await page.request.get(`${podnest.url}/api/v1/system/features`)
+  expect(answer.ok()).toBe(true)
+  const { planned } = (await answer.json()) as { planned: string[] }
+  const out = features.every((feature) => planned.includes(feature))
+  test.skip(out, `This version leaves out: ${features.join(', ')}`)
 }
 
 export async function signIn(page: Page, password = owner.password) {

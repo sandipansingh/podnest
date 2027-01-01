@@ -3,6 +3,7 @@ import { Cloud, KeyRound, Terminal } from 'lucide-react'
 import { useState } from 'react'
 import { allows } from '../../api/access'
 import { api } from '../../api/client'
+import { useFeatures } from '../../api/features'
 import { Button, buttonLook, Empty, Field, Load, Problem } from '../../ui'
 import { Copy } from '../../ui/Copy'
 import { Select, TextArea } from '../../ui/fields'
@@ -54,6 +55,7 @@ type WaysProps = { teams: Team[]; close: () => void; done: (id: string) => void 
 
 function Ways(props: WaysProps) {
   const [way, setWay] = useState<Way>('command')
+  const { has } = useFeatures()
   return (
     <>
       <Choices
@@ -63,7 +65,9 @@ function Ways(props: WaysProps) {
         choices={[
           { id: 'command', title: 'One command', icon: Terminal },
           { id: 'key', title: 'Own key', icon: KeyRound },
-          { id: 'order', title: 'Order one', icon: Cloud },
+          ...(has('rent_server')
+            ? [{ id: 'order' as const, title: 'Order one', icon: Cloud }]
+            : []),
         ]}
       />
       {way === 'order' ? (
