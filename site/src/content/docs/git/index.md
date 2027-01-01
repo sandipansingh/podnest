@@ -10,8 +10,8 @@ Podnest is an early preview. These pages describe what is in the main branch, wh
 than the preview.
 
 :::caution
-Connections to Git hosts are **experimental**. They were tested against stand-ins, not with real
-accounts.
+Connections to Git hosts are **experimental**. GitHub was tried for real. The other hosts were tested
+against stand-ins, not with real accounts.
 :::
 
 ## Public repository

@@ -91,5 +91,7 @@ If a service stops because it needs more memory, raise **Memory in MB for each c
 **Settings** tab (from version 0.1.5-preview.7), then update the service or try the install again.
 Each container gets 1024 MB, unless its template says otherwise.
 
+Up to 0.1.5-preview.6, an install sets up no backups. Make a plan on its **Backups** tab.
+
 From version 0.1.5-preview.2, its [volumes can be backed up](/docs/apps/volumes/#back-up-the-files).
 This is experimental. The service is offline while the files are copied.

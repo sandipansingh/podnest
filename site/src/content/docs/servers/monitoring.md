@@ -9,9 +9,8 @@ Podnest watches for lost servers and full disks all the time. Uptime checks and 
 off until you switch them on, to keep the server light: choose **Servers**, then **Alerts**, and
 switch **Site checks and usage** on under **What is checked**.
 
-- **Usage of an app:** open it and choose **Usage** to see processor and memory: the last value and
-  the highest of the last hour. There are no graphs for apps yet. The same tab can
-  [count disk space](/docs/apps/disk-space/).
+- **Usage of an app:** open it and choose **Usage** to see processor and memory: the last value, the
+  highest of the last hour, and graphs. The same tab can [count disk space](/docs/apps/disk-space/).
 - **Usage of a server:** open it under **Servers** to see graphs.
 - **Alerts:** under **Servers**, then **Alerts**, see what is wrong now and earlier.
 - **Status pages:** show your visitors [which apps work](/docs/servers/status-pages/).
