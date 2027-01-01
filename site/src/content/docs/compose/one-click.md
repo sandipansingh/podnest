@@ -72,5 +72,7 @@ backups. Stop,
 start, restart and rename work from the service's page. A deleted service can be brought back for
 7 days.
 
+Installing a service does not set up backups. Make a plan on its **Backups** tab.
+
 From version 0.1.5-preview.2, its [volumes can be backed up](/docs/apps/volumes/#back-up-the-files).
 This is experimental. The service is offline while the files are copied.

@@ -313,7 +313,7 @@
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Usage (graphs for servers only), request logs, visitor analytics, uptime checks and alerts",
+        "name": "Usage graphs, request logs, visitor analytics, uptime checks and alerts",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
@@ -393,9 +393,13 @@
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "TypeScript SDK and API-only mode",
+        "name": "TypeScript SDK",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
+      },
+      {
+        "name": "API-only mode",
+        "status": "planned"
       },
       {
         "name": "Move an app between servers",

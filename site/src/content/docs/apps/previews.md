@@ -86,5 +86,5 @@ PostgreSQL, MySQL or MariaDB database, filled from the newest backup of the real
 - Azure DevOps and Bitbucket do not give out the code of forks, so those never get a preview.
 - An app can have 10 previews at once, those of branches too. Previews count for the limits of the team and project.
 
-Previews have been tested with stand-ins only, not with real accounts at Git hosts, so treat them as
-experimental.
+Previews were tried with GitHub. With other Git hosts they were tested with stand-ins only. Treat them
+as experimental.
