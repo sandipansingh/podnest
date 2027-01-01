@@ -31,6 +31,8 @@ use super::{
 
 /// A clone that takes longer than this hangs.
 const LONGEST_FETCH: Duration = Duration::from_secs(15 * 60);
+/// How long to wait before getting a commit again, after the network failed.
+const AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(6)];
 const LONGEST_LIST: Duration = Duration::from_secs(60);
 /// So that code which asks for more and more submodules ends.
 const MOST_SUBMODULES: usize = 200;
@@ -233,7 +235,7 @@ pub async fn history<'a>(
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let steps = async {
-        empty(&git).await?;
+        empty(&git, newest).await?;
         // Only the commits and no files, where the Git server can do that.
         let args = ["fetch", "-q", "--no-tags", "--filter=tree:0", "origin", newest];
         git.run(&args).await.map_err(|failure| failure.explain(None))?;
@@ -265,7 +267,7 @@ pub async fn differ<'a>(
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let steps = async {
-        empty(&git).await?;
+        empty(&git, new).await?;
         // Only the lists of files, where the Git server can do that.
         let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=blob:none", "origin"];
         let args = [&args[..], &[old, new]].concat();
@@ -280,7 +282,13 @@ pub async fn differ<'a>(
 }
 
 /// What a commit's message holds, in any case, if a push of it is not to be deployed.
-const SKIP: [&str; 3] = ["--grep=[skip ci]", "--grep=[ci skip]", "--grep=[skip deploy]"];
+const SKIP: [&str; 5] = [
+    "--grep=[skip ci]",
+    "--grep=[ci skip]",
+    "--grep=[no ci]",
+    "--grep=[skip cd]",
+    "--grep=[skip deploy]",
+];
 
 /// Whether a commit says that it is not to be deployed.
 ///
@@ -290,7 +298,7 @@ pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let steps = async {
-        empty(&git).await?;
+        empty(&git, commit).await?;
         // Without the files, where the Git server can do that.
         let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=tree:0", "origin", commit];
         git.run(&args).await.map_err(|failure| failure.explain(None))?;
@@ -304,9 +312,16 @@ pub async fn says_skip<'a>(url: impl Into<At<'a>>, commit: &str, reach: Reach) -
         .map_err(|_| Error::invalid("source", "Reading a commit took over a minute."))?
 }
 
+/// For `git init`. A repository can only get commits from one that names them in the same way.
+fn format_of(commit: &str) -> &'static str {
+    // An older Git knows only the short ones, and not this argument.
+    if commit.len() == 64 { "--object-format=sha256" } else { "-q" }
+}
+
 /// An empty repository without files, which only knows where the other one is.
-async fn empty(git: &Git<'_>) -> Result<(), GitFailure> {
-    git.run(&["init", "-q", "--bare"]).await?;
+/// `commit` is one that it will get.
+async fn empty(git: &Git<'_>, commit: &str) -> Result<(), GitFailure> {
+    git.run(&["init", "-q", "--bare", format_of(commit)]).await?;
     git.run(&["remote", "add", "origin", &git.remote.address]).await.map(drop)
 }
 
@@ -333,17 +348,21 @@ pub async fn fetch<'a>(
     let git = Git::new(&remote, into, reach).await?;
 
     let steps = async {
-        get_commit(&git, commit).await?;
+        let tries = get_commit(&git, commit).await?;
         let from_lfs = add_submodules(&remote, into, reach, private).await?;
         let message = git.run(&["log", "-1", "--format=%s"]).await?;
-        Ok::<_, Error>((message, from_lfs))
+        Ok::<_, Error>((message, from_lfs, tries))
     };
-    let (message, from_lfs) = tokio::time::timeout(LONGEST_FETCH, steps)
+    let (message, from_lfs, tries) = tokio::time::timeout(LONGEST_FETCH, steps)
         .await
         .map_err(|_| Error::invalid("source", "Getting the source code took over 15 minutes."))??;
     // Builds do not need it, and it would end up in many images.
     tokio::fs::remove_dir_all(into.join(".git")).await?;
-    let (notes, in_lfs) = (from_lfs.notes(), !from_lfs.is_empty());
+    let (mut notes, in_lfs) = (from_lfs.notes(), !from_lfs.is_empty());
+    if tries > 1 {
+        let note = format!("The connection to the Git server broke. Try {tries} worked");
+        notes.insert(0, note);
+    }
     Ok(Commit { id: commit.to_owned(), message, notes, in_lfs, ..Default::default() })
 }
 
@@ -498,15 +517,21 @@ fn names_same(web: &Remote, address: &str) -> Result<bool> {
     Err(Error::invalid("source", message))
 }
 
-/// Fills the empty folder of `git` with the files of one commit.
-async fn get_commit(git: &Git<'_>, commit: &str) -> Result<()> {
-    git.run(&["init", "-q", "--template="]).await?;
+/// Fills the empty folder of `git` with the files of one commit. Returns how many tries it took.
+async fn get_commit(git: &Git<'_>, commit: &str) -> Result<usize> {
+    git.run(&["init", "-q", "--template=", format_of(commit)]).await?;
     git.run(&["remote", "add", "origin", &git.remote.address]).await?;
-    git.run(&["fetch", "-q", "--depth=1", "--no-tags", "origin", commit])
-        .await
-        .map_err(|failure| failure.explain(Some(commit)))?;
+    let mut waits = AGAIN.iter();
+    while let Err(failure) =
+        git.run(&["fetch", "-q", "--depth=1", "--no-tags", "origin", commit]).await
+    {
+        match waits.next() {
+            Some(wait) if failure.may_pass() => tokio::time::sleep(*wait).await,
+            _ => return Err(failure.explain(Some(commit))),
+        }
+    }
     git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
-    Ok(())
+    Ok(1 + AGAIN.len() - waits.len())
 }
 
 /// Fetches the submodules of the code in `top`, and those inside them, and the files that all
@@ -1004,7 +1029,46 @@ struct GitFailure {
     over_ssh: bool,
 }
 
+/// What Git and its helpers say, in small letters, when the repository is not there for Podnest.
+const NO_ACCESS: [&str; 6] = [
+    "authentication failed",
+    "could not read username",
+    "could not read password",
+    "permission denied",
+    "not found",
+    "error: 403",
+];
+
+/// The same for a connection that broke, and for a server that has a bad moment.
+const BROKEN: [&str; 12] = [
+    "early eof",
+    "rpc failed",
+    "could not resolve",
+    "connection reset",
+    "connection closed",
+    "connection timed out",
+    "operation timed out",
+    "empty reply from server",
+    "recv failure",
+    "unexpected disconnect",
+    "hung up unexpectedly",
+    "requested url returned error: 5",
+];
+
 impl GitFailure {
+    /// Whether the same can work a moment later.
+    fn may_pass(&self) -> bool {
+        match self.problem {
+            Some(Unreachable::Refused(_)) => false,
+            Some(Unreachable::Failed) => true,
+            None => {
+                let text = self.text.to_lowercase();
+                let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
+                any(&BROKEN) && !any(&NO_ACCESS)
+            }
+        }
+    }
+
     fn explain_submodule(self, what: &str, may_quote: bool) -> Error {
         let mut text = format!(
             "Could not get {what}. A submodule must be public and use https, or a person must name \
@@ -1040,15 +1104,7 @@ impl GitFailure {
         {
             return error;
         }
-        let no_access = [
-            "authentication failed",
-            "could not read username",
-            "could not read password",
-            "permission denied",
-            "not found",
-            "error: 403",
-        ];
-        if any(&no_access) {
+        if any(&NO_ACCESS) {
             return Error::invalid(
                 "source",
                 "The repository does not exist, or Podnest has no access to it.",

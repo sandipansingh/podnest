@@ -19,6 +19,9 @@ choose **Deploy when someone pushes**:
 With **Only if one of these changed**, list folders or files, one on each line, such as `apps/web`.
 They count from the top of the repository, not from the app's folder. A `!` in front leaves one out.
 
+A commit with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip cd]` or `[skip deploy]` in its message is not
+deployed. The next one without it brings its changes along.
+
 Your Git host shows next to each commit how its deploy went. Everyone who can read the repository
 sees the names of the project, environment and app there, and the address of your dashboard. For a
 public repository that is everyone.
