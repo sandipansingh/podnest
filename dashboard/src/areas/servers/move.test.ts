@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import type { Server } from '../../api/schema'
-import { canTake, inSentence, targetsFor } from './move'
+import type { Project, Server, Service } from '../../api/schema'
+import { canTake, databasesFirst, inSentence, movableFrom, targetsFor } from './move'
 
 const server = (id: string, team_id: string | null, status = 'online') =>
   ({ id, team_id, status }) as Server
@@ -18,4 +18,36 @@ test('only a server that answers can take a service', () => {
 
 test("Podnest's own server is named in lower case inside a sentence, others stay as they are", () => {
   expect(['This server', 'Berlin'].map(inSentence)).toEqual(['this server', 'Berlin'])
+})
+
+const service = (name: string, of: Partial<Service> = {}) =>
+  ({ id: name, name, kind: 'app', server_id: 'here', project_id: 'shop', ...of }) as Service
+const projects = ['shop', 'blog', 'empty'].map((id) => ({ id, team_id: 'a' }) as Project)
+
+test('only what belongs to the server and may be moved is offered, by project', () => {
+  const all = [
+    service('web'),
+    service('orders', { kind: 'database' }),
+    service('site', { project_id: 'blog' }),
+    service('elsewhere', { server_id: 'other', copies_on: ['here'] }),
+  ]
+  const names = (rights: string[]) =>
+    movableFrom('here', all, projects, (right) => rights.includes(right)).map((one) => [
+      one.project.id,
+      ...one.services.map(({ name }) => name),
+    ])
+  expect(names(['services.update', 'databases.update'])).toEqual([
+    ['shop', 'web', 'orders'],
+    ['blog', 'site'],
+  ])
+  expect(names(['services.update'])).toEqual([
+    ['shop', 'web'],
+    ['blog', 'site'],
+  ])
+  expect(names([])).toEqual([])
+})
+
+test('databases move first, and the rest keeps its order', () => {
+  const all = [service('b'), service('a'), service('orders', { kind: 'database' })]
+  expect(databasesFirst(all).map(({ name }) => name)).toEqual(['orders', 'b', 'a'])
 })
