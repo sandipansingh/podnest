@@ -96,6 +96,9 @@ scenario() {
   check "a project is saved" is "$(projects)" '"name":"one" '
   # Memory grows with use, so an unused Podnest would say too little.
   for _ in $(seq 120); do for page in me projects templates system/version; do call GET "/$page" >/dev/null & done; wait; done
+  # The start of web needs 30 MB more, and it gives them back after 5 seconds (crates/server/src/memory.rs).
+  # A fast machine is here before that.
+  sleep 6
   check "web, engine and Caddy together stay under 150 MB" under_150_mb
 
   check "the one-click services are in the image" is "$(call GET /templates | grep -c '"slug"')" 1
