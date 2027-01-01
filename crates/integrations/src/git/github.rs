@@ -618,6 +618,20 @@ impl GitHost for GitHub {
         self.http.send(self.request(Method::POST, &path, &token)?.json(&body)).await.map(drop)
     }
 
+    /// A token is only for a repository with a name, so GitHub is asked for the told one.
+    async fn current_name(&self, number: &str, told: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Found {
+            id: u64,
+            full_name: String,
+        }
+        let (owner, name) = split(told)?;
+        let token = self.token_for(owner, name, json!({ "metadata": "read" })).await?;
+        let request = self.request(Method::GET, &["repos", owner, name], &token)?;
+        let found: Found = self.http.json(request).await?;
+        Ok((found.id.to_string() == number).then_some(found.full_name))
+    }
+
     async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
         let (owner, name) = split(repo)?;
         let token = self.token_for(owner, name, json!({ "pull_requests": "read" })).await?;
@@ -743,6 +757,25 @@ mod tests {
             .mount(&server)
             .await;
         server
+    }
+
+    #[tokio::test]
+    async fn the_name_that_a_repository_has_now_is_asked_for() {
+        let wanted = json!({ "repositories": ["shop"], "permissions": { "metadata": "read" } });
+        let server = stand_in(wanted).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/repos/acme/shop"))
+            .and(header("authorization", "Bearer ghs_x.y"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "id": 42, "full_name": "acme/shop" })),
+            )
+            .mount(&server)
+            .await;
+        let git = github(Some(&server.uri()));
+        let name = git.current_name("42", "acme/shop").await.unwrap();
+        assert_eq!(name.as_deref(), Some("acme/shop"));
+        assert_eq!(git.current_name("43", "acme/shop").await.unwrap(), None);
     }
 
     async fn pages(server: &MockServer, at: &str, pages: Vec<serde_json::Value>) {

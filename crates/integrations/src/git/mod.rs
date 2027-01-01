@@ -40,6 +40,12 @@ pub trait GitHost: Send + Sync {
         Ok(None)
     }
 
+    /// The name that a repository has now, so that Podnest can follow a renamed one. `number` is the
+    /// host's own, and `told` is the name that a message gave. `None` if the host cannot say it.
+    async fn current_name(&self, _number: &str, _told: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Whether a pull request is open. `None` if the host cannot say it for certain. One that is not
     /// there, or that the account may not read, is an error and never a closed one.
     async fn pull_request(&self, _repo: &str, _number: u64) -> Result<Option<PullState>> {
@@ -237,6 +243,12 @@ impl PullAnswer {
     }
 }
 
+/// A repository, as GitHub, Gitea and Bitbucket describe it.
+#[derive(Deserialize)]
+struct NamedRepo {
+    full_name: String,
+}
+
 /// The repository that a message is about: its number at the host, which stays when it is renamed, and
 /// its name. Only for a message that `GitHost::read_hook` found to be real. `None` if this host does
 /// not say it.
@@ -251,6 +263,10 @@ pub fn repo_of(provider: &str, body: &[u8]) -> Option<(String, String)> {
     let number = body.pointer(number)?;
     let number = number.as_str().map(str::to_owned).or_else(|| Some(number.as_u64()?.to_string()));
     Some((number?, body.pointer(name)?.as_str()?.to_owned()))
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// The time in a message, in milliseconds. Older versions of GitLab write it in their own way.
@@ -351,6 +367,22 @@ mod tests {
     }
 
     /// Asks this host about pull request 7. `open` and `closed` are its own words for them.
+    /// Asks for the name of repository 42, which is at `place`.
+    pub async fn current_name(git: &dyn GitHost, server: &MockServer, place: &str, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(place))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(server)
+            .await;
+        let name = git.current_name("42", "acme/store").await.unwrap();
+        assert_eq!(name.as_deref(), Some("acme/store"));
+        // A number is only a number, and never another part of the address.
+        for odd in ["", "42/../7", "acme", "-1"] {
+            assert_eq!(git.current_name(odd, "acme/store").await.unwrap(), None, "{odd}");
+        }
+    }
+
     pub async fn pulls(
         git: &dyn GitHost,
         server: &MockServer,

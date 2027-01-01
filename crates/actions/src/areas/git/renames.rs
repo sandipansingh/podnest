@@ -22,7 +22,7 @@ use crate::{
     Action, Actor, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         connections::{is_github_com, target_of},
-        services::Found,
+        services::{Found, SourceSpec},
     },
     register_action, run,
 };
@@ -33,13 +33,15 @@ const KEY: &str = "git_repos:";
 type Names = BTreeMap<String, String>;
 
 /// Call this for every message of a host that was signed right, before looking for its apps. `number`
-/// is the host's own ID of the repository.
+/// is the host's own ID of the repository. `ask` asks the host which name it has now, because all
+/// repositories of a connection can share one secret. Without the same answer, nothing changes.
 pub async fn seen(
     cx: &Cx,
     actor: &Actor,
     connection: &connections::Model,
     number: &str,
     name: &str,
+    ask: impl AsyncFnOnce() -> Option<String>,
 ) -> Result<()> {
     let db = cx.db.read();
     let names = read(db, &connection.id).await?;
@@ -48,6 +50,13 @@ pub async fn seen(
         return Ok(());
     }
     let with_public = is_github_com(&cx.secrets, connection);
+    let used = !apps(db, connection, name, with_public).await?.is_empty();
+    if !used && old.is_none() {
+        return Ok(());
+    }
+    if !ask().await.is_some_and(|now| now.eq_ignore_ascii_case(name)) {
+        return Ok(());
+    }
     if let Some(old) = old {
         // The old name may belong to another repository by now.
         let is_taken =
@@ -60,12 +69,12 @@ pub async fn seen(
                 to: name.to_owned(),
                 with_public,
             };
-            return run(cx, actor, action).await.map(drop);
+            return match run(cx, actor, action).await {
+                // A name that no source may have. The apps keep the old one.
+                Err(Error::Invalid { .. }) => Ok(()),
+                done => done.map(drop),
+            };
         }
-    }
-    let used = !apps(db, connection, name, with_public).await?.is_empty();
-    if !used && old.is_none() {
-        return Ok(());
     }
     let tx = cx.db.begin_write().await?;
     save(&tx, &connection.id, number, used.then_some(name)).await?;
@@ -177,6 +186,14 @@ impl Action for FollowRename {
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let apps = self.apps(tx).await?;
+        let team_id = self.connection(tx).await?.team_id;
+        let rows = sources::Entity::find().filter(sources::Column::Id.is_in(apps.clone()));
+        for row in rows.all(&**tx).await? {
+            let source = SourceSpec::find(&**tx, &row.service_id).await?;
+            let mut source = source.ok_or_else(|| Error::not_found("source"))?;
+            source.repo = Some(self.to.clone());
+            source.check(tx, &team_id).await?;
+        }
         sources::Entity::update_many()
             .col_expr(sources::Column::Repo, Expr::value(self.to.clone()))
             .filter(sources::Column::Id.is_in(apps.clone()))

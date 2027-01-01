@@ -15,8 +15,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, NamedRepo, PullAnswer,
+    PullRequest, PullState, Push, PushTarget, Repo, Written, is_number, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -336,6 +336,14 @@ impl GitHost for Gitea {
         self.http.send(self.request(Method::POST, &path)?.json(&body)).await.map(drop)
     }
 
+    async fn current_name(&self, number: &str, _told: &str) -> Result<Option<String>> {
+        if !is_number(number) {
+            return Ok(None);
+        }
+        let request = self.request(Method::GET, &["repositories", number])?;
+        Ok(Some(self.http.json::<NamedRepo>(request).await?.full_name))
+    }
+
     async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
         let (owner, name) = split(repo)?;
         let path = ["repos", owner, name, "pulls", &number.to_string()];
@@ -382,6 +390,14 @@ mod tests {
             ("hook_secret".into(), Secret::from("s3cret")),
         ]);
         open("gitea", settings).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_name_that_a_repository_has_now_is_asked_for() {
+        let server = MockServer::start().await;
+        let body = serde_json::json!({ "id": 42, "full_name": "acme/store" });
+        let place = "/api/v1/repositories/42";
+        crate::git::tests::current_name(&*gitea(&server.uri()), &server, place, body).await;
     }
 
     async fn pages(server: &MockServer, at: &str, pages: [serde_json::Value; 3]) {

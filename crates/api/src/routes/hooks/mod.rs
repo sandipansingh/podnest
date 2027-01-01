@@ -6,6 +6,8 @@ mod build;
 mod deploy;
 mod reading;
 
+use std::time::Duration;
+
 use axum::{
     Json,
     body::Body,
@@ -82,6 +84,9 @@ async fn from_git_host(
     accept(&state, &actor, &headers, &id, row.into_iter().collect(), body).await
 }
 
+/// The host waits for an answer meanwhile, GitHub for ten seconds at most.
+const ASK: Duration = Duration::from_secs(5);
+
 /// Who sent it, for the history.
 fn split(request: Request) -> (HeaderMap, Actor, Body) {
     let (parts, body) = request.into_parts();
@@ -124,7 +129,11 @@ async fn accept(
         signed = true;
         health::heard(&state.cx, &row).await?;
         if let Some((number, name)) = repo_of(&row.provider, &body) {
-            renames::seen(&state.cx, actor, &row, &number, &name).await?;
+            let ask = async || {
+                let asked = tokio::time::timeout(ASK, host.current_name(&number, &name)).await;
+                asked.ok()?.ok()?
+            };
+            renames::seen(&state.cx, actor, &row, &number, &name, ask).await?;
         }
         match event {
             Some(HookEvent::Push(push)) => {
