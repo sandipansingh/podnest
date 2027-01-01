@@ -173,7 +173,11 @@ async fn a_domain_is_switched_off_and_keeps_everything() {
         assert_eq!(change.warnings.len(), 1);
         let event = act(&cx, &team.owner, switch(true)).await.1;
         let off = domains::Model { is_off: true, ..before[0].clone() };
-        assert_eq!(rows(&db).await, [off.clone()], "it stays proven, with its settings");
+        assert_eq!(
+            rows(&db).await,
+            std::slice::from_ref(&off),
+            "it stays proven, with its settings"
+        );
 
         // A change does not switch it on, and neither does an undo of its removal.
         let mut change = ChangeDomain::new(&id);
