@@ -43,7 +43,7 @@ pub use import::{
     BackupFromFile, FILES_GROUP, FROM_FILE, FROM_FILE_FOLDER, LARGEST_FILE, dump_file, dumps,
 };
 pub use keep::{ByTime, Kept};
-pub use make::{CreateBackup, DeleteBackup};
+pub use make::{CreateBackup, DeleteBackup, STOPPED, StopBackup, is_stopped};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, changed_at, expiry};
 pub use recovery::{
     Held, Recovery, RecoveryFileMade, all_held_data, held_data, hold_data, recovery,

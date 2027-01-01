@@ -66,6 +66,12 @@ If a planned backup fails, Podnest tries again after 10 minutes, then after 1 ho
 4 hours. An app or project goes offline for its backup, so there it tries only once more, and not if
 the first try took over 10 minutes.
 
+**To stop a backup** that waits or runs, choose **Stop** in its row (from version
+0.1.5-preview.9). What was copied so far is removed,
+and an app or project that was offline for it runs again after a few seconds. Podnest does not try a
+stopped backup again, and a plan goes on at its next time. The copy from right before a restore cannot
+be stopped.
+
 Your team is told once that a plan fails, and again when this plan works. Another plan or a backup by
 hand does not count.
 Set up notifications to get that message.

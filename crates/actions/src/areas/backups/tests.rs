@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod files;
+mod stop;
 mod with_deploy;
 
 const PASSWORD: &str = "store-password";
