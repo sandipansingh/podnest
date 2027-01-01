@@ -20,6 +20,13 @@ Open **Assistant**, and enter:
 | Model | Its name, as the provider writes it. It must be able to use tools |
 | Key | Saved encrypted and never shown again. If your own model needs none, enter any word |
 
+## A provider that wants more headers
+
+Some gateways in front of a model ask for headers of their own. Open **Settings**, **Connections**,
+**New connection**, choose **Other AI provider**, and write them into **More headers**, such as
+`cf-access-client-id: abc; cf-access-client-secret: xyz`. They are saved encrypted and never shown
+again. Then choose this connection on the page **Assistant**.
+
 ## What leaves your server
 
 The provider gets your questions and whatever the assistant reads to answer them, such as logs. It
