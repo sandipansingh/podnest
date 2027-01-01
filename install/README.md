@@ -145,13 +145,13 @@ The scripts depend on this. Change both sides together.
 ## Tests
 
 ```
-install/tests/clean-system.sh                           # three systems side by side, in containers
+install/tests/clean-system.sh                           # five systems side by side, in containers
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
 # or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
-PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
+PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on five played servers with systemd
 PODNEST_THROWAWAY=yes install/tests/real-server.sh start # on a rented, empty server: the public line, a restart and four power cuts. It says what else it needs
 ```
 

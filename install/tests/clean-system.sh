@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Tests the installer's checks, questions and Docker setup on clean Ubuntu 22.04, Ubuntu 24.04 and
-# Debian 12, in ordinary containers. Those cannot run Docker themselves, so starting Podnest is
+# Tests the installer's checks, questions and Docker setup on clean Ubuntu 22.04, 24.04 and 26.04, and
+# Debian 12 and 13, in ordinary containers. Those cannot run Docker themselves, so starting Podnest is
 # tested by on-server.sh instead.
 #
-#   install/tests/clean-system.sh [ubuntu:22.04|ubuntu:24.04|debian:12]
+#   install/tests/clean-system.sh [ubuntu:22.04|ubuntu:24.04|ubuntu:26.04|debian:12|debian:13]
 #
 # DEBIAN_IMAGE replaces debian:12, for a machine that cannot reach deb.debian.org.
 set -uo pipefail
@@ -13,7 +13,7 @@ install=$(dirname "$here")
 if [ "${1:-}" != inside ] && [ "${1:-}" != port ]; then
   if [ $# = 0 ]; then
     work=$(mktemp -d) codes=0
-    systems="ubuntu:22.04 ubuntu:24.04 debian:12"
+    systems="ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13"
     for s in $systems; do ("$0" "$s" >"$work/$s" 2>&1; echo $? >"$work/$s.code") & done
     wait
     for s in $systems; do cat "$work/$s"; codes=$((codes + $(cat "$work/$s.code"))); done

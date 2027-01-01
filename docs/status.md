@@ -129,7 +129,9 @@ they were never tried with real accounts.
 - Graphics cards were never tried with a real card.
 - Not tried on a real server: a restart, a second server, a separate build server, a tunnel without a public
   address, and the renewal of a certificate over DNS.
-  Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
+  Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13 passed as played servers in containers. The newest
+  two come with the next preview: then copy `install/install.sh` to `site/public`, and name them in the
+  site's docs and in `README.md`.
 - No backup ever went to a real storage account. Updates from previews 1, 2 and 4 straight to preview 6
   work in one step, with SQLite and with PostgreSQL, and so does going back. No visit to an app was lost
   in the update. Going back can cost an app that was deployed after the update about a second. Not tried

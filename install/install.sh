@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Podnest on Ubuntu 22.04, Ubuntu 24.04 or Debian 12:
+# Installs Podnest on Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13:
 #
 #   curl -fsSL https://podnest.dev/install.sh | sh
 #
@@ -60,8 +60,8 @@ check_system() {
   local id version
   id=$(. /etc/os-release && echo "${ID:-}") version=$(. /etc/os-release && echo "${VERSION_ID:-}")
   case "$id $version" in
-    "ubuntu 22.04" | "ubuntu 24.04" | "debian 12") ;;
-    *) fail "This is ${id:-an unknown system} $version. Podnest supports Ubuntu 22.04, Ubuntu 24.04 and Debian 12." ;;
+    "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04" | "debian 12" | "debian 13") ;;
+    *) fail "This is ${id:-an unknown system} $version. Podnest supports Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13." ;;
   esac
   case $(uname -m) in
     x86_64 | aarch64) ;;

@@ -174,7 +174,7 @@ function Form({ ownKey, teams, close, done }: WaysProps & { ownKey: boolean }) {
       />
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-4 border-t border-line pt-4">
         <p className="min-w-0 flex-1 basis-64 text-[13px] text-muted">
-          Works with Ubuntu 22.04 and 24.04, Debian 12, or any Linux that has Docker 28 or newer.
+          Works with Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, or any Linux that has Docker 28 or newer.
         </p>
         <Button look="plain" onClick={close}>
           Cancel

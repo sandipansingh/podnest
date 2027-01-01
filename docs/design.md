@@ -36,7 +36,7 @@ adding them later would hurt; those places are named below.
 
 ## Goals
 
-1. One command installs Podnest on a fresh Ubuntu 22.04/24.04 or Debian 12 server
+1. One command installs Podnest on a fresh Ubuntu 22.04/24.04/26.04 or Debian 12/13 server
    (x86-64 or ARM64). 1 GB RAM is enough for small apps built on GitHub. 4 GB is
    recommended for building on the server.
 2. From an empty dashboard to a live HTTPS site: connect GitHub, pick a repo, click Deploy.

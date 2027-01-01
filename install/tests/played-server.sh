@@ -2,7 +2,7 @@
 # Plays whole servers, with systemd and a Docker of their own, and runs on-server.sh on them: a clean
 # system, the install, updates, a restart of the server in the middle of an update, and the uninstall.
 #
-#   PODNEST_THROWAWAY=yes install/tests/played-server.sh [ubuntu:22.04|ubuntu:24.04|debian:12] [part of on-server.sh]
+#   PODNEST_THROWAWAY=yes install/tests/played-server.sh [ubuntu:22.04|ubuntu:24.04|ubuntu:26.04|debian:12|debian:13] [part of on-server.sh]
 #
 # Without a part it runs all of them and a restart. The servers are containers with full rights on THIS
 # machine (docker run --privileged), so run it only on a machine you can throw away, never in GitHub's checks.
@@ -12,8 +12,8 @@
 set -uo pipefail
 [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
-systems="ubuntu:22.04 ubuntu:24.04 debian:12"
-case ${1:-} in "") ;; ubuntu:22.04 | ubuntu:24.04 | debian:12) systems=$1 ;; *) echo "Unknown: $1"; exit 2 ;; esac
+systems="ubuntu:22.04 ubuntu:24.04 ubuntu:26.04 debian:12 debian:13"
+case ${1:-} in "") ;; ubuntu:22.04 | ubuntu:24.04 | ubuntu:26.04 | debian:12 | debian:13) systems=$1 ;; *) echo "Unknown: $1"; exit 2 ;; esac
 part=${2:-}
 failed=0
 
@@ -21,7 +21,7 @@ inside() { docker exec -e PODNEST_THROWAWAY=yes ${proxy[@]+"${proxy[@]}"} "$name
 
 up() { # waits until systemd has started everything
   for _ in $(seq 60); do
-    case $(docker exec "$name" systemctl is-system-running 2>/dev/null) in running | degraded) return ;; esac
+    case $(docker exec "$name" systemctl is-system-running 2>/dev/null) in running | degraded) return 0 ;; esac
     sleep 1
   done
   echo "The played server did not start."; docker logs --tail 20 "$name"; return 1
