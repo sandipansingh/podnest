@@ -1689,6 +1689,34 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_DatabaseRehearsalState": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_DeployWaitState": {
         "allOf": [
           {
@@ -3640,6 +3668,40 @@
         ],
         "type": "string"
       },
+      "DatabaseRehearsal": {
+        "properties": {
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RehearsalResult",
+                "description": "The newest one"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "DatabaseRehearsalState": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "DatabaseState": {
         "description": "How a database is",
         "enum": [
@@ -4650,6 +4712,17 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "EditDatabaseRehearsal": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
         "type": "object"
       },
       "EditDeployTimes": {
@@ -14510,6 +14583,49 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      },
+      "RehearsalResult": {
+        "description": "How the command did on a copy of the database",
+        "properties": {
+          "backup_at": {
+            "description": "When the backup was made that the copy comes from",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "database": {
+            "description": "The name of the database",
+            "type": "string"
+          },
+          "deploy_id": {
+            "type": "string"
+          },
+          "deploy_number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "description": "`waiting`, `passed`, `failed`, or `impossible` if it could not be tried. The deploy says why",
+            "type": "string"
+          },
+          "took_ms": {
+            "description": "How long the command ran on the copy",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "deploy_id",
+          "deploy_number",
+          "database",
+          "state"
         ],
         "type": "object"
       },
@@ -34867,6 +34983,124 @@
           }
         },
         "summary": "The last 100 runs of a scheduled job, the newest first"
+      }
+    },
+    "/services/{id}/database-rehearsal": {
+      "get": {
+        "operationId": "read_database_rehearsal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseRehearsal"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the command before going live is tried on a copy of the database first"
+      },
+      "put": {
+        "description": "The copy comes from the newest good backup of a PostgreSQL, MySQL or MariaDB database in the same\nenvironment. On it, the command reaches nothing else. If it fails or cannot be tried, the deploy\nstops and the real database stays as it is.",
+        "operationId": "set_database_rehearsal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditDatabaseRehearsal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_DatabaseRehearsalState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Try the command before going live on a copy of the database first, or not any more",
+        "x-podnest-action": "rehearsal.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/deploy-hooks": {

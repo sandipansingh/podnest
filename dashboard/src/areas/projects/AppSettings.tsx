@@ -9,6 +9,7 @@ import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { DeployHooks } from '../deploys/DeployHooks'
 import { DeployWait } from '../deploy-waits/DeployWait'
+import { Rehearsal } from '../rehearsal/Rehearsal'
 import { GitPoll } from '../git-polls/GitPoll'
 import { AppCopies } from '../copies/AppCopies'
 import { NoteAndIcon } from '../notes/NoteAndIcon'
@@ -59,6 +60,7 @@ export default function AppSettings({ app, project }: Props) {
       <GraphicsCards app={app} project={project} />
       <GitPoll service={app} project={project} />
       <DeployWait app={app} project={project} />
+      <Rehearsal app={app} project={project} />
       <DeployHooks app={app} project={project} />
       <NoteAndIcon app={app} team_id={project.team_id} tile={{ of: marksOf(app) }} />
       <AppTags app={app} project={project} />
