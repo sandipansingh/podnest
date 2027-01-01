@@ -30,6 +30,7 @@ Apps and databases reach each other by name only on the same server.
 
 A website on another server needs [a domain of its own](/docs/domains/own-domain/). Point it to the
 server the website runs on. The address below your apps domain works only on Podnest's own server.
+If you led that one name to the other server with a DNS record of its own, add it under **Domains**.
 
 ## Rent a server
 

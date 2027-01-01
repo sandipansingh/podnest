@@ -279,6 +279,23 @@ async fn an_app_on_another_server_has_no_address_from_podnest() {
         shop.edit(&app, |row| row.server_id = Set("srv_second".to_owned())).await;
         assert_eq!(show("", "url").await, Value::Null);
         assert!(show("/sleep", "cannot").await.as_str().unwrap().contains("no address"));
+
+        // Whoever leads the name there by hand can add it, but no other name of Podnest.
+        let add = async |host: &str| {
+            let line = format!("POST /services/{app}/domains");
+            shop.web.call(&shop.owner, &line, json!({ "host": host })).await
+        };
+        for host in ["api.apps.example.com", "x.web.apps.example.com", "*.apps.example.com"] {
+            add(host).await.fails(400, "invalid");
+        }
+        let id = add("Web.apps.example.com").await.is(200)["id"].as_str().unwrap().to_owned();
+        // Back on Podnest's own server, the domain stays, and a new one would be refused again.
+        shop.edit(&app, |row| row.server_id = Set("srv_local".to_owned())).await;
+        assert_eq!(show(&format!("/domains/{id}"), "host").await, "web.apps.example.com");
+        assert_eq!(show("", "url").await, "https://web.apps.example.com");
+        let line = format!("DELETE /services/{app}/domains/{id}");
+        shop.web.call(&shop.owner, &line, Value::Null).await.is(200);
+        add("web.apps.example.com").await.fails(400, "invalid");
     })
     .await;
 }

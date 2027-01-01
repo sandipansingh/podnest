@@ -22,6 +22,7 @@ use podnest_actions::{
         databases::{CreateDatabase, NewDatabase},
         deploy_times::{DeployTimes, QuietTime, SetDeployTimes, StartNow},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
+        domains::{ChangeDomain, DeleteDomain},
         gate::SetLoginGate,
         moves::{MoveService, is_moving, left},
         ports::{SetPorts, WantedPort},
@@ -33,7 +34,7 @@ use podnest_actions::{
 };
 use podnest_core::{Result as Answer, Secret};
 use podnest_db::{
-    entities::{jobs, servers, service_servers, services, templates},
+    entities::{domains, jobs, servers, service_servers, services, templates},
     kinds::{DeployState, JobKind, JobState},
     queue::{NewJob, enqueue},
     sea_orm::{
@@ -207,6 +208,17 @@ fn an_app_on_a_second_server_knows_only_a_domain_of_its_own() {
             env.lines().find(|line| line.starts_with("PODNEST_URL=")).map(str::to_owned)
         };
         assert_eq!(url_of(&app.deploy().await), None);
+        // Somebody led the name there by hand, and gave the domain settings.
+        assert_eq!(second.visit("shop.apps.test"), "version one");
+        app.domain("shop.apps.test").await;
+        let id = domains::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap().id;
+        let mut change = ChangeDomain::new(&id);
+        change.port = Some(Some(1));
+        world.act(change).await;
+        world.finish().await;
+        assert!(second.try_visit("shop.apps.test", "").is_err());
+        world.act(DeleteDomain { id }).await;
+        world.finish().await;
         app.domain("shop.example.com").await;
         app.push_text("version two");
         let url = url_of(&app.deploy().await);

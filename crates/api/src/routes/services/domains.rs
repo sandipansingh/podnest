@@ -14,7 +14,7 @@ use podnest_actions::{
             Records, RemoveRecords, StarAccount, StopCertificate, WAITING, Wildcard, checks,
             read_name, records, star_accounts, star_covers, star_of, star_states,
         },
-        services::Found,
+        services::{Found, free_domain},
         tunnel,
     },
 };
@@ -293,7 +293,9 @@ pub async fn create(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewDomain>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    is_free(&state, &new.host)?;
+    if !is_own_below_apps(&state, &caller, &id, &new.host).await? {
+        is_free(&state, &new.host)?;
+    }
     let mut action = CreateDomain::new(id, new.host);
     if let Some(path) = new.path {
         action.path = path;
@@ -399,6 +401,28 @@ pub async fn stop_certificate(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, StopCertificate { id: item }).await
+}
+
+/// Whether this is the name that the app would have by itself if it were on Podnest's own server. On
+/// another one it can be a domain like any other, for those who lead it there with a DNS record.
+async fn is_own_below_apps(
+    state: &AppState,
+    caller: &Caller,
+    id: &str,
+    host: &str,
+) -> Result<bool, Error> {
+    let Some(apps) = &state.config.apps_domain else { return Ok(false) };
+    let found = match Found::find_active(state.cx.db.read(), id).await {
+        Ok(found) => found,
+        // The change itself says so.
+        Err(Error::NotFound { .. }) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let own = format!("{}.{apps}", found.service.slug).to_ascii_lowercase();
+    Ok(read_name("host", host)? == own
+        && free_domain(Some(apps), &found.service.server_id).is_none()
+        // Nobody learns here what an app of others is called.
+        && caller.require("services.read", &found.target()).is_ok())
 }
 
 /// The names of Podnest itself. Every app has one below the apps domain already, and a new app
