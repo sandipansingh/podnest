@@ -34,7 +34,7 @@ Planned between 27 and 31 December 2026.
 | # | What was asked | What we decided | Why |
 |---|---|---|---|
 | 15 | What if the server restarts? | Sites come back first, without Podnest. Interrupted builds run again, waiting deploys survive. 16 cases are listed in the [design](design.md) | In our test the site answered 1.4 seconds after Docker started. Dokploy and Coolify cancel or fail that work |
-| 16 | How does rollback work? | Any of the last 10 versions in seconds, with that version's settings. New pushes wait until Resume | Otherwise the next push could bring the bug back |
+| 16 | How does rollback work? | Any of the last 10 versions (or as many as you choose) in seconds, with that version's settings. New pushes wait until Resume | Otherwise the next push could bring the bug back |
 | 17 | What about the database on rollback? | Save it before a deploy changes it. Offer code only, or code and database. Never move it back automatically | Moving it back deletes new orders or signups |
 | 18 | AI access (MCP) | The AI prepares a plan, a person approves it, and it can be undone. The server enforces this | In Coolify the AI app confirms its own dangerous actions |
 | 19 | One-click services | About 900 templates converted, each one started and checked before it is listed | A long list of broken templates helps nobody |

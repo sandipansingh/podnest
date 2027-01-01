@@ -27,6 +27,7 @@ pub mod host;
 pub mod image_updates;
 pub mod inspect;
 pub mod log_export;
+pub mod make_room;
 pub mod monitoring;
 pub mod moves;
 pub mod network;
