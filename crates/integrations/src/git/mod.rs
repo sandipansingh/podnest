@@ -28,6 +28,12 @@ pub trait GitHost: Send + Sync {
     /// ask for a new one before each clone.
     async fn clone_url(&self, repo: &str) -> Result<Secret>;
 
+    /// The host's own ID of a repository. It stays when the repository is renamed, and another one
+    /// that gets the same name later has another. `None` if the host has no such ID.
+    async fn repo_id(&self, _repo: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Reads a message that says it comes from this host.
     ///
     /// Anyone can send one, so check its signature or token before reading the body, in constant

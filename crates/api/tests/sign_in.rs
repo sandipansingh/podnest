@@ -135,6 +135,36 @@ async fn one_address_cannot_try_many_accounts() {
 }
 
 #[tokio::test]
+async fn an_address_that_many_share_counts_only_for_the_account() {
+    let shared = podnest_api::guard::shared_address().expect("this machine has a gateway");
+    both(|db| async move {
+        let (web, token) = Web::fresh(db).await;
+        let from_there = |path: &str, body: Value| {
+            let mut request = common::request("", path, body);
+            let address = shared.to_string().parse().unwrap();
+            request.headers_mut().insert("x-forwarded-for", address);
+            web.send(request)
+        };
+        for _ in 0..10 {
+            from_there("POST /setup", setup("wrong")).await.is(403);
+        }
+        from_there("POST /setup", setup(token)).await.is(201);
+        for number in 0..10 {
+            let body = sign_in(&format!("user{number}@example.com"), "wrong");
+            from_there("POST /sign-in", body).await.fails(401, "signed_out");
+        }
+        let right = sign_in("ada@example.com", PASSWORD);
+        from_there("POST /sign-in", right.clone()).await.is(200);
+        for _ in 0..10 {
+            let wrong = sign_in("ada@example.com", "wrong");
+            from_there("POST /sign-in", wrong).await.fails(401, "signed_out");
+        }
+        from_there("POST /sign-in", right).await.fails(429, "too_many");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn sign_in_does_not_tell_who_exists() {
     both(|db| async move {
         let (web, token) = Web::fresh(db).await;

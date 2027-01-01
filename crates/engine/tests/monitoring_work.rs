@@ -32,8 +32,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 use world::{World, docker, run};
 
 /// The last reading is kept for the whole program, and measuring for one install forgets the servers
-/// of all others. So only one test may measure at a time.
-static MEASURING: Mutex<()> = Mutex::const_new(());
+/// of all others. Every world also measures by itself when its loop begins. So only one test may
+/// have a world at a time.
+static ALONE: Mutex<()> = Mutex::const_new(());
 
 /// Does what is due regularly, without waiting for it.
 async fn every(world: &World, name: &str) {
@@ -66,18 +67,17 @@ async fn titles(webhook: &MockServer) -> Vec<String> {
 #[test]
 fn a_site_that_is_down_is_reported_and_its_usage_is_saved() {
     run(async {
+        let _alone = ALONE.lock().await;
         let world = World::new().await;
         let app = world.app("shop").await;
         app.push_text("one");
         app.deploy().await;
         let webhook = webhook(&world).await;
         // `shop.apps.test` has no DNS record, so visitors cannot reach it.
-        let measuring = MEASURING.lock().await;
         for _ in 0..2 {
             every(&world, "monitoring").await;
             every(&world, "usage").await;
         }
-        drop(measuring);
         world.finish().await;
         assert_eq!(titles(&webhook).await, ["shop is down"]);
 
@@ -86,7 +86,6 @@ fn a_site_that_is_down_is_reported_and_its_usage_is_saved() {
             .all(world.cx.db.usage())
             .await
             .unwrap();
-        // The last reading is kept for the whole program, so the other test may have made the first.
         assert!(samples.last().unwrap().memory_bytes > 0, "{samples:?}");
     });
 }
@@ -112,6 +111,7 @@ fn a_broken_app_that_only_some_addresses_may_visit_is_noticed() {
 
 fn broken_behind<A: Action>(close: impl FnOnce(String) -> A + Send + 'static) {
     run(async {
+        let _alone = ALONE.lock().await;
         let world = World::new().await;
         let app = world.app("shop").await;
         app.push(&[("Dockerfile", BREAKABLE)]);
@@ -155,6 +155,7 @@ fn broken_behind<A: Action>(close: impl FnOnce(String) -> A + Send + 'static) {
 #[test]
 fn a_second_server_is_measured_and_reported_when_it_is_lost() {
     run(async {
+        let _alone = ALONE.lock().await;
         let mut world = World::new().await;
         let folder = tempfile::tempdir().unwrap();
         let (machine, places) = Machine::with_places(folder.path()).await;
@@ -166,11 +167,9 @@ fn a_second_server_is_measured_and_reported_when_it_is_lost() {
         world.act(CheckServer { id: id.clone() }).await;
         world.finish().await;
         let webhook = webhook(&world).await;
-        let measuring = MEASURING.lock().await;
         for _ in 0..2 {
             every(&world, "usage").await;
         }
-        drop(measuring);
         let samples = usage_samples::Entity::find()
             .filter(usage_samples::Column::ServerId.eq(&id))
             .all(world.cx.db.usage())

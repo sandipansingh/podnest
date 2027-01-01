@@ -25,7 +25,10 @@ use utoipa::ToSchema;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::connections::{find_in_team, target_of},
+    areas::{
+        connections::{find_in_team, target_of},
+        repo_ids::Known,
+    },
     instance_team, register_action,
 };
 
@@ -103,6 +106,8 @@ pub struct State {
     pub running: u32,
     /// Why no job can start, for people.
     pub problem: Option<String>,
+    /// Whose jobs it runs, because a name at GitHub can go to somebody else.
+    pub known: Option<Known>,
 }
 
 pub async fn read(db: &impl ConnectionTrait, id: &str) -> Result<Option<CiRunnerSetup>> {

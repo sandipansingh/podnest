@@ -273,7 +273,7 @@ async fn test(
             }
         }
     };
-    let asked = match room::ask(&row.team_id, room::LONGEST, asked).await {
+    let asked = match room::ask(&row.team_id, room::LONGEST_LIST, asked).await {
         // It says nothing about the connection.
         Err(Error::TooMany) => return Err(Error::TooMany.into()),
         asked => asked,

@@ -2,8 +2,8 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    net::{IpAddr, SocketAddr},
-    sync::Mutex,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::{LazyLock, Mutex},
     time::Duration,
 };
 
@@ -205,6 +205,28 @@ pub fn address(parts: &Parts) -> IpAddr {
     private.then(forwarded).flatten().or(peer).unwrap_or(IpAddr::from([0, 0, 0, 0]))
 }
 
+/// The address that stands for many visitors, if there is one.
+///
+/// Docker passes on some of them with the address of its own gateway, which is also the way out of
+/// `web`'s network. Nothing can tell them apart, so what one of them does must not count for all.
+pub fn shared_address() -> Option<IpAddr> {
+    static FOUND: LazyLock<Option<IpAddr>> = LazyLock::new(|| {
+        let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+        gateway(&routes)
+    });
+    *FOUND
+}
+
+/// The way out in Linux's list of routes. It holds addresses as numbers in the processor's order.
+fn gateway(routes: &str) -> Option<IpAddr> {
+    routes.lines().skip(1).find_map(|line| {
+        let mut parts = line.split_whitespace().skip(1);
+        let (to, through) = (parts.next()?, parts.next()?);
+        let through = u32::from_str_radix(through, 16).ok().filter(|ip| *ip != 0)?;
+        (to == "00000000").then(|| Ipv4Addr::from(through.to_ne_bytes()).into())
+    })
+}
+
 /// What tries from this address are counted under. With IPv6, one person has a whole /64.
 pub fn counted_address(ip: IpAddr) -> String {
     match ip.to_canonical() {
@@ -340,6 +362,18 @@ mod tests {
         assert_ne!(name("2001:db8:1:2::1"), name("2001:db8:1:3::1"));
         assert_eq!(name("::ffff:203.0.113.7"), name("203.0.113.7"));
         assert_ne!(name("203.0.113.7"), name("203.0.113.8"));
+    }
+
+    #[test]
+    fn the_way_out_is_found() {
+        let head = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n";
+        let number = |ip: [u8; 4]| format!("{:08X}", u32::from_ne_bytes(ip));
+        let near = format!("eth1\t{}\t00000000\t0001\t0\t0\t0\n", number([172, 19, 0, 0]));
+        let out = format!("eth0\t00000000\t{}\t0003\t0\t0\t0\n", number([172, 18, 0, 1]));
+        let found = gateway(&format!("{head}{near}{out}"));
+        assert_eq!(found, Some(IpAddr::from([172, 18, 0, 1])));
+        assert_eq!(gateway(&format!("{head}{near}")), None);
+        assert_eq!(gateway(""), None);
     }
 
     #[test]

@@ -273,9 +273,15 @@ impl Gitea {
                 break;
             }
             all.extend(items);
+            self.http.check_shown(page, all.len())?;
         }
         Ok(all)
     }
+}
+
+#[derive(Deserialize)]
+struct RepoId {
+    id: u64,
 }
 
 #[async_trait]
@@ -307,6 +313,12 @@ impl GitHost for Gitea {
         // With a token as the password, the name does not matter.
         set_login(&mut url, "git", &self.token)?;
         Ok(Secret::from(String::from(url)))
+    }
+
+    async fn repo_id(&self, repo: &str) -> Result<Option<String>> {
+        let (owner, name) = split(repo)?;
+        let request = self.request(Method::GET, &["repos", owner, name])?;
+        Ok(Some(self.http.json::<RepoId>(request).await?.id.to_string()))
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {
@@ -426,6 +438,17 @@ mod tests {
             ("hook_secret".into(), Secret::from("s3cret")),
         ]);
         open("gitea", settings).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_list_of_short_items_has_an_end() {
+        let server = MockServer::start().await;
+        let page = vec![json!({ "full_name": "" }); 20_000];
+        let answer = ResponseTemplate::new(200).set_body_json(page);
+        Mock::given(path("/api/v1/user/repos")).respond_with(answer).mount(&server).await;
+        let error = gitea(&server.uri()).repos().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
     }
 
     #[tokio::test]
