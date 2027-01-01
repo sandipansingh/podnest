@@ -2,6 +2,7 @@
 @import '../design/tokens.css';
 @import '@fontsource-variable/inter-tight';
 @import '@fontsource-variable/jetbrains-mono';
+@import './ui/motion.css';
 
 /* The names in design/tokens.css as classes: bg-panel, text-muted, border-line … */
 @theme inline {
@@ -53,6 +54,23 @@
   @keyframes pop {
     from {
       transform: scale(0.3);
+    }
+  }
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  /* A message that comes in, such as what went wrong. */
+  --animate-rise: rise 200ms var(--ease-soft);
+  /* `Loading…` shows only when it takes a moment, so that a quick answer does not flicker. */
+  --animate-late: appear 200ms ease-out 150ms backwards;
+  /* One ring around the dot of something that just went live. */
+  --animate-ring: ring 700ms var(--ease-soft) both;
+
+  @keyframes ring {
+    from {
+      opacity: 0.7;
+    }
+    to {
+      opacity: 0;
+      transform: scale(4);
     }
   }
   --animate-panel: panel 160ms ease-out;

@@ -1,0 +1,75 @@
+/*
+ * Small movements of the dashboard. The rules:
+ * - They answer something a person did, or show what changed. Nothing moves by itself.
+ * - Short, 200 ms or so, and never in the way: what moves can be clicked at once.
+ * - Only `transform`, `translate`, `scale` and `opacity`, which a weak phone moves without drawing again.
+ * - Not for what people do all day with the keyboard, such as Ctrl K, and not for logs and tables.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  /*
+   * What changes below the title and the tabs comes in softly. It only fades: a `transform` here would
+   * move a side panel with it.
+   */
+  .screen > :not(:first-child, nav) {
+    animation: appear 180ms ease-out;
+  }
+
+  /* The first cards come one after another. Those below the first screen do not wait for them. */
+  .cards > li {
+    animation: rise 240ms var(--ease-soft) backwards;
+  }
+  .cards > :nth-child(2) {
+    animation-delay: 30ms;
+  }
+  .cards > :nth-child(3) {
+    animation-delay: 60ms;
+  }
+  .cards > :nth-child(4) {
+    animation-delay: 90ms;
+  }
+  .cards > :nth-child(n + 5) {
+    animation-delay: 120ms;
+  }
+
+  .window {
+    animation: window 200ms var(--ease-soft);
+  }
+  .window::backdrop {
+    animation: appear 200ms ease-out;
+  }
+
+  /* What a person opens with a click on its title. */
+  details[open] > :not(summary) {
+    animation: rise 200ms var(--ease-soft);
+  }
+
+  /* A button with only an icon. The others get smaller as a whole, see `buttonLook`. */
+  button[aria-label] > svg {
+    transition: scale 200ms var(--ease-soft);
+  }
+  button[aria-label]:not(:disabled):active > svg {
+    scale: 0.8;
+    transition-duration: 60ms;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+@keyframes window {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.97;
+  }
+}
