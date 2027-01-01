@@ -14425,6 +14425,12 @@
           "deploy_id": {
             "type": "string"
           },
+          "env_vars_left_out": {
+            "description": "How many secret env vars were not searched for, because the app has very many",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "failed": {
             "description": "Its page could not be read, so nobody knows",
             "type": "boolean"
@@ -14462,6 +14468,7 @@
           "failed",
           "files",
           "left_out",
+          "env_vars_left_out",
           "found"
         ],
         "type": "object"

@@ -16,6 +16,11 @@ use podnest_core::{OrInternal, Result};
 const SHORTEST: usize = 12;
 /// Of a longer value, its start is enough. So the search needs little memory.
 const LONGEST: usize = 256;
+/// More env vars are left out. Each one has about 16 forms, and all of them are in memory.
+const MOST_VALUES: usize = 300;
+/// In one text. Values that lie in each other can have very many, and nobody can stop a search that
+/// runs.
+const MOST_HITS: usize = 2_000_000;
 
 /// Has no `Debug`, because it holds the values.
 pub struct Search {
@@ -23,6 +28,15 @@ pub struct Search {
     /// The env var of each form.
     names: Vec<String>,
     wanted: usize,
+    /// How many secrets were too many.
+    pub left_out: usize,
+}
+
+pub struct Hits<'a> {
+    /// The names of the env vars whose values are in the text.
+    pub names: BTreeSet<&'a str>,
+    /// There were too many to look at all of them.
+    pub is_cut: bool,
 }
 
 impl Search {
@@ -31,7 +45,7 @@ impl Search {
         let public: Vec<&str> =
             env.values().filter(|one| !one.secret).map(|one| one.value.expose()).collect();
         let mut forms = BTreeSet::new();
-        let mut wanted = BTreeSet::new();
+        let (mut wanted, mut left_out) = (0, 0);
         for (name, one) in env.iter().filter(|(_, one)| one.secret) {
             let value = one.value.expose().trim();
             if value.len() < SHORTEST
@@ -40,29 +54,40 @@ impl Search {
             {
                 continue;
             }
-            wanted.insert(name);
+            if wanted == MOST_VALUES {
+                left_out += 1;
+                continue;
+            }
+            wanted += 1;
             forms.extend(forms_of(start_of(value)).into_iter().map(|form| (form, name.clone())));
         }
-        let wanted = wanted.len();
         let (forms, names): (Vec<_>, Vec<_>) = forms.into_iter().unzip();
         // Its error names no pattern, but nobody has to rely on that.
         let forms = (!forms.is_empty())
             .then(|| AhoCorasick::new(&forms).map_err(|_| anyhow::anyhow!("too many env vars")))
             .transpose()
             .internal()?;
-        Ok(Self { forms, names, wanted })
+        Ok(Self { forms, names, wanted, left_out })
     }
 
-    /// The names of the env vars whose values are in the text. This can take a moment.
-    pub fn names_in(&self, text: &[u8]) -> BTreeSet<&str> {
-        let mut found = BTreeSet::new();
-        for one in self.forms.iter().flat_map(|forms| forms.find_overlapping_iter(text)) {
-            found.insert(&*self.names[one.pattern().as_usize()]);
-            if found.len() == self.wanted {
+    /// This can take a moment.
+    pub fn look_in(&self, text: &[u8]) -> Hits<'_> {
+        let mut names = BTreeSet::new();
+        let hits = self.forms.iter().flat_map(|forms| forms.find_overlapping_iter(text));
+        for (count, one) in hits.enumerate() {
+            if count == MOST_HITS {
+                return Hits { names, is_cut: true };
+            }
+            names.insert(&*self.names[one.pattern().as_usize()]);
+            if names.len() == self.wanted {
                 break;
             }
         }
-        found
+        Hits { names, is_cut: false }
+    }
+
+    fn names_in(&self, text: &[u8]) -> BTreeSet<&str> {
+        self.look_in(text).names
     }
 }
 
@@ -228,6 +253,29 @@ mod tests {
         let search = search(&[&values[..], &twice].concat());
         assert_eq!(search.names_in(b"-abcdefghijklmnop-"), ["A", "B", "C"].into());
         assert_eq!(search.names_in(b"-cdefghijklmn-"), ["B"].into());
+    }
+
+    #[test]
+    fn many_env_vars_and_many_hits_have_a_limit() {
+        let many: Vec<(String, String)> = (0..MOST_VALUES + 5)
+            .map(|one| (format!("K{one:04}"), format!("a-secret-number-{one:04}")))
+            .collect();
+        let many: Vec<_> = many.iter().map(|(name, value)| (&**name, &**value, true)).collect();
+        let found = search(&many);
+        assert_eq!((found.left_out, found.wanted), (5, MOST_VALUES));
+        assert_eq!(found.names_in(b"a-secret-number-0299 a-secret-number-0300"), ["K0299"].into());
+
+        // Each letter of the text ends one hit for every value, and the last name is never found.
+        let inside: Vec<String> = (SHORTEST..LONGEST).map(|length| "a".repeat(length)).collect();
+        let mut inside: Vec<_> = inside.iter().map(|value| ("IN", &**value, true)).collect();
+        for (at, one) in inside.iter_mut().enumerate() {
+            one.0 = Box::leak(format!("IN{at}").into_boxed_str());
+        }
+        inside.push(("NOT", "never-in-the-text", true));
+        let found = search(&inside);
+        let hits = found.look_in(&vec![b'a'; 1_000_000]);
+        assert!(hits.is_cut && hits.names.len() == inside.len() - 1);
+        assert!(!found.look_in(&[b'a'; 1_000]).is_cut);
     }
 
     #[test]

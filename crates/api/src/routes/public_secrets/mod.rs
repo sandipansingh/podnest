@@ -46,6 +46,8 @@ pub struct PublicSecretsSearch {
     pub files: u32,
     /// How many files were not searched, or only their start
     pub left_out: u32,
+    /// How many secret env vars were not searched for, because the app has very many
+    pub env_vars_left_out: u32,
     /// Whether visitors can read a secret
     pub found: bool,
     /// Where. None for those who may not see env vars. Never holds a value
@@ -96,6 +98,7 @@ async fn read(
         failed: seen.files == 0,
         files: seen.files,
         left_out: seen.left_out,
+        env_vars_left_out: seen.env_vars_left_out,
         found: !seen.leaks.is_empty(),
         leaks: sees_env.then(|| {
             let leaks = seen.leaks.into_iter();

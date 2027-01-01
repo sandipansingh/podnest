@@ -29,6 +29,7 @@ the env var and the file. People who may not see env vars only see that somethin
   together from parts, or when it is compressed or encrypted.
 - It skips values with fewer than 12 characters, and those that are also in an env var that is not
   secret. Of a value longer than 256 bytes, it looks for the start.
+- It searches for at most 300 env vars of an app, and the page says how many it left out.
 - It reads at most 50 files and 20 MB, and 5 MB of one file. Files at other addresses, other pages
   and scripts that load later are not read.
 - Only for apps that visitors can open. Not for Compose projects, and not for previews of an app

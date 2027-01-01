@@ -137,16 +137,24 @@ pub async fn look(engine: &Engine) -> Result<()> {
             Err(Error::NotFound { .. }) => continue,
             Err(error) => return Err(error),
         };
-        if teams.insert(found.place.project.team_id) {
+        // A deploy, a backup or a move holds it, and that can take long.
+        let is_free = compose::try_lock(&service.id).is_some();
+        if is_free && teams.insert(found.place.project.team_id) {
             turns.push((seen, service, row));
         }
     }
     let until = Instant::now() + LOOK_FOR;
     let work = stream::iter(turns).for_each_concurrent(AT_ONCE, async |(seen, service, row)| {
-        if Instant::now() < until
-            && let Err(error) = look_at(engine, seen, &service, &row).await
-        {
-            tracing::error!("the pages of {} could not be searched: {error}", service.id);
+        if Instant::now() >= until {
+            return;
+        }
+        let Err(error) = look_at(engine, &seen, &service, &row).await else { return };
+        tracing::error!("the pages of {} could not be searched: {error}", service.id);
+        // It counts, or this app would be the first one of its team again and again.
+        let at_ms = engine.cx.clock.now_ms();
+        let seen = Seen { at_ms, tries: seen.tries + 1, ..seen };
+        if let Err(error) = save(engine, &service, &seen).await {
+            tracing::error!("the try for {} could not be saved: {error}", service.id);
         }
     });
     work.await;
@@ -155,14 +163,10 @@ pub async fn look(engine: &Engine) -> Result<()> {
 
 async fn look_at(
     engine: &Engine,
-    before: Seen,
+    before: &Seen,
     service: &services::Model,
     row: &deploys::Model,
 ) -> Result<()> {
-    // A deploy, a backup or a move holds this.
-    if compose::try_lock(&service.id).is_none() {
-        return Ok(());
-    }
     let (host, hosts) = hosts(engine, service).await?;
     let env = open_env(&engine.cx, row)?;
     let hidden = hosts.clone();
@@ -176,7 +180,8 @@ async fn look_at(
         name: &host,
         until: Instant::now() + LONGEST,
     };
-    let mut seen = Seen { at_ms: engine.cx.clock.now_ms(), ..before };
+    let mut seen = Seen { at_ms: engine.cx.clock.now_ms(), ..before.clone() };
+    seen.env_vars_left_out = u32::try_from(search.left_out).unwrap_or(u32::MAX);
     match read_site(&asked, Arc::new(search), &hosts).await? {
         Some(site) => {
             (seen.files, seen.left_out) = (site.files, site.left_out);
@@ -198,8 +203,12 @@ async fn look_at(
     } else if seen.files > 0 {
         close(engine, service).await?;
     }
+    save(engine, service, &seen).await
+}
+
+async fn save(engine: &Engine, service: &services::Model, seen: &Seen) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
-    save_seen(&tx, &service.id, &seen).await?;
+    save_seen(&tx, &service.id, seen).await?;
     tx.commit().await
 }
 
@@ -320,13 +329,15 @@ fn may_ask(search: &Search, address: &Url) -> bool {
 /// Searches one file. Only names and the path are left of it.
 async fn take(site: &mut Site, search: &Arc<Search>, address: &Url, page: Page) -> Result<()> {
     site.files += 1;
-    site.left_out += u32::from(page.is_cut);
     let (search, path) = (search.clone(), address.path().to_owned());
     let found = spawn_blocking(move || {
-        let names = search.names_in(&page.body).into_iter();
-        names.map(|name| Leak { name: name.to_owned(), path: path.clone() }).collect::<Vec<_>>()
+        let hits = search.look_in(&page.body);
+        let leak = |name: &str| Leak { name: name.to_owned(), path: path.clone() };
+        (hits.names.into_iter().map(leak).collect::<Vec<_>>(), hits.is_cut || page.is_cut)
     });
-    site.leaks.extend(found.await.internal()?);
+    let (leaks, is_cut) = found.await.internal()?;
+    site.leaks.extend(leaks);
+    site.left_out += u32::from(is_cut);
     Ok(())
 }
 

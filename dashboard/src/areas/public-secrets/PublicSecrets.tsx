@@ -142,6 +142,12 @@ function Result({ app, search }: { app: Service; search?: Search | null }) {
         {search.left_out > 0 &&
           ` ${search.left_out} more could not be read in full, or not at all.`}
       </p>
+      {search.env_vars_left_out > 0 && (
+        <p>
+          This app has very many secrets. Podnest did not search for {search.env_vars_left_out} of
+          them.
+        </p>
+      )}
       {!search.found && <p>None of the app's secrets is in them.</p>}
       {search.found && !search.leaks && (
         <p>Visitors can read a secret of this app. Ask somebody who may see its env vars.</p>

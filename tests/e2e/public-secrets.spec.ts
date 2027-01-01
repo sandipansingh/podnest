@@ -47,7 +47,7 @@ test('a person lets Podnest search the pages of an app for secrets, and sees wha
   expect(await saved()).toBe(false)
 
   await call(page, 'PUT', `/services/${app.id}/public-secrets`, { on: true })
-  const clean = { deploy_id: 'dep_1', at: Date.now() - 60_000, failed: false, files: 4, left_out: 1 }
+  const clean = { deploy_id: 'dep_1', at: Date.now() - 60_000, failed: false, files: 4, left_out: 1, env_vars_left_out: 0 }
   search = { ...clean, found: false, leaks: [] }
   await page.reload()
   await expect(page.getByText('Nothing found', { exact: true })).toBeVisible()

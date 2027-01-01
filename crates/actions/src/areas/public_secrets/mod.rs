@@ -43,6 +43,9 @@ pub struct Seen {
     pub files: u32,
     /// How many were named by the page, but not searched, or only their start.
     pub left_out: u32,
+    /// How many secret env vars were not searched for, because there are too many.
+    #[serde(default)]
+    pub env_vars_left_out: u32,
     pub leaks: Vec<Leak>,
 }
 

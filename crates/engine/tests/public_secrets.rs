@@ -7,9 +7,11 @@ use std::time::Duration;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use podnest_actions::areas::public_secrets::{Leak, Seen, SetPublicSecrets, seen};
 use podnest_db::{
-    entities::alerts,
+    entities::{alerts, deploys},
     kinds::AlertState,
-    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement,
+    },
     testing::both,
 };
 use podnest_engine::public_secrets::look;
@@ -191,5 +193,29 @@ fn a_page_behind_a_redirect_is_read_and_one_that_is_away_is_asked_again() {
             assert_eq!((found.files, found.tries), (0, tries));
         }
         assert_eq!(open_alerts(&world).await, 1, "only the first one");
+
+        // Its env vars cannot be opened, which is an error. It counts, and the next app has its turn.
+        let broken = world.app("broken").await;
+        broken.env("KEY", PLAIN).await;
+        broken.push_text("one");
+        let broken_live = broken.deploy().await.id;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let sealed = Some(world.cx.secrets.seal(b"x", "elsewhere").unwrap().into());
+        let row = deploys::ActiveModel {
+            id: Set(broken_live),
+            env_sealed: Set(sealed),
+            ..Default::default()
+        };
+        deploys::Entity::update(row).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let last = world.app("last").await;
+        last.push_text("one");
+        last.deploy().await;
+        on(&world, &broken).await;
+        on(&world, &last).await;
+        minute(&world).await;
+        assert_eq!(saw(&world, &broken).await.unwrap().tries, 1);
+        minute(&world).await;
+        assert_eq!(saw(&world, &last).await.unwrap().files, 1);
     });
 }
