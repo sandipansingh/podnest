@@ -16,6 +16,7 @@ use axum::{
 use podnest_actions::{
     Ref, Target,
     areas::{
+        base_domains::Bases,
         compose::{
             ChangeCompose, DeleteCompose, RestartCompose, StackSettings, StartCompose, StopCompose,
         },
@@ -66,6 +67,8 @@ pub struct Service {
     pub slug: String,
     /// The address that always shows the live deploy. Empty if visitors may not open it
     pub url: Option<String>,
+    /// The address below the base domain of its project or environment, next to `url`
+    pub base_url: Option<String>,
     /// Only for a database
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database: Option<DatabaseOverview>,
@@ -235,6 +238,7 @@ impl Service {
         database: Option<Overview>,
         stopped: &HashSet<String>,
         went_back: &HashSet<String>,
+        bases: &Bases,
     ) -> Self {
         let Found { service, place } = found;
         // Those that are no app keep it in their settings.
@@ -253,6 +257,7 @@ impl Service {
         };
         Self {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
+            base_url: bases.address(&service).map(|host| format!("https://{host}")),
             url: domain
                 .filter(|_| service.kind != ServiceKind::Database)
                 .filter(|_| Reach::of(&service) == Reach::Public)
@@ -314,11 +319,12 @@ async fn list(
     let all: Vec<_> = page.items.iter().map(|found| &found.service).collect();
     let mut databases = overviews(db, &all).await?;
     let back = went_back(db, all).await?;
+    let bases = Bases::load(db).await?;
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
         let database = databases.remove(&found.service.id);
-        items.push(Service::new(&state, found, source, database, &stopped, &back));
+        items.push(Service::new(&state, found, source, database, &stopped, &back, &bases));
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -338,7 +344,8 @@ async fn read(
     let stopped = stopped_apps(db).await?;
     let database = overviews(db, &[&found.service]).await?.remove(&id);
     let back = went_back(db, [&found.service]).await?;
-    Ok(Json(Service::new(&state, found, source, database, &stopped, &back)))
+    let bases = Bases::load(db).await?;
+    Ok(Json(Service::new(&state, found, source, database, &stopped, &back, &bases)))
 }
 
 /// Create a service. Only apps and databases for now

@@ -9,6 +9,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         app_sleep,
+        base_domains::Bases,
         deploys::{Addresses, stopped_apps},
         gate, request_logs,
         services::Reach,
@@ -44,6 +45,16 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         if stopped.contains(&service.id) { stopped_page() } else { app(service, deploy, port) }
     };
     let guards = Guards::read(engine).await?;
+    // Before the domains of people, which win over these.
+    let bases = Bases::load(engine.cx.db.read()).await?;
+    for (service, deploy) in &live {
+        if let Some(host) = bases.address(service) {
+            add(guards.free_site(&service.id, host, app(service, deploy, None)));
+        }
+    }
+    for site in compose::addresses(engine, server_id, &guards, |service| bases.of(service)).await? {
+        add(site);
+    }
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let of_apps = domains::Entity::find()
         .filter(domains::Column::ServiceId.is_in(ids))
@@ -89,7 +100,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             rules: Rules::default(),
         });
     }
-    for site in compose::addresses(engine, server_id, &guards).await? {
+    let apps_domain = engine.config.apps_domain.as_deref();
+    for site in compose::addresses(engine, server_id, &guards, |_| apps_domain).await? {
         add(site);
     }
     // Whatever the database says. Browsers may still send their sign-ins to these.

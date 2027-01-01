@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use podnest_actions::areas::{
+    base_domains::Bases,
     deploys::DeployEnv,
     services::{AppSettings, BuildMethod, Found, Reach},
 };
@@ -92,7 +93,8 @@ fn commands_among(
     (all, unused)
 }
 
-/// The app's oldest own domain, or else the address that every app has.
+/// The app's oldest own domain, or else the one below the base domain of its project, or else the
+/// address that every app has.
 /// None if visitors cannot open it.
 async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
     if Reach::of(&found.service) != Reach::Public {
@@ -110,8 +112,10 @@ async fn address(engine: &Engine, found: &Found) -> Result<Option<String>> {
         .one(engine.cx.db.read())
         .await?;
     let every = engine.config.apps_domain.as_ref();
+    let below_base = Bases::load(engine.cx.db.read()).await?.address(&found.service);
     Ok(own
         .map(|domain| domain.host)
+        .or(below_base)
         .or_else(|| every.map(|domain| format!("{}.{domain}", found.service.slug))))
 }
 

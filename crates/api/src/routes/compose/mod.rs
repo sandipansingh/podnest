@@ -9,6 +9,7 @@ use axum::{
 use podnest_actions::{
     Ref,
     areas::{
+        base_domains::Bases,
         compose::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
             StackSettings, Web, address, databases_in,
@@ -149,6 +150,8 @@ async fn services(
         None => None,
     };
     let is_live = live.is_some();
+    let bases = Bases::load(db).await?;
+    let domain = bases.of(&service).or(state.config.apps_domain.as_deref());
     let settings = live.map_or(service.settings.0, |live| live.settings.0);
     let settings = StackSettings::read(&settings)?;
     let mut names = settings.names(&state.cx, &id)?;
@@ -169,7 +172,7 @@ async fn services(
     let url = |name: &str| {
         let at = settings.web.iter().position(|web| web.service == name).filter(|_| is_live)?;
         let web = Web { host: None, ..settings.web[at].clone() };
-        let host = address(&service.slug, state.config.apps_domain.as_ref()?, &web, at)?;
+        let host = address(&service.slug, domain?, &web, at)?;
         Some(format!("https://{host}"))
     };
     let show = |name: String| {

@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        base_domains,
         gate::APPLY,
         services::{Found, Reach},
         site_rules::certificates,
@@ -297,6 +298,13 @@ impl Action for DeleteDomain {
                     proof_name(&row.host)
                 ));
             }
+        }
+        if base_domains::users_of(&**tx, &self.id).await? > 0 {
+            warnings.push(format!(
+                "It is the base domain of a project or environment. The apps there lose their \
+                 addresses below {}.",
+                star_of(&row.host).unwrap_or(&row.host)
+            ));
         }
         warnings.extend(records::warning(tx, &self.id).await?);
         Ok(Change { before: Wanted::of(&row).describe(), warnings, ..Default::default() })

@@ -3,6 +3,7 @@
 //! It is a job of its own, so a preview also works if the Git host is slow or refuses comments.
 
 use podnest_actions::areas::{
+    base_domains::Bases,
     previews::{Details, OF_BRANCH, Page, Wanted, all_details, comment_on, pages, save_comment},
     services::{Found, Reach, SourceSpec},
 };
@@ -132,7 +133,9 @@ async fn text(
     if Reach::of(&copy.service) != Reach::Public {
         return Ok(is_there.then(|| format!("The preview of {name} has no address.")));
     }
-    let Some(domain) = &engine.config.apps_domain else { return Ok(None) };
+    let bases = Bases::load(db).await?;
+    let domain = bases.of(&copy.service).or(engine.config.apps_domain.as_deref());
+    let Some(domain) = domain else { return Ok(None) };
     let deploy = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(&details.copy_id))
         .order_by_desc(deploys::Column::Number);

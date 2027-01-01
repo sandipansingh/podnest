@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use podnest_actions::{
     areas::{
+        base_domains::Bases,
         domains::ACTIVE,
         site_rules::certificates::{OF_DATABASES, facts, open},
     },
@@ -68,7 +69,10 @@ pub(crate) async fn of(engine: &Engine, sites: &[Site]) -> Result<Vec<Certificat
     let podnest = instance_team(db).await?;
     let own: HashMap<&str, &String> =
         rows.iter().filter_map(|row| Some((&*row.host, *teams.get(&row.service_id)?))).collect();
-    let owner = |host: &str| own.get(host).copied().unwrap_or(&podnest);
+    // Those below the base domain of a project belong to the team of the star.
+    let bases = Bases::load(db).await?;
+    let owner =
+        |host: &str| own.get(host).copied().or_else(|| bases.team_of(host)).unwrap_or(&podnest);
 
     let now = engine.cx.clock.now_ms();
     let mut good = stars;

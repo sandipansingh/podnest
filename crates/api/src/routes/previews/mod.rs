@@ -9,6 +9,7 @@ use axum::{
 use podnest_actions::{
     Ref,
     areas::{
+        base_domains::Bases,
         previews::{
             ApprovePreview, Branches, ClosePreview, Copied, DataState, Details, HiddenData,
             OF_BRANCH, PreviewsState, RetryPreviewData, SetPreviewData, SetPreviews, Wanted,
@@ -220,13 +221,14 @@ async fn list(
     let live: HashMap<String, deploys::Model> =
         live.all(db).await?.into_iter().map(|row| (row.service_id.clone(), row)).collect();
     let mut copied = all_copied(db, copies.keys().map(|id| &**id)).await?;
-    let domain = state.config.apps_domain.as_deref();
+    let bases = Bases::load(db).await?;
     let mut items = Vec::new();
     for row in page.items {
         let Some(details) = details.remove(&row.id) else { continue };
         let Some(copy) = copies.get(&details.copy_id) else { continue };
         let data = copied.remove(&copy.id).map(Into::into);
         let live = live.get(&copy.id).filter(|_| copy.deleted_at.is_none());
+        let domain = bases.of(copy).or(state.config.apps_domain.as_deref());
         let pages = match live.zip(domain) {
             Some((live, domain)) => pages(copy, Some(live), domain)?,
             None => Vec::new(),
