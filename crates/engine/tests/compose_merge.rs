@@ -53,6 +53,12 @@ const PAIRS: &[(&str, &str)] = &[
     ("image: a\ncap_drop: [ALL]", "cap_drop: [ALL, KILL]"),
     ("image: a\nsysctls: { net.core.somaxconn: 1 }", "sysctls: [net.core.somaxconn=2]"),
     ("image: a\nextra_hosts: ['a:1.1.1.1']", "extra_hosts: ['b:1.1.1.2']"),
+    ("image: a\nextra_hosts: { a: 1.1.1.1 }", "extra_hosts: ['b:1.1.1.2', 'c=1.1.1.3']"),
+    ("image: a\nextra_hosts: ['a=1.1.1.1']", "extra_hosts: { a: 1.1.1.1, b: 1.1.1.2 }"),
+    ("image: a\nextra_hosts: { a: 1.1.1.1, b: 1.1.1.2 }", "extra_hosts: { a: 1.1.1.3 }"),
+    ("image: a\nextra_hosts: { a: 1.1.1.1 }", "extra_hosts: { b: [1.1.1.2, 1.1.1.3] }"),
+    ("image: a\nextra_hosts: ['a:::1']", "extra_hosts: { b: '::1' }"),
+    ("build: { context: ., extra_hosts: { a: 1.1.1.1 } }", "build: { extra_hosts: ['b:1.1.1.2'] }"),
     ("image: a\nprofiles: [x]\nrestart: always", "restart: 'no'"),
 ];
 
@@ -93,9 +99,17 @@ fn files_are_put_together_like_docker_compose_does_it() {
                     let count = |all: &serde_json::Value, key: &str| {
                         all["services"]["web"][key].as_array().map(Vec::len)
                     };
-                    let twice = ["ports", "volumes", "secrets", "configs", "expose", "env_file"]
-                        .iter()
-                        .any(|key| count(&merged, key) > count(&real, key).or(Some(usize::MAX)));
+                    let twice = [
+                        "ports",
+                        "volumes",
+                        "secrets",
+                        "configs",
+                        "expose",
+                        "env_file",
+                        "extra_hosts",
+                    ]
+                    .iter()
+                    .any(|key| count(&merged, key) > count(&real, key).or(Some(usize::MAX)));
                     (real != ours || twice).then(|| {
                         format!(
                             "{first}\n+ {second}\nreal {}\nours {}\n",

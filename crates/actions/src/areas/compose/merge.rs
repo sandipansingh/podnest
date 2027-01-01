@@ -45,7 +45,8 @@ pub fn merge(files: &[(String, String)]) -> Result<String> {
 
 fn has_tag(text: &str, tag: &str) -> bool {
     let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
-    lines.flat_map(str::split_whitespace).any(|word| word == tag)
+    let border = |one: char| one.is_whitespace() || "[]{},".contains(one);
+    lines.flat_map(|line| line.split(border)).any(|word| word == tag)
 }
 
 type Merge = fn(&mut Value, Value);
@@ -82,6 +83,7 @@ fn service(before: &mut Value, next: Value) {
         "build" => build,
         "environment" | "labels" | "annotations" | "sysctls" => pairs,
         "env_file" | "dns" | "dns_opt" | "dns_search" | "tmpfs" | "label_file" => one_or_more,
+        "extra_hosts" => hosts,
         "depends_on" => {
             |before, next| by_name(before, next, &json!({ "condition": "service_started" }))
         }
@@ -123,7 +125,7 @@ fn build(before: &mut Value, mut next: Value) {
     }
     each(before, next, |key| match key {
         "args" | "labels" | "additional_contexts" => pairs,
-        "extra_hosts" => one_or_more,
+        "extra_hosts" => hosts,
         _ => any,
     });
 }
@@ -143,6 +145,25 @@ fn pairs(before: &mut Value, mut next: Value) {
         }
     }
     each(before, next, |_| replace);
+}
+
+/// Names with their addresses, as a list or as a map. One name can have several addresses, so they
+/// all stay.
+fn hosts(before: &mut Value, mut next: Value) {
+    for side in [&mut *before, &mut next] {
+        if let Value::Object(all) = side {
+            let line = |(name, address): (&String, &Value)| {
+                let addresses =
+                    address.as_array().cloned().unwrap_or_else(|| vec![address.clone()]);
+                let line = |one: Value| one.as_str().map(|one| json!(format!("{name}:{one}")));
+                addresses.into_iter().filter_map(line).collect::<Vec<_>>()
+            };
+            *side = all.iter().flat_map(line).collect::<Vec<_>>().into();
+        }
+    }
+    grow_lists(before, next, |one| {
+        one.as_str().map_or_else(|| one.to_string(), |one| one.replacen('=', ":", 1))
+    });
 }
 
 /// A list of names means the same as a map without options.
@@ -279,7 +300,9 @@ mod tests {
     #[test]
     fn says_which_file_is_wrong() {
         let good = "services: { a: { image: b } }";
-        for wrong in ["services: [", "- a", "services: { a: { ports: !reset [] } }"] {
+        let tags = ["!reset []", "[!reset '80:80']", "{!override x: y}"];
+        let tagged = tags.map(|tag| format!("services: {{ a: {{ ports: {tag} }} }}"));
+        for wrong in ["services: [", "- a"].into_iter().chain(tagged.iter().map(String::as_str)) {
             let why = merged(&[good, wrong]).unwrap_err().public_message();
             assert!(why.starts_with("1.yaml: "), "{why}");
         }

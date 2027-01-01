@@ -98,15 +98,11 @@ pub(super) async fn prepare(
         told.commit_sha = Some(commit.id.clone());
         change.commit_sha = Set(Some(commit.id));
         let root = folder(code.path(), &from.root_dir)?;
-        let (path, text) = compose_files(&root, settings.path.as_deref())?;
+        let (paths, text) = compose_files(&root, settings.path.as_deref())?;
+        let path = paths.first().cloned().unwrap_or_default();
         base = Base { root, folder: path.rsplit_once('/').map_or("", |(at, _)| at).to_owned() };
         let files = settings.own_files(&engine.cx, service_id)?;
-        if files.contains_key(path.rsplit('/').next().unwrap_or(&path)) {
-            return Err(Error::conflict(
-                "One of the project's own files has the name of the Compose file, which comes from \
-                 Git. Give it another name, or paste the Compose file in instead.",
-            ));
-        }
+        check_names(&paths, &base.folder, &files)?;
         content = Content { compose: text.into(), files, ..Default::default() };
         base.collect(".env", &mut content.raw)?;
     } else {
@@ -347,11 +343,27 @@ fn secret_of(base: &Path, path: &str) -> Result<Secret> {
     })
 }
 
+/// Fails if an own file would seem to take the place of one of the Compose files.
+fn check_names(compose: &[String], folder: &str, own: &BTreeMap<String, Secret>) -> Result<()> {
+    let is_own = |path: &&String| {
+        let inside = Path::new(path).strip_prefix(folder).ok().and_then(Path::to_str);
+        inside.is_some_and(|path| own.contains_key(path))
+    };
+    let Some(path) = compose.iter().find(is_own) else { return Ok(()) };
+    Err(Error::conflict(format!(
+        "One of the project's own files has the name of the Compose file {path}, which comes from \
+         Git. Give it another name, or paste the Compose file in instead."
+    )))
+}
+
 /// Several files have a colon between them, like in `COMPOSE_FILE` of Docker Compose. Paths in all
-/// of them start at the folder of the first one, whose path is given back.
-fn compose_files(root: &Path, path: Option<&str>) -> Result<(String, String)> {
+/// of them start at the folder of the first one. Their paths are given back too.
+fn compose_files(root: &Path, path: Option<&str>) -> Result<(Vec<String>, String)> {
     let all = path.filter(|path| path.contains(':') && !root.join(path).exists());
-    let Some(all) = all else { return compose_file(root, path) };
+    let Some(all) = all else {
+        let (path, text) = compose_file(root, path)?;
+        return Ok((vec![path], text));
+    };
     let paths: Vec<_> = all.split(':').map(str::trim).filter(|path| !path.is_empty()).collect();
     if paths.len() > MOST_COMPOSE_FILES {
         let message = format!("More than {MOST_COMPOSE_FILES} Compose files are too many.");
@@ -359,8 +371,8 @@ fn compose_files(root: &Path, path: Option<&str>) -> Result<(String, String)> {
     }
     let files: Vec<_> =
         paths.into_iter().map(|path| compose_file(root, Some(path))).collect::<Result<_>>()?;
-    let first = files.first().map(|(path, _)| path.clone()).unwrap_or_default();
-    Ok((first, merge(&files)?))
+    let text = merge(&files)?;
+    Ok((files.into_iter().map(|(path, _)| path).collect(), text))
 }
 
 fn compose_file(root: &Path, path: Option<&str>) -> Result<(String, String)> {
@@ -521,10 +533,17 @@ mod tests {
         write("deploy/a.yaml", "services: { web: { image: a } }");
         write("b.yaml", "services: { web: { image: b } }");
         let read = |path: &str| compose_files(root.path(), Some(path));
-        let (first, text) = read("./deploy/a.yaml: b.yaml").unwrap();
-        assert_eq!((&*first, &*text), ("deploy/a.yaml", r#"{"services":{"web":{"image":"b"}}}"#));
+        let (paths, text) = read("./deploy/a.yaml: b.yaml").unwrap();
+        assert_eq!(paths, ["deploy/a.yaml", "b.yaml"]);
+        assert_eq!(text, r#"{"services":{"web":{"image":"b"}}}"#);
         assert!(read("deploy/a.yaml:c.yaml").is_err());
         assert!(read("deploy/a.yaml:../b.yaml").is_err());
+        // None of them can also be an own file, whose paths start at the folder of the first one.
+        let own = |path: &str| [(path.to_owned(), Secret::from("x"))].into();
+        let all = ["deploy/a.yaml", "deploy/more/b.yaml", "c.yaml"].map(str::to_owned);
+        for (path, is_fine) in [("a.yaml", false), ("more/b.yaml", false), ("c.yaml", true)] {
+            assert_eq!(check_names(&all, "deploy", &own(path)).is_ok(), is_fine, "{path}");
+        }
         // One with such a name worked before.
         write("a:b.yaml", "x");
         assert_eq!(read("a:b.yaml").unwrap().1, "x");
