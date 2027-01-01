@@ -558,11 +558,12 @@ pub fn only_jobs(settings: &Value) -> bool {
     settings["only_jobs"] == true
 }
 
-/// How many there can be while the app is busy.
+/// Whether pushes start nothing, and only a person or the API deploys it.
 pub fn is_by_hand(service: &services::Model) -> bool {
     service.kind == ServiceKind::App && service.settings.0["deploy_by_hand"] == true
 }
 
+/// How many there can be while the app is busy.
 pub fn most_copies(settings: &Value) -> u16 {
     let most = settings["most_copies"].as_u64().and_then(|most| most.try_into().ok());
     most.unwrap_or(1).clamp(copies(settings), MOST_COPIES)
