@@ -25,7 +25,7 @@ struct Status {
 }
 
 /// More than one is only open if GitHub did not answer before.
-const LOOK_AT: &str = "30";
+const LOOK_AT: usize = 30;
 
 struct Place<'a> {
     github: &'a GitHub,
@@ -80,7 +80,11 @@ impl Place<'_> {
 
     async fn newest(&self, task: &str) -> Result<Vec<Deployment>> {
         let request = self.github.request(Method::GET, &self.path, &self.token)?;
-        self.github.http.json(request.query(&[("task", task), ("per_page", LOOK_AT)])).await
+        let request = request.query(&[("task", task), ("per_page", &LOOK_AT.to_string())]);
+        let mut found: Vec<Deployment> = self.github.http.json(request).await?;
+        // A server of one's own can send more than that.
+        found.truncate(LOOK_AT);
+        Ok(found)
     }
 
     async fn create(&self, preview: &ShownPreview, live: &LivePreview, task: &str) -> Result<u64> {
@@ -205,6 +209,18 @@ mod tests {
         let (server, git) = with(&[(8, MAIN, None)]).await;
         expect(&server, "/8/statuses", ready()).await;
         git.show_preview(&preview(true)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_list_that_is_too_long_is_cut() {
+        let list: Vec<_> = (1..=40).map(|id| (id, "old", Some("success"))).collect();
+        let (server, git) = with(&list).await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+            .expect(LOOK_AT as u64)
+            .mount(&server)
+            .await;
+        git.show_preview(&preview(false)).await.unwrap();
     }
 
     #[tokio::test]
