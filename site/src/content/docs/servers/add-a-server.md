@@ -18,6 +18,9 @@ the finished image is sent over. A server can also [build apps](/docs/apps/build
 
 If the server's SSH key changes, Podnest refuses to connect until you confirm the new fingerprint.
 
+Podnest reaches other servers over IPv4. For a server with only an IPv6 address, the check fails and
+says so.
+
 Only an owner of the first team can add a server that every team may use.
 
 ## Change the key of Podnest
