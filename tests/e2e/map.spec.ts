@@ -175,3 +175,143 @@ test('a panel asks before typed text is lost', async ({ page, podnest }) => {
   await question.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(panel).toBeHidden()
 })
+
+test('the canvas moves and zooms, and every card can be put anywhere', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const { id, app, database } = await project(page)
+  await app('Web', { API_URL: 'http://api:3000' })
+  await app('Api', { DATABASE_URL: 'postgres://postgres:x@shop-db:5432/postgres' })
+  await database('Shop DB')
+  await app('Old page')
+  await page.goto(`${podnest.url}/projects/${id}`)
+
+  const map = page.getByRole('list', { name: 'Map of production' })
+  const card = (name: string) => map.getByRole('listitem').filter({ hasText: name })
+  const where = async (name: string) => (await card(name).boundingBox())!
+  const ground = page.getByRole('region', { name: 'Canvas of production' })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const panel = page.getByRole('region', { name: 'Api' })
+  await expect(card('Old page')).toBeVisible()
+  const drag = async (from: { x: number; y: number }, x: number, y: number) => {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x + x / 2, from.y + y / 2)
+    await page.mouse.move(from.x + x, from.y + y)
+    await page.mouse.up()
+  }
+  const middle = (box: { x: number; y: number; width: number; height: number }) => ({
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+  })
+  const near = (a: { x: number; y: number }, x: number, y: number) => {
+    expect(Math.abs(a.x - x), `x ${a.x}, not ${x}`).toBeLessThan(2)
+    expect(Math.abs(a.y - y), `y ${a.y}, not ${y}`).toBeLessThan(2)
+  }
+
+  // The ground moves in every direction, with all cards on it.
+  const room = (await ground.boundingBox())!
+  const empty = { x: room.x + room.width / 2, y: room.y + room.height - 30 }
+  const before = { api: await where('Api'), old: await where('Old page') }
+  await drag(empty, 90, -60)
+  near(await where('Api'), before.api.x + 90, before.api.y - 60)
+  near(await where('Old page'), before.old.x + 90, before.old.y - 60)
+  await drag(empty, -150, 30)
+  near(await where('Api'), before.api.x - 60, before.api.y - 30)
+
+  // Ctrl and the wheel zoom at the mouse.
+  const start = await where('Api')
+  const at = middle(start)
+  await page.mouse.move(at.x, at.y)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, 50)
+  await page.keyboard.up('Control')
+  await expect.poll(async () => (await where('Api')).width).toBeLessThan(start.width * 0.8)
+  const small = middle(await where('Api'))
+  near(small, at.x, at.y)
+
+  // A card moves alone, its lines follow, and the panel stays closed.
+  const lines = map.locator('xpath=..').locator('svg > path[marker-end]')
+  const paths = () => lines.evaluateAll((all) => all.map((one) => one.getAttribute('d')))
+  const linesBefore = await paths()
+  const web = await where('Web')
+  const api = await where('Api')
+  await drag(middle(api), 40, 150)
+  near(await where('Api'), api.x + 40, api.y + 150)
+  near(await where('Web'), web.x, web.y)
+  expect(await paths()).not.toEqual(linesBefore)
+  await expect(panel).toBeHidden()
+
+  // A click still opens it, and so does the keyboard.
+  await card('Api').click()
+  await expect(panel).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+
+  // Shift and the arrows do the same without a mouse.
+  const link = map.getByRole('link', { name: 'Api' })
+  await link.focus()
+  const held = await where('Api')
+  await page.keyboard.press('Shift+ArrowRight')
+  expect((await where('Api')).x).toBeGreaterThan(held.x + 5)
+
+  // The places are still there after a reload, and go back when asked.
+  const apart = async () => {
+    const [a, b] = [await where('Api'), await where('Web')]
+    return [(a.x - b.x) / a.width, (a.y - b.y) / a.width].map((one) => one.toFixed(1))
+  }
+  const placed = await apart()
+  await page.reload()
+  await expect(card('Api')).toBeVisible()
+  await expect.poll(apart).toEqual(placed)
+  await button('Tidy up').click()
+  await expect.poll(paths).toEqual(linesBefore)
+  await button('Undo tidy up').click()
+  await expect.poll(apart).toEqual(placed)
+
+  // Fit brings everything into sight, wherever it went.
+  await drag(empty, -2000, -2000)
+  await button('Fit').click()
+  for (const name of ['Web', 'Api', 'Shop DB', 'Old page']) {
+    await expect(card(name)).toBeInViewport({ ratio: 0.99 })
+  }
+})
+
+test('two fingers zoom the canvas and one finger moves a card', async ({ browser, podnest }) => {
+  const context = await browser.newContext({
+    hasTouch: true,
+    viewport: { width: 1180, height: 820 },
+  })
+  const page = await context.newPage()
+  await setUp(page, podnest)
+  const { id, app } = await project(page)
+  await app('Web')
+  await page.goto(`${podnest.url}/projects/${id}`)
+  const card = page.getByRole('list', { name: 'Map of production' }).getByRole('listitem')
+  await expect(card).toBeVisible()
+  const fingers = await context.newCDPSession(page)
+  const touch = (type: string, ...points: [number, number][]) =>
+    fingers.send('Input.dispatchTouchEvent', {
+      type: type as 'touchStart',
+      touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+    })
+  const first = (await card.boundingBox())!
+  const [x, y] = [first.x + 100, first.y + 60]
+  await touch('touchStart', [x, y])
+  await touch('touchMove', [x + 30, y + 40])
+  await touch('touchMove', [x + 60, y + 80])
+  await touch('touchEnd')
+  const moved = (await card.boundingBox())!
+  expect(Math.abs(moved.x - first.x - 60)).toBeLessThan(2)
+  expect(Math.abs(moved.y - first.y - 80)).toBeLessThan(2)
+
+  await touch('touchStart', [500, 500], [600, 500])
+  await touch('touchMove', [470, 500], [630, 500])
+  await touch('touchMove', [450, 500], [650, 500])
+  await touch('touchEnd')
+  const larger = (await card.boundingBox())!
+  expect(larger.width).toBeGreaterThan(moved.width * 1.5)
+  await context.close()
+})
