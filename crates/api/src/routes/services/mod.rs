@@ -255,7 +255,6 @@ impl Service {
         stopped: &HashSet<String>,
         trouble: &Trouble,
         went_back: &HashSet<String>,
-        bases: &Bases,
     ) -> Self {
         let Found { service, place } = found;
         let (crashing, server_lost) = (trouble.is_crashing(&service), trouble.is_lost(&service));
@@ -275,7 +274,7 @@ impl Service {
         };
         Self {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
-            base_url: bases.address(&service).map(|host| format!("https://{host}")),
+            base_url: None,
             url: domain
                 .filter(|_| service.kind != ServiceKind::Database)
                 .filter(|_| Reach::of(&service) == Reach::Public)
@@ -351,9 +350,9 @@ async fn list(
         let source = SourceSpec::find(db, &found.service.id).await?;
         let database = databases.remove(&found.service.id);
         let copies_on = copies.remove(&found.service.id).unwrap_or_default();
-        let service =
-            Service::new(&state, found, source, database, &stopped, &trouble, &back, &bases);
-        items.push(Service { copies_on, ..service });
+        let base_url = bases.address(&found.service).map(|host| format!("https://{host}"));
+        let service = Service::new(&state, found, source, database, &stopped, &trouble, &back);
+        items.push(Service { copies_on, base_url, ..service });
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -374,10 +373,11 @@ async fn read(
     let database = overviews(db, &[&found.service]).await?.remove(&id);
     let trouble = Trouble::load(db, &[&found.service], state.cx.clock.now_ms()).await?;
     let back = went_back(db, [&found.service]).await?;
-    let bases = Bases::load(db).await?;
     let copies_on = spread::copies_of(db, &id).await?;
-    let service = Service::new(&state, found, source, database, &stopped, &trouble, &back, &bases);
-    Ok(Json(Service { copies_on, ..service }))
+    let base_url = Bases::load(db).await?.address(&found.service);
+    let base_url = base_url.map(|host| format!("https://{host}"));
+    let service = Service::new(&state, found, source, database, &stopped, &trouble, &back);
+    Ok(Json(Service { copies_on, base_url, ..service }))
 }
 
 /// Create a service. Only apps and databases for now
