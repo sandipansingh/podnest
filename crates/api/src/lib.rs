@@ -9,6 +9,7 @@ pub mod engine_client;
 pub mod guard;
 pub mod later;
 pub mod list;
+mod packed;
 pub mod places;
 /// The routes of every area.
 pub mod routes {
@@ -21,6 +22,8 @@ use podnest_actions::{Action, Cx};
 use podnest_core::Config;
 use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder, Server, path::Operation};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
+
+use packed::Packed;
 
 pub use answer::{Answer, ApiError, Body, ChangeAnswer, Changed, Query};
 pub use engine_client::EngineClient;
@@ -36,15 +39,9 @@ pub const BASE: &str = "/api/v1";
 pub fn app(cx: Cx, engine: EngineClient, config: &Config) -> (Router, OpenApi) {
     let (router, mut description) = api();
     routes::system::features::describe(&mut description, &cx.features);
-    let text = as_text(&description);
+    let text = Packed::new(&as_text(&description));
     let router = router
-        .route(
-            "/openapi.json",
-            get(move || {
-                let text = text.clone();
-                async move { ([("content-type", "application/json")], text) }
-            }),
-        )
+        .route("/openapi.json", get(async move || text.answer("application/json")))
         .fallback(answer::unknown_address)
         .method_not_allowed_fallback(answer::wrong_method)
         .layer(middleware::from_fn(guard::same_site))
