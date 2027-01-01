@@ -527,12 +527,13 @@ use_domains() { # what domains_of_now printed. All at once, so a cut in between 
   chmod 600 "$app/.env.new"
   mv "$app/.env.new" "$app/.env"
 }
+front() { local ip; ip=$(setting PODNEST_BIND); echo "${ip:-127.0.0.1}"; } # where this server reaches Caddy
 dashboard_answers() { # as a browser sees it: with a certificate that it trusts
   local domain trust=()
   domain=$(setting PODNEST_DASHBOARD_DOMAIN)
   [ "$(setting PODNEST_TLS)" != internal ] || trust=(-k)
   # Caddy says 200 with nothing in it for a name that it does not know yet.
-  [[ $(curl -fsS -m 3 "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/system/health" 2>/dev/null) == "{"* ]]
+  [[ $(curl -fsS -m 3 "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:$(front)" "https://$domain/api/v1/system/health" 2>/dev/null) == "{"* ]]
 }
 
 caddy_api() { # method, path under the apps in its config. Reads the new value from standard input
@@ -546,7 +547,7 @@ behind_tunnel() { # Caddy then has no HTTPS of its own, and this server needs no
 has_certificate() { # name, tls
   local trust=()
   [ "$2" != internal ] || trust=(-k)
-  curl -sS -m 5 "${trust[@]}" -o /dev/null --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1/" 2>/dev/null
+  curl -sS -m 5 "${trust[@]}" -o /dev/null --noproxy "$1" --resolve "$1:443:$(front)" "https://$1/" 2>/dev/null
 }
 
 # Without this, every site would be away for the seconds that Let's Encrypt needs. It asks Caddy for the

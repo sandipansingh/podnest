@@ -53,6 +53,9 @@ answer at its new address in the end. If the server loses power before that, not
 `change-domain --back`. After a move, everybody has to sign in again, and no app can ever get the dashboard's old
 name, because browsers and programs may still send their sign-ins there.
 
+`install.sh --bind 203.0.113.7` uses the ports 80 and 443 only on that IPv4 address of the server, so another web
+server can use the others. It is `PODNEST_BIND` in `/opt/podnest/.env`. Empty means all addresses, as before.
+
 `PODNEST_HTTP3=on` in `/opt/podnest/.env`, and then `podnest-admin start`, offers HTTP/3 to visitors. It is off
 because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
 
@@ -149,7 +152,7 @@ install/tests/clean-system.sh                           # three systems side by 
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
-# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain
+# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain, one-address
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
 PODNEST_THROWAWAY=yes install/tests/real-server.sh start # on a rented, empty server: the public line, a restart and four power cuts. It says what else it needs
