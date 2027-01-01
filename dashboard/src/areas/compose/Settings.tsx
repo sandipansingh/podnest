@@ -12,7 +12,7 @@ import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { domainsOf } from '../domains/data'
 import { GitPoll } from '../git-polls/GitPoll'
-import { GitFields } from '../projects/AppFields'
+import { DeployWhen, GitFields } from '../projects/AppFields'
 import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
@@ -159,7 +159,13 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
     if (next.length < files.length) setChanged(true)
   }
 
-  const own = toGit || (git && !moves) ? REPOSITORY : pasted || toPaste ? ['compose'] : []
+  const own = toGit
+    ? REPOSITORY
+    : git && !moves
+      ? [...REPOSITORY, 'tag_pattern', 'watch_paths']
+      : pasted || toPaste
+        ? ['compose']
+        : []
   return (
     <form onSubmit={send} onChange={() => setChanged(true)}>
       <fieldset
@@ -198,6 +204,7 @@ function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
               />
               <GitFields source={source} error={error} noun="project" />
               <PathField path={settings.path} error={error} />
+              <DeployWhen source={source} error={error} />
             </>
           )}
           {!git && !moves && mayEdit && !pasted && (

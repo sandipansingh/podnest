@@ -115,8 +115,9 @@ export function editOf(
 
   if (form.repo !== undefined) {
     if ((form.path ?? '') !== (saved.path ?? '')) edit.path = form.path ?? ''
-    const { repo, branch, root_dir } = form
-    const source = editOfApp(service, { repo, branch, root_dir })?.source
+    const { repo, branch, root_dir, deploy_on, tag_pattern, watch_paths } = form
+    const fields = { repo, branch, root_dir, deploy_on, tag_pattern, watch_paths }
+    const source = editOfApp(service, fields)?.source
     if (source) edit.source = source
   }
   if (pasted) {

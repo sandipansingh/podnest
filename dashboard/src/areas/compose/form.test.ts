@@ -134,6 +134,28 @@ test('a file from Git has a place and a repository', () => {
   })
 })
 
+test('what of the repository deploys it is sent when it changed, and kept otherwise', () => {
+  const source = {
+    kind: 'github',
+    repo: 'acme/shop',
+    branch: 'main',
+    root_dir: '',
+    watch_paths: ['shop/**'],
+  }
+  const git = { ...service, source } as Service
+  const code = { ...form, repo: 'acme/shop', branch: 'main', root_dir: '', path: '' }
+  const shown = { ...code, deploy_on: 'push', watch_paths: 'shop/**' }
+  expect(editOf(git, shown, pages, [])).toBeUndefined()
+  expect(editOf(git, { ...shown, branch: 'next' }, pages, [])?.source).toMatchObject({
+    branch: 'next',
+    watch_paths: ['shop/**'],
+  })
+  const changed = { ...shown, watch_paths: 'shop/**\r\n!shop/docs\r\n' }
+  expect(editOf(git, changed, pages, [])?.source?.watch_paths).toEqual(['shop/**', '!shop/docs'])
+  const tags = { ...code, deploy_on: 'tag', tag_pattern: 'v*' }
+  expect(editOf(git, tags, pages, [])?.source?.tag_pattern).toBe('v*')
+})
+
 test('a pasted project moves to Git and back', () => {
   const source = { kind: 'github' as const, repo: 'acme/shop' }
   const code = { ...form, name: 'Shop 2', repo: 'acme/shop', path: 'deploy/compose.yml' }

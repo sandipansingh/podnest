@@ -61,7 +61,8 @@ environment use `project--service`.
 ## Deploys
 
 Each deploy is a version of the whole project. For a file from a connected Git repository, a push
-deploys it. A container whose image did not change keeps running.
+deploys it. In its settings you can choose that only some folders or a new tag deploy it, [as for
+apps](/docs/apps/auto-deploy/). A container whose image did not change keeps running.
 
 **Most updates have a short downtime**, because changed containers stop before the new ones start. A
 web page with no volume, server folder or published port, whose project files did not change, is
