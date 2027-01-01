@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { GitBranch, Globe } from 'lucide-react'
-import { Suspense, useState } from 'react'
+import { Suspense, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
 import { buttonLook, Load } from '../../ui'
@@ -9,7 +9,9 @@ import { Status } from '../../ui/Status'
 import { Choices } from '../../ui/Tabs'
 import { AppTile } from '../notes/AppTile'
 import { Note } from '../notes/Note'
-import { SidePanel } from '../../ui/Window'
+import { useTyped } from '../../ui/typed'
+import { AskBeforeLeaving, type Place } from '../../ui/unsaved'
+import { KeepTyped, SidePanel } from '../../ui/Window'
 import { sourceName } from '../projects/source'
 import { appTabs } from '../projects/tabs'
 import type { Item } from './facts'
@@ -56,8 +58,23 @@ export function ItemPanel(props: { item: Item; project: Project; close: () => vo
   )
 }
 
+/**
+ * Another card, or another environment. Closing the panel asks by itself, and so does each tab before
+ * its page is left.
+ */
+const toOtherPanel = (now: Place, next: Place) => {
+  if (now.pathname !== next.pathname) return false
+  const { open, environment } = next.search
+  const other = open !== undefined && open !== now.search.open
+  return other || environment !== now.search.environment
+}
+
 function App({ app, project }: { app: Service; project: Project }) {
   const [chosen, choose] = useState(inPanel[0]!.path)
+  const part = useRef<HTMLDivElement>(null)
+  const typed = useTyped(part)
+  /** The tab that was clicked while this one has text that is not saved. */
+  const [next, setNext] = useState<string>()
   const tab = inPanel.find((one) => one.path === chosen) ?? inPanel[0]!
   return (
     <>
@@ -65,7 +82,7 @@ function App({ app, project }: { app: Service; project: Project }) {
       <Choices
         label="Parts of the app"
         chosen={chosen}
-        choose={choose}
+        choose={(path) => (path !== chosen && typed() ? setNext(path) : choose(path))}
         choices={inPanel.map(({ path, title }) => ({ id: path, title }))}
       />
       {chosen === inPanel[0]?.path && (
@@ -88,12 +105,26 @@ function App({ app, project }: { app: Service; project: Project }) {
         </div>
       )}
       <Suspense fallback={<p className="text-muted">Loading…</p>}>
-        {tab.path === 'deploys' ? (
-          <PanelDeploys app={app} />
-        ) : (
-          <tab.Component app={app} project={project} />
-        )}
+        <div ref={part} className="contents">
+          <AskBeforeLeaving away={toOtherPanel}>
+            {tab.path === 'deploys' ? (
+              <PanelDeploys app={app} />
+            ) : (
+              <tab.Component app={app} project={project} />
+            )}
+          </AskBeforeLeaving>
+        </div>
       </Suspense>
+      {next && (
+        <KeepTyped
+          leaves
+          keep={() => setNext(undefined)}
+          close={() => {
+            setNext(undefined)
+            choose(next)
+          }}
+        />
+      )}
     </>
   )
 }

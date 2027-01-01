@@ -26,6 +26,56 @@ const kinds: Record<string, string> = {
 export const fileHint = (engine: string | undefined) =>
   `${kinds[engine ?? ''] ?? OWN} It may be gzipped (.gz). At most 5 GB.`
 
+type Reads = { what: string; command?: string }
+
+const GZIPPED = 'It is SQL text, packed with gzip.'
+const snapshot = (program: string): Reads => ({
+  what: 'It is a snapshot (RDB), not text. A server reads it at its start, as dump.rdb in its data folder. To look at it:',
+  command: `${program} backup.rdb`,
+})
+
+/** What a downloaded file is, and how to read it without Podnest. A test asks for every kind. */
+const reads: Record<string, Reads> = {
+  postgres: {
+    what: 'It is in the custom format of pg_dump, not text, so an editor shows strange characters. To turn it into SQL:',
+    command: 'pg_restore -f backup.sql backup.dump',
+  },
+  mysql: { what: `${GZIPPED} To load it:`, command: 'gunzip -c backup.sql.gz | mysql my_database' },
+  mariadb: {
+    what: `${GZIPPED} To load it:`,
+    command: 'gunzip -c backup.sql.gz | mariadb my_database',
+  },
+  mongodb: {
+    what: 'It is an archive of mongodump, packed with gzip. To load it:',
+    command: 'mongorestore --gzip --archive=backup.archive.gz',
+  },
+  redis: snapshot('redis-check-rdb'),
+  valkey: snapshot('valkey-check-rdb'),
+  keydb: snapshot('keydb-check-rdb'),
+  dragonfly: { what: 'It is a snapshot (RDB) of Dragonfly, not text. Load it into Podnest again.' },
+  clickhouse: {
+    what: "It is a backup of ClickHouse in a zip file. To load it, put it into the server's folder for backups:",
+    command: "RESTORE DATABASE my_database FROM File('backup.zip')",
+  },
+  sqlite: {
+    what: 'It is the whole database in one file. To open it:',
+    command: 'sqlite3 backup.db',
+  },
+  libsql: { what: 'It is SQL text. To load it:', command: 'sqlite3 new.db < backup.sql' },
+}
+
+/** Nothing if the service is gone, because then nobody knows what the file is. */
+export function readHint(
+  source: { kind: string; engine?: string | undefined } | undefined,
+): Reads | undefined {
+  if (!source) return undefined
+  if (source.kind === 'database') return reads[source.engine ?? '']
+  return {
+    what: 'It is a tar archive with a folder for each volume. To unpack it:',
+    command: 'tar -xf backup.tar',
+  }
+}
+
 export const downloadUrl = (id: string) => `/api/v1/backups/${encodeURIComponent(id)}/download`
 
 /** Lets the browser save it by itself, as a large file does not fit into the memory of a page. */

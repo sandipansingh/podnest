@@ -10,8 +10,10 @@ export const Bar = createContext<{
   actions: HTMLElement | null
 }>({ trail: null, title: null, actions: null })
 
+type Step = { to: string; title: string; search?: Record<string, string> }
+
 /** The way back up. It shows in the bar on top, wherever the page draws it. Phones only have room for the page before. */
-export function Trail({ steps }: { steps: { to: string; title: string }[] }) {
+export function Trail({ steps }: { steps: Step[] }) {
   const { trail } = useContext(Bar)
   if (!trail) return null
   return createPortal(
@@ -19,7 +21,7 @@ export function Trail({ steps }: { steps: { to: string; title: string }[] }) {
       <ol className="flex min-w-0 items-center text-muted">
         {steps.map((step) => (
           <li key={step.to} className="flex min-w-0 items-center max-md:not-last:hidden">
-            <Link to={step.to} className="truncate hover:text-text">
+            <Link to={step.to} search={step.search ?? {}} className="truncate hover:text-text">
               {step.title}
             </Link>
             <ChevronRight size={14} className="mx-2 shrink-0" />

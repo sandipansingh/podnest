@@ -6,6 +6,7 @@ import type { Project, Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { List, Row } from '../../ui/Table'
+import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { GitPoll } from '../git-polls/GitPoll'
 import { GitFields } from '../projects/AppFields'
@@ -51,27 +52,37 @@ export default function Settings({ service, project }: Props) {
   const chosen = { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds }
   // New values from the server, for example after an undo, start the form again.
   const saved = JSON.stringify([service.name, service.source, chosen])
+  const [changed, setChanged] = useState(false)
   return (
-    <>
+    <AskBeforeLeaving changed={changed}>
       <DeployKey service={service} project={project} />
-      <SettingsForm
-        key={saved}
-        service={service}
-        project={project}
-        mayEdit={can('services.update', place)}
-      />
+      <FreshForm now={service} saved={saved} changed={changed} drop={() => setChanged(false)}>
+        {(shown) => (
+          <SettingsForm
+            service={shown}
+            project={project}
+            mayEdit={can('services.update', place)}
+            setChanged={setChanged}
+          />
+        )}
+      </FreshForm>
       <GitPoll service={service} project={project} />
       <SwarmSetting service={service} mayEdit={can('services.update', place)} />
       <NoteAndIcon app={service} team_id={project.team_id} tile={{ of: ['compose'] }} />
       <MoveServer service={service} team_id={project.team_id} />
       {can('services.delete', place) && <Delete service={service} />}
-    </>
+    </AskBeforeLeaving>
   )
 }
 
-type FormProps = { service: Service; project: Project; mayEdit: boolean }
+type FormProps = {
+  service: Service
+  project: Project
+  mayEdit: boolean
+  setChanged: (changed: boolean) => void
+}
 
-function SettingsForm({ service, project, mayEdit }: FormProps) {
+function SettingsForm({ service, project, mayEdit, setChanged }: FormProps) {
   const settings = settingsOf(service)
   const [pages, setPages] = useState(() => pageRows(settings.web))
   const [registries, setRegistries] = useState(settings.registries ?? [])
@@ -91,6 +102,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
       // An undo changes the file too, so it is read again before the next change.
       setPasted(undefined)
       setMoves(false)
+      setChanged(false)
       await refresh()
     },
   })
@@ -135,9 +147,18 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
     if (body) save.mutate({ params: { path: { id: service.id } }, body })
   }
 
+  const changePages = (next: typeof pages) => {
+    setPages(next)
+    if (next.length < pages.length) setChanged(true)
+  }
+  const changeFiles = (next: FileRow[]) => {
+    setFiles(next)
+    if (next.length < files.length) setChanged(true)
+  }
+
   const own = toGit || (git && !moves) ? REPOSITORY : pasted || toPaste ? ['compose'] : []
   return (
-    <form onSubmit={send}>
+    <form onSubmit={send} onChange={() => setChanged(true)}>
       <fieldset
         disabled={!mayEdit}
         className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]"
@@ -159,7 +180,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
           {toPaste && (
             <>
               <CodeArea label="Compose file" name="compose" required rows={16} error={error} />
-              <Files rows={files} change={setFiles} />
+              <Files rows={files} change={changeFiles} />
             </>
           )}
           {git && !moves && (
@@ -202,7 +223,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
                 defaultValue={pasted.compose}
                 error={error}
               />
-              <Files rows={files} change={setFiles} />
+              <Files rows={files} change={changeFiles} />
             </>
           )}
           {mayEdit && (
@@ -222,7 +243,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
                   : 'Take the file from Git instead'}
             </Button>
           )}
-          <Pages rows={pages} change={setPages} />
+          <Pages rows={pages} change={changePages} />
           <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
           <BaseImages teamId={project.team_id} saved={settings.base_images ?? []} />
         </Card>
@@ -249,7 +270,11 @@ function Delete({ service }: { service: Service }) {
     onSuccess: async (answer) => {
       offerUndo(`${service.name} was deleted.`, answer)
       // First away from here, because this page is gone when it is read again.
-      await navigate({ to: `/projects/${service.project_id}` })
+      await navigate({
+        to: `/projects/${service.project_id}`,
+        search: { environment: service.environment_id },
+        ignoreBlocker: true,
+      })
       await refresh()
     },
   })
