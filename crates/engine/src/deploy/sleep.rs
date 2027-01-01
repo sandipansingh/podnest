@@ -46,6 +46,28 @@ pub(crate) async fn stop_version(host: &dyn Host, row: &deploys::Model) -> Resul
     Ok(stopped?.contains(&true))
 }
 
+/// For those who start a live version without waiting in line with the switches of its app. Whoever
+/// stops the app does not wait for them, and may have found nothing that runs yet. So they ask again
+/// when it runs: it stops if a person stopped or deleted the app meanwhile. Returns whether it is off.
+///
+/// An app that goes back with its database is not off: the way back itself starts a version this way.
+/// It waits for `compose::lock` before it stops the app, so only who starts one without that lock has
+/// to ask for it too.
+pub(crate) async fn stop_if_off(
+    engine: &Engine,
+    host: &dyn Host,
+    row: &deploys::Model,
+) -> Result<bool> {
+    let (db, id) = (engine.cx.db.read(), &row.service_id);
+    let service = services::Entity::find_by_id(id).one(db).await?;
+    let off =
+        service.is_none_or(|service| service.deleted_at.is_some()) || is_stopped(db, id).await?;
+    if off {
+        stop_version(host, row).await?;
+    }
+    Ok(off)
+}
+
 async fn stop_one(host: &dyn Host, name: &str, time: Duration) -> Result<()> {
     match host.stop(name, time).await {
         Err(Error::NotFound { .. }) => Ok(()),

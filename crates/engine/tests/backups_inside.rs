@@ -2,12 +2,15 @@
 
 mod world;
 
-use std::fs;
+use std::{fs, process::Command};
 
-use podnest_actions::areas::{
-    backups::{CreateBackup, CreatePlan, CreateStore, Fields, RestoreData, VerifyBackup},
-    compose::{CreateCompose, Stack},
-    deploys::CreateDeploy,
+use podnest_actions::{
+    areas::{
+        backups::{CreateBackup, CreatePlan, CreateStore, Fields, RestoreData, VerifyBackup},
+        compose::{CreateCompose, Stack},
+        deploys::CreateDeploy,
+    },
+    run as act,
 };
 use podnest_core::Secret;
 use podnest_db::{
@@ -134,7 +137,18 @@ impl<'a> Shop<'a> {
             _ => 3306,
         };
         let answers = format!("(< /dev/tcp/127.0.0.2/{port}) 2> /dev/null");
-        self.sh(id, &format!("until {answers}; do sleep 0.5; done"));
+        let (db, wait) = (format!("{id}-db"), format!("until {answers}; do sleep 0.5; done"));
+        let waited = Command::new("docker").args(["exec", &db, "bash", "-c", &wait]).output();
+        if !waited.unwrap().status.success() {
+            // It stopped while it set itself up. Only its own log says why.
+            let state = docker(&["inspect", "-f", "{{json .State}}", &db]);
+            let log = Command::new("docker").args(["logs", "--tail", "60", &db]).output().unwrap();
+            panic!(
+                "{db} stopped: {state}\n{}{}",
+                String::from_utf8_lossy(&log.stdout),
+                String::from_utf8_lossy(&log.stderr)
+            );
+        }
         self.sh(id, &self.sample.write.replace("TEXT", text));
     }
 
@@ -192,7 +206,12 @@ impl<'a> Shop<'a> {
 
     /// Returns what is wrong with a backup.
     async fn check(&self, id: &str) -> Option<String> {
-        self.world.act(VerifyBackup { id: id.to_owned() }).await;
+        // Podnest checks new backups by itself too, and may be a moment faster.
+        let check = VerifyBackup { id: id.to_owned() };
+        match act(&self.world.cx, &self.world.team.owner, check).await {
+            Ok(_) => {}
+            Err(error) => assert!(error.to_string().contains("already being checked"), "{error}"),
+        }
         self.world.finish().await;
         assert_eq!(runs(&format!("check-{id}")), None);
         let row = backups::Entity::find_by_id(id).one(self.world.cx.db.read()).await;

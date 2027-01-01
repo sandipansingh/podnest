@@ -16,7 +16,7 @@ use axum::{
 use common::Web;
 use podnest_actions::testing::Team;
 use podnest_db::{
-    entities::{audit_events, databases, projects, services, sources},
+    entities::{audit_events, crons, databases, projects, services, sources},
     sea_orm::{EntityTrait, PaginatorTrait},
     testing::both,
 };
@@ -138,7 +138,7 @@ async fn a_coolify_install_moves_over_and_can_be_undone() {
             assert!(made["env_vars"].as_array().unwrap().contains(&name.into()), "{made}");
         }
         for note in
-            ["STRIPE_KEY", "sslip.io", "shop.example.com", "uploads", "shop.toml", "Clean carts"]
+            ["STRIPE_KEY", "sslip.io", "shop.example.com", "uploads", "shop.toml", "Broken times"]
         {
             assert!(noted(made, note), "{note}: {made}");
         }
@@ -185,6 +185,23 @@ async fn a_coolify_install_moves_over_and_can_be_undone() {
             })
         );
         assert_eq!(databases::Entity::find().count(db.read()).await.unwrap(), 3);
+
+        // Each has the time zone of its own server, and none runs before somebody switches it on.
+        let mut jobs = crons::Entity::find().all(db.read()).await.unwrap();
+        jobs.sort_by(|a, b| a.name.cmp(&b.name));
+        let jobs: Vec<_> = jobs
+            .iter()
+            .map(|job| {
+                assert!(!job.enabled && job.next_at.is_none());
+                (&*job.name, &*job.schedule, &*job.time_zone, job.part.as_deref(), &*job.command)
+            })
+            .collect();
+        let expected = [
+            ("Clean carts", "0 0 * * *", "Asia/Kolkata", None, "node clean.js --key=$API_KEY"),
+            ("Tidy visits", "30 2 * * 1", "Europe/Berlin", Some("umami"), "node tidy.js"),
+        ];
+        assert_eq!(jobs, expected);
+        assert_eq!(made["scheduled_jobs"][0]["name"], "Clean carts");
 
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
         web.call(&owner, &undo, Value::Null).await.is(200);
