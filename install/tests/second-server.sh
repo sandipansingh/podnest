@@ -54,11 +54,12 @@ if [ "$1" != run ]; then
   exit
 fi
 
+# real-server.sh names its own things there, such as site, orders and store. So none of these names is used below.
 . $trial/choices; . $dir/b; touch $dir/saved; . $dir/saved
 dashes=${B//./-}
 say() { echo "$(date +%T) $*" | tee -a $log; }
 check() { local what=$1; shift
-  if "$@" >$dir/check 2>&1; then say "  ok    $what"; else say "  FAIL  $what"; cut -c1-400 $dir/check | tail -12 | sed 's/^/                  /' | tee -a $log; fi; }
+  if "$@" >$dir/check 2>&1; then say "  ok    $what"; else say "  FAIL  $what"; cut -c1-400 $dir/check | tail -12 | sed 's/^/                  /' | tee -a $log; return 1; fi; }
 is() { [ "$1" = "$2" ] || { echo "got: $1"; echo "expected: $2"; return 1; }; }
 keep() { declare -p "$1" >>$dir/saved; }
 setting() { sed -n "s/^$1=//p" /opt/podnest/.env; }
@@ -146,7 +147,7 @@ visits_end() { kill $visitor; wait $visitor 2>/dev/null
 lost() { awk -v from="${1:-0}" '$1 >= from && $3 != 200' $dir/visits | head -n "${2:-5}"; }
 none_lost() { local bad; bad=$(lost "${1:-0}"); [ -s $dir/visits ] && [ -z "$bad" ] || { echo "$bad"; return 1; }; }
 
-sql() { on "$1" "docker exec \$(docker ps -q --filter label=dev.podnest.service=$store | head -n 1) psql -h 127.0.0.1 -U app -d app -tAc \"$2\""; }
+sql() { on "$1" "docker exec \$(docker ps -q --filter label=dev.podnest.service=$stored | head -n 1) psql -h 127.0.0.1 -U app -d app -tAc \"$2\""; }
 rows() { sql "$1" "select count(*), sum(hashtext(text)::bigint) from large"; }
 watch_store() { # until the move ends: how long nobody could ask the database. New and old place are both asked
   local last=0 now longest=0 from=$1 to=$2
@@ -157,12 +158,12 @@ watch_store() { # until the move ends: how long nobody could ask the database. N
   echo "$longest" >$dir/offline; }
 move_store() { # from, to, ID of the server
   touch $dir/watching; watch_store "$1" "$2" & local watcher=$! start; start=$(date +%s)
-  check "the database moves from $1 to $2" move "$store" "$3" 0
+  check "the database moves from $1 to $2" move "$stored" "$3" 0
   sleep 3; rm $dir/watching; wait $watcher
   say "        it took $(($(date +%s) - start - 3)) s, and the database was offline for about $(cat $dir/offline) s"
   check "it has the same rows and the same checksum" becomes "$before" 60 rows "$2"
-  check "it runs only on $2" is "$(runs "$1" "$store") $(runs "$2" "$store")" "0 1"; }
-of_store_on_b() { on B "{ docker ps -aq --filter label=dev.podnest.service=$store; docker volume ls -q | grep -xF '$volume'; } | wc -l"; }
+  check "it runs only on $2" is "$(runs "$1" "$stored") $(runs "$2" "$stored")" "0 1"; }
+of_store_on_b() { on B "{ docker ps -aq --filter label=dev.podnest.service=$stored; docker volume ls -q | grep -xF '$volume'; } | wc -l"; }
 
 step_1() { say "== 1 Add B to Podnest"
   say "        B is $(on B '. /etc/os-release; echo "$PRETTY_NAME, $(uname -m), $(nproc) processors, $(awk "/^MemTotal/ { print int(\$2 / 1024) }" /proc/meminfo) MB of memory"')"
@@ -212,28 +213,28 @@ step_4() { say "== 4 The built app moves from B to A and back, with visitors"
   check "it answers on B" becomes "$now" 120 page "$B" "$(at_b built)"; }
 
 step_5() { say "== 5 A database with $ROWS rows moves from A to B and back"
-  check "the database is made on A" new_service store '"kind":"database","name":"Store","database":{"engine":"postgres","version":"17"}'
-  check "it runs" becomes 1 300 sql A 'select 1'
+  check "the database is made on A" new_service stored '"kind":"database","name":"Store","database":{"engine":"postgres","version":"17"}'
+  check "it runs" becomes 1 300 sql A 'select 1' || return
   if [ "$(sql A "select count(*) from large" 2>/dev/null)" != "$ROWS" ]; then
     sql A "drop table if exists large" >/dev/null 2>&1
     sql A "create table large as select n, md5(n::text) || md5((n + 1)::text) || md5((n + 2)::text) as text from generate_series(1, $ROWS) n" >/dev/null; fi
-  before=$(rows A) volume=$(on A "docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' \$(docker ps -q --filter label=dev.podnest.service=$store)"); keep before; keep volume
+  before=$(rows A) volume=$(on A "docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' \$(docker ps -q --filter label=dev.podnest.service=$stored)"); keep before; keep volume
   say "        its size is $(sql A "select pg_size_pretty(pg_database_size('app'))")"
   move_store A B "$second"
   check "nothing of it stays on A" becomes 0 240 on A "docker volume ls -q | grep -cxF '$volume'"
   move_store B A srv_local; }
 
 step_6() { say "== 6 The same move, but the line is cut in the middle of the copy"
-  check "the database is on A, with all its rows" becomes "$before" 60 rows A
+  check "the database is on A, with all its rows" becomes "${before:-the rows of step 5}" 60 rows A || return
   becomes 0 240 of_store_on_b >/dev/null
-  move "$store" "$second" 0 1500 >$dir/moved 2>&1 & local mover=$! i size
+  move "$stored" "$second" 0 1500 >$dir/moved 2>&1 & local mover=$! i size
   for i in $(seq 600); do # the copy runs when the new volume holds something
     size=$(on B "du -sm \"/var/lib/docker/volumes/$volume\" 2>/dev/null | cut -f1"); [ "${size:-0}" -ge "${CUT_AT:-100}" ] && break; kill -0 $mover 2>/dev/null || break; sleep 0.3; done
   say "        B has ${size:-0} MB of the copy"; cut_off
   check "the database is back on A with all its rows, while B is away" becomes "$before" 420 rows A
   wait $mover; say "        Podnest says: $(field error <$dir/moving)"
   check "the move failed, and says so" grep -q '"state":"failed"' $dir/moving
-  check "the database belongs to A" is "$(place "$store")" srv_local
+  check "the database belongs to A" is "$(place "$stored")" srv_local
   joined
   check "B is online again" becomes online 300 server
   check "nothing of it stays on B" becomes 0 420 of_store_on_b; }
@@ -332,7 +333,7 @@ step_12() { say "== 12 B goes"
   check "the second too" move "$built" srv_local 0
   gone() { ok DELETE "/servers/$second" >/dev/null && echo yes; }
   check "then B goes" becomes yes 300 gone
-  local one; for one in $ready $built $store $both $elsewhere; do ok DELETE "/services/$one" || true; done
+  local one; for one in $ready $built $stored $both $elsewhere; do ok DELETE "/services/$one" || true; done
   say "        what stays on B: containers: $(on B 'docker ps -a --format "{{.Names}}"' | tr '\n' ' '), volumes: $(on B 'docker volume ls -q' | wc -l), images: $(on B 'docker images -q' | wc -l), networks: $(on B 'docker network ls --format "{{.Name}}"' | grep podnest | tr '\n' ' '), $(on B 'ls -d /var/lib/podnest* /run/podnest* /usr/local/lib/podnest /etc/systemd/system/podnest* 2>/dev/null' | tr '\n' ' ')and the line in authorized_keys"
   rm -f $dir/known; }
 
