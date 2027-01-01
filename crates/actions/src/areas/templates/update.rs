@@ -128,11 +128,7 @@ impl UpdateTemplateService {
     }
 
     /// `free_mb` is what the server has left, if somebody measured it.
-    pub(super) async fn preview_of(
-        tx: &WriteTx,
-        id: &str,
-        free_mb: Option<u64>,
-    ) -> Result<Change> {
+    pub(super) async fn preview_of(tx: &WriteTx, id: &str, free_mb: Option<u64>) -> Result<Change> {
         let found = find(tx, id, false).await?;
         let template = template_of(tx, &found).await?;
         if is_busy(&**tx, id).await? || TemplateSettings::of(&found.service)?.update.is_some() {
