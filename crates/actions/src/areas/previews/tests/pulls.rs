@@ -1,4 +1,7 @@
+use podnest_db::queue::{JobKind, claim};
+
 use super::*;
+use crate::areas::services::Found;
 
 impl Shop {
     /// The number and reason of each pull request without a preview of its newest commit.
@@ -223,6 +226,128 @@ async fn a_person_can_ask_for_the_preview_of_a_branch() {
         shop.act(ClosePreview { id: row.id, changed_at: None }).await;
         assert!(run(&shop.cx, &shop.team.owner, made()).await.is_err());
         assert_eq!(pushed(&shop.cx, connection, &push).await.unwrap(), 0);
+    })
+    .await;
+}
+
+impl Shop {
+    /// `engine` takes the look that waits.
+    async fn take(&self) -> (String, PullJob) {
+        let app = Found::find_active(self.cx.db.read(), &self.app).await.unwrap();
+        let (server, clock) = (app.service.server_id, &*self.cx.clock);
+        let job = claim(&self.cx.db, clock, "w", &server, JobKind::Check, 9).await;
+        let job = job.unwrap().unwrap();
+        (job.id, serde_json::from_value(job.payload).unwrap())
+    }
+
+    async fn looking(db: podnest_db::Db) -> (Self, String, PullJob) {
+        let shop = Self::new(db).await;
+        shop.act(SetPreviews::of_touched(&shop.app, true)).await;
+        shop.watch(&["apps/web"]).await;
+        shop.hear(&numbered(2)).await;
+        let (id, look) = shop.take().await;
+        (shop, id, look)
+    }
+}
+
+#[tokio::test]
+async fn a_push_during_a_look_wins() {
+    both(|db| async move {
+        let (shop, id, look) = Shop::looking(db).await;
+        shop.hear(&Pull { commit: TWO.into(), ..numbered(2) }).await;
+        // The old look fails, or it ends well.
+        look.clone().again(&shop.cx, &id, 0).await.unwrap();
+        assert!(!look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
+        let [job] = shop.waiting(PULL).await.try_into().unwrap();
+        assert_eq!(job["pull"]["commit"], json!(TWO));
+        assert!(shop.all().await.is_empty() && shop.refused().await.is_empty());
+        let (id, look) = shop.take().await;
+        assert!(look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
+        assert_eq!(shop.one().await.1.commit, TWO);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_is_closed_during_a_look_gets_no_preview() {
+    both(|db| async move {
+        let (shop, id, look) = Shop::looking(db).await;
+        shop.hear(&Pull { open: false, ..numbered(2) }).await;
+        look.clone().again(&shop.cx, &id, 0).await.unwrap();
+        assert!(!look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
+        assert!(shop.all().await.is_empty() && shop.waiting(PULL).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_look_that_cannot_wait_again_is_named() {
+    both(|db| async move {
+        let (shop, id, look) = Shop::looking(db).await;
+        look.clone().again(&shop.cx, &id, 0).await.unwrap();
+        assert_eq!(shop.waiting(PULL).await[0]["tries"], json!(1));
+        for number in 100..119 {
+            shop.hear(&fork_at(number)).await;
+        }
+        assert!(shop.refused().await.is_empty());
+        look.again(&shop.cx, &id, 0).await.unwrap();
+        assert_eq!(shop.refused().await[0].0, 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_asked_branch_still_follows_after_its_pull_request_lost_the_label() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let branch = pull(ONE).branch;
+        let made = UpdatePreview::of_branch(&shop.app, "acme/shop", &branch, ONE, "");
+        shop.act(made.asked(true)).await;
+        shop.act(SetPreviews::of_label(&shop.app, "preview")).await;
+        shop.hear(&labels(&["preview"])).await;
+        shop.hear(&labels(&[])).await;
+        let (row, details, _) = shop.one().await;
+        assert!(row.closed_at.is_none() && details.asked);
+        // A push: both messages of the host.
+        shop.hear(&Pull { relabeled: false, commit: TWO.into(), ..labels(&[]) }).await;
+        let (repo, commit) = ("acme/shop".into(), TWO.into());
+        let push = Pushed { repo, branch, commit, message: None };
+        let looks = pushed(&shop.cx, &shop.connection, &push).await.unwrap();
+        let commit = shop.one().await.1.commit;
+        assert!(looks > 0 || commit == TWO, "stays at {commit}, and nobody looks");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_asked_preview_follows_its_pull_request_while_previews_are_off() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let made = UpdatePreview::of_branch(&shop.app, "acme/shop", &pull(ONE).branch, ONE, "");
+        shop.act(made.asked(true)).await;
+        shop.hear(&pull(ONE)).await;
+        shop.act(SetPreviews::of_pulls(&shop.app, false)).await;
+        assert_eq!(shop.hear(&pull(TWO)).await, 1);
+        let (row, details, _) = shop.one().await;
+        assert_eq!((row.closed_at, &*details.commit), (None, TWO));
+        // Nobody asked for this one.
+        assert_eq!(shop.hear(&Pull { branch: "other".into(), ..numbered(9) }).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_label_taken_away_during_a_look_counts() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.act(SetPreviews::of_touched(&shop.app, true)).await;
+        shop.act(SetPreviews::of_label(&shop.app, "preview")).await;
+        shop.watch(&["apps/web"]).await;
+        shop.hear(&labels(&["preview"])).await;
+        let (id, look) = shop.take().await;
+        shop.hear(&labels(&[])).await;
+        assert!(!look.make(&shop.cx, &Actor::system("git"), &id).await.unwrap());
+        assert!(shop.all().await.is_empty());
     })
     .await;
 }
