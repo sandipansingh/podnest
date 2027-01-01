@@ -434,6 +434,8 @@ impl Shop {
                 memory_mb: 256,
                 ..Default::default()
             };
+            // Of another database in some samples, so no test of this one has loaded it.
+            self.host.pull_image(self.sample.image).await.unwrap();
             self.host.start(&spec).await.unwrap();
         }
         let mut open = self.databases.open(&self.service).await.unwrap();

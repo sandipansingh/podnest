@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { Bot, KeyRound, Server } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useCan } from '../../api/access'
@@ -11,6 +11,8 @@ import { StateIcon } from '../../ui/State'
 import { Status } from '../../ui/Status'
 import { List, Row, Table, Tools } from '../../ui/Table'
 import { SidePanel } from '../../ui/Window'
+import { warningsOf } from '../copies/plan'
+import { Warnings } from '../copies/Warnings'
 import { useRefresh } from '../projects/data'
 import { Face, Filter, Named, Section, time, When } from '../teams/parts'
 import { Changes, Exact } from './Changes'
@@ -258,9 +260,18 @@ function Details({ event, close }: { event: AuditEvent; close: () => void }) {
   )
 }
 
+/** Shows first what the server says about it. Taking a change back can also delete something. */
 function Undo({ event, name }: { event: AuditEvent; name: string | undefined }) {
   const [asking, setAsking] = useState(false)
   const refresh = useRefresh()
+  const path = { id: event.id }
+  const look = useMutation({
+    gcTime: 0,
+    mutationFn: async () => {
+      const params = { path, query: { plan: true } }
+      return (await client.POST('/audit-events/{id}/undo', { params })).data
+    },
+  })
   const undo = api.useMutation('post', '/audit-events/{id}/undo', {
     onSuccess: async (answer) => {
       offerUndo('The change was taken back.', answer)
@@ -275,16 +286,24 @@ function Undo({ event, name }: { event: AuditEvent; name: string | undefined }) 
   const what = actionInWords(event.action)
   return (
     <>
-      <Button look="plain" className="self-start" onClick={() => setAsking(true)}>
+      <Button
+        look="plain"
+        className="self-start"
+        onClick={() => {
+          look.mutate()
+          setAsking(true)
+        }}
+      >
         Take back
       </Button>
       {asking && (
         <Confirm
           title={`Take back “${what}${name === undefined ? '' : `: ${name}`}”?`}
           action="Take back"
-          pending={undo.isPending}
-          error={undo.error}
-          onConfirm={() => undo.mutate({ params: { path: { id: event.id } } })}
+          {...(warningsOf(look.data).length > 0 && { look: 'warn' })}
+          pending={!look.isSuccess || undo.isPending}
+          error={look.error ?? undo.error}
+          onConfirm={() => undo.mutate({ params: { path } })}
           close={() => {
             undo.reset()
             setAsking(false)
@@ -294,6 +313,7 @@ function Undo({ event, name }: { event: AuditEvent; name: string | undefined }) 
             Podnest makes it as it was before. If something newer is in the way, it says so and
             changes nothing.
           </p>
+          <Warnings answer={look.data} />
           <Changes before={event.after} after={event.before} />
         </Confirm>
       )}

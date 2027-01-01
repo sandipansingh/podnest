@@ -364,6 +364,7 @@ impl Install {
             hosts: self,
             tls: Tls::Off,
             apps_domain: None,
+            dashboard_domain: Some("deploy.test".into()),
         };
         monitoring::check(&watch).await.unwrap();
         self.meter.lock().await.measure(&watch).await.unwrap();
@@ -403,6 +404,13 @@ impl Install {
             (text(&body["event"]), text(&body["title"]))
         };
         requests.iter().map(read).collect()
+    }
+
+    /// All that the webhook got.
+    #[allow(dead_code)]
+    pub async fn bodies(&self) -> Vec<Value> {
+        let requests = self.webhook.received_requests().await.unwrap();
+        requests.iter().map(|request| request.body_json().unwrap()).collect()
     }
 
     pub async fn events(&self) -> Vec<String> {

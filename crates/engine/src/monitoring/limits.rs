@@ -162,8 +162,11 @@ impl Rule {
         let used = sum / samples.len() as i64;
         let percent = |used: i64| used.saturating_mul(100) / most;
         let (name, what, subject) = (one.name(), self.what.name(), one.subject());
+        // Each number is about the minute before it. A new version has fewer.
+        let measured = (now - samples[0].at + MINUTE_MS * 3 / 2) / MINUTE_MS;
+        let measured = measured.min(minutes);
         let numbers = format!(
-            "{} on average in the last {minutes} minutes.",
+            "{} on average in the last {measured} minutes.",
             self.what.amount(used.min(most), most)
         );
         if percent(used) < FINE_PERCENT {

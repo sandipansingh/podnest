@@ -129,6 +129,7 @@ fn broken_behind<A: Action>(close: impl FnOnce(String) -> A + Send + 'static) {
             hosts: &world.engine.servers,
             tls: Tls::Off,
             apps_domain: None,
+            dashboard_domain: None,
         };
         for _ in 0..2 {
             monitoring::check(&watch).await.unwrap();

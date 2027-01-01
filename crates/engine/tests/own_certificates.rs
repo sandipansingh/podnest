@@ -78,6 +78,7 @@ fn the_first_team_hears_when_the_dashboard_and_the_apps_get_no_new_certificate()
         let told = world.told_of("server.dashboard_certificate").await;
         assert_eq!(told.len(), 1);
         assert_eq!(told[0]["title"], "The dashboard at deploy.test gets no new certificate");
+        assert_eq!(told[0]["url"], "https://deploy.test/servers/srv_local");
         let told = world.told_of("server.apps_certificate").await;
         assert_eq!(told.len(), 1);
         assert!(told[0]["text"].as_str().unwrap().contains("1 address below"), "{told:?}");
