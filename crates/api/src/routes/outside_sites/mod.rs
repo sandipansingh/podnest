@@ -63,7 +63,6 @@ async fn list(State(state): State<AppState>, caller: Caller) -> Answer<Page<Outs
     // history shows them too, to those of the first team who may read it: who changed what has to
     // stay clear.
     let db = state.cx.db.read();
-    // They tell what is in the network of the server.
     caller.require("*", &system::target(db).await?)?;
     let mut items = Vec::new();
     for (id, site) in outside_sites::all(db).await? {
