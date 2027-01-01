@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **2 January 2027, 02:25 IST (20:55 UTC, 1 January)**, at `main` 7a71d911.
+Last refreshed: **2 January 2027, 03:25 IST (21:55 UTC, 1 January)**, at `main` 6f2b0da3.
 It is refreshed after each bigger batch. If this copy is old, look for an open pull request titled
 `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -153,7 +153,7 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.11**, made from COMMIT on 2 January.
+- The newest public preview is **0.1.5-preview.11**, made from 6f2b0da3 on 2 January.
 - **0.1.5-preview.10** was made from dda5f6b0 and is public since 2 January, 00:29 IST: preview 9 and #747, so a
   backup of a database with the image `postgis/postgis` can be restored again.
 - **0.1.5-preview.9** was made from 7c1c9cae on 1 January: preview 8 and #712, so a restore uses only
