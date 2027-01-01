@@ -75,8 +75,9 @@ async fn the_address_stands_beside_other_env_vars() {
         .unwrap();
         shop.hear(&pull(ONE)).await;
         let copy = shop.one().await.2;
+        let id = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
         let db = shop.cx.db.read();
-        let [deploy] = shop.deploys().await.try_into().unwrap();
+        let deploy = deploys::Entity::find_by_id(id).one(db).await.unwrap().unwrap();
         let mut env = open_env(&shop.cx, &deploy).unwrap();
         let found = Found::find(db, &copy.id).await.unwrap();
         fill_vars(db, &found, &mut env, Some("https://web-pr-12.apps.test")).await.unwrap();

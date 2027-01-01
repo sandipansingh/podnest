@@ -609,11 +609,9 @@ fn a_service_deleted_during_its_update_leaves_no_copies() {
             blog.id
         };
         crash(&world, &id).await;
+        // That cancels the job, so the next look at what is unfinished takes the update back.
         world.act(DeleteTemplateService { id: id.clone() }).await;
-        assert_eq!(recover(&world).await.again.len(), 1);
-        world.restart_engine();
-        world.finish().await;
-        // The job had nothing to do, so the next look at what is unfinished takes the update back.
+        assert_eq!(recover(&world).await.again.len(), 0);
         world.restart_engine();
         world.work.look().await.unwrap();
         let blog = Blog { world: &world, id: id.clone() };
@@ -629,6 +627,33 @@ fn a_service_deleted_during_its_update_leaves_no_copies() {
         world.act(RestoreTemplateService { id }).await;
         world.finish().await;
         assert_eq!(blog.page().await, "1 1");
+    });
+}
+
+#[test]
+fn a_service_deleted_while_its_update_runs_comes_back_with_its_data() {
+    run(async {
+        let world = World::new().await;
+        let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+        world.finish().await;
+        blog.update(&self::blog("2", WORKS, DATA)).await;
+        until_changed(&world, &blog.id).await;
+        world.act(DeleteTemplateService { id: blog.id.clone() }).await;
+        for _ in 0..600 {
+            // The worker hears of it with its next heartbeat.
+            if blog.is_over().await && runs(&format!("{}-app", blog.id)).is_none() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(blog.last().await.state, DeployState::Canceled);
+        blog.is_tidy().await;
+        assert_eq!(runs(&format!("{}-app", blog.id)), None);
+
+        world.act(RestoreTemplateService { id: blog.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(blog.page().await, "1 1");
+        assert_eq!(blog.service().await.version.as_deref(), Some("1"));
     });
 }
 

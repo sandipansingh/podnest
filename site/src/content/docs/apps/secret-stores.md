@@ -17,7 +17,7 @@ it. This does not work for databases and one-click services.
 Choose **Settings**, then **Connections**, then **New connection**. Pick the provider under
 **Secret stores**: Vault or OpenBao, Infisical, Doppler, Phase, AWS Secrets Manager or Parameter
 Store, Azure Key Vault or Scaleway. From version 0.1.5-preview.6 there is also
-[1Password](#1password), and from the version after 0.1.5-preview.7 [Oracle Cloud](#oracle-cloud). Fill in the fields and save.
+[1Password](#1password), and from version 0.1.5-preview.11 [Oracle Cloud](#oracle-cloud). Fill in the fields and save.
 
 **Give Podnest a token that reads only what your apps need.** Whoever may change env vars and use the
 connection can read everything the token can read, by deploying an app that shows it.
