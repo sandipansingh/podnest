@@ -16,7 +16,7 @@ use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
 use podnest_integrations::{
     network::Reach,
-    registries::{ImageRegistry, Login, login_for, registry_of},
+    registries::{ImageRegistry, Login, fit, login_for, registry_of},
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -78,24 +78,26 @@ pub(crate) async fn login_among(
     if connections.is_empty() || is_fork(engine.cx.db.read(), &found.service.id).await? {
         return Ok(None);
     }
-    let mut fits = None;
+    let mut fits = Vec::new();
     for id in connections {
         let row = find_in_team(engine.cx.db.read(), &found.place.project.team_id, id).await?;
         let registry = open::<dyn ImageRegistry>(&engine.cx, &row).await?;
-        if registry.address() != registry_of(image) {
-            continue;
-        }
-        if fits.replace(registry).is_some() {
-            let message = format!(
-                "Two connections are for {}. Leave only one of them in the settings.",
-                registry_of(image)
-            );
-            return Err(Error::invalid("registries", message));
+        if let Some(length) = fit(&*registry, image) {
+            fits.push((length, registry));
         }
     }
-    match fits {
-        Some(registry) => login_for(&*registry, image).await.map(Some),
-        None => Ok(None),
+    let Some(best) = fits.iter().map(|(length, _)| *length).max() else { return Ok(None) };
+    let mut best = fits.into_iter().filter(|(length, _)| *length == best);
+    match (best.next(), best.next()) {
+        (Some((_, registry)), None) => login_for(&*registry, image).await.map(Some),
+        _ => {
+            let message = format!(
+                "Two connections are for {}. Leave only one of them in the settings, or say in the \
+                 connections which images each is for.",
+                registry_of(image)
+            );
+            Err(Error::invalid("registries", message))
+        }
     }
 }
 
