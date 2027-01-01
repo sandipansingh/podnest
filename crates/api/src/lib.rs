@@ -23,8 +23,6 @@ use podnest_core::Config;
 use utoipa::openapi::{InfoBuilder, OpenApi, OpenApiBuilder, Server, path::Operation};
 use utoipa_axum::router::{OpenApiRouter, UtoipaMethodRouter};
 
-use packed::Packed;
-
 pub use answer::{Answer, ApiError, Body, ChangeAnswer, Changed, Query};
 pub use engine_client::EngineClient;
 pub use guard::{Caller, PlanOnly};
@@ -39,9 +37,9 @@ pub const BASE: &str = "/api/v1";
 pub fn app(cx: Cx, engine: EngineClient, config: &Config) -> (Router, OpenApi) {
     let (router, mut description) = api();
     routes::system::features::describe(&mut description, &cx.features);
-    let text = Packed::new(&as_text(&description));
+    let text = as_text(&description);
     let router = router
-        .route("/openapi.json", get(async move || text.answer("application/json")))
+        .route("/openapi.json", packed::route(&text, "application/json"))
         .fallback(answer::unknown_address)
         .method_not_allowed_fallback(answer::wrong_method)
         .layer(middleware::from_fn(guard::same_site))

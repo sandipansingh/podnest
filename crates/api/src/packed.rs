@@ -7,6 +7,7 @@ use axum::{
     body::Body,
     http::header,
     response::{IntoResponse, Response},
+    routing::{MethodRouter, get},
 };
 use bytes::Bytes;
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
@@ -14,14 +15,19 @@ use futures_util::stream;
 
 const PART: usize = 16 * 1024;
 
+pub fn route<S: Clone + Send + Sync + 'static>(text: &str, kind: &'static str) -> MethodRouter<S> {
+    let text = Packed::new(text);
+    get(async move || text.answer(kind))
+}
+
 #[derive(Clone)]
-pub struct Packed {
+struct Packed {
     gzip: Bytes,
     length: usize,
 }
 
 impl Packed {
-    pub fn new(text: &str) -> Self {
+    fn new(text: &str) -> Self {
         let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
         gzip.write_all(text.as_bytes()).expect("writing to memory works");
         let gzip = gzip.finish().expect("writing to memory works");
@@ -29,7 +35,7 @@ impl Packed {
         Self { gzip: Bytes::from(gzip.into_boxed_slice()), length: text.len() }
     }
 
-    pub fn answer(&self, kind: &'static str) -> Response {
+    fn answer(&self, kind: &'static str) -> Response {
         let parts =
             stream::try_unfold(GzDecoder::new(Cursor::new(self.gzip.clone())), async |mut text| {
                 let mut part = vec![0; PART];
