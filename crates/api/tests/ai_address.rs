@@ -232,7 +232,7 @@ async fn it_signs_in_uses_tools_and_its_risky_change_waits() {
         let keys = cloud.keys().await;
         let [key] = &keys[..] else { panic!("one key, not {}", keys.len()) };
         assert!(key.for_ai);
-        assert_eq!((&*key.name, &key.user_id), ("Cloud AI", &cloud.team.owner.id));
+        assert_eq!((&*key.name, key.user_id.as_ref()), ("Cloud AI", Some(&cloud.team.owner.id)));
 
         let hello = json!({ "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": { "name": "cloud", "version": "1" } });

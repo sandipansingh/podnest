@@ -1034,7 +1034,12 @@ mod tests {
             log: Some("svc_1".into()),
             ..site(
                 "shop.test",
-                SiteTarget::App { environment_id: "env".into(), container: "app".into(), port: 80 },
+                SiteTarget::App {
+                    environment_id: "env".into(),
+                    container: "app".into(),
+                    port: 80,
+                    https: false,
+                },
             )
         }];
         let config = config_behind(&proxies, &sites, &Tls::Internal).unwrap();
