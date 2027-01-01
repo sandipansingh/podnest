@@ -90,6 +90,20 @@ Podnest then calls this address with a GET request after each good backup of thi
 missing, the other service tells you. Podnest tries the call three times. If it does not get through,
 the backup is still good. Podnest keeps the address like a password and never shows it again.
 
+## When a backup is suddenly much smaller
+
+A backup can work and still hold less than it should, for example because a table was emptied or an app
+lost its files. So your team gets a message when the newest backup of a plan has less than half of its
+usual size. The older backups still have the data, until the plan deletes them.
+
+- It compares with the last five good backups of the same plan, and needs at least two of them. So a plan that
+  keeps fewer than three backups never sends this message.
+- Backups under 100 KB are left out, because a few lines change them a lot.
+- If you deleted the data on purpose, you don't have to do anything. After a few more backups the new
+  size is the usual one.
+
+This comes with version 0.1.5-preview.11.
+
 ## Before each new version of an app
 
 In an app's settings, turn on **Save the database before each new version**. Podnest looks for the
@@ -117,7 +131,7 @@ Podnest notices a place on the same server if it is a folder there, or if its ad
 servers or domains. It cannot notice every case, such as a name that somebody else gave to your server.
 So check that the places it names stand somewhere else.
 
-The page only reads. It comes after version 0.1.5-preview.8. You also need
+The page only reads. It comes with version 0.1.5-preview.11. You also need
 [the recovery file](/docs/operate/lost-server/) to open the backups on a new server.
 
 ## A database inside a Compose project
