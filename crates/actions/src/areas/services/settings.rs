@@ -87,6 +87,10 @@ pub struct AppSettings {
     /// database that it runs in the same environment. With another one, leave this off if new
     /// versions change the structure.
     pub undo_on_errors: bool,
+    /// Nothing of it runs but its scheduled jobs, each in a container of its own made from the live
+    /// version. A deploy then only builds the new version. Needs `reach` to be `nobody`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_jobs: bool,
     /// Stops the live version before a new one starts, for an app that locks its files or may run only
     /// once. The app is offline meanwhile. If the new version does not work, the live one starts again.
     pub stop_first: bool,
@@ -259,6 +263,7 @@ impl Default for AppSettings {
             save_database: false,
             docker: Box::default(),
             undo_on_errors: false,
+            only_jobs: false,
             stop_first: false,
         }
     }
@@ -360,6 +365,9 @@ impl AppSettings {
                 "reach",
                 "A folder of finished files is a website, so it needs visitors.",
             ));
+        }
+        if self.only_jobs && self.reach != Reach::Nobody {
+            return Err(wrong("only_jobs", "Nobody can open an app that only has scheduled jobs."));
         }
         BaseImage::check(&self.base_images)?;
         PrivateSubmodule::check(&self.submodules)?;
@@ -509,6 +517,11 @@ impl PrivateSubmodule {
 pub fn copies(settings: &Value) -> u16 {
     let copies = settings["copies"].as_u64().and_then(|copies| copies.try_into().ok());
     copies.unwrap_or(1).clamp(1, MOST_COPIES)
+}
+
+/// Whether nothing of an app runs but its scheduled jobs.
+pub fn only_jobs(settings: &Value) -> bool {
+    settings["only_jobs"] == true
 }
 
 /// How many there can be while the app is busy.

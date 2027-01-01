@@ -6,16 +6,20 @@ use std::{collections::BTreeMap, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::crons::{
-        ChangeCron, CreateCron, CreateServerCron, CronSpec, DeleteCron, DeleteServerCron, RunCron,
-        RunServerCron, STOPPED, StopCron, StopServerCron,
+    areas::{
+        crons::{
+            ChangeCron, CreateCron, CreateServerCron, CronSpec, DeleteCron, DeleteServerCron,
+            RunCron, RunServerCron, STOPPED, StopCron, StopServerCron,
+        },
+        deploys::{StartApp, StopApp},
+        services::DeleteService,
     },
     testing::Team,
 };
 use podnest_core::{ContainerSpec, new_id};
 use podnest_db::{
     entities::{alerts, cron_runs, crons, jobs, services},
-    kinds::{AlertState, CronReason, CronState, JobState, ServiceKind},
+    kinds::{AlertState, CronReason, CronState, DeployState, JobState, ServiceKind},
     queue,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -29,12 +33,13 @@ use podnest_engine::{
     crons::start_due,
     host::LocalHost,
     network,
+    repair::repair,
     routes::Caddy,
     work::Work,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
-use world::{App, World, docker, run};
+use world::{App, World, docker, run, runs};
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -549,6 +554,107 @@ fn a_job_runs_as_the_chosen_user_and_is_still_found() {
         world.change(&cron, |change| change.user = Some("nobody-here".into())).await;
         let run = world.run_now(&cron).await;
         assert_eq!(run.message.as_deref(), Some("This container has no user nobody-here."));
+    }));
+}
+
+#[test]
+fn an_app_that_only_has_jobs_runs_nothing_in_between() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let app = world.app("scripts").await;
+        app.set("reach", json!("nobody")).await;
+        // It was a worker before, and that one ends.
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD sleep 600\n")]);
+        let worker = app.deploy().await;
+        assert_eq!(runs(&worker.id), Some(true), "{:?}", worker.reason);
+        app.set("stop_first", json!(true)).await;
+        app.set("only_jobs", json!(true)).await;
+        app.env("TOKEN", "hunter2-hunter2").await;
+        let service = app.id.clone();
+        // Its own program ends at once, which would fail the deploy of any other app.
+        let file = "FROM busybox:1.37\nRUN echo one > /version\nUSER 1000\nCMD exit 1\n";
+        app.push(&[("Dockerfile", file)]);
+        let live = app.deploy().await;
+        assert_eq!(live.state, DeployState::Ready, "{:?}", live.reason);
+        assert_eq!(app.live().await.as_deref(), Some(&*live.id));
+        assert_eq!((runs(&live.id), runs(&worker.id)), (None, Some(false)));
+        // Nothing is missing, so nobody starts it or calls it broken.
+        assert_eq!(repair(&world.engine).await.unwrap(), Default::default());
+
+        let command = "cat /version; id -u; echo $TOKEN; echo bad >&2; exit 4";
+        let cron = world.cron(&service, hourly(command)).await;
+        world.due(&cron, Duration::ZERO).await;
+        let run = world.last(&cron).await;
+        assert_eq!(run.output.as_deref(), Some("one\n1000\n***\nbad"), "{run:?}");
+        assert_eq!((run.state, run.exit_code), (CronState::Failed, Some(4)));
+        assert_eq!(runs(&run.id), None, "its container stayed");
+
+        // As another user, and it ends when a person wants it.
+        let spec = CronSpec { user: Some("0".into()), ..hourly("id -u; sleep 300; echo no") };
+        let cron = world.cron(&service, spec).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        // What it writes is there while it runs.
+        let start = Instant::now();
+        while world.last(&cron).await.output.as_deref() != Some("0") {
+            assert!(start.elapsed() < Duration::from_secs(20), "nothing is saved");
+            sleep(Duration::from_millis(200)).await;
+        }
+        world.act(StopCron::new(&id)).await;
+        world.finish().await;
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Stopped, Some("0")));
+        assert_eq!(runs(&id), None);
+
+        // It goes on while Podnest restarts, and its end is still known.
+        let command = "echo begin; sleep 6; echo end";
+        let cron = world.cron(&service, hourly(command)).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+        world.work.kill();
+        world.restart_engine();
+        assert_eq!(repair(&world.engine).await.unwrap(), Default::default());
+        assert_eq!(runs(&id), Some(true));
+        world.team.clock.advance(Duration::from_secs(600));
+        queue::recover(&world.cx.db, &*world.cx.clock, LOCAL_SERVER).await.unwrap();
+        world.finish().await;
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("begin\nend")));
+
+        // It ends with its app when a person stops that, and runs again once the app is back.
+        let cron = world.cron(&service, hourly("echo on; sleep 300")).await;
+        world.act(RunCron::new(&cron)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&cron).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+        world.act(StopApp { id: service.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&id), None, "it goes on without its app");
+        let run = world.last(&cron).await;
+        let why = "It was stopped, because its app was stopped.";
+        assert_eq!((run.state, run.message.as_deref()), (CronState::Failed, Some(why)));
+        assert_eq!(run.output.as_deref(), Some("on"));
+        world.act(StartApp { id: service.clone() }).await;
+        world.finish().await;
+        let cron = world.cron(&service, hourly("echo back")).await;
+        assert_eq!(world.run_now(&cron).await.output.as_deref(), Some("back"));
+
+        // A deleted job takes its command with it, and so does a deleted app.
+        for whole in [false, true] {
+            let cron = world.cron(&service, hourly("sleep 300")).await;
+            world.act(RunCron::new(&cron)).await;
+            world.work.look().await.unwrap();
+            let id = world.last(&cron).await.id;
+            until("the start", || runs(&id) == Some(true)).await;
+            match whole {
+                false => drop(world.act(DeleteCron::new(cron)).await),
+                true => drop(world.act(DeleteService { id: service.clone() }).await),
+            }
+            until("the end", || runs(&id) != Some(true)).await;
+        }
     }));
 }
 

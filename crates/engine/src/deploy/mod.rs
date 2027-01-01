@@ -298,11 +298,17 @@ async fn start_and_check(
     held: &OwnedMutexGuard<()>,
 ) -> Result<bool> {
     let id = &row.id;
-    log.say("Starting the new version").await;
     // One alone first, so that a version that does not work is not started many times, and work that
     // an app does at its first start has no company.
     let names = copies::wanted(engine, row).await?;
-    let (first, more) = names.split_at(1);
+    let (first, more) = names.split_at(names.len().min(1));
+    if first.is_empty() {
+        advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
+        log.say("Nothing to start: only the scheduled jobs of this app run").await;
+        with_deploy::after(engine, id).await;
+        return switch::finish(engine, row).await;
+    }
+    log.say("Starting the new version").await;
     until(stop, start_these(engine, found, row, first, held)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say(match Reach::opens_no_port(row) {

@@ -22,6 +22,7 @@ const SETTINGS: Record<string, string> = {
   copies: 'Copies',
   most_copies: 'Most copies when busy',
   save_database: 'Save the database before each new version',
+  only_jobs: 'Only scheduled jobs',
   gpus: 'Graphics cards',
   'docker.user': 'User',
   'docker.working_dir': 'Working folder',

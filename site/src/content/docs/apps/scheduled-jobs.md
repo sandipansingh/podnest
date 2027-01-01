@@ -18,6 +18,9 @@ refuses to run as root. Without one it runs as the user of the container.
 
 You can also run it late if it was missed while Podnest was off, and let up to 4 runs go at once.
 
+A repository of scripts does not need a program that runs all the time: see
+[an app that only has scheduled jobs](/docs/apps/private-apps/#nobody-it-only-has-scheduled-jobs).
+
 For a Compose project, open the project, choose **Scheduled jobs** and pick the **Service** that runs
 the command. This is experimental.
 

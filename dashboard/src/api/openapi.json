@@ -499,6 +499,11 @@
               "null"
             ]
           },
+          "only_jobs": {
+            "default": false,
+            "description": "Nothing of it runs but its scheduled jobs, each in a container of its own made from the live\nversion. A deploy then only builds the new version. Needs `reach` to be `nobody`.",
+            "type": "boolean"
+          },
           "output_dir": {
             "default": null,
             "description": "The folder with the finished files of a website, such as `dist`. Only these files are then\nserved, and no program of the app runs.",
