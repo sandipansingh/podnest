@@ -1310,6 +1310,39 @@ fn a_registry_that_is_busy_for_a_moment_is_asked_again() {
 }
 
 #[test]
+fn an_image_for_another_processor_is_not_called_missing() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let builder = &world.engine.builder;
+        let name = format!("podnest-app/{}:one", world.environment);
+        // It wakes the builder, whose network the second registry gets.
+        let hub = "docker.io/library/busybox:1.37";
+        take_with_builder(builder, &*host, hub, None, &name).await.unwrap();
+        let outside = Registry::private().await;
+        let image = outside.publish_for_nobody("acme/shop:1").await;
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let inside = outside.private_inside(world.buildkit(), free);
+        let there = format!("{}/acme/shop:1", inside.address);
+        let login = |registry: &Registry| Login {
+            registry: registry.address.clone(),
+            username: USERNAME.into(),
+            password: PASSWORD.into(),
+        };
+        let (here, there) = (login(&outside), (there, login(&inside)));
+        for failed in [
+            host.take_image(&image, Some(&here), &name).await,
+            take_with_builder(builder, &*host, &there.0, Some(&there.1), &name).await,
+        ] {
+            let why = failed.unwrap_err().public_message();
+            assert!(why.contains("no version for this server's processor"), "{why}");
+            assert!(why.contains("amd64") || why.contains("arm64"), "{why}");
+            assert!(!why.contains("not found") && !why.contains("connection"), "{why}");
+        }
+    });
+}
+
+#[test]
 fn a_private_image_needs_the_login_of_its_connection() {
     run(async {
         let world = World::new().await;

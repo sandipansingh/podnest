@@ -3,6 +3,8 @@
 use std::{fs, process::Command};
 
 use podnest_core::new_id;
+use serde_json::json;
+use sha2::{Digest as _, Sha256};
 use tokio::{net::TcpStream, time::sleep};
 
 use super::docker;
@@ -65,6 +67,44 @@ impl Registry {
             .await
             .unwrap();
         answer.headers()["docker-content-digest"].to_str().unwrap().to_owned()
+    }
+
+    /// Publishes an image in a private registry that is only for a kind of processor that no server
+    /// has.
+    pub async fn publish_for_nobody(&self, image: &str) -> String {
+        let (name, tag) = image.split_once(':').unwrap();
+        let base = format!("http://{}/v2/{name}", self.address);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let send = async |request: reqwest::RequestBuilder| {
+            let answer = request.basic_auth(USERNAME, Some(PASSWORD)).send().await.unwrap();
+            assert!(answer.status().is_success(), "{answer:?}");
+            answer
+        };
+        let digest = |text: &str| format!("sha256:{}", hex::encode(Sha256::digest(text)));
+        let kind = |what: &str| format!("application/vnd.oci.image.{what}.v1+json");
+        let part = |what: &str, text: &str| json!({ "mediaType": kind(what), "digest": digest(text), "size": text.len() });
+        let platform = json!({ "architecture": "s390x", "os": "linux" });
+
+        let mut config = platform.clone();
+        config["rootfs"] = json!({ "type": "layers", "diff_ids": [] });
+        let config = config.to_string();
+        let upload = send(client.post(format!("{base}/blobs/uploads/"))).await;
+        let place = upload.headers()["location"].to_str().unwrap();
+        let place = format!("{place}&digest={}", digest(&config));
+        send(client.put(place).body(config.clone())).await;
+        let manifest = json!({ "schemaVersion": 2, "mediaType": kind("manifest"), "layers": [],
+            "config": part("config", &config) })
+        .to_string();
+        let mut only = part("manifest", &manifest);
+        only["platform"] = platform;
+        let index = json!({ "schemaVersion": 2, "mediaType": kind("index"), "manifests": [only] });
+        for (what, name, text) in
+            [("manifest", &*digest(&manifest), manifest), ("index", tag, index.to_string())]
+        {
+            let put = client.put(format!("{base}/manifests/{name}"));
+            send(put.header("Content-Type", kind(what)).body(text)).await;
+        }
+        format!("{}/{image}", self.address)
     }
 
     /// Runs `docker` with the login, if there is one.

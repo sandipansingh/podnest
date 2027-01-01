@@ -9,6 +9,8 @@ use podnest_core::{Error, Result};
 use podnest_integrations::network::{Place, Reach, Unreachable, place};
 use tokio::{net::lookup_host, time::Instant};
 
+use crate::servers::processor::chip;
+
 /// Registries that many people use. Whoever publishes an image there cannot choose where Docker is
 /// sent to sign in. The image itself can still name other addresses for its layers. Docker may ask
 /// those, but it keeps nothing that does not match the image's own checksums.
@@ -107,6 +109,24 @@ pub fn without_answer(error: Error, image: &str) -> Error {
         )),
         error => error,
     }
+}
+
+/// Whether the image exists, but not for the processor that was asked for. Docker and the builder say
+/// "not found" in the same line.
+pub fn is_for_others(reason: &str) -> bool {
+    ["no matching manifest for", "no match for platform"].iter().any(|text| reason.contains(text))
+}
+
+/// The error for that. `platform` is the one of the server that runs the image.
+pub fn for_others(image: &str, platform: Option<&str>) -> Error {
+    let chip = platform.map(|platform| format!(", {}", chip(platform))).unwrap_or_default();
+    Error::invalid(
+        "image",
+        format!(
+            "The image \"{image}\" has no version for this server's processor{chip}. Choose another \
+             version or image, or a server with another processor."
+        ),
+    )
 }
 
 /// The pauses before a registry that is only busy is asked again.
@@ -318,6 +338,22 @@ mod tests {
         for host in ["evil.example", "lan.evil.example", "evil-lan.example", "10.1"] {
             assert!(!is_local(host), "{host}");
         }
+    }
+
+    #[test]
+    fn an_image_for_another_processor_is_known_by_the_words_about_it() {
+        for reason in [
+            "no matching manifest for linux/arm64/v8 in the manifest list entries",
+            "no matching manifest for linux/arm64/v8 in the manifest list entries: no match for \
+             platform in manifest: not found",
+            "failed to resolve source metadata for docker.io/a/b:1: no match for platform in \
+             manifest: not found",
+        ] {
+            assert!(is_for_others(reason), "{reason}");
+        }
+        assert!(!is_for_others("manifest for a/b:1 not found: manifest unknown"));
+        let error = for_others("a/b:1", Some("linux/arm64")).public_message();
+        assert!(error.contains("this server's processor, ARM (arm64). "), "{error}");
     }
 
     #[test]

@@ -695,9 +695,7 @@ impl Host for LocalHost {
     }
 
     async fn platform(&self) -> Result<Option<String>> {
-        let docker = self.docker().await?.version().await;
-        let docker = docker.map_err(|error| explain(error, "server"))?;
-        Ok(docker.os.zip(docker.arch).map(|(os, arch)| format!("{os}/{arch}")))
+        platform_of(self.docker().await?).await
     }
 
     async fn gpus(&self) -> Result<ServerGpus> {
@@ -1031,6 +1029,11 @@ async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
     }
 }
 
+async fn platform_of(docker: &Docker) -> Result<Option<String>> {
+    let version = docker.version().await.map_err(|error| explain(error, "server"))?;
+    Ok(version.os.zip(version.arch).map(|(os, arch)| format!("{os}/{arch}")))
+}
+
 /// Downloads an image, even if there is one with this name already.
 async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
     let has_login = login.is_some();
@@ -1070,6 +1073,10 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
     if registry::is_limit(&reason) {
         tracing::warn!("{image} could not be downloaded: {reason}");
         return Err(registry::limited(image, has_login));
+    }
+    if registry::is_for_others(&reason) {
+        let platform = platform_of(docker).await.unwrap_or_default();
+        return Err(registry::for_others(image, platform.as_deref()));
     }
     // Docker 28 says the last one when a private registry of one's own gets no login.
     let unknown = ["not found", "pull access denied", "no basic auth credentials"]
