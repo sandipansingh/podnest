@@ -729,8 +729,9 @@ impl Inner {
     ) -> Error {
         if self.ran_out_of_memory(began).await {
             return failed(format!(
-                "The build needed more memory than its limit of {} MB. Raise the limit, or build \
-                 on GitHub.",
+                "The build needed more memory than its limit of {} MB. Raise \
+                 \"Memory for a build\" in the settings of the server, or build on a build server \
+                 or on GitHub.",
                 req.memory_mb
             ));
         }

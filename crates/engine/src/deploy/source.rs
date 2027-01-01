@@ -18,7 +18,7 @@ use podnest_integrations::{
     network::Reach,
     registries::{ImageRegistry, Login, login_for, registry_of},
 };
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -142,7 +142,15 @@ async fn take_from(
 ) -> Result<Option<u16>> {
     match registry::check(image, reach).await? {
         Way::Docker => host.take_image(image, login, name).await,
-        Way::Builder => take_with_builder(&engine.builder, host, image, login, name).await,
+        Way::Builder => {
+            // Dropping the download ends it.
+            let taken = take_with_builder(&engine.builder, host, image, login, name);
+            timeout(registry::LONGEST_DOWNLOAD, taken).await.unwrap_or_else(|_| {
+                let message =
+                    format!("The image \"{image}\" could not be downloaded within 30 minutes.");
+                Err(Error::invalid("image", message))
+            })
+        }
     }
 }
 

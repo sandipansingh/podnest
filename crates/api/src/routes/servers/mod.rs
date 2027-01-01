@@ -15,6 +15,7 @@ use podnest_actions::{
         AddServer, CheckServer, Credentials, DeleteServer, ServerRef, TrustNewKey, UpdateServer,
         check_group, fingerprint,
     },
+    areas::teams::given,
     instance_team,
 };
 use podnest_core::{Error, Result, Secret};
@@ -63,6 +64,10 @@ pub struct Server {
     /// `run`, `build` or both.
     pub roles: Vec<String>,
     pub builds_at_once: i64,
+    /// Memory for one build. Empty means half of the server's, at least 1024 and at most 8192.
+    pub build_memory_mb: Option<i64>,
+    /// After this, a build is stopped. Empty means 60.
+    pub build_minutes: Option<i64>,
     /// `waiting` until it was checked, then `online` or `offline`.
     pub status: String,
     pub last_seen_at: Option<i64>,
@@ -80,6 +85,8 @@ impl From<servers::Model> for Server {
             username: row.username,
             roles: serde_json::from_value(row.roles.0).unwrap_or_default(),
             builds_at_once: row.builds_at_once,
+            build_memory_mb: row.build_memory_mb,
+            build_minutes: row.build_minutes,
             status: row.status,
             last_seen_at: row.last_seen_at,
         }
@@ -289,6 +296,14 @@ pub struct EditServer {
     pub username: Option<String>,
     pub roles: Option<Vec<String>>,
     pub builds_at_once: Option<i64>,
+    /// Between 256 and 1048576. `null` goes back to half of the server's memory
+    #[serde(default, deserialize_with = "given")]
+    #[schema(value_type = Option<i64>)]
+    pub build_memory_mb: Option<Option<i64>>,
+    /// Between 1 and 1440. `null` goes back to an hour
+    #[serde(default, deserialize_with = "given")]
+    #[schema(value_type = Option<i64>)]
+    pub build_minutes: Option<Option<i64>>,
 }
 
 /// Change a server. After a new address, port or user it must be checked again
@@ -310,6 +325,8 @@ async fn change(
         username: edit.username,
         roles: edit.roles,
         builds_at_once: edit.builds_at_once,
+        build_memory_mb: edit.build_memory_mb,
+        build_minutes: edit.build_minutes,
     };
     caller.change(&state, plan, action).await
 }

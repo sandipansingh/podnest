@@ -62,8 +62,6 @@ pub(crate) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
-/// A registry that sends very slowly must not block a server's deploys.
-const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 /// Docker answers only after it has read a whole image.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Stops an app that starts processes without end. Real apps stay far below.
@@ -1104,7 +1102,7 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
             }
         }
     };
-    let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
+    let Ok(result) = tokio::time::timeout(registry::LONGEST_DOWNLOAD, progress).await else {
         return Err(refused(image, "could not be downloaded within 30 minutes."));
     };
     let Err(error) = result else { return Ok(()) };

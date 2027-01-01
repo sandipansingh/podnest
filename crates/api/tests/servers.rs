@@ -34,11 +34,13 @@ async fn a_server_is_added_changed_deleted_and_brought_back() {
         assert_eq!((&server["fingerprint"], &server["problem"]), (&Value::Null, &Value::Null));
         assert!(!server.to_string().contains("PRIVATE KEY"));
 
-        let edit = json!({ "name": "Paris", "port": 2222, "builds_at_once": 3 });
+        let edit = json!({ "name": "Paris", "port": 2222, "builds_at_once": 3, "build_memory_mb": 3000, "build_minutes": 90 });
         web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
         let server = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
         assert_eq!((&server["name"], &server["port"]), (&json!("Paris"), &json!(2222)));
         assert_eq!(server["builds_at_once"], 3);
+        let edit = json!({ "build_minutes": null });
+        web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
 
         let done = web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
         web.call(&owner, &format!("GET {one}"), Value::Null).await.fails(404, "not_found");
@@ -46,6 +48,8 @@ async fn a_server_is_added_changed_deleted_and_brought_back() {
         web.call(&owner, &undo, Value::Null).await.is(200);
         let back = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
         assert_eq!(back["public_key"], server["public_key"]);
+        assert_eq!((&server["build_memory_mb"], &server["build_minutes"]), (&json!(3000), &json!(90)));
+        assert_eq!((&back["build_memory_mb"], &back["build_minutes"]), (&json!(3000), &Value::Null));
     })
     .await;
 }
