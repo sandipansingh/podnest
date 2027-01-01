@@ -76,6 +76,18 @@ Your team is told once that a plan fails, and again when this plan works. Anothe
 hand does not count.
 Set up notifications to get that message.
 
+### Hear of it when the whole server is down
+
+If the server itself is down, Podnest cannot tell you that backups stopped. Another service can. From
+version 0.1.5-preview.9:
+
+1. Make a check at a service such as healthchecks.io, Cronitor or Uptime Kuma, and copy its address.
+2. Open the plan and paste it under **Address to call after each good backup**.
+
+Podnest then calls this address with a GET request after each good backup of this plan. If a call is
+missing, the other service tells you. Podnest tries the call three times. If it does not get through,
+the backup is still good. Podnest keeps the address like a password and never shows it again.
+
 ## Before each new version of an app
 
 In an app's settings, turn on **Save the database before each new version**. Podnest looks for the
