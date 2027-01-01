@@ -199,17 +199,19 @@ pub(crate) async fn own_domains(
     Ok(sites)
 }
 
-/// The addresses below the apps domain. Every page has one, also if it has a domain too.
-pub(crate) async fn addresses(
+/// The addresses below the apps domain, or below the base domain of the project: `base` says which.
+/// Every page has one, also if it has a domain too.
+pub(crate) async fn addresses<'a>(
     engine: &Engine,
     server_id: &str,
     guards: &Guards,
+    base: impl Fn(&services::Model) -> Option<&'a str>,
 ) -> Result<Vec<Site>> {
-    let Some(apps_domain) = &engine.config.apps_domain else { return Ok(Vec::new()) };
     let mut sites = Vec::new();
     for (service, deploy) in seen_at(engine, server_id).await? {
+        let Some(domain) = base(&service) else { continue };
         let webs = pages(&deploy);
-        for (web, host) in webs.iter().zip(page_addresses(&service.slug, apps_domain, &webs)) {
+        for (web, host) in webs.iter().zip(page_addresses(&service.slug, domain, &webs)) {
             if let Some(host) = host {
                 let to = target(&service, &deploy, web);
                 let below = below(&service, &deploy, &webs, web);
