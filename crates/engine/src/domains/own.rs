@@ -69,7 +69,7 @@ pub async fn check(engine: &Engine, names: &OwnDomains) -> Result<Vec<OwnName>> 
             names.dashboard, names.apps
         )));
     }
-    let server = Server::find(engine, LOCAL_SERVER, false).await?;
+    let server = Server::find(engine, LOCAL_SERVER, std::iter::empty(), false).await?;
     let any = format!("{ANY}{}", names.apps);
     let (dashboard, apps) = tokio::join!(server.own(&names.dashboard), server.own(&any));
     Ok(vec![dashboard, apps])
