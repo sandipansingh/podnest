@@ -6,7 +6,7 @@
 #   ./second-server.sh report        # what it found so far
 #   ./second-server.sh start 7 9     # only these steps again. 1 and 2 must have passed before. Same settings in front
 #   ./second-server.sh remove        # step 12, when nobody needs B in Podnest any more. Same settings in front
-#   ./second-server.sh mend          # gives A its line to B back at once. It also comes back by itself after 10 minutes
+#   ./second-server.sh mend          # gives A its line to B back at once. It also comes back by itself after a while
 #
 # It takes about 2 hours and goes on when you close the connection. Everything on B may be lost: the power is cut,
 # and its SSH key is changed. Nothing that was on A before is changed.
@@ -15,8 +15,9 @@
 set -uo pipefail
 trial=/root/podnest-trial dir=/root/podnest-second log=/root/podnest-second/report.txt
 self=$(readlink -f "$0")
-mend() { # takes away only what cut_off() put there
+mend() { # takes away only what cut_off() put there, and its timer, which would end a later cut too early
   local rule
+  systemctl stop 'podnest-second-mend-*.timer' 2>/dev/null
   while read -r rule; do [ -z "$rule" ] || eval "iptables -w -t raw -D $rule"; done < <(iptables -w -t raw -S | grep podnest-second-cut | sed 's/^-A //')
 }
 case ${1:-} in
@@ -42,11 +43,12 @@ if [ "$1" != run ]; then
   name=$("${there[@]}" hostname) || stop "B does not let the key in."
   [ "$(cat /etc/machine-id)" != "$("${there[@]}" cat /etc/machine-id)" ] || stop "B is this server."
   [ "${WIPE:-}" = "$name" ] || stop "Everything on B may be lost. If that is right, add in front: WIPE=$name"
-  if [ ! -e $dir/b ]; then # the first time
+  if [ "$(sed -n 's/^B=//p' $dir/b 2>/dev/null)" != "$B" ]; then # the first time with this B
     "${there[@]}" 'test ! -e /opt/podnest -a ! -e /var/lib/podnest && test -z "$(ls -A /srv 2>/dev/null)" && { ! command -v docker >/dev/null || test -z "$(docker ps -aq)$(docker volume ls -q)"; }' ||
       stop "B is not empty: it has Podnest, or containers, or something to keep."
+    rm -f $dir/saved # the server and the apps of another B
   fi
-  { echo "B=$B"; echo "KEY=$(readlink -f "$KEY")"; echo "ROWS=${ROWS:-6000000}"; echo "AWAY=${AWAY:-300}"; } >$dir/b
+  { echo "B=$B"; printf 'KEY=%q\n' "$(readlink -f "$KEY")"; echo "ROWS=${ROWS:-6000000}"; echo "AWAY=${AWAY:-300}"; printf 'name=%q\n' "$name"; } >$dir/b
   steps=(1 2 3 4 5 6 7 8 9 10 11); [ $# = 1 ] || steps=("${@:2}"); [ "$1" != remove ] || steps=(12)
   cp "$self" $dir/run.sh
   systemctl reset-failed podnest-second 2>/dev/null
@@ -59,13 +61,15 @@ fi
 . $trial/choices; . $dir/b; touch $dir/saved; . $dir/saved
 dashes=${B//./-}
 trusted="with a certificate that is trusted"; [ "$TLS" != internal ] || trusted="over HTTPS, and nobody checked its certificate"
-say() { echo "$(date +%T) $*" | tee -a $log; }
-check() { local what=$1; shift
-  if "$@" >$dir/check 2>&1; then say "  ok    $what"; else say "  FAIL  $what"; cut -c1-400 $dir/check | tail -12 | sed 's/^/                  /' | tee -a $log; return 1; fi; }
-is() { [ "$1" = "$2" ] || { echo "got: $1"; echo "expected: $2"; return 1; }; }
-keep() { declare -p "$1" >>$dir/saved; }
 setting() { sed -n "s/^$1=//p" /opt/podnest/.env; }
 domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN)
+# The report may be shown to others, so it holds no address and no name of the two servers.
+write() { sed -uE "s/$domain/<dashboard>/g; s/$apps/<apps>/g; s/[0-9]{1,3}([.-][0-9]{1,3}){3}/<address>/g; s/\b($(hostname)|$name)\b/<server>/g" | tee -a $log; }
+say() { echo "$(date +%T) $*" | write; }
+check() { local what=$1; shift
+  if "$@" >$dir/check 2>&1; then say "  ok    $what"; else say "  FAIL  $what"; cut -c1-400 $dir/check | tail -12 | sed 's/^/                  /' | write; return 1; fi; }
+is() { [ "$1" = "$2" ] || { echo "got: $1"; echo "expected: $2"; return 1; }; }
+keep() { declare -p "$1" >>$dir/saved; }
 # The public way in, with the certificate checked. Only played servers have no real one.
 get() { # address, name, more
   if [ "$TLS" = internal ]; then curl -ksS -m 20 --noproxy "$2" --resolve "$2:443:$1" "${@:3}"; else curl -sS -m 20 "${@:3}"; fi; }
@@ -96,6 +100,7 @@ new_service() { # name of the variable that keeps its ID, text of the order. It 
   [ -n "${!1}" ] || { cat $dir/answer; return 1; }; keep "$1"; }
 runs() { # A or B, service: how many of its containers run there
   on "$1" "docker ps -q --filter label=dev.podnest.service=$2 | wc -l"; }
+name_of() { echo "$(call GET "/services/$1" | field slug).$apps"; } # its address on A
 place() { call GET "/services/$1" | field server_id; }
 move() { # service, server, hours that the old server goes on
   ok POST "/services/$1/move" "{\"server_id\":\"$2\",\"old_server_hours\":$3}" || return
@@ -107,13 +112,15 @@ move() { # service, server, hours that the old server goes on
 messages() { grep -c "\"event\":\"$1\"" $trial/messages 2>/dev/null; }
 
 cut_off() { # A hears and tells B nothing, also over open connections. Other ways into both servers stay open
-  systemd-run -q --on-active=600 --unit="podnest-second-mend-$(date +%s)" /bin/bash $dir/run.sh mend
+  systemd-run -q --on-active=$((AWAY + 600)) --unit="podnest-second-mend-$(date +%s)" /bin/bash $dir/run.sh mend
   ssh -o "ControlPath=$dir/ssh/%C" -O exit "root@$B" 2>/dev/null
   iptables -w -t raw -I PREROUTING -s "$B" -m comment --comment podnest-second-cut -j DROP
   iptables -w -t raw -I PREROUTING -d "$B" -m comment --comment podnest-second-cut -j DROP
   iptables -w -t raw -I OUTPUT -d "$B" -m comment --comment podnest-second-cut -j DROP
   say "        A cannot reach B from now on"; }
-joined() { mend; say "        A can reach B again"; }
+joined() {
+  check "the line was cut until now" is "$(iptables -w -t raw -S | grep -c podnest-second-cut)" 3
+  mend; say "        A can reach B again"; }
 
 cat >$dir/visit.py <<'T'
 # visit.py ADDRESS NAME TIMES-A-SECOND FILE TLS: visits a page until it is stopped. Each visit is a new connection.
@@ -177,7 +184,7 @@ step_1() { say "== 1 Add B to Podnest"
   local start; start=$(date +%s)
   check "a check is ordered" ok POST "/servers/$second/check"
   check "B is online" becomes online 900 server
-  say "        that took $(($(date +%s) - start)) s"; call GET "/servers/$second" | grep -o '"problem":"[^"]*"' | tee -a $log
+  say "        that took $(($(date +%s) - start)) s"; call GET "/servers/$second" | grep -o '"problem":"[^"]*"' | write
   check "Podnest shows the SSH key that B really has" is "$(call GET "/servers/$second" | field fingerprint)" "$(on B 'for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf $key; done' | grep -F "$(call GET "/servers/$second" | field fingerprint)" | awk '{ print $2; exit }')"
   check "Docker runs on B: $(on B 'docker version -f "{{.Server.Version}}"' 2>&1)" on B 'docker ps'
   check "Caddy runs on B" is "$(on B 'docker inspect -f "{{.State.Running}}" podnest-caddy' 2>&1)" true
@@ -203,7 +210,7 @@ step_3() { say "== 3 A new version on B, with visitors"
   sleep 20; visits_end; check "no visit was lost" none_lost; }
 
 step_4() { say "== 4 The built app moves from B to A and back, with visitors"
-  local now free; now=$(page "$B" "$(at_b built)") free=built.$apps
+  local now free; now=$(page "$B" "$(at_b built)") free=$(name_of "$built")
   visit "$B" "$(at_b built)"; sleep 3
   check "it moves from B to A" move "$built" srv_local 1
   sleep 10; visits_end; check "no visitor of B was lost" none_lost
@@ -250,17 +257,18 @@ step_7() { say "== 7 One app on both servers"
   copy() { call GET "/services/$both/servers" | field state; }
   check "its copy on B runs" becomes running 300 copy
   voices() { awk '$3 == 200 { print $4 }' $dir/visits | sort | uniq -c | awk '{ printf "%s%d", (NR > 1 ? " and " : ""), $1 } END { print "" }'; }
-  becomes 200 120 get 127.0.0.1 "both.$apps" -o /dev/null -w '%{http_code}' "https://both.$apps/" >/dev/null
-  visit 127.0.0.1 "both.$apps"; sleep 15; visits_end; say "        the copies answered $(voices) visits"
+  local free; free=$(name_of "$both")
+  becomes 200 120 get 127.0.0.1 "$free" -o /dev/null -w '%{http_code}' "https://$free/" >/dev/null
+  visit 127.0.0.1 "$free"; sleep 15; visits_end; say "        the copies answered $(voices) visits"
   check "both copies answer" grep -q and <(voices)
   check "no visit was lost" none_lost
-  visit 127.0.0.1 "both.$apps"; sleep 5; local at; at=$(date +%s.%N); cut_off; sleep 60; visits_end
+  visit 127.0.0.1 "$free"; sleep 5; local at; at=$(date +%s.%N); cut_off; sleep 60; visits_end
   say "        the last visit that was lost began $(lost 0 99999 | awk -v at="$at" '{ last = $1 - at } END { printf "%.1f", last }') s after the cut"
   check "from 10 s after the cut on, no visit was lost" none_lost "$(awk -v at="$at" 'BEGIN { printf "%.3f", at + 10 }')"
   check "Podnest says that the copy on B is away" becomes away 120 copy
   joined
   check "the copy on B takes part again" becomes running 300 copy
-  visit 127.0.0.1 "both.$apps"; sleep 15; visits_end; say "        the copies answered $(voices) visits"
+  visit 127.0.0.1 "$free"; sleep 15; visits_end; say "        the copies answered $(voices) visits"
   check "both copies answer again" grep -q and <(voices)
   check "the app goes back to one server" ok PUT "/services/$both/servers" '{"server_ids":[]}'
   check "it is gone from B" becomes 0 300 runs B "$both"; }
@@ -271,7 +279,7 @@ step_8() { say "== 8 B builds an app for A"
   check "its deploy is done" becomes ready 600 deploy_state "$new"
   check "B built it" grep -qF "B builds this version" <(call GET "/deploys/$new/logs" 2>&1)
   check "it runs on A" is "$(runs A $elsewhere) $(runs B $elsewhere)" "1 0"
-  check "and visitors see it" becomes elsewhere 120 page 127.0.0.1 "elsewhere.$apps"; }
+  check "and visitors see it" becomes elsewhere 120 page 127.0.0.1 "$(name_of "$elsewhere")"; }
 
 step_9() { say "== 9 B is away for $AWAY s"
   local lost_before back_before; lost_before=$(messages server.lost) back_before=$(messages server.back)
@@ -287,7 +295,7 @@ step_9() { say "== 9 B is away for $AWAY s"
   on B 'systemctl stop podnest-visitor; cat /tmp/visits' >$dir/visits
   say "        on B: $(wc -l <$dir/visits) visits"; check "no visitor of B noticed" none_lost
   check "one message says that B is away, and one that it is back" is "$(($(messages server.lost) - lost_before)) $(($(messages server.back) - back_before))" "1 1"
-  grep -E '"event":"server\.(lost|back)"' $trial/messages | tail -n 2 | grep -o '"text":"[^"]*"' | sed 's/^/                  /' | tee -a $log; }
+  grep -E '"event":"server\.(lost|back)"' $trial/messages | tail -n 2 | grep -o '"text":"[^"]*"' | sed 's/^/                  /' | write; }
 
 step_10() { say "== 10 A hard restart of B, while A cannot help"
   local boot now; boot=$(on B 'cat /proc/sys/kernel/random/boot_id; docker inspect -f "{{.State.StartedAt}}" podnest-caddy' | tr '\n' ' ')
@@ -332,13 +340,13 @@ refused_or_useless() { # Podnest then waits for a machine with that key. This B 
 step_12() { say "== 12 B goes"
   check "B cannot go while an app is there" refused DELETE "/servers/$second"; say "        it says: $(field message <$dir/answer)"
   # Those in the bin still belong to their server for 7 days. So they move to A before.
-  check "the first app moves to A" move "$ready" srv_local 0
-  check "the second too" move "$built" srv_local 0
+  [ -z "${ready:-}" ] || check "the first app moves to A" move "$ready" srv_local 0
+  [ -z "${built:-}" ] || check "the second too" move "$built" srv_local 0
   gone() { ok DELETE "/servers/$second" >/dev/null && echo yes; }
-  check "then B goes" becomes yes 300 gone
-  local one; for one in $ready $built $stored $both $elsewhere; do ok DELETE "/services/$one" || true; done
+  check "then B goes" becomes yes 300 gone && rm -f $dir/b $dir/saved
+  local one; for one in ${ready:-} ${built:-} ${stored:-} ${both:-} ${elsewhere:-}; do ok DELETE "/services/$one" || true; done
   say "        what stays on B: containers: $(on B 'docker ps -a --format "{{.Names}}"' | tr '\n' ' '), volumes: $(on B 'docker volume ls -q' | wc -l), images: $(on B 'docker images -q' | wc -l), networks: $(on B 'docker network ls --format "{{.Name}}"' | grep podnest | tr '\n' ' '), $(on B 'ls -d /var/lib/podnest* /run/podnest* /usr/local/lib/podnest /etc/systemd/system/podnest* 2>/dev/null' | tr '\n' ' ')and the line in authorized_keys"
-  rm -f $dir/known; }
+  rm -f $dir/known $dir/header; }
 
 mend; systemctl start podnest-trial-messages
 for step in "${@:2}"; do
