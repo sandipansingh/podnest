@@ -64,7 +64,8 @@ until somebody changes the preview settings.
 - **A button.** **Make a preview** makes one of a branch, also while previews are off. It follows each
   push until the branch is deleted or somebody removes it. If the branch gets a pull request, the preview
   goes on with that one and ends with it. If it cannot be made, the tab says why.
-- **The API.** `POST /services/{id}/previews` with `{ "branch": "feature/search" }` does the same.
+- **The API.** `POST /services/{id}/previews` with `{ "branch": "feature/search" }` does the same. It needs the
+  rights to make services and to deploy.
 
 A pull request from a fork still waits for an approval, with the label too.
 
@@ -79,7 +80,7 @@ then asks for the preview:
 - `DELETE /services/{id}/previews/pull-requests/12` closes it. Without that, it is closed after `days`
   without another call: 1 to 90, and 14 if it is left out.
 - Only the tag can be chosen. The name of the image always stays the app's own (`with_tag`).
-- The API key needs the right to make services. For a private registry it must also be allowed to read
+- The API key needs the rights to make services and to deploy. For a private registry it must also be allowed to read
   that connection, as for changing the image by hand.
 - Such a preview gets the env vars of the app, and nobody approves it: whoever can push the image and has
   the key decides what runs. So the CI job must not run for forks.

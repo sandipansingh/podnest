@@ -64,6 +64,8 @@ curl --fail -X POST https://deploy.example.com/api/v1/services/<app ID>/previews
 
 - Call it again after each push. The preview then gets the newest image, also if the tag is the same.
 - Only the tag changes. It is always the image of the app itself.
+- The API key needs the rights to make services and to deploy. For a private registry, it also needs the
+  right to see connections.
 - When the pull request is closed, remove the preview:
   `curl -X DELETE .../services/<app ID>/previews/pull-requests/12` with the same key.
 - If nobody calls for 14 days, Podnest removes it. Add `"days": 30` to choose another number, up to 90.

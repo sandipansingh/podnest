@@ -1,6 +1,8 @@
 //! Looks whether a pull request changes what an app watches, before it gets a preview. Only for apps
 //! that want this: several of them can come from one repository.
 
+use std::time::Duration;
+
 use podnest_actions::{
     Actor,
     areas::{
@@ -10,6 +12,7 @@ use podnest_actions::{
 };
 use podnest_core::{OrInternal, Result};
 use podnest_db::queue::{Job, JobKind};
+use tokio::time::timeout;
 
 use crate::{
     Engine,
@@ -20,6 +23,9 @@ use crate::{
 
 /// Large hosts take a moment until every one of their machines knows a new commit.
 const AGAIN_MS: [i64; 2] = [3_000, 10_000];
+
+/// All of one look. The jobs of other teams wait for the same few places.
+const LONGEST: Duration = Duration::from_secs(2 * 60);
 
 inventory::submit! {
     Handler {
@@ -41,15 +47,16 @@ async fn look(engine: &Engine, job: Job) -> Result<()> {
         return Ok(());
     }
     if wanted.only_touched && !source.watch_paths.is_empty() {
-        match touches(engine, &found, &source, &job).await {
-            Ok(true) => {}
-            Ok(false) => return Ok(()),
-            Err(error) => {
+        // One preview too many is better than one that is missing.
+        match timeout(LONGEST, touches(engine, &found, &source, &job)).await {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => return Ok(()),
+            Err(_) => tracing::warn!("comparing pull request {} took too long", job.pull.number),
+            Ok(Err(error)) => {
                 if let Some(wait) = AGAIN_MS.get(job.tries) {
                     let at = engine.cx.clock.now_ms() + wait;
                     return job.again(&engine.cx, &id, at).await;
                 }
-                // One preview too many is better than one that is missing.
                 tracing::warn!("could not compare pull request {}: {error}", job.pull.number);
             }
         }
