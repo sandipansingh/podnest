@@ -344,7 +344,7 @@ function RestartPart(props: Props & { name: string }) {
   if (!can('services.restart', placeOf(props))) return null
   return (
     <>
-      <Button look="plain" aria-label={`Restart ${name}`} onClick={() => setAsking(true)}>
+      <Button look="warn-soft" aria-label={`Restart ${name}`} onClick={() => setAsking(true)}>
         Restart
       </Button>
       {asking && (
