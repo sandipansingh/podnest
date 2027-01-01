@@ -8,7 +8,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
     compose::{Project, Stack, Web, project_path},
     crons::CronSpec,
-    databases::Limits,
+    databases::{Limits, version_of},
     imports::{
         Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
         MountKind, What, asks_for_login, list_volumes,
@@ -899,6 +899,7 @@ fn database(row: &Row) -> FoundService {
         same => (same, kind.image),
     };
     let (version, image) = version(image, official);
+    let version = version_of(engine, image.as_deref(), version);
     let (memory, cpu_milli) = limits(row, 64, &mut notes);
     let memory_mb = memory.unwrap_or(Limits::default().memory_mb);
     let there = |field: &str| row.text(field).is_some();

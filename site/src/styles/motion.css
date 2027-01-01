@@ -1,0 +1,53 @@
+/* Answers to a click and small movements outside the docs. Only transform, scale and opacity change here,
+   because a weak phone can move those without drawing the page again. Nothing runs while nobody does anything. */
+@media (prefers-reduced-motion: no-preference) {
+  /* What can be pressed goes down a little, at once, and comes back softly. */
+  .btn { transition: background 0.15s, border-color 0.15s, color 0.15s, scale 0.25s var(--out); }
+  button.bay { transition: background 0.2s, box-shadow 0.2s, scale 0.35s var(--out); }
+  .reel-top button, .kinds button, .command button, .burger, .also a, .bricks a, .service { transition: background 0.2s, border-color 0.2s, box-shadow 0.2s, color 0.15s, scale 0.3s var(--out); }
+  :is(.btn, button.bay, .reel-top button, .kinds button, .also a):active { scale: 0.96; transition-duration: 0.08s; }
+  :is(.command button, .burger):active { scale: 0.88; transition-duration: 0.08s; }
+  :is(.bricks a, .service):active { scale: 0.985; transition-duration: 0.08s; }
+
+  /* Sparks when an app goes live. scripts/sparks.ts makes them and takes them away again. */
+  .spark { position: absolute; z-index: 1; bottom: 30%; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 9px; background: var(--glow, var(--tone-green)); pointer-events: none; }
+
+  /* A light passes over the main button. */
+  .btn.solid { position: relative; overflow: hidden; }
+  .btn.solid::after { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, #0000001f 50%, transparent 65%); transform: translateX(-100%); pointer-events: none; }
+  @media (hover: hover) {
+    .btn.solid:hover::after { transform: translateX(100%); transition: transform 0.6s var(--out); }
+    .drop-grid .tile .icon { transition: transform 0.3s var(--out); } .drop-grid a:hover .tile .icon { transform: scale(1.15); }
+    .marks span { transition: background 0.4s, color 0.4s, box-shadow 0.4s, translate 0.3s var(--out); } .marks span:hover { translate: 0 -3px; }
+  }
+
+  /* The chosen tool: the white ground slides to it, and its file comes in line by line. */
+  .said { position: relative; isolation: isolate; }
+  .said-ground { position: absolute; z-index: -1; top: 0; left: 0; border-radius: 0.22em; background: var(--text); transform-origin: 0 0; }
+  .said.slides [aria-selected='true'] { background: transparent; box-shadow: none; }
+  .js .sheet .line { display: inline-block; animation: line-in 0.4s var(--out) both; }
+  .sheet .line:nth-child(n + 3) { animation-delay: 40ms; } .sheet .line:nth-child(n + 5) { animation-delay: 80ms; } .sheet .line:nth-child(n + 7) { animation-delay: 120ms; }
+  .sheet .line:nth-child(n + 9) { animation-delay: 160ms; } .sheet .line:nth-child(n + 11) { animation-delay: 200ms; } .sheet .line:nth-child(n + 13) { animation-delay: 240ms; }
+
+  /* The menu of a phone comes down, and its button turns into a cross. */
+  .phone-menu { animation: menu-in 0.25s var(--out); }
+  .burger path { transform-origin: 12px 12px; transition: transform 0.3s var(--out), opacity 0.15s; }
+  .burger[aria-expanded='true'] path:nth-child(1) { transform: rotate(45deg) translateY(7px); }
+  .burger[aria-expanded='true'] path:nth-child(2) { transform: scaleX(0); opacity: 0; }
+  .burger[aria-expanded='true'] path:nth-child(3) { transform: rotate(-45deg) translateY(-7px); }
+
+  /* What comes in side by side does so one after another. */
+  .js :is(.facts, .bricks) > [data-in]:nth-child(even) { transition-delay: 70ms; }
+  .js .stairs > [data-in] { transition-delay: calc(var(--i) * 70ms); }
+
+  /* The pages of the dashboard step forward as they come to the middle. The browser does this without a script.
+     Where it cannot, they stand still. */
+  @supports (animation-timeline: view(inline)) {
+    .reel img { animation: step-forward linear both; }
+    /* A rule of its own: together, the build joins both into one line that no browser understands. */
+    .reel figure img { animation-timeline: view(inline); }
+  }
+}
+@keyframes line-in { from { opacity: 0; transform: translateX(-8px); } }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes step-forward { 0%, 8% { opacity: 0.45; transform: scale(0.93); } 42%, 62% { opacity: 1; transform: none; } 100% { opacity: 0.45; transform: scale(0.93); } }

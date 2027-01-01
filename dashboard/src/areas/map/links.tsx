@@ -16,6 +16,8 @@ export function ItemLink(props: {
       to="."
       search={(now: object) => ({ ...now, open: item.id })}
       title={item.name}
+      // Or the browser drags the address instead of the card.
+      draggable={false}
       className={className}
       onFocus={() => focus?.(true)}
       onBlur={() => focus?.(false)}

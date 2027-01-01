@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { ApiError, api, client } from '../../api/client'
@@ -32,6 +32,7 @@ export default function NewCompose() {
   const { projectId = '' } = useParams({ strict: false })
   const project = api.useQuery('get', '/projects/{id}', { params: { path: { id: projectId } } })
   const environments = useEnvironments(projectId)
+  const { environment } = useSearch({ strict: false }) as { environment?: string }
   const can = useCan()
   return (
     <Load query={project}>
@@ -40,7 +41,11 @@ export default function NewCompose() {
           <Trail
             steps={[
               { to: '/projects', title: 'Projects' },
-              { to: `/projects/${inside.id}`, title: inside.name },
+              {
+                to: `/projects/${inside.id}`,
+                title: inside.name,
+                ...(environment && { search: { environment } }),
+              },
             ]}
           />
           <Screen title="New Compose project">
@@ -53,7 +58,7 @@ export default function NewCompose() {
                 return allowed.length === 0 ? (
                   <Empty>Your role does not allow new Compose projects here.</Empty>
                 ) : (
-                  <NewForm project={inside} environments={allowed} />
+                  <NewForm project={inside} environments={allowed} chosen={environment} />
                 )
               }}
             </Load>
@@ -70,7 +75,14 @@ const MORE = [...REPOSITORY.slice(1), 'web', 'registries', 'base_images', ...SET
 /** The project is there. Its deploy or its deploy key did not work if there is `failed`. */
 type Made = { id: string; failed?: unknown; needsKey?: boolean }
 
-function NewForm({ project, environments }: { project: Project; environments: Environment[] }) {
+type FormProps = {
+  project: Project
+  environments: Environment[]
+  /** The ID of the environment that the person came from. */
+  chosen: string | undefined
+}
+
+function NewForm({ project, environments, chosen }: FormProps) {
   const git = useGit(project)
   const [kind, setKind] = useState<'paste' | 'git'>(git.cameBack ? 'git' : 'paste')
   const [pages, setPages] = useState<PageRow[]>([])
@@ -175,7 +187,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
       <Card>
         <Field label="Name" name="name" required error={error} />
         {environments.length > 1 && (
-          <Select label="Environment" name="environment_id">
+          <Select label="Environment" name="environment_id" defaultValue={chosen}>
             {environments.map((environment) => (
               <option key={environment.id} value={environment.id}>
                 {environment.name}
@@ -219,7 +231,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
           <>
             <Repository
               project={project}
-              here={`/compose/new/${project.id}`}
+              here={`/compose/new/${project.id}${chosen ? `?environment=${chosen}` : ''}`}
               git={git}
               error={error}
             />
