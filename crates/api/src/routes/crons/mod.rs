@@ -1,5 +1,7 @@
 //! Scheduled jobs of services, and of the servers themselves.
 
+mod all;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -33,6 +35,7 @@ use crate::{
 
 pub fn routes() -> Routes {
     Routes::new()
+        .read(routes!(all::list))
         .read(routes!(list_in_service))
         .read(routes!(read_in_service))
         .read(routes!(runs_in_service))
