@@ -1,0 +1,8 @@
+name: v6try
+services:
+  engine: { image: "alpine:3", command: [sleep, "9999"], networks: [engine, database], init: true }
+  web: { image: "alpine:3", command: [sleep, "9999"], networks: [database], init: true }
+networks:
+  engine:
+    enable_ipv6: ${PODNEST_IPV6:-false}
+  database: { internal: true }
