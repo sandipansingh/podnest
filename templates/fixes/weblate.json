@@ -2,7 +2,7 @@
   "compose": {
     "services": {
       "weblate": {
-        "mem_limit": "3g"
+        "mem_limit": "4g"
       }
     }
   }
