@@ -148,6 +148,19 @@ fn a_stage_and_the_number_of_copies_come_over() {
 }
 
 #[test]
+fn arguments_for_the_program_of_the_image_come_over() {
+    let fields = json!({
+        "sourceType": "docker", "dockerImage": "cloudflare/cloudflared:1",
+        "args": ["tunnel", "--name", "it's a shop", "run"],
+    });
+    let service = one(fields);
+    let settings = json!(app_of(&service).1);
+    let settings = podnest_actions::areas::services::AppSettings::read(&settings).unwrap();
+    assert_eq!(settings.arguments().unwrap(), ["tunnel", "--name", "it's a shop", "run"]);
+    assert_eq!(settings.start_command, None);
+}
+
+#[test]
 fn a_login_in_the_address_is_taken_out() {
     for (address, clean) in [
         ("https://a:b@git.example.com/x.git", "https://git.example.com/x.git"),

@@ -18,6 +18,8 @@ use crate::{
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Some apps crash until their database is ready.
 const CRASHES_ALLOWED: u32 = 3;
+/// How the reason begins if a new version does not keep running.
+pub(super) const CRASHED: &str = "The app stopped right after it started";
 const LAST_LINES: usize = 10;
 /// An app without a port works if it ran for this long without a break.
 const STEADY: Duration = Duration::from_secs(10);
@@ -191,7 +193,7 @@ pub(crate) async fn explain_crash(
     }
     let killed = code == Some(KILLED);
     let code = code.map_or_else(String::new, |code| format!(" with exit code {code}"));
-    let mut reason = format!("The app stopped right after it started{code}.");
+    let mut reason = format!("{CRASHED}{code}.");
     if killed {
         // Docker does not always say why.
         reason.push_str(&format!(

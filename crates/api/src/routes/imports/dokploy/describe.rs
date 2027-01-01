@@ -238,11 +238,10 @@ fn app(row: &Row, notes: &mut Vec<String>) -> What {
             let command = format!("{command} {}", args.join(" "));
             settings.insert("start_command".to_owned(), json!(command));
         }
-        (None, false) => notes.push(
-            "It had extra arguments for the image's own command, which Podnest cannot add. Write \
-             the whole start command in its settings."
-                .into(),
-        ),
+        (None, false) => {
+            let args: Vec<_> = args.iter().map(|arg| quoted(arg)).collect();
+            settings.insert("start_arguments".to_owned(), json!(args.join(" ")));
+        }
         (None, true) => {}
     }
 

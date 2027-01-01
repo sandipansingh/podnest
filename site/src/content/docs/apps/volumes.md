@@ -30,5 +30,8 @@ app after the first one was deleted.
 
 - Nothing is backed up until you make a backup or a plan.
 - The old and the new version use a volume together for some seconds during a deploy.
+  If your app locks its files, as Prometheus and Gitea do, switch on **Stop the old version first** in
+  its settings. The app is then offline until the new version works. If that one fails, the old
+  version starts again. Earlier versions then only run when you go back to them.
 - If your image does not run as root, a new folder can belong to root, unless the image already has
   that folder.

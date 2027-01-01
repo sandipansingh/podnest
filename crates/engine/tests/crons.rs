@@ -527,6 +527,11 @@ fn an_app_that_only_has_jobs_runs_nothing_in_between() {
         let mut world = World::on(db).await;
         let app = world.app("scripts").await;
         app.set("reach", json!("nobody")).await;
+        // It was a worker before, and that one ends.
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD sleep 600\n")]);
+        let worker = app.deploy().await;
+        assert_eq!(runs(&worker.id), Some(true), "{:?}", worker.reason);
+        app.set("stop_first", json!(true)).await;
         app.set("only_jobs", json!(true)).await;
         app.env("TOKEN", "hunter2-hunter2").await;
         let service = app.id.clone();
@@ -536,7 +541,7 @@ fn an_app_that_only_has_jobs_runs_nothing_in_between() {
         let live = app.deploy().await;
         assert_eq!(live.state, DeployState::Ready, "{:?}", live.reason);
         assert_eq!(app.live().await.as_deref(), Some(&*live.id));
-        assert_eq!(runs(&live.id), None);
+        assert_eq!((runs(&live.id), runs(&worker.id)), (None, Some(false)));
         // Nothing is missing, so nobody starts it or calls it broken.
         assert_eq!(repair(&world.engine).await.unwrap(), Default::default());
 

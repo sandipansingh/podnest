@@ -85,16 +85,28 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           error={error}
         />
         {only_jobs ? (
-          // It means nothing now, and stays for a later change of mind.
-          <input type="hidden" name="start_command" value={settings.start_command ?? ''} />
+          // They mean nothing now, and stay for a later change of mind.
+          <>
+            <input type="hidden" name="start_command" value={settings.start_command ?? ''} />
+            <input type="hidden" name="start_arguments" value={settings.start_arguments ?? ''} />
+          </>
         ) : (
-          <Field
-            label="Start command"
-            name="start_command"
-            defaultValue={settings.start_command ?? ''}
-            hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}.`}
-            error={error}
-          />
+          <>
+            <Field
+              label="Start command"
+              name="start_command"
+              defaultValue={settings.start_command ?? ''}
+              hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}. With several commands joined by ; write exec before the last one. Then the app can finish its work when it is stopped.`}
+              error={error}
+            />
+            <Field
+              label="Arguments for the image’s own program"
+              name="start_arguments"
+              defaultValue={settings.start_arguments ?? ''}
+              hint="Instead of a start command, such as tunnel run. Also works for images without a shell. Names of env vars such as $PORT are not replaced here."
+              error={error}
+            />
+          </>
         )}
         <Field
           label="Command before going live"
@@ -160,6 +172,18 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
+        {only_jobs ? (
+          settings.stop_first && <input type="hidden" name="stop_first" value="on" />
+        ) : (
+          <div className="@xl:col-span-2">
+            <Check
+              label="Stop the old version first"
+              name="stop_first"
+              defaultChecked={settings.stop_first ?? false}
+              hint="For an app that locks its data folder, or that may run only once, such as a chat bot. It is offline until the new version works. If that one fails, the old version starts again."
+            />
+          </div>
+        )}
         {reach === 'public' ? (
           <div className="@xl:col-span-2">
             <UndoOnErrors settings={settings} app={app} />

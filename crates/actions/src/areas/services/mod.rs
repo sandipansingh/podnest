@@ -5,6 +5,7 @@ mod docker;
 mod dockerfile;
 mod settings;
 mod source;
+mod start;
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +50,7 @@ pub use settings::{
     most_copies, only_jobs,
 };
 pub use source::SourceSpec;
+pub use start::start_line;
 
 /// A service with everything around it.
 #[derive(Clone, Debug)]

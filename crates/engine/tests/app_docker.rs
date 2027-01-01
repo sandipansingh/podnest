@@ -15,10 +15,11 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         backups::RESTORE,
-        deploys::{Rollback, UndoDeploy, Waking, wake},
+        deploys::{Rollback, StartApp, StopApp, UndoDeploy, Waking, wake},
         ports::{self, PortProtocol, SetPorts, WantedPort},
         request_logs::SetRequestLogs,
-        volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
+        services::ChangeService,
+        volumes::{AddServerFolder, CreateFile, CreateVolume, DeleteVolume, WriteConfigFile},
     },
 };
 use podnest_core::Secret;
@@ -255,6 +256,135 @@ fn an_app_reads_its_config_file() {
         assert_eq!(app.visit("/").await, (200, "second".into()));
         assert_eq!(runs(&format!("files_{}", app.id)), None);
     }));
+}
+
+/// The shell of Debian and Ubuntu keeps the signal to stop for itself, so the app would be killed.
+#[test]
+fn an_app_with_a_start_command_ends_well() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("worker").await;
+        app.set("reach", json!("nobody")).await;
+        let script = "#!/bin/sh\ntrap 'echo bye; exit 0' TERM\necho \"A=$A in $PWD\"\n\
+                      while :; do sleep 0.1; done\n";
+        let dockerfile = "FROM debian:12-slim\nCOPY --chmod=755 work.sh /srv/work.sh\n";
+        app.push(&[("Dockerfile", dockerfile), ("work.sh", script)]);
+        for (command, says) in [
+            ("/srv/work.sh", "A= in /"),
+            ("A='1 2' sh /srv/work.sh 2>&1", "A=1 2 in /"),
+            ("cd /srv && ./work.sh", "A= in /srv"),
+        ] {
+            app.set("start_command", json!(command)).await;
+            let deploy = app.deploy().await;
+            assert_eq!(deploy.state, DeployState::Ready, "{command}: {:?}", deploy.reason);
+            world.act(StopApp { id: app.id.clone() }).await;
+            let start = Instant::now();
+            world.finish().await;
+            assert!(start.elapsed() < Duration::from_secs(8), "{command}: {:?}", start.elapsed());
+            assert_eq!(docker(&["logs", &deploy.id]), format!("{says}\nbye"), "{command}");
+            world.act(StartApp { id: app.id.clone() }).await;
+            world.finish().await;
+        }
+        // Too much for Podnest to add anything, so it runs as it was written.
+        app.set("start_command", json!("B=2; A=$B; export A; /srv/work.sh | cat")).await;
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+        assert_eq!(docker(&["logs", &deploy.id]), "A=2 in /");
+    });
+}
+
+/// Such as the image of Cloudflare's tunnel.
+#[test]
+fn an_image_without_a_shell_can_get_arguments() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let bare = "FROM scratch\nCOPY --from=busybox:1.37-musl /bin/busybox /busybox\n\
+                    COPY www /www\nENTRYPOINT [\"/busybox\"]\nCMD [\"false\"]\n";
+        app.push(&[("Dockerfile", bare), ("www/index.html", "hello")]);
+        app.set("port", json!(8123)).await;
+        app.set("start_command", json!("/busybox httpd -f")).await;
+        let reason = app.deploy().await.reason.unwrap();
+        assert!(reason.contains("has no shell"), "{reason}");
+
+        let mut change = ChangeService::new(&app.id);
+        change.settings.insert("start_command".into(), json!(null));
+        change.settings.insert("start_arguments".into(), json!("httpd -f -p 8123 -h '/www'"));
+        world.act(change).await;
+        assert_eq!(app.deploy().await.reason, None);
+        assert_eq!(app.visit("/").await, (200, "hello".into()));
+    });
+}
+
+/// As Prometheus and Gitea do it. The lock is free again when the program ends.
+const LOCKS: &str = "exec 9>/data/lock; flock -n 9 || { echo locked; exit 1; }; \
+                     exec httpd -f -p $PORT -h /app/www";
+
+#[test]
+fn an_app_that_locks_its_files_can_stop_the_old_version_first() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        world.act(CreateVolume::new(&app.id, "Data", "/data")).await;
+        app.set("start_command", json!(LOCKS)).await;
+        app.push_text("one");
+        let one = app.deploy().await;
+        assert_eq!(one.reason, None);
+
+        app.push_text("two");
+        let reason = app.deploy().await.reason.unwrap();
+        assert!(reason.contains("locked") && reason.contains("Stop the old version"), "{reason}");
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+
+        app.set("stop_first", json!(true)).await;
+        let two = app.deploy().await;
+        assert_eq!(two.reason, None);
+        assert_eq!(app.visit("/").await, (200, "two".into()));
+        assert_ne!(runs(&one.id), Some(true));
+
+        // One that does not work only takes the place for a moment.
+        app.set("start_command", json!("exit 3")).await;
+        let broken = app.deploy().await;
+        assert!(broken.reason.unwrap().contains("exit code 3"));
+        assert_eq!(app.live().await, Some(two.id.clone()));
+        assert_eq!(app.visit("/").await, (200, "two".into()));
+        assert_eq!(runs(&broken.id), None);
+
+        world.act(Rollback { deploy_id: one.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+        assert_ne!(runs(&two.id), Some(true));
+
+        // Going back paused automatic deploys, so a new one could not stay. Nothing stops for it.
+        app.set("start_command", json!(LOCKS)).await;
+        let waits = app.deploy().await;
+        assert!(waits.reason.unwrap().contains("paused"));
+        assert_eq!(docker(&["inspect", "-f", "{{.RestartCount}}", &one.id]), "0");
+        // A visit to an earlier version starts nothing either.
+        wake(&world.cx, &world.service(&app.id).await, &two.id).await.unwrap();
+        world.finish().await;
+        assert_ne!(runs(&two.id), Some(true));
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+    }));
+}
+
+#[test]
+fn a_script_in_a_config_file_can_be_the_start_command() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let script = "#!/bin/sh\nexec httpd -f -p $PORT -h /app/www\n";
+        world.act(CreateFile::new(&app.id, "Start", "/start.sh", Secret::from(script))).await;
+        world.act(CreateFile::new(&app.id, "Page", "/app/www/a.html", Secret::from("a"))).await;
+        app.set("start_command", json!("/start.sh")).await;
+        app.push_text("hello");
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.reason, None);
+        assert_eq!(app.visit("/").await, (200, "hello".into()));
+        let modes =
+            docker(&["exec", &deploy.id, "stat", "-c", "%a", "/start.sh", "/app/www/a.html"]);
+        assert_eq!(modes, "755\n644");
+    });
 }
 
 #[test]
