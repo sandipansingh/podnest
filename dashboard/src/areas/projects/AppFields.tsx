@@ -81,7 +81,7 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           label="Start command"
           name="start_command"
           defaultValue={settings.start_command ?? ''}
-          hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}.`}
+          hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}. With several commands joined by ; write exec before the last one. Then the app can finish its work when it is stopped.`}
           error={error}
         />
         <Field

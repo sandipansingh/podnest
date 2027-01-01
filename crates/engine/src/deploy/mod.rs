@@ -35,7 +35,7 @@ use podnest_actions::{
         deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
         pending_changes,
         previews::{NUMBER, is_fork},
-        services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec},
+        services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec, start_line},
         volumes,
     },
 };
@@ -551,7 +551,7 @@ pub(crate) async fn spec(
         image: row.image.clone().ok_or_else(gone)?,
         env,
         entrypoint: command.is_some().then(|| vec!["/bin/sh".into(), "-c".into()]),
-        command: command.map(|command| vec![command]),
+        command: command.map(|command| vec![start_line(&command)]),
         environment_id: found.service.environment_id.clone(),
         aliases: vec![found.service.slug.clone()],
         mounts,
