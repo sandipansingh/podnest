@@ -12,6 +12,7 @@
 #   install/tests/on-server.sh broken-updates      # breaks a step in the middle of updates. "sqlite" or "postgres" after it: only there
 #   install/tests/on-server.sh automatic-updates   # updates that nobody asked for
 #   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
+#   install/tests/on-server.sh ipv6                # reaches a server that has only IPv6, if this machine has IPv6
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -396,6 +397,7 @@ cleanup() {
   docker volume rm other-test-files >/dev/null 2>&1
   docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml podnest-test-cloud podnest-test-port >/dev/null 2>&1
   ip addr del 169.254.169.254/32 dev lo 2>/dev/null
+  no_far_server
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   docker volume rm podnest-test-cache >/dev/null 2>&1
   docker rmi podnest-test-app:1 >/dev/null 2>&1
@@ -614,6 +616,118 @@ lost_server() {
   check "with the data" is "$(notes)" '["restored"]'
   remove_all
 }
+
+# A server on a cable of its own that has only IPv6, and the router that is there too. The cable must not be
+# called podnest-something, because Podnest's firewall closes those.
+far_server() {
+  ip netns add podnest-far && ip link add far-test0 type veth peer name far-test1 netns podnest-far &&
+    sysctl -qw net.ipv6.conf.far-test0.accept_ra=1 &&
+    ip link set far-test0 up && ip -n podnest-far link set far-test1 up && ip -n podnest-far link set lo up &&
+    ip -n podnest-far addr add 2001:db8:7::2/64 dev far-test1 nodad || return 1
+  ip netns exec podnest-far python3 -m http.server --bind 2001:db8:7::2 8022 >/dev/null 2>&1 &
+  sleep 2 # until the cable has its own addresses
+  router_speaks
+}
+router_speaks() { # says: the way to the internet leads through me, for 1800 seconds
+  ip netns exec podnest-far python3 -c '
+import socket, struct
+s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+s.sendto(struct.pack("!BBHBBHII", 134, 0, 0, 64, 0, 1800, 0, 0), ("ff02::1", 0, 0, socket.if_nametoindex("far-test1")))'
+  sleep 1
+}
+way_out() { ip -6 route show default dev far-test0 | grep -q .; }
+engine_reaches_far() { docker exec podnest-engine python3 -c 'import urllib.request as r; r.urlopen("http://[2001:db8:7::2]:8022/", timeout=5)'; }
+has_network6() { docker network inspect -f '{{.EnableIPv6}}' podnest-system_engine; }
+full_disk_keeps_settings() ( # no file can grow here, as on a full disk
+  app=$work/full; mkdir -p "$app"; echo PODNEST_A=1 >"$app/.env"
+  eval "$(sed -n '/^save_setting()/,/^}/p' /opt/podnest/podnest-admin)"
+  save_setting PODNEST_B 2 && is "$(tr '\n' ' ' <"$app/.env")" "PODNEST_A=1 PODNEST_B=2 " || return 1
+  trap '' XFSZ; ulimit -f 0
+  if save_setting PODNEST_B 3 2>/dev/null; then return 1; fi
+  [ "$(tr '\n' ' ' <"$app/.env")" = "PODNEST_A=1 PODNEST_B=2 " ] && [ ! -e "$app/.env.new" ]
+)
+older_without_ipv6() { # the newest copy is from a version that does not know the command
+  local copy; copy=$(find /var/lib/podnest/updates -name '*_update' | sort | tail -1)
+  rm "$copy/files/ipv6.yml" && sed -i 's/ || files+=(-f "$app\/files\/ipv6.yml")$/ || fail "asked for a file that is not there"/' "$copy/files/podnest-admin"
+}
+only_ipv6() {
+  local db=$1 web caddy listen=/proc/sys/net/ipv6/conf/far-test0/accept_ra
+  echo; echo "== $db: a server that has only IPv6"
+  newest 0.1.0; forget
+  check "installs" install_podnest --database "$db"
+  check "without IPv6" is "$(has_network6)" false
+  check "needs on or off" no admin ipv6
+  check "nothing to switch off" admin ipv6 off
+  check "really" said "already off"
+  if ! awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; then
+    check "not on a server without IPv6" no admin ipv6 on --yes
+    check "says why" said "no IPv6 address itself"
+    check "and changes nothing" is "$(version) $(grep -c IPV6 /opt/podnest/.env)" "0.1.0 0"
+    echo PODNEST_IPV6=on >>/opt/podnest/.env
+    check "starts although it was switched on before Linux lost IPv6" admin start
+    check "really" is "$(version) $(has_network6)" "0.1.0 false"
+  fi
+  check "a switch that is killed half way" no breaks "docker\\ network\\ rm\\ podnest-system_engine" env KILL=1 podnest-admin ipv6 off --yes
+  check "it did stop there" really_broke
+  check "leaves engine away" no docker inspect podnest-engine
+  check "the same command goes on with it" admin ipv6 off --yes
+  check "and Podnest runs again" all_is_well 0.1.0 '[]'
+  check "a setting on a full disk" full_disk_keeps_settings
+  sed -i /PODNEST_IPV6/d /opt/podnest/.env
+  if [ ! -e /proc/net/if_inet6 ]; then
+    echo "  SKIP  this machine has no IPv6 at all, so the rest was not tried"
+    remove_all
+    return
+  fi
+
+  check "there is a server with only IPv6" far_server
+  ip addr add 2001:db8:7::1/64 dev far-test0 nodad
+  check "this server reaches it" curl -fsS -m 5 -o /dev/null --noproxy '*' 'http://[2001:db8:7::2]:8022/'
+  check "and learned the way out from its router" way_out
+  check "Podnest does not reach it yet" no engine_reaches_far
+  hosted_app; check "a hosted app answers" app_answers
+  web=$(id_of podnest-web) caddy=$(id_of podnest-caddy)
+  check "asks first" no admin ipv6 on
+  check "and changes nothing without an answer" is "$(has_network6)" false
+  visit & visitor=$!
+  check "switches it on" admin ipv6 on --yes
+  check "Podnest reaches it" engine_reaches_far
+  check "no visit was lost" all_visits_good
+  check "web and Caddy did not restart" is "$(id_of podnest-web) $(id_of podnest-caddy)" "$web $caddy"
+  check "the server passes on IPv6 packets now" is "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" 1
+  check "and still listens to its router" is "$(cat $listen)" 2
+  ip -6 route del default dev far-test0
+  router_speaks
+  check "so it learns the way out again" way_out
+  check "also after a restart" grep -q 'far-test0/accept_ra = 2' /etc/sysctl.d/90-podnest-ipv6.conf
+  check "nothing to do the second time" admin ipv6 on
+  newest 0.2.0
+  check "updates" admin update
+  check "and still reaches it" engine_reaches_far
+  newest 0.3.0
+  check "an update that fails" no admin update
+  check "still reaches it" engine_reaches_far
+  check "goes back" admin back --yes
+  check "and still reaches it" engine_reaches_far
+  newest 0.2.0
+  check "updates once more" admin update
+  check "a copy from before this command" older_without_ipv6
+  check "goes back to it while IPv6 is on" admin back --yes
+  check "and Podnest runs without IPv6" is "$(version) $(has_network6)" "0.1.0 false"
+  check "updates again" admin update
+  check "and reaches it again" engine_reaches_far
+  check "switches it off" admin ipv6 off --yes
+  check "Podnest does not reach it any more" no engine_reaches_far
+  check "but answers" is "$(version) $(has_network6)" "0.2.0 false"
+  check "nothing is left for the next start" test ! -e /etc/sysctl.d/90-podnest-ipv6.conf
+  check "a hosted app answers" app_answers
+  check "switches it on again" admin ipv6 on --yes
+  remove_all
+  check "nothing is left for the next start" test ! -e /etc/sysctl.d/90-podnest-ipv6.conf
+  no_far_server
+}
+no_far_server() { ip link del far-test0; ip netns pids podnest-far | xargs -r kill; ip netns del podnest-far; } 2>/dev/null
 
 sites_are_away() { sleep 2; [ "$(docker inspect -f '{{.State.Running}}' podnest-caddy)" = false ] && ! site app.apps.podnest.test /; }
 stopped_sites() {
@@ -891,6 +1005,11 @@ case ${1:-all} in
     prepare
     automatic_updates
     ;;
+  ipv6)
+    trap cleanup EXIT
+    prepare
+    only_ipv6 "${2:-postgres}"
+    ;;
   stopped-sites)
     trap cleanup EXIT
     prepare
@@ -901,7 +1020,7 @@ case ${1:-all} in
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6 postgres; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

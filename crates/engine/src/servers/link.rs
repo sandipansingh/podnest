@@ -149,7 +149,8 @@ async fn unreached(host: &str, port: u16, error: &anyhow::Error) -> Error {
     tracing::debug!("SSH to {host}:{port}, without a way over IPv6: {error:#}");
     Error::conflict(format!(
         "The server {host} has only an IPv6 address, and Podnest cannot reach IPv6 addresses from \
-         here. Enter the server's IPv4 address instead."
+         here. Enter the server's IPv4 address instead, or run this on Podnest's own server: \
+         podnest-admin ipv6 on"
     ))
 }
 

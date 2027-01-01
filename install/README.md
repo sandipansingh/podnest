@@ -82,6 +82,13 @@ the dashboard. Behind a tunnel it refuses, because the server cannot tell whethe
 `stop-sites` keeps all visitors out, also of the dashboard, until `start-sites`. It takes Caddy's restart rule away
 and stops it. A stopped Caddy without that rule means "on purpose": Docker, `start` and updates leave it alone.
 
+`ipv6 on` adds `ipv6.yml` to `compose.yml`, which gives the network of `engine` IPv6, so that it reaches servers
+with only an IPv6 address. It is off at first, because Docker cannot make such a network where Linux has no IPv6,
+and then Podnest would not start. Docker also makes the server pass on IPv6 packets, and Linux then no longer
+listens to its router. So `podnest-admin` keeps it listening, in `/etc/sysctl.d/90-podnest-ipv6.conf`.
+`ipv6 off` removes that file, but the server passes on IPv6 packets until its next restart. A switch that was cut
+off is finished by `recover`, which `podnest-room` also runs each minute.
+
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 
 ## What apps can reach
@@ -160,7 +167,7 @@ PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, w
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
 # or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain,
-# broken-updates, automatic-updates
+# broken-updates, automatic-updates, ipv6 (needs a machine with IPv6, or it tries only the refusal)
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on five played servers with systemd
 PODNEST_THROWAWAY=yes install/tests/real-server.sh start # on a rented, empty server: the public line, a restart and four power cuts. It says what else it needs
