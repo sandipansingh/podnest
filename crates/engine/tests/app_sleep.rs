@@ -10,14 +10,16 @@ use podnest_actions::areas::{
     app_sleep::{SetAppSleep, is_asleep},
     crons::{CreateCron, CronSpec},
     deploys::{StartApp, StopApp},
+    domains::{ACTIVE, Part},
     gate::SetLoginGate,
     settings::ChangeSettings,
     site_rules::ChangeSiteRules,
 };
 use podnest_db::{
-    entities::jobs,
+    entities::{domains, jobs},
     queue::JobKind,
-    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
+    values::Json,
 };
 use podnest_engine::repair::repair;
 use serde_json::json;
@@ -277,6 +279,45 @@ fn an_open_websocket_keeps_an_app_awake() {
         look(&world).await;
         assert!(!asleep(&world, &app).await);
         fall_asleep(&world, &app, &live).await;
+    });
+}
+
+#[test]
+fn an_open_websocket_at_a_path_of_another_app_keeps_an_app_awake() {
+    run(async {
+        let world = World::new().await;
+        let _web = Web::start(&world).await;
+        let (app, _) = sleeper(&world, "0").await;
+        let front = world.app("front").await;
+        front.push_text("front");
+        front.deploy().await;
+        let part =
+            Part { path: "/live".into(), service_id: app.id.clone(), port: None, strip: false };
+        let domain = domains::ActiveModel {
+            id: Set("dom_1".into()),
+            service_id: Set(front.id.clone()),
+            host: Set("site.test".into()),
+            path: Set("/".into()),
+            headers: Set(Json(json!({}))),
+            access_rules: Set(Json(json!({}))),
+            status: Set(ACTIVE.into()),
+            parts: Set(Json(json!([part]))),
+            ..Default::default()
+        };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        domains::Entity::insert(domain).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        let (browser, site) = world.browser("site.test").unwrap();
+        let ask = browser.get(format!("{site}/live"));
+        let ask = ask.header("connection", "Upgrade").header("upgrade", "websocket");
+        let answer = ask.timeout(Duration::from_secs(120)).send().await.unwrap();
+        assert_eq!(answer.status(), 101);
+        let socket = answer.upgrade().await.unwrap();
+        pass(&world, &app, MINUTES + 1);
+        look(&world).await;
+        assert!(!asleep(&world, &app).await);
+        drop(socket);
     });
 }
 

@@ -192,7 +192,7 @@ fn below_name(host: &str, number: usize) -> String {
 }
 
 /// The name of a site's own target. A path has no `+`, and a host has no `,`.
-fn name_of(site: &Site) -> String {
+pub(crate) fn name_of(site: &Site) -> String {
     match (&site.part, &site.path) {
         (Some(_), Some(path)) => format!("{},{}", site.host, path.replace('/', "+")),
         _ => site.host.clone(),

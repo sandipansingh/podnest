@@ -33,7 +33,9 @@ use tokio::time::sleep;
 pub(crate) use caddy::{VISITS, add_logs, logging, steps};
 
 use crate::{
-    Engine, backups, compose, deploy, importance as low_memory, sites,
+    Engine, backups, compose, deploy, importance as low_memory,
+    routes::name_of,
+    sites,
     work::{Every, Handler},
 };
 
@@ -193,7 +195,9 @@ pub(crate) async fn visitors(engine: &Engine, service: &services::Model) -> Resu
     let ours = |site: &&crate::routes::Site| {
         site.sleep.as_ref().is_some_and(|sleep| sleep.service_id == service.id)
     };
-    let hosts: Vec<&str> = sites.iter().filter(ours).map(|site| &*site.host).collect();
+    // At a path of another app's domain, it has a name of its own there.
+    let hosts: Vec<String> = sites.iter().filter(ours).map(name_of).collect();
+    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
     if hosts.is_empty() {
         return Ok(None);
     }
