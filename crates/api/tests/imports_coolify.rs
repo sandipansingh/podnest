@@ -15,10 +15,12 @@ use axum::{
 };
 use common::Web;
 use podnest_actions::testing::Team;
+use podnest_core::new_id;
 use podnest_db::{
-    entities::{audit_events, crons, databases, projects, services, sources},
-    sea_orm::{EntityTrait, PaginatorTrait},
+    entities::{audit_events, crons, databases, members, projects, roles, services, sources},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
     testing::both,
+    values,
 };
 use serde_json::{Map, Value, json};
 
@@ -229,6 +231,47 @@ async fn no_answer_and_no_record_holds_a_secret() {
         for text in [shown.text, done.text, read.text, refused.text, format!("{events:?}")] {
             // Every secret of the sample has this word in it.
             assert!(!text.contains("invented"), "{text}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_command_is_only_for_who_may_read_the_job_itself() {
+    both(|db| async move {
+        let coolify = Coolify::start().await;
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let done = web.call(&owner, "POST /imports/coolify", coolify.body(&team)).await.is(200);
+        let line = format!("GET /imports/{}", done["id"].as_str().unwrap());
+        let member = web.session(&team.member).await;
+        for (permissions, sees) in
+            [(json!(["projects.read"]), false), (json!(["projects.read", "services.read"]), true)]
+        {
+            let tx = db.begin_write().await.unwrap();
+            let role = new_id("role");
+            roles::Entity::insert(roles::ActiveModel {
+                id: Set(role.clone()),
+                team_id: Set(Some(team.id.clone())),
+                name: Set(role.clone()),
+                permissions: Set(values::Json(permissions)),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            members::Entity::update_many()
+                .set(members::ActiveModel { role_id: Set(role), ..Default::default() })
+                .filter(members::Column::UserId.eq(&team.member.id))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let read = web.call(&member, &line, Value::Null).await;
+            assert_eq!(read.text.contains("clean.js"), sees, "{}", read.text);
+            let items = &read.is(200)["items"];
+            let made = item(items, "production", "Web");
+            assert_eq!(noted(made, "may not see its scheduled jobs: 1"), !sees, "{made}");
         }
     })
     .await;
