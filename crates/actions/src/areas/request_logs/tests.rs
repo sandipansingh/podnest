@@ -123,6 +123,26 @@ async fn nothing_is_left_out_until_someone_says_so_and_undo_puts_it_back() {
 }
 
 #[test]
+fn a_list_has_an_end() {
+    let refused = |paths: Vec<String>, addresses: Vec<std::net::IpAddr>| {
+        Skips { paths, addresses }.checked().is_err()
+    };
+    let paths = |count: u32| (0..count).map(|n| format!("/{n}")).collect::<Vec<_>>();
+    let addresses = |count: u32| {
+        (0..count).map(|n| std::net::Ipv4Addr::from_bits(n).into()).collect::<Vec<_>>()
+    };
+    assert!(!refused(paths(50), addresses(50)));
+    for count in [51, 1000, 80_000] {
+        assert!(refused(paths(count), Vec::new()));
+        assert!(refused(Vec::new(), addresses(count)));
+    }
+    // Repeats count once, but nobody needs so many lines.
+    assert!(!refused(vec!["/a".to_owned(); 1000], Vec::new()));
+    assert!(refused(vec!["/a".to_owned(); 1001], Vec::new()));
+    assert!(refused(vec![String::new(); 1001], Vec::new()));
+}
+
+#[test]
 fn a_path_with_a_star_and_a_cut_address_fit() {
     let skips = skip("", &["/health", "/admin/*", "/draft*"], &["203.0.113.7", "2001:db8:1:2::9"]);
     let skips = skips.skips;

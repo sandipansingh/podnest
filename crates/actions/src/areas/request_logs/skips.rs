@@ -21,6 +21,8 @@ use crate::{Action, Change, Cx, Risk, Target, Undo, areas::services::Found, regi
 
 /// How many paths, and how many addresses.
 const MOST: usize = 50;
+/// How many lines are looked at, with empty ones and repeats.
+const MOST_LINES: usize = 1000;
 /// As long as a path that the request log keeps.
 const LONGEST_PATH: usize = 300;
 
@@ -60,7 +62,13 @@ impl Skips {
     }
 
     /// The same without empty lines and repeats, or what is wrong with it.
-    fn checked(&self) -> Result<Self> {
+    pub(super) fn checked(&self) -> Result<Self> {
+        let too_many = |field| Err(Error::invalid(field, format!("There can be up to {MOST}.")));
+        for (field, lines) in [("paths", self.paths.len()), ("addresses", self.addresses.len())] {
+            if lines > MOST_LINES {
+                return too_many(field);
+            }
+        }
         let mut paths: Vec<String> = Vec::new();
         for path in self.paths.iter().map(|path| path.trim()).filter(|path| !path.is_empty()) {
             let wrong = |message: &str| Err(Error::invalid("paths", format!("{path}: {message}")));
@@ -80,18 +88,19 @@ impl Skips {
                 ));
             }
             if !paths.iter().any(|known| known == path) {
+                if paths.len() == MOST {
+                    return too_many("paths");
+                }
                 paths.push(path.to_owned());
             }
         }
         let mut addresses: Vec<IpAddr> = Vec::new();
         for address in self.addresses.iter().map(IpAddr::to_canonical) {
             if !addresses.contains(&address) {
+                if addresses.len() == MOST {
+                    return too_many("addresses");
+                }
                 addresses.push(address);
-            }
-        }
-        for (field, count) in [("paths", paths.len()), ("addresses", addresses.len())] {
-            if count > MOST {
-                return Err(Error::invalid(field, format!("There can be up to {MOST}.")));
             }
         }
         Ok(Self { paths, addresses })
