@@ -102,7 +102,8 @@ fn warn_of_lost(lost: &[backups::Model], zone: &str) -> Option<String> {
         2..=NAMED => format!(" They are from {}.", times.join(", ")),
         _ => String::new(),
     };
-    Some(format!("{what} deleted soon after this, and Undo does not bring them back.{list}"))
+    let them = if times.len() == 1 { "it" } else { "them" };
+    Some(format!("{what} deleted soon after this, and Undo does not bring {them} back.{list}"))
 }
 
 #[derive(Serialize, Deserialize)]
