@@ -4,10 +4,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, env_vars as vars, environments, jobs, previews, services, sources},
-    kinds::{
-        DeployState, DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind, SourceKind,
-    },
+    entities::{env_vars as vars, environments, jobs, previews, services, sources},
+    kinds::{DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
         QueryFilter, sea_query::Expr,
@@ -27,10 +25,10 @@ use crate::{
     areas::{
         compose::StackSettings,
         deploy_keys,
-        deploys::{CreateDeploy, RUNNING, deploy_group, switch_group},
+        deploys::{CreateDeploy, switch_group},
         env_vars, gate,
         git::{PushJob, enqueue},
-        projects::{move_services, services_in},
+        projects::{move_services, services_in, stop_deploys},
         services::{Found, SourceSpec, free_slug},
         site_rules,
         teams::limits,
@@ -656,21 +654,10 @@ async fn close(cx: &Cx, tx: &WriteTx, row: previews::Model, changed_at: Option<i
     let now = cx.clock.now_ms();
     let mut details = Details::find(&**tx, &row.id).await?;
     let copy = &details.copy_id;
-    deploys::Entity::update_many()
-        .col_expr(deploys::Column::State, Expr::value(DeployState::Canceled))
-        .col_expr(deploys::Column::Reason, Expr::value("The preview was closed."))
-        .filter(deploys::Column::ServiceId.eq(copy))
-        .filter(deploys::Column::State.is_in(RUNNING))
-        .exec(&**tx)
-        .await?;
-    // A running build learns it with its next heartbeat, and removes what it made.
+    stop_deploys(tx, std::slice::from_ref(copy), "The preview was closed.").await?;
     jobs::Entity::update_many()
         .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
-        .filter(jobs::Column::GroupKey.is_in([
-            deploy_group(copy),
-            switch_group(copy),
-            data::group(copy),
-        ]))
+        .filter(jobs::Column::GroupKey.is_in([switch_group(copy), data::group(copy)]))
         .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
         .exec(&**tx)
         .await?;
@@ -860,7 +847,9 @@ pub(super) async fn copy_vars(
         hidden.extend(vars_of(tx, scope, id).await?.into_iter().map(|var| var.name));
     }
     all.retain_mut(|var| {
-        let Some(id) = &var.database_id else { return true };
+        let Some(id) = &var.database_id else {
+            return true;
+        };
         var.database_id = swap.as_ref().and_then(|swap| swap.own_instead_of(id));
         if var.database_id.is_none() {
             var.database_part = None;
