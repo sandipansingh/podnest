@@ -6641,7 +6641,7 @@
             "type": "string"
           },
           "scheduled_jobs": {
-            "description": "All of them, with the whole command. They are switched off.",
+            "description": "All of them, with the whole command. They are switched off. Empty for who may not read\nservices, and then a note says how many there are.",
             "items": {
               "$ref": "#/components/schemas/ImportedJob"
             },
