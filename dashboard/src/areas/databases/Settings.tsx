@@ -5,6 +5,7 @@ import { api } from '../../api/client'
 import { Button, Empty, Field, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
+import { AskBeforeLeaving } from '../../ui/unsaved'
 import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
 import { type Database, type Place, targetOf, useChanged, useConnection, useEngines } from './data'
@@ -19,7 +20,7 @@ export function Settings({ database, place }: { database: Database; place: Place
   const [mayUpdate, mayDelete] = [may('databases.update'), may('databases.delete')]
   if (!mayUpdate && !mayDelete) return <Empty>Your role cannot change this database.</Empty>
   return (
-    <>
+    <AskBeforeLeaving>
       {mayUpdate && <Change database={database} />}
       {mayUpdate && (
         <NoteAndIcon
@@ -33,7 +34,7 @@ export function Settings({ database, place }: { database: Database; place: Place
       )}
       {place && <MoveServer service={database} team_id={targetOf(place).team_id} />}
       {mayDelete && <Delete database={database} />}
-    </>
+    </AskBeforeLeaving>
   )
 }
 
@@ -126,7 +127,7 @@ function Delete({ database: { id, name, database } }: { database: Database }) {
     onSuccess: async (answer) => {
       setAsks(false)
       // With a plan it is still there until someone approves.
-      if ('id' in answer) await navigate({ to: '/databases' })
+      if ('id' in answer) await navigate({ to: '/databases', ignoreBlocker: true })
       await changed(`${name} was deleted.`, answer)
     },
   })

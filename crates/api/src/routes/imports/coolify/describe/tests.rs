@@ -298,6 +298,25 @@ fn valkey_that_is_called_redis_stays_valkey() {
     }
 }
 
+/// Where PostgreSQL keeps its data depends on its version.
+#[test]
+fn the_version_of_an_own_image_is_found_in_its_name() {
+    for (image, version) in [
+        ("pgvector/pgvector:pg17", Some("17")),
+        ("pgvector/pgvector:0.8.1-pg18", Some("18")),
+        ("postgis/postgis:16-3.5", Some("16-3.5")),
+        ("postgres:17-alpine", Some("17-alpine")),
+        ("me/shop-db", None),
+    ] {
+        let found = database_with(json!({
+            "database_type": "standalone-postgresql", "postgres_user": "shop",
+            "postgres_password": "x", "image": image,
+        }));
+        let What::Database { version: got, .. } = &found.what else { panic!("{found:?}") };
+        assert_eq!(got.as_deref(), version, "{image}");
+    }
+}
+
 #[test]
 fn a_database_without_a_readable_password_is_left_out() {
     for fields in [

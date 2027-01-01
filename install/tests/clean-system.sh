@@ -121,6 +121,7 @@ pretend 29.1.0 0
 free() { ! (cat /install/install.sh | sh -s -- --server-ip 192.0.2.10) >$out 2>&1 && ! grep -q "Add these DNS" $out && said "Could not download"; }
 check "asks nothing without domains" free
 check "says when the download fails" refuses "Could not download ghcr.io/sandipansingh/podnest:latest" "${good[@]}"
+check "takes --no-dashboard" refuses "Could not download" "${good[@]}" --no-dashboard
 mkdir -p /snap/bin && mv /usr/bin/docker /snap/bin/docker && ln -s /snap/bin/docker /usr/bin/docker
 check "refuses Docker from snap" refuses "installed with snap" "${good[@]}"
 rm /usr/bin/docker; pretend 29.1.0 0

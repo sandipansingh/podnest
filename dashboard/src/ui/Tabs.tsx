@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
+import { useSlide } from './slide'
 
 const side =
   'absolute top-0 grid h-9 w-14 cursor-pointer place-items-center from-page from-60% to-transparent text-muted -outline-offset-2 hover:text-text'
@@ -8,7 +9,7 @@ const side =
 const tab =
   'relative mb-1.5 flex h-9 shrink-0 items-center gap-2 rounded-md px-3 font-medium whitespace-nowrap -outline-offset-2 transition-colors'
 const chosen =
-  'bg-selected text-text after:absolute after:inset-x-0 after:-bottom-1.5 after:h-0.5 after:bg-text'
+  'bg-selected text-text after:absolute after:inset-x-0 after:-bottom-1.5 after:h-0.5 after:origin-top-left after:bg-text'
 const other = 'cursor-pointer text-muted hover:bg-raised hover:text-text'
 
 type RowProps = {
@@ -93,6 +94,7 @@ export function Tabs(props: {
   children?: ReactNode
 }) {
   const row = useRef<HTMLDivElement>(null)
+  useSlide(row, props.label, '::after')
   useEffect(() => {
     const it = row.current
     if (!it) return
@@ -154,6 +156,7 @@ export function Choices<Id extends string>(props: {
   children?: ReactNode
 }) {
   const row = useRef<HTMLDivElement>(null)
+  useSlide(row, props.label, '::after')
   return (
     <fieldset className="min-w-0">
       <legend className="sr-only">{props.label}</legend>

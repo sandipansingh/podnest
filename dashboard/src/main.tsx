@@ -75,7 +75,7 @@ const signedIn = createRoute({
   errorComponent: AllFailed,
   component: () => (
     <Frame>
-      <Suspense fallback={<p className="text-muted">Loading…</p>}>
+      <Suspense fallback={<p className="text-muted motion-safe:animate-late">Loading…</p>}>
         <Outlet />
       </Suspense>
     </Frame>

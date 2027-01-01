@@ -39,7 +39,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
-    Files, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
+    Files, Folders, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
     check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
@@ -398,6 +398,27 @@ impl Host for LocalHost {
 
     async fn state(&self, id: &str) -> Result<Option<ContainerState>> {
         Ok(self.find(id).await?.map(to_state))
+    }
+
+    async fn folders(&self, id: &str, env: &[&str]) -> Result<Option<Folders>> {
+        let Some(found) = self.find(id).await? else { return Ok(None) };
+        let volumes = found.mounts.unwrap_or_default().into_iter().filter_map(|mount| {
+            // Docker names a volume without a name with 64 random digits.
+            let name = mount.name.filter(|name| !is_random(name));
+            Some((mount.destination?, name))
+        });
+        let config = found.config.unwrap_or_default();
+        Ok(Some(Folders {
+            env: pick(config.env.unwrap_or_default(), env),
+            volumes: volumes.collect(),
+        }))
+    }
+
+    async fn image_folders(&self, image: &str, env: &[&str]) -> Result<Folders> {
+        let found = self.docker().await?.inspect_image(image, None::<InspectImageOptions>).await;
+        let config = found.map_err(|error| explain(error, "image"))?.config.unwrap_or_default();
+        let volumes = config.volumes.unwrap_or_default().into_iter().map(|place| (place, None));
+        Ok(Folders { env: pick(config.env.unwrap_or_default(), env), volumes: volumes.collect() })
     }
 
     async fn list(&self) -> Result<Vec<ContainerState>> {
@@ -930,6 +951,18 @@ pub(crate) fn to_health(health: &HealthTest) -> HealthConfig {
         retries: Some(health.retries.into()),
         ..Default::default()
     }
+}
+
+fn is_random(volume: &str) -> bool {
+    volume.len() == 64 && volume.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Some of the env vars, without the others, which can be secret.
+fn pick(all: Vec<String>, names: &[&str]) -> BTreeMap<String, String> {
+    let all = all.iter().filter_map(|line| line.split_once('='));
+    all.filter(|(name, _)| names.contains(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
 }
 
 fn to_state(found: ContainerInspectResponse) -> ContainerState {

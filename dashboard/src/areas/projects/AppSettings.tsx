@@ -5,6 +5,7 @@ import { api } from '../../api/client'
 import type { AppSettings as Settings, EditService, Project, Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { DeployHooks } from '../deploys/DeployHooks'
 import { DeployWait } from '../deploy-waits/DeployWait'
@@ -38,15 +39,21 @@ export default function AppSettings({ app, project }: Props) {
   // New values from the server, for example after an undo, start the form again.
   const settings = { ...(app.settings as Partial<Settings>), docker: undefined }
   const saved = JSON.stringify([app.name, app.source, settings])
+  const [changed, setChanged] = useState(false)
   return (
-    <>
+    <AskBeforeLeaving changed={changed}>
       <DeployKey service={app} project={project} />
-      <SettingsForm
-        key={saved}
-        app={app}
-        teamId={project.team_id}
-        mayEdit={can('services.update', place)}
-      />
+      <FreshForm now={app} saved={saved} changed={changed} drop={() => setChanged(false)}>
+        {(shown) => (
+          <SettingsForm
+            app={shown}
+            teamId={project.team_id}
+            mayEdit={can('services.update', place)}
+            changed={changed}
+            setChanged={setChanged}
+          />
+        )}
+      </FreshForm>
       <Ports app={app} project={project} />
       <DockerSettings app={app} project={project} />
       <GraphicsCards app={app} project={project} />
@@ -58,13 +65,20 @@ export default function AppSettings({ app, project }: Props) {
       <AppCopies app={app} project={project} />
       <MoveServer service={app} team_id={project.team_id} />
       {can('services.delete', place) && <Delete app={app} />}
-    </>
+    </AskBeforeLeaving>
   )
 }
 
-type FormProps = { app: Service; teamId: string; mayEdit: boolean }
+type FormProps = {
+  app: Service
+  teamId: string
+  mayEdit: boolean
+  /** It has something that is not saved. */
+  changed: boolean
+  setChanged: (changed: boolean) => void
+}
 
-function SettingsForm({ app, teamId, mayEdit }: FormProps) {
+function SettingsForm({ app, teamId, mayEdit, changed, setChanged }: FormProps) {
   const refresh = useRefresh()
   // The text of a pasted Dockerfile, once somebody has opened it.
   const [shown, setShown] = useState<string>()
@@ -81,7 +95,6 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
   })
   const { error } = save
   const [same, setSame] = useState(false)
-  const [changed, setChanged] = useState(false)
   const kind = app.source?.kind
   const connected = kind === 'github' && Boolean(app.source?.connection_id)
   const settings = app.settings as Settings
@@ -187,7 +200,11 @@ function Delete({ app }: { app: Service }) {
     onSuccess: async (answer) => {
       offerUndo(`${app.name} was deleted.`, answer)
       // First away from here, because this page is gone when it is read again.
-      await navigate({ to: `/projects/${app.project_id}` })
+      await navigate({
+        to: `/projects/${app.project_id}`,
+        search: { environment: app.environment_id },
+        ignoreBlocker: true,
+      })
       await refresh()
     },
   })

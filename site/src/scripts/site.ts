@@ -3,6 +3,7 @@
 import { copy } from './copy';
 import { dots } from './dots';
 import { hop, start } from './pods';
+import { sparks } from './sparks';
 
 const all = <T extends Element = HTMLElement>(what: string, from: ParentNode = document) => [...from.querySelectorAll<T>(what)];
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -114,7 +115,33 @@ for (const scene of all('[data-play]')) {
 // Tabs.
 for (const box of all('[data-tabs]')) {
   const tabs = all<HTMLButtonElement>('[role=tab]', box);
+  const title = box.querySelector<HTMLElement>('.said');
+  // The ground moves from the tool before to the new one. A quick second click goes on from where it is.
+  let ground: HTMLElement | undefined;
+  // The ground is a little wider than the words, as in site.css.
+  const wide = (tab: Element) => {
+    const { left, top, width, height } = tab.getBoundingClientRect();
+    const more = parseFloat(getComputedStyle(tab).fontSize) * 0.11;
+    return new DOMRect(left - more, top, width + more * 2, height);
+  };
+  const slide = (from: DOMRect, to: DOMRect) => {
+    ground?.remove();
+    const base = title!.getBoundingClientRect();
+    const mine = (ground = Object.assign(document.createElement('i'), { className: 'said-ground' }));
+    const at = (r: DOMRect) => `translate(${r.left - base.left}px, ${r.top - base.top}px) scale(${r.width / to.width}, ${r.height / to.height})`;
+    Object.assign(mine.style, { width: `${to.width}px`, height: `${to.height}px` });
+    title!.append(mine);
+    title!.classList.add('slides');
+    mine.animate([{ transform: at(from) }, { transform: at(to) }], { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' }).onfinish = () => {
+      mine.remove();
+      if (ground !== mine) return;
+      ground = undefined;
+      title!.classList.remove('slides');
+    };
+  };
   const open = (n: number, focus = false) => {
+    const before = tabs.find((tab) => tab.ariaSelected === 'true')!;
+    if (title && !calm && before !== tabs[n]) slide(ground?.getBoundingClientRect() ?? wide(before), wide(tabs[n]));
     tabs.forEach((tab, i) => {
       tab.setAttribute('aria-selected', String(i === n));
       tab.tabIndex = i === n ? 0 : -1;
@@ -146,7 +173,7 @@ for (const rack of all('[data-rack]')) {
     show(words, tone);
     if (stay && (await wait(stay), mine === turn)) show('Hello');
   };
-  const deploy = async (bay: HTMLElement) => {
+  const deploy = async (bay: HTMLElement, byHand = false) => {
     if (bay.classList.contains('busy')) return;
     const { place } = bay.dataset;
     const tag = bay.querySelector('[data-tag]')!;
@@ -170,9 +197,10 @@ for (const rack of all('[data-rack]')) {
     }
     bay.classList.remove('busy');
     hop(pod);
+    if (byHand) sparks(bay.querySelector('.well'));
     say(`${place} is up`, '#4ade80', 2600);
   };
-  bays.forEach((bay) => bay.addEventListener('click', () => deploy(bay)));
+  bays.forEach((bay) => bay.addEventListener('click', () => deploy(bay, true)));
   let n = 0;
   if (!calm) loop(rack, async (seen) => {
     await wait(n ? 5200 : 3200);
@@ -207,7 +235,7 @@ for (const spot of all('[data-spot]')) {
       await wait(70);
     }
   };
-  spot.addEventListener('click', come);
+  spot.addEventListener('click', () => (come(), setTimeout(sparks, 420, spot)));
   spot.closest('section')!.querySelector('.btn')!.addEventListener('pointerenter', come);
   if (calm) continue;
   watch(spot, async (seen) => {
@@ -375,6 +403,7 @@ for (const table of all('[data-role]')) {
     const open = button.ariaPressed !== 'true';
     button.setAttribute('aria-pressed', String(open));
     button.classList.toggle('shut', !open);
+    if (open) hop(button.querySelector('[data-pod]'));
     const on = buttons.filter((other) => other.ariaPressed === 'true').length;
     says.textContent = on ? `This role has ${on} of ${buttons.length} rights.` : 'This role may do nothing.';
   }));
