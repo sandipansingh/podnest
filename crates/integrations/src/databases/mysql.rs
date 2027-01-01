@@ -729,6 +729,18 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_line_leaves_room_for_the_beginning_of_its_command() {
+        let fits = |longest: u32, most: u32| {
+            let script = format!("{FITS}\nfits {longest} {most}");
+            Command::new("bash").args(["-c", &script]).output().unwrap().status.success()
+        };
+        assert!(!fits(16_777_000, 16_777_216));
+        // The most that the dump programs put into one command with small rows, and the least limit
+        // that servers usually have.
+        assert!(fits(1_046_528, 1_048_576));
+    }
+
+    #[test]
     fn mysql_brings_back_a_large_row() {
         brings_back_a_large_row(&MYSQL, "8.4", 40, "64M");
     }
