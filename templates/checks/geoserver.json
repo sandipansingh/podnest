@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.24.1",
-  "checked_at": "2026-12-31T07:12:44.864Z",
-  "seconds": 57
+  "checked_at": "2027-01-01T11:35:52.233Z",
+  "seconds": 99,
+  "memory_mb": {
+    "db": 58,
+    "geoserver": 1928
+  }
 }

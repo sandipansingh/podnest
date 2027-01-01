@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.1.6",
-  "checked_at": "2026-12-31T08:00:33.670Z",
-  "seconds": 123
+  "checked_at": "2027-01-01T10:11:32.465Z",
+  "seconds": 184,
+  "memory_mb": {
+    "openseo": 2878
+  }
 }

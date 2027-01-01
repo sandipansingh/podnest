@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "release.2026-11-13T02-21-01Z.3890",
-  "checked_at": "2026-12-31T08:45:15.408Z",
-  "seconds": 103
+  "checked_at": "2027-01-01T10:17:20.209Z",
+  "seconds": 117,
+  "memory_mb": {
+    "teable": 1271,
+    "teable-cache": 8,
+    "teable-db": 63
+  }
 }
