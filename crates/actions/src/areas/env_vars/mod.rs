@@ -27,6 +27,7 @@ use crate::{
 };
 
 mod connect;
+pub mod expected;
 mod paste;
 mod refs;
 mod share;

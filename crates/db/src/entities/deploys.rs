@@ -23,6 +23,8 @@ pub struct Model {
     pub env_sealed: Option<Sealed>,
     /// The settings of the app at that time. `port` is the real one once the image is built.
     pub settings: Json,
+    /// The names of the env vars in the example file of its code. Empty until the code was read.
+    pub expected_env: Option<Json>,
     pub trigger: DeployTrigger,
     pub actor_id: Option<String>,
     pub tries: i64,

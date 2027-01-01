@@ -1,4 +1,11 @@
-import type { EditServer, NewServer, OtherKey, Server, Service, ServiceUsageNow } from '../../api/schema'
+import type {
+  EditServer,
+  NewServer,
+  OtherKey,
+  Server,
+  Service,
+  ServiceUsageNow,
+} from '../../api/schema'
 import type { Look } from '../../ui/Status'
 
 /** The word for the state of a server, and its color. */

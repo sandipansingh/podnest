@@ -19,6 +19,7 @@ import { type Compared, comparePaste } from './env-paste'
 import { nounOf } from './noun'
 import { changeOf, isReplaced } from './scopes'
 import { StoreFields, storeOf, useStores, WhereFrom } from './StoreFields'
+import { MissingEnv } from './MissingEnv'
 
 type Props = { app: Service; project: Project }
 
@@ -141,6 +142,7 @@ export default function EnvVars(props: Props) {
         )
       }
     >
+      {app.kind === 'app' && <MissingEnv app={app} mayAdd={scopes.includes('service')} />}
       <Load query={vars}>
         {({ items }) => (
           <>

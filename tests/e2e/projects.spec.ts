@@ -248,6 +248,40 @@ test('an app is deleted and brought back', async ({ page, podnest }) => {
   await expect(page.getByRole('row').getByRole('link', { name: 'Web' })).toBeVisible()
 })
 
+test('env vars that the code names are added', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  // Nothing is deployed in this test, so this says what a deploy would have found.
+  await page.route('**/api/v1/services/*/missing-env-vars', async (route) => {
+    const url = route.request().url().replace('/missing-env-vars', '/env-vars')
+    const { items } = (await (await page.request.get(url)).json()) as { items: { name: string }[] }
+    const names = ['API_KEY', 'MAIL_FROM', 'LOG_LEVEL']
+    const left = names.filter((name) => !items.some((item) => item.name === name))
+    await route.fulfill({ json: { file: '.env.example', names: left } })
+  })
+  await tab(page, 'Env vars').click()
+  await expect(page.getByText('3 names in .env.example are not set here')).toBeVisible()
+  await page.getByRole('button', { name: 'Add them' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(form.getByText('Fill in at least one value.')).toBeVisible()
+  await form.getByLabel('API_KEY').fill('hunter2')
+  await form.getByLabel('LOG_LEVEL').fill('debug')
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(form).toBeHidden()
+  await expect(page.getByText('1 name in .env.example is not set here')).toBeVisible()
+  const list = page.getByRole('table', { name: 'Env vars' })
+  await expect(list.getByRole('row', { name: /API_KEY.*Saved, hidden/ })).toBeVisible()
+  await expect(list.getByRole('row', { name: /LOG_LEVEL/ })).toBeVisible()
+  await expect(list.getByRole('row', { name: /MAIL_FROM/ })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Add it' }).click()
+  await form.getByLabel('MAIL_FROM').fill('shop@example.com')
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByText('not set here')).toHaveCount(0)
+})
+
 test('env vars are added, replaced and deleted, and secrets are never shown', async ({
   page,
   podnest,

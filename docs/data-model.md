@@ -84,7 +84,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 
 | Table | Main columns |
 |---|---|
-| `deploys` | service_id, number, state, reason (why it failed, or why visitors' errors ended or did not end it), failed_step (the state it was in when it failed), commit_sha, commit_message, branch, image, url_id (unique), env_sealed, settings (JSON, as they were then), trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
+| `deploys` | service_id, number, state, reason (why it failed, or why visitors' errors ended or did not end it), failed_step (the state it was in when it failed), commit_sha, commit_message, branch, image, url_id (unique), env_sealed, settings (JSON, as they were then), expected_env (JSON: the names in the example file of its code, never values), trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
 | `build_logs` | deploy_id, sequence, at, stream, line. Unique per deploy and sequence |
 | `previews` | service_id, environment_id, pull_request, branch, closed_at |
 | `deploy_hooks` | service_id, name, token_hash, last_used_at |

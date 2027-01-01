@@ -475,9 +475,7 @@ export function DeployWhen(props: { source: SourceSpec; byHand?: boolean; error:
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>
-        {byHand !== undefined && (
-          <option value="hand">Nothing, only when I press Deploy</option>
-        )}
+        {byHand !== undefined && <option value="hand">Nothing, only when I press Deploy</option>}
       </Select>
       {on === 'hand' ? null : on === 'tag' ? (
         <Field

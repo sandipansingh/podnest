@@ -80,6 +80,16 @@ DATABASE_URL=postgres://shop:${{DB_PASSWORD}}@${{DB_HOST}}:5432/shop
 - A preview of a pull request from a fork can only use what you set for it. What it does not get
   counts as missing.
 
+## What the code expects
+
+Many repositories have a file `.env.example` that names the env vars an app needs. Podnest reads it
+at each deploy and shows above the list which of them are not set. **Add them** asks for the values.
+It is only a hint: the app may work without some of them.
+
+Podnest looks in the root folder of the app for `.env.example`, `.env.sample`, `.env.template` and
+`.env.dist`, and takes the first. It keeps only the names, never the values in that file. Compose
+projects do not have this yet.
+
 ## What Podnest gives by itself
 
 The app gets these when it runs, and so does its build:

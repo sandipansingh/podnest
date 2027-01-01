@@ -495,6 +495,10 @@ async fn build(
         log.say(note).await;
     }
     let mut change = row.clone().into_active_model();
+    if !is_pasted {
+        let expected = repo_settings::expected(code.path(), &source.root_dir);
+        change.expected_env = Set(Some(Json(json!(expected))));
+    }
     if row.commit_message.is_none() {
         change.commit_message = Set(Some(commit.message));
     }
