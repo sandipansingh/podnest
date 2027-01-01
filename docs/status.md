@@ -79,10 +79,11 @@ check of GitHub first. The open pull requests are not listed here:
 
 - **`batch/core-69`** goes in next, for preview 12, with the small new features of job 40.
 - **What people ask of Coolify and Dokploy (job 39):** 221 points. At 02:25 IST on 2 January 208 were in `main`,
-  12 had an open pull request, and D118 (one API key for several teams) had none. The counts are in issue 520, renewed about every three hours.
+  12 had an open pull request, and D118 (one API key for several teams) had none. The counts are in
+  issue 520, renewed about every three hours.
 - **12 new features of our own (job 40):** the owner decided that the five small ones may go in before the feature
   stop (#717, #719, #727, #728, #729). The seven large ones come after the beta.
-- **Safari and Firefox:** #555, the last open job of the first pack. Merged are the script for a real second server
+- **The first pack is done.** Merged are Safari and Firefox (#555), the script for a real second server
   (#568), memory for one-click services (#600), a 20 GB volume (#544), cleaning a full disk (#534), and the
   command line (#528).
 
