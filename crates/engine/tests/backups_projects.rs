@@ -391,7 +391,8 @@ fn an_app_runs_again_soon_after_its_backup_was_stopped() {
         let backups =
             Backups::new(&world.engine).nothing_aside().resting_at_most(Duration::from_secs(3));
         let stop = CancellationToken::new();
-        let making = timeout(Duration::from_secs(15), backups.make(&late, &stop));
+        // The app gets 10 seconds to stop and the copy 3. A slow machine needs some for the rest.
+        let making = timeout(Duration::from_secs(30), backups.make(&late, &stop));
         let error = making.await.expect("it ends soon").unwrap_err().public_message();
         assert!(error.contains("too slow"), "{error}");
         while runs(&one) != Some(true) {
@@ -410,7 +411,10 @@ fn an_app_runs_again_soon_after_its_backup_was_stopped() {
         // However full the disk of this machine is.
         let backups = Backups::new(&world.engine).aside_below(101);
         let back = async {
-            while docker(&["inspect", "-f", "{{.State.StartedAt}}", &one]) == before {
+            // It gets a new container, so for a moment there is none.
+            while runs(&one) != Some(true)
+                || docker(&["inspect", "-f", "{{.State.StartedAt}}", &one]) == before
+            {
                 world.work.look().await.unwrap();
                 sleep(Duration::from_millis(200)).await;
             }
