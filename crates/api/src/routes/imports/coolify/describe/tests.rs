@@ -324,6 +324,39 @@ fn addresses_keep_their_path_and_port() {
 }
 
 #[test]
+fn an_address_says_that_its_path_is_no_longer_cut_off() {
+    let note = "before the app saw it";
+    let app = |address: &str, settings: Value| {
+        app_with(json!({ "git_repository": "a/b", "fqdn": address, "settings": settings }))
+    };
+    let found = app("https://a.example/api,https://b.example", json!({}));
+    assert!(noted(&found, note) && noted(&found, "a.example/api"), "{:?}", found.notes);
+    assert!(!noted(&found, "b.example"), "{:?}", found.notes);
+    let on = json!({ "is_stripprefix_enabled": true });
+    assert!(noted(&app("https://a.example/api", on), note));
+    let off = json!({ "is_stripprefix_enabled": false });
+    assert!(!noted(&app("https://a.example/api", off.clone()), note));
+    assert!(!noted(&app("https://a.example", json!({})), note));
+    assert!(!noted(&app("https://x.1.2.3.4.sslip.io/api", json!({})), note));
+
+    // The parts of a Compose project.
+    let stack = |settings: Value| {
+        app_with(json!({
+            "git_repository": "a/b", "build_pack": "dockercompose", "settings": settings,
+            "docker_compose_domains": json!({ "web": { "domain": "https://a.example:81/api" } }).to_string(),
+        }))
+    };
+    assert!(noted(&stack(json!({})), note) && !noted(&stack(off), note));
+
+    // In a one-click service, each part has its own switch.
+    let found = service_with(json!({ "docker_compose_raw": "services: {}", "applications": [
+        { "name": "web", "fqdn": "https://a.example/api" },
+        { "name": "docs", "fqdn": "https://b.example/docs", "is_stripprefix_enabled": false },
+    ] }));
+    assert!(noted(&found, "a.example/api") && !noted(&found, "b.example"), "{:?}", found.notes);
+}
+
+#[test]
 fn every_kind_of_database_has_its_login() {
     use podnest_integrations::{Settings, databases::DatabaseEngine, open};
 
