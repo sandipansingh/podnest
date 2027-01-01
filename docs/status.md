@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 07:59 IST (02:29 UTC)**, at `main` 2313a044.
+Last refreshed: **1 January 2027, 09:59 IST (04:29 UTC)**, at `main` cff04f90.
 It is refreshed every hour while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -34,11 +34,11 @@ goes into v1, and is shown as planned until then.
 | Apps | A note and an own icon. Public, private to the environment, or without any address (workers, bots). Volumes, ports (also only for the server itself), config files, server folders and a safe list of Docker options, stop, start and restart, sleep while nobody visits (off by default), one command in a fresh copy of an app (such as a migration), usage graphs for up to 30 days, several copies on one server, more of them while it is busy, restart of an app that hangs, newer versions of its image (all three off by default), live logs of databases, older logs that stay searchable for up to 30 days (off by default), the disk space of an app with a message or a stop, a look at files and a terminal in the container, which stays for 2 minutes without its page, graphics cards, sandboxes for code nobody checked (off by default) |
 | Compose | Docker Compose projects from Git or pasted in, with pages, private images (also as the base of a Dockerfile), scheduled jobs, and updates without a stop for pages that keep no data. Export of a project to plain Compose files |
 | One-click | 782 templates that passed a start test, and a team's own ones. Install and update, which goes back by itself if it fails, with new passwords for every install, private images, and the same tabs as apps |
-| Projects | Environments, shared variables, tags, copying (also Compose projects), moving between environments and to another team, a map, export to a file and import of it, import from Dokploy and Coolify with their Compose projects, Dockerfiles and empty volumes |
-| Servers | Several servers over SSH, one app on several of them, moving services with their data, choosing the server of something new, CrowdSec, scheduled commands on a server, renting one at a cloud, monitoring, alerts (also to Slack, Discord and Telegram, for the whole team or only some apps, also when a scheduled job fails, before memory, processor time or a certificate runs out, or when a domain stops leading here), a web server that starts again by itself, public status pages, a nightly look for known security holes in running apps (off by default), usage, a firewall for apps and builds on every server, firewall, SSH and update settings for every server, also Podnest's own, scans of images for known holes, GitHub Actions jobs on own servers, a terminal on a server itself (off by default) |
+| Projects | Environments, shared variables, tags, copying (also Compose projects), moving between environments and to another team, a map, export to a file and import of it, import from Dokploy and Coolify with their scheduled jobs (Coolify, switched off), Compose projects, Dockerfiles and empty volumes |
+| Servers | Several servers over SSH, one app on several of them, moving services with their data, choosing the server of something new, CrowdSec, scheduled commands on a server, renting one at a cloud, monitoring, alerts (also to Slack, Discord and Telegram, and to Google Chat as an experiment, for the whole team or only some apps, also when a scheduled job fails, before memory, processor time or a certificate runs out, or when a domain stops leading here), a web server that starts again by itself, public status pages, a nightly look for known security holes in running apps (off by default), usage, a firewall for apps and builds on every server, firewall, SSH and update settings for every server, also Podnest's own, scans of images for known holes, GitHub Actions jobs on own servers, a terminal on a server itself (off by default) |
 | People | Passwords, passkeys, two-factor codes (a team can require them), sign-in with Google, GitHub and others, OIDC, SAML, SCIM, teams, own roles, limits, API keys, invites, changing one's own name and email, "Forgot password" by email (off until an Owner chooses the email connection) |
 | Control | Audit log, undo, a bin that empties itself after 7 days, plans that a person approves, MCP server for AI apps, an AI assistant with your own key or a saved connection |
-| Connections | Git, DNS, clouds, log targets, image registries, AI providers, secrets from outside stores, which env vars of apps and Compose projects can point to |
+| Connections | Git, DNS (Hetzner and Hostinger are experimental), clouds, log targets, image registries, AI providers, secrets from outside stores (1Password is experimental), which env vars of apps and Compose projects can point to |
 | Tools | CLI (`up`, `dev`, `doctor`, `mcp`) with ready downloads for macOS, Linux and Windows, TypeScript SDK, Terraform, OpenTofu and Pulumi |
 | Running it | Installer with one line and no questions, changing Podnest's own addresses later, also in the dashboard, updates that go back by themselves, release image, moving from SQLite to PostgreSQL, scheduled jobs in apps, log targets, request logs and visitor counts, disks that are cleaned from 85% on (on by default), safe behaviour on a full disk |
 | Look | The approved look on all pages, and a sign-in page of our own |
@@ -57,22 +57,27 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/core-52-alone` | 458, 460, 461, 462 | At c65b3961. All parts of GitHub's full check are green but one, which runs. **Lands next**, about 08:15 IST |
-| 476, engine batch 33 (`batch/work-40`) | 468, 473, two patches, and core batch 52 | At 6ccd102c, GitHub's full check runs, until about 08:35 IST |
+| `batch/work-41` (PR 484) | 477, 482, 483, 486 | Engine batch 34. The first full check passed: 3,390 Rust and 324 browser tests. Also 10 of 10 tests with more Dockers. Joined with the newest `main`, GitHub's full check runs again until about 10:15 IST. **Lands next** |
+| `batch/core-54` | Only tests | Two tests print why they fail, and the login gate test waits for a quiet network. GitHub's full check runs until about 10:20 IST |
 
-**The sixth preview is made when both are in `main`**, and after one small Core follow-up of 458, which
-has no pull request yet. Do not publish it without that.
+**The sixth preview is being made** from cff04f90 (core batch 53). Its memory (125 MB) and the update from
+the fifth preview were tried and are fine. It is published when all tests pass on Intel and ARM, then
+tried on fresh servers.
+
+Two tests failed once in the full check of core batch 53, and nobody knows why yet:
+`a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5 seconds after a push)
+and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in `template_updates.rs` (a 502 after
+going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15 times. If one fails again, keep its log
+before you start it again. Do not only make it wait longer.
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 458 | `fxt34g` | Scheduled tasks come over from Coolify, switched off. Tried with a real Coolify | Cleared at 3e33858c | Core batch 52, then a small follow-up |
-| 460 | `fgrl06` | Messages in Google Chat, experimental | Cleared | Core batch 52 |
-| 461 | `fgrl06-1password` | Secrets from 1Password, experimental | Cleared | Core batch 52 |
-| 462 | `fgrl06-dns` | DNS records at Hetzner and Hostinger, experimental | Cleared | Core batch 52 |
-| 464 | `0ragop` | Docs: Google Chat, 1Password, Hetzner and Hostinger | Only `site/` | Screens Integrator, after core batch 52 |
-| 468 | `hkar91` | An app that is stopped while it is repaired stays stopped | Cleared at 8ed47f82 | In 476 |
-| 473 | `u5u2d0` | Usage counts only from the server an app runs on | Cleared at 5416d831 | In 476 |
-| 477 | `n7go0w` | Cleaning full disks: servers that were away, and projects on a Swarm stay out | Cleared at a6d7aeac, if the full check passes | The next engine batch |
+| 477 | `n7go0w` | Cleaning full disks: servers that were away, and projects on a Swarm stay out | Cleared at a6d7aeac, later only tests changed | Engine batch 34 |
+| 481 | `0ragop` | Docs: Git LFS, deploying everything, new alerts | Only `site/` | Screens Integrator |
+| 482 | `hkar91` | A project that is deleted while it is repaired stops at once | Cleared at 9b0e7867 | Engine batch 34 |
+| 483 | `u5u2d0` | Messages before Podnest's own certificates run out | Cleared, later only one sentence changed | Engine batch 34 |
+| 486 | `klut1f` | A backup test listens to Docker from the start | Only a test | Engine batch 34 |
+| 488 | `o288n2` | Backup plans that keep by day, week and month | Being reviewed, a draft | Its full checks run, then an engine batch |
 
 ## What is left
 
@@ -80,8 +85,7 @@ has no pull request yet. Do not publish it without that.
 
 | What | Waits for |
 |---|---|
-| Messages before Podnest's own certificates run out | 473 in `main`, then a pull request |
-| A deleted project goes at once, also while it is being repaired | Being built, after 468 |
+| A second message when more apps get no new certificate | 483 |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
 platforms for, and approved all of it. The list and its order are in the private pack. Ideas marked "after
@@ -91,16 +95,12 @@ and listed as planned.
 
 **Second round, started on 1 January at 03:34 IST.** The owner asked for another look at what people want
 from Dokploy and Coolify. The list with needs and tests is in the private pack. Each has a thread of its
-own, and goes to the Engine Integrator after a review:
+own, and went to an Integrator after a review.
 
-| Still on the way | State |
-|---|---|
-| Google Chat, 1Password, DNS at Hetzner and Hostinger | 460, 461, 462, experimental |
-| Scheduled tasks come along from Coolify | 458 |
+All of this list is in `main`. Google Chat, 1Password and DNS at Hetzner and Hostinger are experimental:
+they were never tried with real accounts.
 
-All others from this list are in `main`.
-
-Keeping backups by day, week and month comes after the beta.
+Keeping backups by day, week and month was planned for after the beta, but is already built: 488.
 
 **Also to do:**
 
@@ -147,11 +147,11 @@ Keeping backups by day, week and month comes after the beta.
 
 ## What to do next
 
-1. Land core batch 52, then 476, then the follow-up of 458.
-2. Publish the sixth preview from that commit and update the test server.
-3. Try there what is new: Git LFS and looking for new commits with the real GitHub, cleaning the disk, and
+1. Publish the sixth preview when its tests are green, and update the test server.
+2. Try there what is new: Git LFS and looking for new commits with the real GitHub, cleaning the disk, and
    deploying all apps at once.
-4. Then 477 and the messages about Podnest's own certificates.
+3. Land engine batch 34, then `batch/core-54`, one after the other.
+4. Review 488 and land it. A mistake there deletes good backups.
 5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give.
    They were asked on 1 January.
