@@ -107,6 +107,11 @@ test('a database is made on the chosen server', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Create database' }).click()
   await expect(page.getByRole('link', { name: 'Open the database' })).toBeVisible()
   expect(await serverOf(page, podnest, 'Shop DB')).toBe(paris)
+  await page.getByRole('link', { name: 'Open the database' }).click()
+  await expect(page.getByRole('main').getByRole('link', { name: 'Paris' })).toHaveAttribute(
+    'href',
+    `/servers/${paris}`,
+  )
 })
 
 test('a Compose project is made on the chosen server', async ({ page, podnest }) => {
