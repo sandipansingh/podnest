@@ -203,6 +203,11 @@
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
+        "name": "Backups to Azure Blob Storage and Google Drive",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried with a real account"
+      },
+      {
         "name": "Every backup restored and checked automatically",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
