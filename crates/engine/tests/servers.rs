@@ -815,7 +815,7 @@ async fn limits_in_the_second_file_count_too() {
         install.servers.check(&install.id).await.unwrap();
         install.shell(
             "cd /root/.ssh; sed 's/^ssh-/from=\"*.*.*.*\" ssh-/' authorized_keys >authorized_keys2; \
-             rm authorized_keys",
+             chmod 600 authorized_keys2; rm authorized_keys",
         );
         assert_eq!(install.change_key(true).await, None);
         let now = install.credentials().await.public_key;
