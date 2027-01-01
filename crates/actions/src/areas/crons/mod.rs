@@ -17,7 +17,7 @@ use podnest_db::{
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, PaginatorTrait, QueryFilter, sea_query::Expr,
+        IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, QueryTrait, sea_query::Expr,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -26,9 +26,11 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
+        commands::{open_of_team, services_of_team},
         compose,
         server_safety::more_on_own_server,
         services::{Found, check_user},
+        teams::limits,
     },
     instance_team, register_action,
 };
@@ -50,6 +52,8 @@ pub const STOPPED: &str = "It was stopped by a person.";
 
 /// Runs of one job that may go on at once, with `overlap`. A server has room for 20 of all jobs.
 const MOST_AT_ONCE: u64 = 4;
+/// Jobs and commands of one team that have a container of their own, half of the places of a server.
+const MOST_CONTAINERS: u64 = 10;
 const KIND: &str = "scheduled job";
 const LONGEST_COMMAND: usize = 10_000;
 const DAY_MINUTES: i64 = 24 * 60;
@@ -788,6 +792,29 @@ pub async fn enqueue(
 pub async fn is_full(tx: &WriteTx, cron: &crons::Model) -> Result<bool> {
     let most = if cron.overlap { MOST_AT_ONCE } else { 1 };
     Ok(open_runs(tx, &cron.id).await? >= most)
+}
+
+/// Fails if a run that got a container of its own does not fit beside what runs already. Call it
+/// after saving what the container may use, in the same change.
+pub async fn hold_own_container(tx: &WriteTx, found: &Found) -> Result<()> {
+    let team = &found.place.project.team_id;
+    let jobs = crons::Entity::find()
+        .select_only()
+        .column(crons::Column::Id)
+        .filter(crons::Column::ServiceId.in_subquery(services_of_team(team)))
+        .into_query();
+    let runs = cron_runs::Entity::find()
+        .filter(cron_runs::Column::CronId.in_subquery(jobs))
+        .filter(cron_runs::Column::State.is_in(OPEN))
+        .filter(cron_runs::Column::MemoryMb.is_not_null())
+        .count(&**tx)
+        .await?;
+    if runs + open_of_team(tx, team).await? > MOST_CONTAINERS {
+        return Err(Error::conflict(format!(
+            "{MOST_CONTAINERS} jobs and commands of this team run in containers of their own already."
+        )));
+    }
+    limits::hold(tx, &found.service.environment_id, None).await
 }
 
 /// Only its own user sees the processes of a run, so `engine` could not stop it any more.

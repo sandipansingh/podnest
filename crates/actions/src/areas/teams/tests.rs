@@ -853,4 +853,8 @@ fn a_compose_project_grows_with_its_total() {
     assert!(!limits::grows(&old, &total(900, json!(1000))));
     assert!(limits::grows(&old, &total(1001, json!(2000))));
     assert!(limits::grows(&old, &total(1000, Value::Null)));
+    // An app that only has scheduled jobs needs nothing in between, and a program of its own again.
+    let app = json!({ "memory_mb": 512 });
+    let jobs = json!({ "memory_mb": 512, "only_jobs": true });
+    assert!(limits::grows(&jobs, &app) && !limits::grows(&app, &jobs));
 }

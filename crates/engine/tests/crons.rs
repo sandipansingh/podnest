@@ -14,13 +14,14 @@ use podnest_actions::{
         },
         deploys::{CreateDeploy, StartApp, StopApp},
         services::DeleteService,
+        teams::limits::{Amounts, CreateLimit},
     },
     testing::Team,
 };
 use podnest_core::{ContainerSpec, new_id};
 use podnest_db::{
     entities::{alerts, cron_runs, crons, jobs, services},
-    kinds::{AlertState, CronReason, CronState, DeployState, JobState, ServiceKind},
+    kinds::{AlertState, CronReason, CronState, DeployState, JobState, ScopeType, ServiceKind},
     queue,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -560,6 +561,43 @@ fn a_job_runs_as_the_chosen_user_and_is_still_found() {
 }
 
 #[test]
+fn a_job_in_its_own_container_counts_in_the_limits() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("scripts").await;
+        app.set("reach", json!("nobody")).await;
+        app.set("only_jobs", json!(true)).await;
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD exit 1\n")]);
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        // The app needs nothing in between, so there is room for one run of 512 MB.
+        let limit = CreateLimit::new(ScopeType::Team, &world.team.id, Amounts::memory(1000));
+        world.act(limit).await;
+        let long = world.cron(&app.id, hourly("sleep 300")).await;
+        world.act(RunCron::new(&long)).await;
+        world.work.look().await.unwrap();
+        let id = world.last(&long).await.id;
+        until("the start", || runs(&id) == Some(true)).await;
+
+        let short = world.cron(&app.id, hourly("echo ran")).await;
+        world.act(RunCron::new(&short)).await;
+        let start = Instant::now();
+        while world.last(&short).await.finished_at.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(20), "it waits");
+            world.work.look().await.unwrap();
+            sleep(Duration::from_millis(100)).await;
+        }
+        let run = world.last(&short).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Skipped, None), "{run:?}");
+        assert!(run.message.as_deref().unwrap().contains("1000 MB of memory"), "{run:?}");
+        assert_eq!(runs(&run.id), None, "it got a container");
+
+        world.act(StopCron::new(&id)).await;
+        world.finish().await;
+        assert_eq!(world.run_now(&short).await.output.as_deref(), Some("ran"));
+    }));
+}
+
+#[test]
 fn an_app_that_only_has_jobs_runs_nothing_in_between() {
     run(both(|db| async move {
         let mut world = World::on(db).await;
@@ -781,7 +819,7 @@ fn a_job_runs_without_a_shell_and_can_be_stopped() {
 fn a_job_without_a_shell_runs_beside_a_service_of_a_project() {
     run(async {
         let world = World::new().await;
-        let file = "services:\n  db:\n    image: busybox:1.37\n    init: true\n    \
+        let file = "services:\n  db:\n    image: busybox:1.37\n    init: true\n    mem_limit: 64m\n    \
                     environment: { PART: one }\n    volumes: [ 'data:/data' ]\n    \
                     command: ['sh', '-c', 'echo saved > /data/it; sleep 1000']\n\
                     volumes: { data: {} }\n";
@@ -796,6 +834,8 @@ fn a_job_without_a_shell_runs_beside_a_service_of_a_project() {
         let cron = world.cron(&id, job("cat /data/it")).await;
         let run = world.run_now(&cron).await;
         assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("saved")), "{run:?}");
+        // In the limits it counts as much as its service, and not as the whole project.
+        assert_eq!(run.memory_mb, Some(64));
 
         // Nothing may write to its files once the project is stopped, such as for a backup.
         let cron = world.cron(&id, job("sleep 300")).await;

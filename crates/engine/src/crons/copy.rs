@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, time::Duration};
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     compose::StackSettings,
-    crons::{OPEN, words},
+    crons::{OPEN, hold_own_container, words},
     deploys::is_stopped,
     services::{Found, only_jobs},
 };
@@ -19,7 +19,7 @@ use podnest_core::{ContainerSpec, Error, Extras, Result, Secret};
 use podnest_db::{
     entities::{cron_runs, crons, deploys},
     kinds::{CronState, ServiceKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
 };
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use tokio_util::sync::CancellationToken;
@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Ended,
     output::Output,
-    run::{AT_FIRST, SAVE_EVERY, SAVE_LATER, begin, is_stopping, limit_of, save, too_long},
+    run::{AT_FIRST, SAVE_EVERY, SAVE_LATER, is_stopping, limit_of, save, too_long},
 };
 use crate::{
     Engine,
@@ -110,8 +110,13 @@ pub(super) async fn run(
             started = start(engine, host, cron, found, run) => started?,
             () = stop.cancelled() => return Ok(None),
         };
-        if !started {
-            return Ok(None);
+        match started {
+            Start::Begun => {}
+            Start::NotAnyMore => return Ok(None),
+            Start::NoRoom(why) => {
+                let message = Some(format!("It was skipped. {why}"));
+                return Ok(Some(Ended { state: CronState::Skipped, message, ..Ended::failed() }));
+            }
         }
     }
     let since = run.started_at.map_or(0, |at| engine.cx.clock.now_ms() - at);
@@ -126,14 +131,47 @@ pub(super) async fn run(
     result
 }
 
-/// Returns `false` if it must not start any more.
+enum Start {
+    Begun,
+    /// Somebody stopped it while it waited.
+    NotAnyMore,
+    /// Its container does not fit in the limits, and why.
+    NoRoom(String),
+}
+
+/// Like `run::begin`, and the container counts in the limits from now on.
+async fn begin(engine: &Engine, found: &Found, run: &str, spec: &ContainerSpec) -> Result<Start> {
+    let tx = engine.cx.db.begin_write().await?;
+    let size = |amount: u64| i64::try_from(amount).unwrap_or(i64::MAX);
+    let begun = cron_runs::Entity::update_many()
+        .col_expr(cron_runs::Column::State, Expr::value(CronState::Running))
+        .col_expr(cron_runs::Column::StartedAt, Expr::value(engine.cx.clock.now_ms()))
+        .col_expr(cron_runs::Column::MemoryMb, Expr::value(size(spec.memory_mb)))
+        .col_expr(cron_runs::Column::CpuMilli, Expr::value(spec.cpu_milli.map(size)))
+        .filter(cron_runs::Column::Id.eq(run))
+        .filter(cron_runs::Column::State.eq(CronState::Waiting))
+        .exec(&*tx)
+        .await?;
+    if begun.rows_affected != 1 {
+        return Ok(Start::NotAnyMore);
+    }
+    // Without a commit, it waits as before.
+    match hold_own_container(&tx, found).await {
+        Ok(()) => {}
+        Err(Error::Conflict { message }) => return Ok(Start::NoRoom(message)),
+        Err(error) => return Err(error),
+    }
+    tx.commit().await?;
+    Ok(Start::Begun)
+}
+
 async fn start(
     engine: &Engine,
     host: &dyn Host,
     cron: &crons::Model,
     found: &Found,
     run: &cron_runs::Model,
-) -> Result<bool> {
+) -> Result<Start> {
     let id = &found.service.id;
     // A copy of the files of the app, or a move, must not find a new writer in the middle.
     let _held = compose::lock_soon(id).await?;
@@ -160,11 +198,11 @@ async fn start(
         ..spec
     };
     commands::prepare(engine, host, &found, &spec).await?;
-    if !begin(engine, run).await? {
-        return Ok(false);
+    let start = begin(engine, &found, &run.id, &spec).await?;
+    if matches!(start, Start::Begun) {
+        commands::launch(engine, host, &live, &spec).await?;
     }
-    commands::launch(engine, host, &live, &spec).await?;
-    Ok(true)
+    Ok(start)
 }
 
 /// The container of the service that a job of a Compose project belongs to.

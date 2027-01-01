@@ -129,9 +129,7 @@ impl Action for RunCommand {
                 "{MOST_PER_APP} commands of this app are not done yet. Wait for one, or stop it."
             )));
         }
-        let of_team = services_of_team(&found.place.project.team_id);
-        let of_team = command_runs::Column::ServiceId.in_subquery(of_team);
-        if open_runs(tx, of_team).await? >= MOST_PER_TEAM {
+        if open_of_team(tx, &found.place.project.team_id).await? >= MOST_PER_TEAM {
             return Err(Error::conflict(format!(
                 "{MOST_PER_TEAM} commands of this team are not done yet. Wait for one, or stop it."
             )));
@@ -244,7 +242,7 @@ impl Action for StopCommand {
 }
 
 /// The IDs of all services of a team.
-fn services_of_team(team_id: &str) -> SelectStatement {
+pub(super) fn services_of_team(team_id: &str) -> SelectStatement {
     let projects = projects::Entity::find()
         .select_only()
         .column(projects::Column::Id)
@@ -260,6 +258,11 @@ fn services_of_team(team_id: &str) -> SelectStatement {
         .column(services::Column::Id)
         .filter(services::Column::EnvironmentId.in_subquery(environments))
         .into_query()
+}
+
+/// How many commands of a team are not done yet.
+pub(super) async fn open_of_team(tx: &WriteTx, team_id: &str) -> Result<u64> {
+    open_runs(tx, command_runs::Column::ServiceId.in_subquery(services_of_team(team_id))).await
 }
 
 async fn open_runs(tx: &WriteTx, which: SimpleExpr) -> Result<u64> {
