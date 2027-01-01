@@ -99,7 +99,7 @@ impl Open {
                 if down.load(Ordering::Relaxed) {
                     return StatusCode::SERVICE_UNAVAILABLE.into_response();
                 }
-                let path = uri.path().replacen(".git/", "/.git/", 1);
+                let path = uri.path().replacen(".git/", "/.git/", 1).replacen("/acme/", "/", 1);
                 backend(&root, &path, method, &uri, &headers, &body).await as Response
             }
         };
@@ -515,7 +515,7 @@ fn two_hosts_with_the_same_kind_of_connection_are_asked_side_by_side() {
             connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
             tx.commit().await.unwrap();
             let mut source = SourceSpec::of(SourceKind::Git);
-            (source.connection_id, source.repo) = (Some(id), Some(name.into()));
+            (source.connection_id, source.repo) = (Some(id), Some(format!("acme/{name}")));
             let mut change = ChangeService::new(&app.id);
             change.source = Some(source);
             world.act(change).await;
@@ -525,7 +525,11 @@ fn two_hosts_with_the_same_kind_of_connection_are_asked_side_by_side() {
         }
         // Each answers only after both were asked. One after the other, the first gives up.
         let both_asked = async {
-            while hosts.iter().any(|(_, host)| host.asked.load(Ordering::Relaxed) == 0) {
+            let asked = |(_, host): &(String, Open)| host.asked.load(Ordering::Relaxed) > 0;
+            for _ in 0..1500 {
+                if hosts.iter().all(asked) {
+                    break;
+                }
                 sleep(Duration::from_millis(20)).await;
             }
             hosts.iter().for_each(|(_, host)| host.slow.store(false, Ordering::Relaxed));
