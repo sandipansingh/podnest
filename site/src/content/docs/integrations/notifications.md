@@ -27,7 +27,7 @@ description: Get a message by email, chat or webhook when something goes wrong.
 
 Addresses that lead to the server itself are refused.
 
-**Google Chat** is experimental and comes after version 0.1.5-preview.4. On a computer, open the menu
+**Google Chat** is experimental and comes after version 0.1.5-preview.5. On a computer, open the menu
 of the space, choose **Apps & integrations**, and make a webhook there. This needs a paid Google
 Workspace account that allows webhooks.
 

@@ -25,4 +25,4 @@ Cloudflare's DNS and, once, the [Cloudflare Tunnel](/docs/domains/cloudflare-tun
 | Addresses and certificates | [Domains](/docs/domains/own-domain/) |
 
 Env vars can be read from [secret stores](/docs/apps/secret-stores/): Vault or OpenBao, Doppler,
-Infisical, Phase, AWS Secrets Manager and Parameter Store, Azure Key Vault and Scaleway, and after version 0.1.5-preview.4 also 1Password.
+Infisical, Phase, AWS Secrets Manager and Parameter Store, Azure Key Vault and Scaleway, and after version 0.1.5-preview.5 also 1Password.
