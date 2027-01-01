@@ -1,11 +1,15 @@
 //! How providers talk to the outside.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::{Bytes, BytesMut};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use podnest_core::{Error, Result, Secret};
-use reqwest::{Client, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
+use reqwest::{
+    Client, IntoUrl, Method, RequestBuilder, Response, StatusCode,
+    header::{HeaderMap, RETRY_AFTER},
+    redirect::Policy,
+};
 use serde::de::DeserializeOwned;
 use url::Url;
 
@@ -88,7 +92,18 @@ impl Http {
         if status.is_success() {
             return Ok(answer);
         }
+        // GitHub says it with a 403, which otherwise means a wrong key.
+        let is_limited = status == StatusCode::TOO_MANY_REQUESTS
+            || status == StatusCode::FORBIDDEN && says_limit(answer.headers());
         Err(match status {
+            _ if is_limited => {
+                let when = match minutes_to_wait(answer.headers()) {
+                    Some(1) => "in 1 minute".to_owned(),
+                    Some(minutes) => format!("in {minutes} minutes"),
+                    None => "later".to_owned(),
+                };
+                self.error(&format!("wants fewer requests. Try again {when}."))
+            }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::invalid(
                 "connection",
                 format!(
@@ -97,7 +112,6 @@ impl Http {
                 ),
             ),
             StatusCode::NOT_FOUND => Error::not_found(format!("item at {}", self.provider)),
-            StatusCode::TOO_MANY_REQUESTS => self.error("wants fewer requests. Try again later."),
             _ if status.is_redirection() => {
                 self.error("sent Podnest to another address. Enter the final address instead.")
             }
@@ -227,6 +241,21 @@ impl Http {
     }
 }
 
+fn says_limit(headers: &HeaderMap) -> bool {
+    headers.contains_key(RETRY_AFTER)
+        || headers.get("x-ratelimit-remaining").is_some_and(|left| left == "0")
+}
+
+/// As the provider says, if it makes sense.
+fn minutes_to_wait(headers: &HeaderMap) -> Option<u64> {
+    let number = |name: &str| headers.get(name)?.to_str().ok()?.trim().parse::<u64>().ok();
+    let seconds = number("retry-after").or_else(|| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        number("x-ratelimit-reset")?.checked_sub(now)
+    })?;
+    (1..=24 * 60 * 60).contains(&seconds).then(|| seconds.div_ceil(60))
+}
+
 /// The error text of S3, Route 53 and others that answer in XML.
 fn xml_message(xml: &str) -> Option<String> {
     let text = xml.split_once("<Message>")?.1.split_once("</Message>")?.0;
@@ -290,6 +319,37 @@ mod tests {
             assert_eq!(error.code(), "invalid");
             assert!(error.public_message().contains("Acme DNS"));
             assert!(!format!("{error:?}").contains("hunter2"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_limit_is_not_taken_for_a_wrong_key() {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let (soon, never) = ((now + 10 * 60).to_string(), "99999999999999".to_owned());
+        let none = ("x-ratelimit-remaining", "0");
+        for (status, headers, words) in [
+            (403, vec![none], "fewer requests. Try again later."),
+            (
+                403,
+                vec![none, ("x-ratelimit-reset", &*soon)],
+                "fewer requests. Try again in 10 minutes.",
+            ),
+            (403, vec![none, ("x-ratelimit-reset", &*never)], "fewer requests. Try again later."),
+            (403, vec![("retry-after", "20")], "fewer requests. Try again in 1 minute."),
+            (429, vec![("retry-after", "61")], "fewer requests. Try again in 2 minutes."),
+            (429, vec![("retry-after", "Fri, 01 Jan 2027 10:00:00 GMT")], "Try again later."),
+            (403, vec![("x-ratelimit-remaining", "12")], "refused the sign-in details"),
+        ] {
+            let server = MockServer::start().await;
+            let answer = headers.iter().fold(ResponseTemplate::new(status), |it, (name, value)| {
+                it.insert_header(*name, *value)
+            });
+            Mock::given(any()).respond_with(answer).mount(&server).await;
+            let http = http();
+            let error = http.send(http.get(server.uri())).await.err().unwrap();
+            assert!(error.public_message().contains(words), "{headers:?}: {error}");
+            let code = if words.starts_with("refused") { "invalid" } else { "conflict" };
+            assert_eq!(error.code(), code, "{headers:?}");
         }
     }
 
