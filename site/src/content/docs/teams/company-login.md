@@ -37,6 +37,13 @@ first time then joins the team with that role. It can be any role except Owner.
   out until you invite them again, unless you also delete their account.
 - This was tested with a stand-in for a provider, not with a real one.
 
+## Show it on the sign-in page
+
+People normally type their email before Podnest finds their company login. To save them that, choose
+**Change** at the company login and switch on **Show it on the sign-in page**. The page then has a
+button with the name of the login. Everybody who opens the page sees that name, so it is off until
+you switch it on. Only the first team of an install can do this, because all teams share the page.
+
 ## Company login only
 
 Switch this on to make people of the team use the company account. Owners can still get in another

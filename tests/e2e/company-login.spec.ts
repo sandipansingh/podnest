@@ -76,6 +76,35 @@ test('a company login is added, changed, switched off and deleted', async ({ pag
   await expect(logins.getByRole('heading', { name: 'Acme Inc', exact: true })).toBeVisible()
 })
 
+test('the sign-in page shows a company login if the owner wants that', async ({
+  page,
+  podnest,
+}) => {
+  await open(page, podnest)
+  const logins = await addAcme(page)
+  const form = page.getByRole('dialog')
+  const visitor = await page.context().browser()!.newPage()
+  const button = visitor.getByRole('link', { name: 'Continue with Acme' })
+  await visitor.goto(`${podnest.url}/sign-in`)
+  await expect(visitor.getByRole('button', { name: 'Use company login' })).toBeVisible()
+  await expect(button).toHaveCount(0)
+
+  await logins.getByRole('button', { name: 'Change Acme' }).click()
+  const check = form.getByLabel('Show it on the sign-in page')
+  await expect(check).not.toBeChecked()
+  await check.check()
+  await form.getByRole('button', { name: 'Save company login' }).click()
+  await expect(logins.getByText('Everybody sees it on the sign-in page')).toBeVisible()
+
+  await visitor.reload()
+  await expect(button).toHaveAttribute('href', /^\/api\/v1\/sso\/sso_[^/]+\/start$/)
+  await visitor.getByLabel('Email').fill('ada@example.com')
+  await visitor.getByRole('button', { name: 'Use company login' }).click()
+  await expect(visitor.getByRole('button', { name: 'Use another email' })).toBeVisible()
+  await expect(button).toHaveCount(1)
+  await visitor.close()
+})
+
 test('a SAML login first asks for the metadata', async ({ page, podnest }) => {
   await open(page, podnest)
   const logins = region(page, 'Company login')

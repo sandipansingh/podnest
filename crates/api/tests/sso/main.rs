@@ -458,6 +458,64 @@ async fn the_sign_in_page_finds_the_company_by_email() {
 }
 
 #[tokio::test]
+async fn the_first_team_can_show_its_login_to_everybody() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db).await;
+        let owner = web.session(&team.owner).await;
+        let (read, change) =
+            (format!("GET /sso-connections/{id}"), format!("PATCH /sso-connections/{id}"));
+        let buttons = async || web.call("", "GET /sso/buttons", Value::Null).await.is(200);
+        let this = json!([{ "id": id, "name": "Acme", "kind": "oidc" }]);
+        // Off by default.
+        assert_eq!(buttons().await, json!([]));
+        let shown = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(shown["on_sign_in_page"], false);
+
+        let on = json!({ "on_sign_in_page": true });
+        let admin = web.session(&team.admin).await;
+        web.call(&admin, &change, on.clone()).await.fails(403, "forbidden");
+        let plan = web.call(&owner, &format!("{change}?plan=true"), on.clone()).await.is(200);
+        assert!(plan.to_string().contains("sees the name Acme."), "{plan}");
+        web.call(&owner, &change, on.clone()).await.is(200);
+        assert_eq!(buttons().await, this);
+        // Another change keeps it, it is no setting of the provider, and the login works.
+        let edit = json!({ "settings": { "client_id": "podnest" } });
+        web.call(&owner, &change, edit).await.is(200);
+        assert_eq!(buttons().await, this);
+        let shown = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(shown["on_sign_in_page"], true);
+        assert_eq!(shown["settings"].as_object().unwrap().len(), 2);
+        Browser::default().sign_in(&web, &oidc, &id, person("m", MEMBER)).await.signed_in();
+
+        // A login that is off has no button, and comes back with it.
+        web.call(&owner, &change, json!({ "enabled": false })).await.is(200);
+        assert_eq!(buttons().await, json!([]));
+        web.call(&owner, &change, json!({ "enabled": true })).await.is(200);
+        assert_eq!(buttons().await, this);
+        web.call(&owner, &change, json!({ "on_sign_in_page": false })).await.is(200);
+        assert_eq!(buttons().await, json!([]));
+
+        // One that is not ready has none either.
+        let saml = create(&web, &team, new_saml(&team)).await;
+        web.call(&owner, &format!("PATCH /sso-connections/{saml}"), on.clone()).await.is(200);
+        assert_eq!(buttons().await, json!([]));
+
+        // The page is everybody's, so another team cannot put a name of its choice there.
+        let other = Team::add(&web.cx, "other").await;
+        let theirs = create(&web, &other, new_oidc(&other, &oidc.issuer)).await;
+        let stranger = web.session(&other.owner).await;
+        let line = format!("PATCH /sso-connections/{theirs}");
+        let refused = web.call(&stranger, &line, on).await.is(400);
+        assert_eq!(refused["error"]["field"], "on_sign_in_page", "{refused}");
+        let line = format!("GET /sso-connections/{theirs}");
+        let shown = web.call(&stranger, &line, Value::Null).await.is(200);
+        assert_eq!(shown["on_sign_in_page"], Value::Null);
+        assert_eq!(buttons().await, json!([]));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_team_with_forced_company_login_keeps_its_last_one() {
     both(|db| async move {
         let (web, team, _, id) = with_oidc(db.clone()).await;
