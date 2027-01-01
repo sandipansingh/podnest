@@ -99,6 +99,24 @@ fn a_good_app_goes_live() {
 }
 
 #[test]
+fn an_older_commit_that_was_never_deployed_goes_live() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let older = app.push_text("version one");
+        app.push_text("version two");
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, "version two");
+
+        let chosen = app.deploy_commit(&older).await;
+        assert_eq!(chosen.state, DeployState::Ready, "{:?}", chosen.reason);
+        assert_eq!(chosen.commit_sha, Some(older));
+        assert_eq!(app.live().await, Some(chosen.id));
+        assert_eq!(app.visit("/").await.1, "version one");
+    });
+}
+
+#[test]
 fn an_app_and_its_build_know_their_address_commit_and_branch() {
     run(async {
         let world = World::new().await;
