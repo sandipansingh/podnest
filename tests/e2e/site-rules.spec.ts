@@ -105,6 +105,12 @@ test('a person closes a site, opens it again, and gives it own pages', async ({
   await page.getByRole('button', { name: 'Turn off compression' }).click()
   await expect(page.getByRole('button', { name: 'Turn on compression' })).toBeVisible()
 
+  await page.getByRole('button', { name: 'Let search engines list it' }).click()
+  await expect(page.getByText('Search engines may list the free address')).toBeVisible()
+  expect((await rules()).searchable).toBe(true)
+  await page.getByRole('button', { name: 'Keep the free address out' }).click()
+  await expect(page.getByRole('button', { name: 'Let search engines list it' })).toBeVisible()
+
   await page.getByLabel('One header per line').fill('X-Frame-Options: DENY')
   await page.getByRole('button', { name: 'Save headers' }).click()
   await expect.poll(async () => (await rules()).headers).toEqual({ 'X-Frame-Options': 'DENY' })

@@ -4896,6 +4896,12 @@
               "array",
               "null"
             ]
+          },
+          "searchable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -5545,6 +5551,9 @@
               "$ref": "#/components/schemas/SiteRedirect"
             },
             "type": "array"
+          },
+          "searchable": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -6520,6 +6529,9 @@
               "$ref": "#/components/schemas/SiteRedirect"
             },
             "type": "array"
+          },
+          "searchable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -15834,6 +15846,10 @@
               "$ref": "#/components/schemas/SiteRedirect"
             },
             "type": "array"
+          },
+          "searchable": {
+            "description": "Search engines may list the free address of the service. A domain of your own is never kept out",
+            "type": "boolean"
           }
         },
         "required": [
@@ -15844,7 +15860,8 @@
           "headers",
           "redirects",
           "compress",
-          "bots"
+          "bots",
+          "searchable"
         ],
         "type": "object"
       },

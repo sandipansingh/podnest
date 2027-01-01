@@ -8,6 +8,7 @@
 
 mod database;
 pub(crate) mod files;
+mod missing;
 mod plan;
 mod prepare;
 mod repair;
