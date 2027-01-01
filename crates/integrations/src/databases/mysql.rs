@@ -224,6 +224,8 @@ impl DatabaseEngine for Server {
                 "bootstrap",
                 "init_file",
                 "skip_grant_tables",
+                // Podnest's own login and the app's would end after so many days.
+                "default_password_lifetime",
                 "grant_tables",
                 "skip_networking",
                 "networking",
