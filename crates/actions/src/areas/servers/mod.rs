@@ -514,11 +514,15 @@ async fn is_checked(tx: &WriteTx, server_id: &str) -> Result<bool> {
 
 /// Whether a rented server waits to be given back to its cloud.
 async fn is_going(tx: &WriteTx, server_id: &str) -> Result<bool> {
-    let waiting = jobs::Entity::find()
+    given_back(tx, server_id, &[JobState::Waiting]).await
+}
+
+async fn given_back(tx: &WriteTx, server_id: &str, states: &[JobState]) -> Result<bool> {
+    let jobs = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(check_group(server_id)))
-        .filter(jobs::Column::State.eq(JobState::Waiting));
-    let waiting = waiting.all(&**tx).await?;
-    Ok(waiting.iter().any(|job| job.payload.0["handler"] == cloud::REMOVE))
+        .filter(jobs::Column::State.is_in(states.iter().copied()));
+    let jobs = jobs.all(&**tx).await?;
+    Ok(jobs.iter().any(|job| job.payload.0["handler"] == cloud::REMOVE))
 }
 
 /// The work of `handler` for one server. A newer one replaces one that has not started, but
@@ -729,6 +733,10 @@ async fn check_via(tx: &WriteTx, via_id: &str, team_id: &Option<String>, id: &st
     if via.kind == ServerKind::Local {
         return no("Podnest runs on this server, so it connects from there anyway.");
     }
+    // Also while it happens, or the cloud deletes it and Podnest keeps it in the list.
+    if given_back(tx, via_id, &[JobState::Waiting, JobState::Running]).await? {
+        return no("This server is being given back to its cloud.");
+    }
     // One in between is enough, and a circle would never end.
     if via.via_id.is_some() {
         return no("Podnest reaches this one through another server too. Choose one that it \
@@ -751,6 +759,11 @@ async fn check_free(
     via_id: Option<&str>,
     except: Option<&str>,
 ) -> Result<()> {
+    if via_id.is_some() && is_own(host) {
+        let message = "This is the server in between itself. Use the address that the other \
+                       server has for it, such as 10.0.0.2.";
+        return Err(Error::invalid("host", message));
+    }
     let same = servers::Entity::find()
         .filter(Expr::expr(Func::lower(Expr::col(servers::Column::Host))).eq(host.to_lowercase()))
         .filter(servers::Column::Port.eq(port))
@@ -765,6 +778,15 @@ async fn check_free(
         return Err(Error::conflict("A server with this address was already added."));
     }
     Ok(())
+}
+
+/// Whether every machine reaches itself with this address.
+fn is_own(host: &str) -> bool {
+    let name = host.to_ascii_lowercase();
+    host.parse::<IpAddr>().map_or_else(
+        |_| name == "localhost" || name.ends_with(".localhost"),
+        |ip| ip.to_canonical().is_loopback() || ip.to_canonical().is_unspecified(),
+    )
 }
 
 fn check_host(host: &str) -> Result<String> {

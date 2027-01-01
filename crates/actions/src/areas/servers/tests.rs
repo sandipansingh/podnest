@@ -430,6 +430,12 @@ async fn a_server_is_reached_through_another_one_of_its_team() {
         );
         assert!(refused(through(LOCAL_SERVER, "10.0.0.2")).await.contains("anyway"));
 
+        // There, this is the server in between itself.
+        for own in ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1", "0.0.0.0", "LocalHost"] {
+            let error = run(&cx, &team.owner, through(&door, own)).await.map(drop).unwrap_err();
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "host"), "{own}");
+        }
+
         let (ServerRef { id: behind }, _) =
             done(run(&cx, &team.owner, through(&door, "10.0.0.2")).await);
         assert_eq!(row(&cx, &behind).await.via_id.as_deref(), Some(&*door));
@@ -437,6 +443,9 @@ async fn a_server_is_reached_through_another_one_of_its_team() {
         // The same address is another machine elsewhere, but not behind the same server.
         assert!(run(&cx, &team.owner, through(&door, "10.0.0.2")).await.is_err());
         let direct = add(&cx, &team.owner, None, "10.0.0.2").await;
+
+        let own = UpdateServer { host: Some("localhost".into()), ..edit(&behind) };
+        assert!(run(&cx, &team.owner, own).await.is_err());
 
         let change = async |id: &str, via_id: &str| {
             run(&cx, &team.owner, UpdateServer { via_id: Some(via_id.into()), ..edit(id) }).await

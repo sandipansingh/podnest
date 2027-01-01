@@ -2,12 +2,13 @@
 
 use std::{
     borrow::Cow,
+    collections::HashMap,
     future::Future,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     ops::{Deref, DerefMut},
     pin::Pin,
     sync::{
-        Arc, Mutex as SyncMutex,
+        Arc, LazyLock, Mutex as SyncMutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -83,6 +84,22 @@ pub(super) async fn first_contact_via(via: Option<Login>, host: &str, port: u16)
         (None, Err(error)) => Err(lost(via, host, port, error).await),
         (None, Ok(_)) => Err(anyhow!("the server showed no key").into()),
     }
+}
+
+/// One for each machine, because every server behind it has its own link to the one in between.
+fn sign_ins(login: &Login) -> Result<Arc<Semaphore>> {
+    type Machine = (Option<(String, u16)>, String, u16);
+    static ALL: LazyLock<SyncMutex<HashMap<Machine, Weak<Semaphore>>>> =
+        LazyLock::new(SyncMutex::default);
+    let via = login.via.as_ref().map(|via| (via.host.clone(), via.port));
+    let mut all = ALL.lock().map_err(|_| anyhow!("a lock is broken"))?;
+    all.retain(|_, one| one.strong_count() > 0);
+    let one = all.entry((via, login.host.clone(), login.port)).or_default();
+    Ok(one.upgrade().unwrap_or_else(|| {
+        let new = Arc::new(Semaphore::new(SIGN_INS_AT_ONCE));
+        *one = Arc::downgrade(&new);
+        new
+    }))
 }
 
 struct Connection {
@@ -250,7 +267,7 @@ pub struct Link {
     shared: Mutex<Option<Shared>>,
     /// How often the shared connection could not be made, and why it was the last time.
     failed: SyncMutex<(u64, String)>,
-    sign_ins: Semaphore,
+    sign_ins: Arc<Semaphore>,
 }
 
 struct Shared {
@@ -307,6 +324,7 @@ impl Link {
         let host_key = PublicKey::from_openssh(&login.host_key)
             .with_context(|| format!("the saved key of {}", login.host))?;
         let via = login.via.as_deref().cloned().map(Self::new).transpose()?.map(Box::new);
+        let sign_ins = sign_ins(&login)?;
         Ok(Self {
             login,
             key: Arc::new(key),
@@ -314,7 +332,7 @@ impl Link {
             via,
             shared: Mutex::new(None),
             failed: SyncMutex::default(),
-            sign_ins: Semaphore::new(SIGN_INS_AT_ONCE),
+            sign_ins,
         })
     }
 
@@ -732,6 +750,30 @@ mod tests {
     fn a_quoted_text_has_no_meaning() {
         assert_eq!(quote("a b"), "'a b'");
         assert_eq!(quote("it's $(x)"), r"'it'\''s $(x)'");
+    }
+
+    /// Otherwise ten servers behind one sign in there all at once, and its SSH server drops some.
+    #[test]
+    fn all_links_to_one_machine_take_turns() {
+        let key =
+            PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[7; 32]));
+        let door = Login {
+            host: "door".into(),
+            port: 22,
+            user: "root".into(),
+            private_key: Secret::from(key.to_openssh(Default::default()).unwrap().to_string()),
+            host_key: key.public_key().to_openssh().unwrap(),
+            via: None,
+        };
+        let behind = |host: &str| {
+            let via = Some(Box::new(door.clone()));
+            Link::new(Login { host: host.into(), via, ..door.clone() }).unwrap()
+        };
+        let (one, two) = (behind("10.0.0.2"), behind("10.0.0.3"));
+        let turns = |link: &Link| link.via.as_ref().unwrap().sign_ins.clone();
+        assert!(Arc::ptr_eq(&turns(&one), &turns(&two)));
+        assert!(Arc::ptr_eq(&turns(&one), &Link::new(door.clone()).unwrap().sign_ins));
+        assert!(!Arc::ptr_eq(&one.sign_ins, &two.sign_ins));
     }
 
     /// Otherwise each waits for all before it, and a server without power counts as online for
