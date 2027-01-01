@@ -114,7 +114,7 @@ fn planned(
             OpenTo::Other => continue,
         };
         if !ports.iter().any(|other| other.container == port.container) {
-            ports.push(Port { container: port.container, server, local_only, udp: false });
+            ports.push(Port { container: port.container, server, local_only, ..Port::default() });
         }
     }
     let mut spec = ContainerSpec {

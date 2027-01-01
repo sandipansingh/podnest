@@ -179,6 +179,92 @@ fn a_port_can_be_closed_to_everyone_but_the_server() {
     }));
 }
 
+/// An address on the server's own network card, such as one that a VPN makes.
+struct Vpn(&'static str);
+
+impl Vpn {
+    fn on(&self) {
+        Self::ip("add", self.0);
+    }
+
+    fn off(&self) {
+        Self::ip("del", self.0);
+    }
+
+    fn ip(what: &str, address: &str) {
+        let address = format!("{address}/32");
+        let own = ["run", "--rm", "--network", "host", "--cap-add", "NET_ADMIN", "busybox:1.37"];
+        docker(&[&own[..], &["ip", "address", what, &address, "dev", "lo"]].concat());
+    }
+}
+
+impl Drop for Vpn {
+    fn drop(&mut self) {
+        let (this, address) = (self.0, format!("{}/32", self.0));
+        let own = ["run", "--rm", "--network", "host", "--cap-add", "NET_ADMIN", "busybox:1.37"];
+        let end = ["ip", "address", "del", &address, "dev", "lo"];
+        // Mostly the test has taken it away already.
+        let ended = std::process::Command::new("docker").args(own).args(end).output();
+        ended.unwrap_or_else(|error| panic!("{this}: {error}"));
+    }
+}
+
+fn ask_at(address: &str, port: u16) -> Option<String> {
+    let mut stream = TcpStream::connect((address, port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut text = String::new();
+    stream.read_to_string(&mut text).ok()?;
+    (!text.is_empty()).then_some(text)
+}
+
+#[test]
+fn a_port_is_open_only_at_the_address_of_a_vpn() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("game").await;
+        app.push(&[("Dockerfile", GAME), ("www/index.html", "hello")]);
+        let id = app.deploy().await.id;
+        let (vpn, port) = (Vpn("100.127.83.7"), free_port());
+        vpn.on();
+        let mut wanted = open(&app.id, &[(port, 7000, PortProtocol::Tcp)]);
+        wanted.ports[0].address = Some(vpn.0.parse().unwrap());
+        world.act(wanted).await;
+        world.finish().await;
+        expect(|| ask_at(vpn.0, port), "hello");
+        let closed = || {
+            assert_eq!(ask(port), None);
+            assert_eq!(ask_from_outside(port), "");
+        };
+        closed();
+
+        // The server starts again, and Docker is there before the VPN.
+        let problem = async || ports::problem(world.cx.db.read(), &app.id).await.unwrap();
+        docker(&["stop", "-t", "0", &id]);
+        vpn.off();
+        let early = std::process::Command::new("docker").args(["start", &id]).output().unwrap();
+        assert!(!early.status.success());
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "hello".into()));
+        let said = problem().await.unwrap();
+        assert!(said.contains(vpn.0) && said.contains("VPN"), "{said}");
+        closed();
+        // It does not restart each minute while the address is away.
+        let started = || docker(&["inspect", "-f", "{{.State.StartedAt}}", &id]);
+        let before = started();
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(started(), before);
+
+        vpn.on();
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        expect(|| ask_at(vpn.0, port), "hello");
+        assert_eq!(problem().await, None);
+        closed();
+    });
+}
+
 /// A version with many errors is replaced by the one before, without a person.
 #[test]
 fn the_ports_go_back_with_the_version() {
