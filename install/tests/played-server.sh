@@ -28,7 +28,9 @@ up() { # waits until systemd has started everything
 }
 
 make_server() { # system
-  local image=$1 work code
+  local image=$1 work code cgroups=()
+  # Its systemd needs the newer kind of control groups, which an older machine keeps beside the old one.
+  if [ "$1" = ubuntu:26.04 ] && [ -d /sys/fs/cgroup/unified ]; then cgroups=(-v /sys/fs/cgroup/unified:/sys/fs/cgroup:rw); fi
   [ "$image" != debian:12 ] || image=${DEBIAN_IMAGE:-debian:12}
   work=$(mktemp -d)
   cp "${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}" "$work/ca.crt"
@@ -52,7 +54,7 @@ T
   docker build -q --build-arg FROM="$image" --build-arg PROXY="${PLAYED_PROXY:-}" -t "$name" "$work" >"$work/out" 2>&1 || cat "$work/out"
   rm -rf "$work"
   docker run -d --name "$name" --hostname "$name" --privileged --network podnest-played --tmpfs /run --tmpfs /run/lock \
-    -v /var/lib/docker -v /var/lib/containerd -v "$root:/podnest:ro" "$name" >/dev/null && up
+    ${cgroups[@]+"${cgroups[@]}"} -v /var/lib/docker -v /var/lib/containerd -v "$root:/podnest:ro" "$name" >/dev/null && up
 }
 
 play() { # system
