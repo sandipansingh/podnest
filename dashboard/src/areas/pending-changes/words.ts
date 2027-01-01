@@ -12,6 +12,7 @@ const SETTINGS: Record<string, string> = {
   output_dir: 'Output folder',
   patch: 'Patch',
   start_command: 'Start command',
+  start_arguments: 'Arguments for the image’s own program',
   before_live_command: 'Command before going live',
   port: 'Port',
   health_path: 'Health check path',

@@ -578,6 +578,7 @@ pub(crate) async fn spec(
     if settings.reach != Reach::Nobody {
         env.insert("PORT".to_owned(), port(row).to_string().into());
     }
+    let arguments = settings.arguments();
     let command = settings.start_command;
     let db = engine.cx.db.read();
     let (mut mounts, mut parts, mut server_folders) = (Vec::new(), Vec::new(), false);
@@ -609,7 +610,7 @@ pub(crate) async fn spec(
         image: row.image.clone().ok_or_else(gone)?,
         env,
         entrypoint: command.is_some().then(|| vec!["/bin/sh".into(), "-c".into()]),
-        command: command.map(|command| vec![start_line(&command)]),
+        command: command.map(|command| vec![start_line(&command)]).or(arguments),
         environment_id: found.service.environment_id.clone(),
         aliases: vec![found.service.slug.clone()],
         mounts,
@@ -734,7 +735,17 @@ fn explain(error: Error) -> Error {
         Error::NotFound { what } if what == "image" => {
             Error::conflict("This version is not on the server any more. Please deploy it again.")
         }
-        error => error,
+        error => {
+            let said = error.public_message();
+            // Docker says it like this.
+            if said.contains("\"/bin/sh\"") && said.contains("no such file") {
+                return Error::conflict(
+                    "The image has no shell (/bin/sh), so it cannot run a start command. Use \
+                     \"Arguments for the image's own program\" in the settings instead.",
+                );
+            }
+            error
+        }
     }
 }
 

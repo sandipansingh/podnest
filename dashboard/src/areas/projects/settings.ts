@@ -64,6 +64,7 @@ export function settingsOf(form: Form) {
     ...(form.most_copies !== undefined && { most_copies: number(form.most_copies) }),
     build: buildOf(form),
     build_on: placeOf(form.build_on),
+    start_arguments: form.start_arguments || null,
     install_command: form.install_command || null,
     build_command: form.build_command || null,
     output_dir: form.output_dir || null,

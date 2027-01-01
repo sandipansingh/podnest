@@ -14,7 +14,10 @@ use utoipa::ToSchema;
 use super::docker::DockerOptions;
 use crate::{
     Target,
-    areas::connections::{find_in_team, target_of},
+    areas::{
+        compose::split_words,
+        connections::{find_in_team, target_of},
+    },
 };
 
 /// The settings of an app. Only what differs from the default is saved.
@@ -47,6 +50,11 @@ pub struct AppSettings {
     pub patch: Option<String>,
     /// Replaces the command of the image. It runs in a shell.
     pub start_command: Option<String>,
+    /// What the image's own program gets, in place of the arguments that the image has, such as
+    /// `tunnel run`. Quotes work as in a shell, but no shell runs: `$NAME` stays as it is. So it also
+    /// works for an image without a shell. Not together with `start_command`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_arguments: Option<String>,
     /// Runs once in each new version before it goes live, such as database migrations. If it fails,
     /// the old version stays. It runs in a shell, with the app's env vars and network.
     pub before_live_command: Option<String>,
@@ -227,6 +235,7 @@ impl Default for AppSettings {
             output_dir: None,
             patch: None,
             start_command: None,
+            start_arguments: None,
             before_live_command: None,
             port: None,
             health_path: "/".to_owned(),
@@ -244,6 +253,11 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// `start_arguments`, one by one.
+    pub fn arguments(&self) -> Option<Vec<String>> {
+        split_words(self.start_arguments.as_deref()?)
+    }
+
     /// Reads and checks saved settings.
     pub fn read(settings: &Value) -> Result<Self> {
         // One at a time, so that the message can name the wrong one.
@@ -292,6 +306,17 @@ impl AppSettings {
         self.docker.check(self.memory_mb)?;
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("start_command", "It is empty. Remove it to use the default."));
+        }
+        if let Some(arguments) = &self.start_arguments {
+            if self.start_command.is_some() {
+                return Err(wrong("start_arguments", "Use either a start command or arguments."));
+            }
+            if arguments.trim().is_empty() {
+                return Err(wrong("start_arguments", "It is empty. Remove it to use the default."));
+            }
+            if split_words(arguments).is_none() {
+                return Err(wrong("start_arguments", "A quote in it stays open."));
+            }
         }
         if self.before_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("before_live_command", "It is empty. Remove it to run nothing."));
@@ -490,6 +515,18 @@ mod tests {
             assert!(on("github").unwrap_err().public_message().contains("only on this server"));
         }
         assert!(AppSettings::read(&json!({ "build_on": "github" })).is_ok());
+    }
+
+    #[test]
+    fn arguments_are_split_like_in_a_shell() {
+        let read = |all: Value| AppSettings::read(&all);
+        let fine = read(json!({ "start_arguments": "tunnel run --name 'a b' \"\" $A" })).unwrap();
+        assert_eq!(fine.arguments().unwrap(), ["tunnel", "run", "--name", "a b", "", "$A"]);
+        assert_eq!(AppSettings::default().arguments(), None);
+        for wrong in [" ", "it's"] {
+            assert!(read(json!({ "start_arguments": wrong })).is_err(), "{wrong}");
+        }
+        assert!(read(json!({ "start_arguments": "a", "start_command": "b" })).is_err());
     }
 
     #[test]

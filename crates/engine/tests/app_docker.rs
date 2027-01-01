@@ -18,6 +18,7 @@ use podnest_actions::{
         deploys::{Rollback, StartApp, StopApp, UndoDeploy, Waking, wake},
         ports::{self, PortProtocol, SetPorts, WantedPort},
         request_logs::SetRequestLogs,
+        services::ChangeService,
         volumes::{AddServerFolder, CreateFile, CreateVolume, DeleteVolume, WriteConfigFile},
     },
 };
@@ -289,6 +290,29 @@ fn an_app_with_a_start_command_ends_well() {
         let deploy = app.deploy().await;
         assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
         assert_eq!(docker(&["logs", &deploy.id]), "A=2 in /");
+    });
+}
+
+/// Such as the image of Cloudflare's tunnel.
+#[test]
+fn an_image_without_a_shell_can_get_arguments() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let bare = "FROM scratch\nCOPY --from=busybox:1.37-musl /bin/busybox /busybox\n\
+                    COPY www /www\nENTRYPOINT [\"/busybox\"]\nCMD [\"false\"]\n";
+        app.push(&[("Dockerfile", bare), ("www/index.html", "hello")]);
+        app.set("port", json!(8123)).await;
+        app.set("start_command", json!("/busybox httpd -f")).await;
+        let reason = app.deploy().await.reason.unwrap();
+        assert!(reason.contains("has no shell"), "{reason}");
+
+        let mut change = ChangeService::new(&app.id);
+        change.settings.insert("start_command".into(), json!(null));
+        change.settings.insert("start_arguments".into(), json!("httpd -f -p 8123 -h '/www'"));
+        world.act(change).await;
+        assert_eq!(app.deploy().await.reason, None);
+        assert_eq!(app.visit("/").await, (200, "hello".into()));
     });
 }
 
