@@ -63,5 +63,11 @@ A database can also be stopped, started and restarted from its page.
 The **Settings** tab changes the name and the limits. A new limit restarts the database. A new name
 does not.
 
+**Empty this database** gives it a fresh start: all data goes, and the address, password, version and
+settings stay, so no app has to be connected again. Restart your apps afterwards, because many make
+their tables only when they start. For 7 days you can bring the data back with **Go back** under
+**Version**. Until then it still takes space on the server. If you emptied it more than once, **Take
+back** in the history brings back the older data.
+
 Deleting a database stops it, and apps that use it stop working. Its data stays in the bin for
 7 days, and you can bring it back until then.

@@ -4180,7 +4180,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/DatabaseWayBack",
-                "description": "What the database was before its last change of the version. Empty after 7 days"
+                "description": "What the database was before its last update, or before it was emptied. Empty after 7 days"
               },
               {
                 "type": "null"
@@ -4195,7 +4195,7 @@
         "type": "object"
       },
       "DatabaseWayBack": {
-        "description": "The version and the data from right before an update",
+        "description": "The version and the data from right before an update, or before the database was emptied",
         "properties": {
           "image": {
             "description": "Its own image, if it had one",
@@ -4205,7 +4205,7 @@
             ]
           },
           "since": {
-            "description": "When the version was changed. What was saved later is not in it",
+            "description": "When that was. What was saved later is not in it",
             "format": "int64",
             "type": "integer"
           },
@@ -24932,6 +24932,89 @@
         "summary": "How to connect"
       }
     },
+    "/databases/{id}/empty": {
+      "post": {
+        "description": "It starts again without any data. Its address, password, version and settings stay, and so do its\nbackups. For 7 days you can go back to the data from before.",
+        "operationId": "empty_database",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Empty a database",
+        "x-podnest-action": "databases.empty",
+        "x-podnest-permission": "databases.delete"
+      }
+    },
     "/databases/{id}/folders": {
       "post": {
         "description": "The app gets it with its next deploy or restart. To take it away, delete the app's volume.",
@@ -25113,7 +25196,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Go back to the version and the data from before an update",
+        "summary": "Go back to the version and the data from before an update, or from before it was emptied",
         "x-podnest-action": "databases.go_back",
         "x-podnest-permission": "databases.update"
       }

@@ -1098,3 +1098,91 @@ async fn a_newer_version_leaves_a_way_back() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_database_is_emptied_and_gets_its_data_back() {
+    both(|db| async move {
+        let mut shop = Shop::new(db).await;
+        shop.id = shop.run(shop.create("Shop")).await.0.id;
+        let id = shop.id.clone();
+        let service = async || {
+            let service = services::Entity::find_by_id(&*id).one(shop.cx.db.read()).await.unwrap();
+            service.unwrap()
+        };
+        let used = async || volume_in_use(shop.cx.db.read(), &service().await).await.unwrap();
+        // As `engine` does it when the database runs.
+        let started = async || {
+            let mut row = used().await.into_active_model();
+            row.marker_id = Set(Some("mark_1".into()));
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let empty = || EmptyDatabase::new(&*id);
+        let refused = async || run(&shop.cx, &shop.team.admin, empty()).await.unwrap_err();
+
+        assert!(refused().await.public_message().contains("has not started"));
+        started().await;
+        let member = run(&shop.cx, &shop.team.member, empty()).await;
+        assert_eq!(member.unwrap_err().code(), "forbidden");
+
+        // A backup that waits would hold the empty database.
+        let backup = crate::areas::backups::CreateBackup::new(&*id, &*shop.store().await);
+        shop.run(backup).await;
+        assert!(refused().await.public_message().contains("backup is made"));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let made = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(JobKind::Backup));
+        made.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let (first, before, row) = (used().await, service().await, shop.rows().await.1);
+        let event = shop.run(empty()).await.1;
+        let second = used().await;
+        assert_ne!(second.id, first.id);
+        assert_eq!(second.marker_id, None);
+        // Only the data is another.
+        let after = service().await;
+        assert_eq!((&after.slug, &after.name), (&before.slug, &before.name));
+        let now = databases::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(now.contains(&row));
+        // Without this, `engine` would not see that anything is different.
+        let [old, new] = [&before, &after].map(|row| Settings::read(row).unwrap());
+        assert_ne!(new.restarted_at, old.restarted_at);
+        let last = jobs::Entity::find().all(shop.cx.db.read()).await.unwrap().pop().unwrap();
+        assert_eq!(last.payload.0["handler"], APPLY);
+
+        // Twice would hide the data behind an empty volume.
+        assert!(refused().await.public_message().contains("has not started"));
+        started().await;
+        let back = way_back(shop.cx.db.read(), &after).await.unwrap().unwrap();
+        assert_eq!((&back.volume_id, &back.version), (&first.id, &row.version));
+        shop.run(crate::areas::backups::CreateBackup::new(&*id, "sto_1")).await;
+        let waits = shop.undo(&event).await.unwrap_err();
+        assert!(waits.public_message().contains("backup is made"), "{waits}");
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let made = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(JobKind::Backup));
+        made.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        done(shop.undo(&event).await);
+        assert_eq!(used().await.id, first.id);
+        let back = way_back(shop.cx.db.read(), &service().await).await.unwrap().unwrap();
+        assert_eq!(back.volume_id, second.id);
+
+        // Emptied twice, both are still there.
+        let one = shop.run(empty()).await.1;
+        started().await;
+        shop.run(empty()).await;
+        done(shop.undo(&one).await);
+        assert_eq!(used().await.id, first.id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_is_not_emptied() {
+    both(|db| async move {
+        let (shop, _) = with_file(db).await;
+        assert!(shop.refused(EmptyDatabase::new(&*shop.id)).await.contains("cannot be emptied"));
+    })
+    .await;
+}

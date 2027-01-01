@@ -691,6 +691,12 @@ async fn a_database_shows_newer_versions_and_the_way_back() {
         let now = read().await;
         assert_eq!((&now["version"], &now["way_back"]["version"]), (&json!("17"), &json!("18")));
 
+        // An empty one comes back in the same way. Here nothing runs, so there is nothing to empty.
+        let line = format!("POST /databases/{id}/empty");
+        web.call(&member, &line, Value::Null).await.fails(403, "forbidden");
+        let error = web.call(&owner, &line, Value::Null).await.fails(409, "conflict");
+        assert!(error.contains("has not started"), "{error}");
+
         let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
         let line = format!("GET /databases/{id}/versions");
         web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");

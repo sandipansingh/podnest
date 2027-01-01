@@ -53,8 +53,8 @@ pub use public::{SetPublicAccess, certificate, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
 pub use tunnel::OpenTunnel;
 pub use upgrade::{
-    GoBackToVersion, UPGRADE, Upgrade, UpgradeDatabase, Versions, WayBack, newer, versions,
-    volume_in_use, way_back,
+    EmptyDatabase, GoBackToVersion, UPGRADE, Upgrade, UpgradeDatabase, Versions, WayBack, newer,
+    versions, volume_in_use, way_back,
 };
 
 /// The name of the job's handler in `engine`. The job's payload also holds the `service_id`.
