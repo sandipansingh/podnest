@@ -4,6 +4,7 @@
 //! touched before the new version has passed its check.
 
 mod above;
+mod after;
 pub(crate) mod alert;
 mod before;
 pub mod check;
@@ -288,6 +289,8 @@ async fn steps(
         if let Some(line) = undo::says(engine, &row).await? {
             log.say(line).await;
         }
+        drop(held);
+        after::run(engine, &row, log, stop).await;
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }

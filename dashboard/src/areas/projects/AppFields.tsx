@@ -22,6 +22,7 @@ export const SETTINGS = [
   'reach',
   'start_command',
   'before_live_command',
+  'after_live_command',
   'port',
   'health_path',
   'health_timeout_seconds',
@@ -113,6 +114,13 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           name="before_live_command"
           defaultValue={settings.before_live_command ?? ''}
           hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
+          error={error}
+        />
+        <Field
+          label="Command after going live"
+          name="after_live_command"
+          defaultValue={settings.after_live_command ?? ''}
+          hint="Runs once inside each new version after visitors see it, such as to fill a cache. If it fails, the version stays live and the deploy says so. Not when going back."
           error={error}
         />
         {reach === 'nobody' ? (

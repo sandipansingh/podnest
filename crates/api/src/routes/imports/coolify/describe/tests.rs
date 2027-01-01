@@ -149,6 +149,7 @@ fn builds_become_what_podnest_has() {
 
     let service = app_with(json!({
         "build_pack": "nixpacks", "ports_exposes": "8080, 9000", "start_command": "node x.js",
+        "pre_deployment_command": "echo old", "post_deployment_command": "node warm.js",
         "install_command": "npm ci", "build_command": "npm run x",
         "envs": [
             { "key": "NIXPACKS_NODE_VERSION", "value": "22" },
@@ -157,7 +158,9 @@ fn builds_become_what_podnest_has() {
     }));
     let expected = json!({
         "build": { "method": "nixpacks" }, "port": 8080, "start_command": "node x.js",
+        "after_live_command": "node warm.js",
     });
+    assert!(noted(&service, "ran in the old version"));
     assert_eq!(settings_of(&service), expected);
     let names = |service: &FoundService| -> Vec<String> {
         service.env.iter().map(|var| var.name.clone()).collect()

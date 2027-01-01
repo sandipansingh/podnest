@@ -98,6 +98,9 @@ fn yes() -> bool {
     true
 }
 
+/// The reason of a live version starts with this if only its command after going live failed.
+pub const AFTER_FAILED: &str = "The command after going live failed";
+
 /// Where an app listens if neither its settings nor its image say something else.
 pub const PORT: u16 = 8080;
 

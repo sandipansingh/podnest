@@ -7,7 +7,7 @@
 mod alert;
 pub(crate) mod copy;
 pub(crate) mod output;
-mod place;
+pub(crate) mod place;
 mod run;
 
 use podnest_actions::areas::crons::{OPEN, Owner, STOPPED, Schedule, enqueue, is_full};

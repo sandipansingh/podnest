@@ -168,6 +168,33 @@ fn a_build_that_never_ends_does_not_hold_up_the_others() {
 }
 
 #[test]
+fn a_long_command_after_going_live_does_not_hold_up_the_others() {
+    // Its version is live already.
+    a_long_command_holds_up_nobody("after_live_command", DeployState::Ready);
+}
+
+fn a_long_command_holds_up_nobody(setting: &'static str, state: DeployState) {
+    run(async move {
+        let world = World::new().await;
+        let app = world.app("slow").await;
+        app.push_text("slow");
+        app.set(setting, json!("echo begun; sleep 600")).await;
+        let slow = app.queue().await;
+        let start = Instant::now();
+        while !world.log(&slow).await.iter().any(|line| line.contains("Running the command")) {
+            world.work.look().await.unwrap();
+            assert!(start.elapsed() < Duration::from_secs(90));
+            sleep(Duration::from_millis(100)).await;
+        }
+        let (_, good) = new_app(&world, &world.team, &world.environment, "good", ANSWERS).await;
+        until(&world, &[(&slow, state), (&good, DeployState::Ready)]).await;
+        // This fails if the command is over, so the other app did not wait for it.
+        docker(&["exec", &slow, "killall", "sleep"]);
+        world.finish().await;
+    });
+}
+
+#[test]
 fn one_team_cannot_take_all_places() {
     run(async {
         let world = World::new().await;

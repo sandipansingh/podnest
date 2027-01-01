@@ -58,6 +58,11 @@ pub struct AppSettings {
     /// Runs once in each new version before it goes live, such as database migrations. If it fails,
     /// the old version stays. It runs in a shell, with the app's env vars and network.
     pub before_live_command: Option<String>,
+    /// Runs once in each new version right after it went live, such as to fill a cache. If it fails,
+    /// the version stays live and its deploy says so. Not when going back. It runs in a shell inside
+    /// the app's container.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_live_command: Option<String>,
     /// The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.
     pub port: Option<u16>,
     /// The app speaks only HTTPS at its port, so Podnest asks it over HTTPS too. Its certificate is
@@ -252,6 +257,7 @@ impl Default for AppSettings {
             start_command: None,
             start_arguments: None,
             before_live_command: None,
+            after_live_command: None,
             port: None,
             https_inside: false,
             health_path: "/".to_owned(),
@@ -353,6 +359,9 @@ impl AppSettings {
         }
         if self.before_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("before_live_command", "It is empty. Remove it to run nothing."));
+        }
+        if self.after_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
+            return Err(wrong("after_live_command", "It is empty. Remove it to run nothing."));
         }
         if self.patch.as_deref().is_some_and(|patch| patch.trim().is_empty()) {
             return Err(wrong("patch", "It is empty. Remove it to change nothing."));

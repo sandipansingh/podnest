@@ -436,6 +436,14 @@
         "additionalProperties": false,
         "description": "The settings of an app. Only what differs from the default is saved.",
         "properties": {
+          "after_live_command": {
+            "default": null,
+            "description": "Runs once in each new version right after it went live, such as to fill a cache. If it fails,\nthe version stays live and its deploy says so. Not when going back. It runs in a shell inside\nthe app's container.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "base_images": {
             "default": [],
             "description": "The private images that the app's Dockerfile may use. A build gets no others from their\nregistries, except Docker's official ones, because whoever can push writes the Dockerfile.",
