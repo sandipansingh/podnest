@@ -27,6 +27,26 @@ Open the app and choose **Site rules**. The rules cover all addresses of the app
 - **Own pages:** your HTML for errors and maintenance, up to 64 KB. Programs still get what the app
   answers.
 
+## One password for a whole environment
+
+Close all apps of an environment at once, such as everything in staging. Open the project, choose **Settings**, then
+**Who may visit**, and change the whole project or one environment:
+
+- **Everyone:** the default. Nothing changes for your apps.
+- **People who know a password:** one name and password for all apps.
+- **People who sign in to Podnest:** each app lets in only people who can see it in Podnest.
+
+An environment without a choice of its own follows the project. So you can close the project and leave only production open.
+New apps, Compose projects and previews are closed from their first deploy. A preview follows the environment of its app.
+
+An app can be stricter than its environment, never more open: a password on the app takes the place of the shared
+password, and an app with its own [login gate](/domains/addresses/) keeps it. Programs that call a closed app need the
+password too, and with the sign-in they are refused. Think of webhooks and payment services.
+
+An app that you move to an environment without this is open again. Podnest says so before you confirm. A copy stays closed.
+
+## Good to know
+
 **Bots** works from version 0.1.5-preview.5. It is a simple filter, not a full firewall. A bot that lies about its name gets through.
 AI search and assistants that a person sends still get in. Add their names if you do not want them.
 WordPress paths such as `/wp-login.php` are not on the list of break-in tries, because a WordPress site

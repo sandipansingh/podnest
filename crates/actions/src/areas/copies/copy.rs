@@ -30,7 +30,7 @@ use crate::{
         env_vars::{open, place},
         gate, notes, ports,
         services::{free_slug, open_dockerfile, seal_dockerfile},
-        site_rules,
+        site_rules, visitor_access,
         volumes::{file_content, save_file},
     },
 };
@@ -249,8 +249,9 @@ impl Copy {
         .exec_without_returning(&**tx)
         .await?;
         // Without these, everyone could open the copy of an app that keeps people out.
-        gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
+        gate::save(tx, id, gate::is_own_on(&**tx, &old.id).await?).await?;
         site_rules::copy(cx, tx, &old.id, id).await?;
+        visitor_access::keep_closed(cx, tx, &old.id, id).await?;
         deploy_waits::copy(tx, &old.id, id).await?;
         deploy_keys::copy(cx, tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;

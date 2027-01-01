@@ -267,7 +267,7 @@ async fn write_service(
     let without = site_rules::Shown { maintenance: false, login: None, ..rules.clone() };
     let any = without != site_rules::Shown::default();
     Ok(FileService {
-        password: rules.login.is_some(),
+        password: site_rules::login_of(db, id).await?.is_some(),
         site_rules: any.then_some(FileRules {
             pages,
             allow_ips,

@@ -12,6 +12,7 @@ import { Redirects } from './Redirects'
 import { SearchEngines } from './SearchEngines'
 import { type Part, read, Section, useSave } from './parts'
 import { headersOf, linesOf, textOf } from './rules'
+import { SharedAccess, useShared } from './VisitorAccess'
 import { nounOf } from '../projects/noun'
 
 /** Who gets in at an app, and what visitors see instead of it. */
@@ -28,6 +29,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
   return (
     <div className="flex flex-col gap-10">
       <p className="text-muted">These rules hold at every address of this {nounOf(app)}.</p>
+      <SharedAccess app={app} />
       <Load query={query}>
         {(rules) => {
           const part = { app, rules, mayEdit }
@@ -102,6 +104,7 @@ function Password({ app, rules, mayEdit }: Part) {
   const [open, setOpen] = useState<'change' | 'remove'>()
   const save = useSave(app, () => setOpen(undefined))
   const { login } = rules
+  const shared = useShared(app)?.shared
   const close = () => {
     save.reset()
     setOpen(undefined)
@@ -112,7 +115,9 @@ function Password({ app, rules, mayEdit }: Part) {
       about={
         login
           ? `Visitors need the password of ${login.username}.`
-          : `Everyone can open this ${nounOf(app)} without a password.`
+          : shared
+            ? `This ${nounOf(app)} has no password of its own.`
+            : `Everyone can open this ${nounOf(app)} without a password.`
       }
     >
       {mayEdit && open !== 'change' && (

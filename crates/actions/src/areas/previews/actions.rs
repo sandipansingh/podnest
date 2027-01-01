@@ -794,7 +794,7 @@ async fn follow(
     service.update(&**tx).await?;
 
     // Never off by itself: a person may have switched it on only for the preview.
-    if gate::is_on(&**tx, &from.id).await? {
+    if gate::is_own_on(&**tx, &from.id).await? {
         gate::save(tx, &copy.service.id, true).await?;
     }
     site_rules::copy(cx, tx, &from.id, &copy.service.id).await?;
