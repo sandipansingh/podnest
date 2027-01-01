@@ -5,9 +5,6 @@ name: one-click
 # other people's programs, so it is not a part of the other checks, has no rights and saves no cache.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-mnhskl]
-    paths: [templates/try/**, .github/workflows/one-click.yml]
 
 concurrency:
   group: one-click-${{ github.ref_name }}
