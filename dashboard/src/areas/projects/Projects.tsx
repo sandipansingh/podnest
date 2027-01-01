@@ -13,6 +13,7 @@ import { Window } from '../../ui/Window'
 import { marksOf } from '../map/more'
 import { FirstSteps } from './FirstSteps'
 import { useProjects, useRefresh, useServices, useTeamsForNew } from './data'
+import { stateOfAll } from './words'
 
 export default function Projects() {
   const projects = useProjects()
@@ -88,7 +89,7 @@ function ProjectCard(props: { project: Project; services: Service[] | undefined 
   const { project } = props
   const services = props.services?.filter((one) => one.project_id === project.id)
   const apps = services?.filter((one) => one.kind === 'app') ?? []
-  const live = apps.filter((one) => one.live_deploy_id).length
+  const state = stateOfAll(apps)
   return (
     <Card to={`/projects/${project.id}`} title={project.name} icon={<Tile name={project.name} />}>
       {services && services.length > 0 && (
@@ -103,12 +104,8 @@ function ProjectCard(props: { project: Project; services: Service[] | undefined 
         {services && `${services.length} ${services.length === 1 ? 'service' : 'services'}`}
       </span>
       {apps.length > 0 && (
-        <Status quiet look={live === apps.length ? 'live' : 'asleep'}>
-          {live === 0
-            ? 'Not live'
-            : live === apps.length
-              ? 'Live'
-              : `${live} of ${apps.length} live`}
+        <Status quiet look={state.look}>
+          {state.word}
         </Status>
       )}
     </Card>

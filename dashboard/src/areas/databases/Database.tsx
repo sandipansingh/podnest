@@ -69,7 +69,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
   const { tab: path } = useParams({ strict: false })
   const can = useCan()
   const [waits, setWaits] = useState(false)
-  const { state, problem, engine } = database.database
+  const { problem, engine } = database.database
   const base = `/databases/${database.id}`
   const tabs = tabsOf(database)
   const [first, ...others] = tabs
@@ -80,7 +80,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
       <Screen
         title={database.name}
         icon={<AppTile id={database.id} size="large" of={[engine, 'database']} />}
-        status={<StateLabel state={state} />}
+        status={<StateLabel of={database} />}
         about={
           <>
             {kindOf(database)}

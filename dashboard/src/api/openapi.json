@@ -7574,6 +7574,10 @@
       },
       "MapService": {
         "properties": {
+          "crashing": {
+            "description": "Its live version crashes again and again",
+            "type": "boolean"
+          },
           "engine": {
             "description": "Only for a database, such as `postgres`",
             "type": [
@@ -7607,12 +7611,20 @@
           "name": {
             "type": "string"
           },
+          "server_lost": {
+            "description": "No server it runs on answers",
+            "type": "boolean"
+          },
           "servers": {
             "description": "Where it runs. Its own server comes first, and after it those with a copy of the app",
             "items": {
               "$ref": "#/components/schemas/MapServer"
             },
             "type": "array"
+          },
+          "stopped": {
+            "description": "A person stopped it",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7621,6 +7633,9 @@
           "kind",
           "name",
           "live",
+          "stopped",
+          "crashing",
+          "server_lost",
           "servers"
         ],
         "type": "object"
@@ -12705,6 +12720,10 @@
                     }
                   ]
                 },
+                "crashing": {
+                  "description": "Its live version crashes again and again",
+                  "type": "boolean"
+                },
                 "created_at": {
                   "format": "int64",
                   "type": "integer"
@@ -12743,6 +12762,10 @@
                 },
                 "server_id": {
                   "type": "string"
+                },
+                "server_lost": {
+                  "description": "No server it runs on answers",
+                  "type": "boolean"
                 },
                 "settings": {
                   "description": "For an app: `AppSettings`, with the defaults filled in. For a Compose project: `web`,\n`path`, `open_ports`, `server_folders`, `memory_mb` and `timeout_seconds`."
@@ -15983,6 +16006,10 @@
               }
             ]
           },
+          "crashing": {
+            "description": "Its live version crashes again and again",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "int64",
             "type": "integer"
@@ -16021,6 +16048,10 @@
           },
           "server_id": {
             "type": "string"
+          },
+          "server_lost": {
+            "description": "No server it runs on answers",
+            "type": "boolean"
           },
           "settings": {
             "description": "For an app: `AppSettings`, with the defaults filled in. For a Compose project: `web`,\n`path`, `open_ports`, `server_folders`, `memory_mb` and `timeout_seconds`."

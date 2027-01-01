@@ -1,13 +1,14 @@
 mod common;
 
 use common::Web;
-use podnest_actions::testing::Team;
+use podnest_actions::{areas::deploys::set_stopped, testing::Team};
 use podnest_core::new_id;
 use podnest_db::{
     entities::{
-        databases, deploys, domains, env_vars, members, roles, servers, service_servers, services,
+        alerts, databases, deploys, domains, env_vars, members, roles, servers, service_servers,
+        services,
     },
-    kinds::{DeployState, DeployTrigger, ServiceKind},
+    kinds::{AlertState, DeployState, DeployTrigger, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -345,6 +346,84 @@ async fn each_service_says_where_it_runs() {
         assert!(!reply.text.contains("Paris"), "{}", reply.text);
         let hidden = json!({ "id": "srv_b", "name": null });
         assert_eq!(reply.is(200)["services"][0]["servers"][0], hidden);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_live_version_that_does_not_answer_is_named() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let app = shop.app(&shop.production, "Web").await;
+        let fine = shop.app(&shop.production, "Api").await;
+        // What the map, the list and the page of the app say: stopped, crashing and on a lost server.
+        let says = async |expected: [bool; 3]| {
+            let map = shop.map(&shop.owner).await["services"].clone();
+            let list = shop.web.call(&shop.owner, "GET /services", Value::Null).await.is(200);
+            let line = format!("GET /services/{app}");
+            let one = shop.web.call(&shop.owner, &line, Value::Null).await.is(200);
+            let find = |all: &Value, id: &str| {
+                all.as_array().unwrap().iter().find(|one| one["id"] == *id).unwrap().clone()
+            };
+            for (answer, expected) in [
+                (find(&map, &app), expected),
+                (find(&list["items"], &app), expected),
+                (one, expected),
+                (find(&map, &fine), [false; 3]),
+            ] {
+                let found = ["stopped", "crashing", "server_lost"].map(|name| &answer[name]);
+                assert_eq!(found.map(|found| found.as_bool().unwrap()), expected, "{answer}");
+            }
+        };
+        says([false; 3]).await;
+
+        let tx = shop.web.cx.db.begin_write().await.unwrap();
+        for (id, rule, state) in [
+            ("alr_1", "app.crashing", AlertState::Open),
+            ("alr_2", "site.down", AlertState::Open),
+            ("alr_3", "app.crashing", AlertState::Closed),
+        ] {
+            let row = alerts::ActiveModel {
+                id: Set(id.to_owned()),
+                team_id: Set(shop.team.id.clone()),
+                service_id: Set(Some(if id == "alr_1" { app.clone() } else { fine.clone() })),
+                rule: Set(rule.to_owned()),
+                state: Set(state),
+                opened_at: Set(1),
+                ..Default::default()
+            };
+            alerts::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        says([false, true, false]).await;
+
+        let tx = shop.web.cx.db.begin_write().await.unwrap();
+        alerts::Entity::delete_by_id("alr_1").exec(&*tx).await.unwrap();
+        set_stopped(&tx, &app, true).await.unwrap();
+        let home = servers::Entity::find().one(&*tx).await.unwrap().unwrap();
+        for (id, status) in [("srv_b", "offline"), ("srv_c", "online")] {
+            let row = servers::ActiveModel {
+                id: Set(id.to_owned()),
+                status: Set(status.to_owned()),
+                ..home.clone().into()
+            };
+            servers::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        shop.edit(&app, |row| row.server_id = Set("srv_b".to_owned())).await;
+        says([true, false, true]).await;
+
+        // On several servers it still answers on the others.
+        let tx = shop.web.cx.db.begin_write().await.unwrap();
+        let copy = service_servers::ActiveModel {
+            id: Set(new_id("ssv")),
+            service_id: Set(app.clone()),
+            server_id: Set("srv_c".to_owned()),
+            replicas: Set(1),
+        };
+        service_servers::Entity::insert(copy).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        says([true, false, false]).await;
     })
     .await;
 }

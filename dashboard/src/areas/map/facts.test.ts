@@ -81,6 +81,21 @@ test('the state says what visitors see and how the last deploy went', () => {
   expect(word({ live: false, last_deploy: last('failed') })).toBe('Failed')
 })
 
+test('a live version that is stopped or does not answer is not "Live"', () => {
+  const say = (more: Partial<MapService>, state: 'ready' | 'failed' | 'building' = 'ready') =>
+    statusOf(service('web', { live: true, last_deploy: { id: 'dep', state }, ...more }))
+  expect(say({ stopped: true })).toEqual({ word: 'Stopped', look: 'asleep' })
+  expect(say({ stopped: true }, 'failed')?.word).toBe('Stopped')
+  expect(say({ stopped: true }, 'building')?.word).toBe('Building')
+  expect(say({ crashing: true })).toEqual({ word: 'Crashing', look: 'failed' })
+  expect(say({ crashing: true }, 'building')?.word).toBe('Live, building')
+  expect(say({ server_lost: true }, 'building')).toEqual({
+    word: 'Server does not answer',
+    look: 'failed',
+  })
+  expect(say({ server_lost: true, stopped: true })?.word).toBe('Stopped')
+})
+
 test('nothing is said about the state of what has no deploys', () => {
   expect(statusOf(service('db', { kind: 'database' }))).toBeUndefined()
 })
