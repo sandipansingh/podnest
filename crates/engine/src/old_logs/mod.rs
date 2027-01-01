@@ -44,7 +44,7 @@ use crate::{
     Engine,
     compose::COMPOSE,
     deploy::{DEPLOY, SERVICE},
-    hide::{Hidden, of_container},
+    hide::Following,
     host::{CHECK, ContainerState, Host, RESERVED_BYTES},
     log_export::follow::{Position, gather},
     monitoring::Hosts,
@@ -459,26 +459,21 @@ impl Follow {
             std::future::ready(!is_known)
         });
         let mut log = log.fuse();
-        let mut hidden: Vec<Hidden> = Vec::new();
+        let mut following = Following::default();
         while let Some(first) = log.next().await {
             let first = first?;
             sleep(self.pace.gather).await;
             let _room = self.room.acquire().await;
             let (lines, broke) = gather(first, &mut log, MORE_LINES).await;
             lines.iter().for_each(|line| at.pass(line));
-            // Asked after the lines were read. So a password that is new in them is known here.
-            if hidden.is_empty() || !self.labels.contains_key(DEPLOY) {
-                let now = of_container(&self.cx, &self.labels).await?;
-                // The one before stays too, because lines can be older than a change.
-                hidden = hidden.pop().into_iter().chain([now]).collect();
-            }
+            let hidden = following.hidden(&self.cx, &self.labels).await?;
             let deploy_id = self.labels.get(DEPLOY);
             let lines = lines.into_iter().map(|line| SavedLine {
                 at_ms: line.at_ms,
                 source: self.source.clone(),
                 stream: line.stream,
                 deploy_id: deploy_id.cloned(),
-                text: hidden.iter().fold(line.text, |text, hidden| hidden.hide(&text)),
+                text: hidden.hide(&line.text),
             });
             let lines = lines.collect();
             self.store.add(&self.service_id, &self.container, lines, at, self.clears).await?;
