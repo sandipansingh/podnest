@@ -15,6 +15,7 @@ mod keep;
 mod left_out;
 mod make;
 mod own;
+mod packed;
 mod plain;
 mod project;
 mod recover;

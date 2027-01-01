@@ -27,6 +27,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use super::{
     Backups, BoxRead,
     feed::{Fed, feed},
+    packed,
 };
 use crate::{
     Engine, commands,
@@ -81,7 +82,11 @@ pub(super) fn kind_name(service: &services::Model) -> &'static str {
 /// The first line of a backup. The rest is a tar archive with a folder for each of these.
 #[derive(Serialize, Deserialize)]
 struct Contents {
+    /// 1: the archive as it is. 2: as `packed` makes it smaller.
     podnest_volumes: u32,
+    /// What the files need on a disk, about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bytes: Option<u64>,
     volumes: Vec<Volume>,
 }
 
@@ -92,16 +97,24 @@ struct Volume {
 }
 
 impl Contents {
+    /// And its archive, however it was saved.
     async fn read(data: BoxRead) -> Result<(Self, BoxRead)> {
         let wrong = || Error::conflict("This backup does not hold the files of volumes.");
         let mut data = BufReader::new(data);
         let mut line = Vec::new();
         (&mut data).take(LONGEST_LINE).read_until(b'\n', &mut line).await?;
         let contents: Self = serde_json::from_slice(&line).map_err(|_| wrong())?;
-        if contents.podnest_volumes != 1 {
-            return Err(wrong());
-        }
-        Ok((contents, Box::pin(data)))
+        let data: BoxRead = match contents.podnest_volumes {
+            1 => Box::pin(data),
+            2 => packed::unpack(Box::pin(data)),
+            _ => return Err(wrong()),
+        };
+        Ok((contents, data))
+    }
+
+    /// What its files take on a disk, if the backup itself is this large.
+    fn needs(&self, saved: u64) -> u64 {
+        self.bytes.unwrap_or_default().max(saved)
     }
 
     /// Which volume of today each one belongs to. A project that was made again from a copy has the
@@ -169,6 +182,8 @@ struct Resting {
     host: Arc<dyn Host>,
     service: services::Model,
     volumes: Vec<volumes::Model>,
+    /// What the files need, about. Only if they are read, and if somebody could count them.
+    bytes: Option<u64>,
     _lock: tokio::sync::OwnedMutexGuard<()>,
 }
 
@@ -215,8 +230,9 @@ impl Backups<'_> {
                 return Ok(());
             }
         };
-        let size = backup.size_bytes.unwrap_or_default().try_into().unwrap_or_default();
-        fits("The server", size, host.disk().await?.free_bytes.saturating_add(used))
+        let saved = backup.size_bytes.unwrap_or_default().try_into().unwrap_or_default();
+        let free = host.disk().await?.free_bytes.saturating_add(used);
+        fits("The server", contents.needs(saved), free)
     }
 
     /// `place` is where its files will go, if they are read.
@@ -230,21 +246,33 @@ impl Backups<'_> {
         let host = self.engine.host(&service.server_id).await?;
         // Everything that can fail comes before it stops.
         host.pull_image(HELPER_IMAGE).await?;
-        if let Some(place) = place
-            && let Some(free) = place.free_bytes().await
-        {
+        let mut bytes = None;
+        if let Some(place) = place {
             // Only with the lock, because an update of a one-click service uses the same helper.
             let environment_id = &service.environment_id;
             let files = Copies { host: &*host, environment_id, service_id };
             // A file with holes is as long in the backup as it says it is.
-            fits("The place for backups", files.size(&names(&volumes)).await?, free)?;
+            let size = files.size(&names(&volumes)).await;
+            match place.free_bytes().await {
+                // Nobody knows before how much smaller they become, and they may not at all.
+                Some(free) => {
+                    let size = size?;
+                    fits("The place for backups", size, free)?;
+                    bytes = Some(size);
+                }
+                None => {
+                    let unknown =
+                        |error| tracing::warn!("nobody knows how large {service_id} is: {error}");
+                    bytes = size.map_err(unknown).ok();
+                }
+            }
         }
         if is_project(&service) {
             compose::stop(self.engine, service_id).await?;
         } else {
             stop_app(self.engine, &*host, service_id).await?;
         }
-        Ok(Resting { host, service, volumes, _lock: lock })
+        Ok(Resting { host, service, volumes, bytes, _lock: lock })
     }
 
     /// Stops a project, and returns its files. It rests until `Copying::end`, which must be called
@@ -260,7 +288,9 @@ impl Backups<'_> {
         let helper = project.helper(&mounts, true).await?;
         let volumes = project.volumes.iter();
         let contents = Contents {
-            podnest_volumes: 1,
+            // Without the size, a restore could not tell whether smaller files fit.
+            podnest_volumes: if project.bytes.is_some() { 2 } else { 1 },
+            bytes: project.bytes,
             volumes: volumes
                 .map(|row| Volume { id: row.id.clone(), name: row.name.clone() })
                 .collect(),
@@ -271,7 +301,10 @@ impl Backups<'_> {
         let files = project.host.exec_stream(&helper, &command, None).await;
         let copying = Copying { project, helper };
         match files {
-            Ok(files) => Ok((copying, Box::pin(std::io::Cursor::new(first).chain(files)))),
+            Ok(files) => {
+                let files = if contents.bytes.is_some() { packed::pack(files) } else { files };
+                Ok((copying, Box::pin(std::io::Cursor::new(first).chain(files))))
+            }
             Err(error) => {
                 copying.end().await?;
                 Err(error)
@@ -419,4 +452,29 @@ pub(super) fn set_stopped(service: services::Model, stopped: bool) -> services::
     let mut row = service.into_active_model();
     row.settings = Set(Json(settings));
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn read(data: &'static [u8]) -> Result<(Contents, Vec<u8>)> {
+        let (contents, mut files) = Contents::read(Box::pin(data)).await?;
+        let mut all = Vec::new();
+        files.read_to_end(&mut all).await?;
+        Ok((contents, all))
+    }
+
+    #[tokio::test]
+    async fn both_kinds_are_read_and_others_refused() {
+        let (old, files) = read(b"{\"podnest_volumes\":1,\"volumes\":[]}\nfiles").await.unwrap();
+        assert_eq!((old.needs(5), &*files), (5, &b"files"[..]));
+        // The size on the disk counts, not what the backup takes.
+        let new = b"{\"podnest_volumes\":2,\"bytes\":900,\"volumes\":[]}\n\0\0\0\0\x05files";
+        let (new, files) = read(new).await.unwrap();
+        assert_eq!((new.needs(5), new.needs(1000), &*files), (900, 1000, &b"files"[..]));
+        for bad in [&b"{\"podnest_volumes\":3,\"volumes\":[]}\n"[..], b"PGDMP", b""] {
+            assert!(matches!(read(bad).await, Err(Error::Conflict { .. })));
+        }
+    }
 }
