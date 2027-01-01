@@ -467,6 +467,16 @@ fn a_proxy_that_drops_https_is_named() {
         let problem = check.problem.expect("visitors are led in a circle");
         assert!(problem.contains("without HTTPS"), "{problem}");
 
+        // Without the record of its team, nothing else matters yet.
+        give_away(&world, &world.app("other").await).await;
+        names.leads("new.test", &["127.0.0.50"]);
+        let new = world.act(CreateDomain::new(&app.id, "new.test")).await.id;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let (status, check) = row(&world, &new).await;
+        assert_eq!(status, WAITING);
+        let problem = check.problem.unwrap();
+        assert!(problem.contains("add a TXT record"), "{problem}");
+
         names.leads("shop.test", &["127.0.0.51"]);
         seen(&world, "shop.test").await;
         look(&world.engine, Some(&app.id)).await.unwrap();
@@ -513,6 +523,17 @@ fn a_private_address_of_the_server_is_no_dns_record() {
         assert_eq!((&*status, check.record), (WAITING, None));
         let problem = check.problem.unwrap();
         assert!(problem.contains("private address"), "{problem}");
+
+        // Nobody has to reach it from outside for a certificate that somebody brought.
+        names.leads("own.test", &["127.0.0.99"]);
+        let own = world.act(CreateDomain::new(&app, "own.test")).await.id;
+        look(&world.engine, Some(&app)).await.unwrap();
+        assert_eq!(row(&world, &own).await.0, WAITING);
+        let (certificate, _) = bring_certificate(&world, "own.test").await;
+        choose(&world, &own, &certificate).await;
+        look(&world.engine, Some(&app)).await.unwrap();
+        let (status, check) = row(&world, &own).await;
+        assert_eq!((&*status, check.record), (ACTIVE, None), "{:?}", check.problem);
 
         // Its public address is in no setting, but it answers there.
         names.leads("blog.test", &["127.0.0.1"]);

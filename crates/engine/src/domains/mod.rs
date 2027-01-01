@@ -353,9 +353,12 @@ impl<'a> Server<'a> {
         } else {
             None
         };
+        let brought = self.own.iter().any(|own| own.facts.covers(host));
+        let addresses =
+            self.addresses_for(host, brought || certificates::is_brought(self.engine, &row).await?);
         let late = Seen { silent: true, leads: Vec::new() };
         let (seen, proven) = tokio::join!(
-            async { timeout(LOOK_TIMEOUT, self.see(host)).await.unwrap_or(late) },
+            async { timeout(LOOK_TIMEOUT, self.see(host, &addresses)).await.unwrap_or(late) },
             async {
                 match &team {
                     Some(team) => timeout(LOOK_TIMEOUT, self.proves(host, team)).await == Ok(true),
@@ -363,10 +366,10 @@ impl<'a> Server<'a> {
                 }
             },
         );
-        let (right, mut problem) =
-            judge(host, seen.silent, &seen.leads, &self.addresses_for(host), self.tunnel);
+        let (right, mut problem) = judge(host, seen.silent, &seen.leads, &addresses, self.tunnel);
         let proof = team.filter(|_| !proven).map(|team| (proof_name(host), proof_value(&team)));
-        if let (None, Some((name, value))) = (&problem, &proof) {
+        // Until then, it does not matter how visitors get here.
+        if let (true, Some((name, value))) = (right, &proof) {
             problem = Some(format!(
                 "{host} leads here. Other teams use this Podnest too, so show that the name is \
                  yours: add a TXT record with the name {name} and the value {value}. Podnest \
@@ -374,7 +377,6 @@ impl<'a> Server<'a> {
             ));
         }
         let active = (right && proven) || row.status == ACTIVE;
-        let brought = self.own.iter().any(|own| own.facts.covers(host));
         let ready = active && (brought || self.certificates.is_none() || self.got(host).is_some());
         // Caddy only asks for certificates of names that lead somewhere.
         let live = !matches!(shown, Shown::NotYet | Shown::Nothing(_));
@@ -536,16 +538,16 @@ impl<'a> Server<'a> {
         })
     }
 
-    async fn see(&self, host: &str) -> Seen {
+    async fn see(&self, host: &str, addresses: &[IpAddr]) -> Seen {
         // Any name that nobody has a record for.
         let below = star_of(host).map(|base| format!("podnest-looks-here.{base}"));
-        let (name, host) = (host, below.as_deref().unwrap_or(host));
+        let host = below.as_deref().unwrap_or(host);
         let Ok(found) = self.engine.outside.dns.addresses(host).await else {
             return Seen { silent: true, leads: Vec::new() };
         };
         let ask = async |(place, ip): (usize, IpAddr)| {
             let leads = if place < MOST_ADDRESSES {
-                self.leads_here(name, host, ip).await
+                self.leads_here(host, ip, addresses).await
             } else {
                 Leads::Elsewhere
             };
@@ -616,18 +618,16 @@ impl<'a> Server<'a> {
 
     /// The addresses of the server that are right for this name. Let's Encrypt cannot reach a
     /// private one, so it is only right where the certificate comes another way.
-    fn addresses_for(&self, host: &str) -> Vec<IpAddr> {
-        let inside = self.inside
-            || star_of(host).is_some()
-            || self.own.iter().any(|own| own.facts.covers(host));
+    fn addresses_for(&self, host: &str, brought: bool) -> Vec<IpAddr> {
+        let inside = self.inside || brought || star_of(host).is_some();
         self.addresses.iter().copied().filter(|ip| inside || place::is_public(*ip)).collect()
     }
 
     /// Asks whoever answers at this address for the word of this server. This also
-    /// finds servers behind a proxy, whose own address is in no DNS. `host` is a name that `name`
-    /// stands for.
-    async fn leads_here(&self, name: &str, host: &str, ip: IpAddr) -> Leads {
-        if self.addresses_for(name).contains(&ip) {
+    /// finds servers behind a proxy, whose own address is in no DNS. `addresses` are
+    /// those of the server that are right for the name.
+    async fn leads_here(&self, host: &str, ip: IpAddr, addresses: &[IpAddr]) -> Leads {
+        if addresses.contains(&ip) {
             return Leads::Here;
         }
         let outside = &self.engine.outside;
