@@ -1300,9 +1300,11 @@ fn a_registry_that_is_busy_for_a_moment_is_asked_again() {
             take_with_builder(builder, &*host, &image, None, &name),
         );
         for failed in [docker, built] {
-            // The answer after the pause counts.
+            // The answer after the pause counts. Docker 28 passes on the registry's own words.
             let why = failed.unwrap_err().public_message();
-            assert!(why.contains("not found") && !why.contains("no more downloads"), "{why}");
+            let is_missing =
+                ["not found", "manifest unknown"].iter().any(|text| why.contains(text));
+            assert!(is_missing && !why.contains("no more downloads"), "{why}");
         }
     });
 }
