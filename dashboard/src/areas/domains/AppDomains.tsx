@@ -167,10 +167,12 @@ function partsOf({ noun, tunnel, mayChange, mayRemove, setOpened }: PartsProps) 
     { title: 'Status', cell: state, wideOnly: true },
   ]
   if (!mayChange && !mayRemove) return { columns }
-  const actions = ({ id, host }: Domain) => (
+  const actions = ({ id, host, is_off }: Domain) => (
     <RowButtons
       host={host}
+      off={is_off}
       change={mayChange ? () => setOpened({ what: 'change', domain: id }) : undefined}
+      power={mayChange ? () => setOpened({ what: 'switch', domain: id }) : undefined}
       remove={mayRemove ? () => setOpened({ what: 'remove', domain: id }) : undefined}
     />
   )

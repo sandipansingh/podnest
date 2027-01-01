@@ -11,7 +11,7 @@ use super::{plan::container_name, repair::seen_at};
 use crate::{
     Engine,
     routes::{Site, SiteTarget, StaticPage},
-    sites::Guards,
+    sites::{Guards, switched_off},
 };
 
 /// The pages of a live version. They were worked out when it was deployed.
@@ -162,6 +162,10 @@ pub(crate) async fn own_domains(
         let Some((service, deploy)) = live.iter().find(|(s, _)| s.id == domain.service_id) else {
             continue;
         };
+        if domain.is_off {
+            sites.push(switched_off(domain));
+            continue;
+        }
         let to = match &domain.redirect_to {
             Some(to) => SiteTarget::Redirect(to.clone()),
             None => match Wish::of(&domain).page(&pages(deploy)) {

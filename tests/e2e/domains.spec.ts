@@ -144,6 +144,14 @@ test('a domain is added, changed, removed and brought back through the real rout
   await expect(page.getByText('Port 8080')).toHaveCount(0)
   expect((await saved())[0].port ?? null).toBeNull()
 
+  await page.getByRole('button', { name: 'Switch shop.example off' }).click()
+  await page.getByRole('button', { name: 'Switch off', exact: true }).last().click()
+  await expect(page.getByText('Switched off', { exact: true }).last()).toBeVisible()
+  expect((await saved())[0].is_off).toBe(true)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('Switched off', { exact: true })).toHaveCount(0)
+  expect((await saved())[0].is_off).toBe(false)
+
   await page.getByRole('button', { name: 'Lead www.shop.example to shop.example' }).click()
   await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
 

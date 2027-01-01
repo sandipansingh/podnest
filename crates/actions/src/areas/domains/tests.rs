@@ -157,6 +157,44 @@ async fn a_change_keeps_what_it_does_not_name() {
 }
 
 #[tokio::test]
+async fn a_domain_is_switched_off_and_keeps_everything() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let mut new = CreateDomain::new(&app, "shop.com");
+        new.headers = headers(&[("X-A", "1")]);
+        let id = act(&cx, &team.owner, new).await.0.id;
+        activate(&db, &id).await;
+        let before = rows(&db).await;
+        let switch = |is_off| SwitchDomain { id: id.clone(), is_off };
+        assert!(run(&cx, &team.owner, switch(false)).await.is_err(), "it is on");
+
+        let change = preview(&cx, &team.owner, switch(true)).await.unwrap();
+        assert_eq!(change.warnings.len(), 1);
+        let event = act(&cx, &team.owner, switch(true)).await.1;
+        let off = domains::Model { is_off: true, ..before[0].clone() };
+        assert_eq!(
+            rows(&db).await,
+            std::slice::from_ref(&off),
+            "it stays proven, with its settings"
+        );
+
+        // A change does not switch it on, and neither does an undo of its removal.
+        let mut change = ChangeDomain::new(&id);
+        change.port = Some(Some(4000));
+        act(&cx, &team.owner, change).await;
+        assert!(rows(&db).await[0].is_off);
+        let removed = act(&cx, &team.owner, DeleteDomain { id: id.clone() }).await.1;
+        undo(&cx, &team.owner, &removed).await.unwrap();
+        assert!(rows(&db).await[0].is_off);
+
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert!(!rows(&db).await[0].is_off);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_removed_domain_comes_back_as_it_was() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;

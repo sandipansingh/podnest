@@ -166,7 +166,8 @@ impl Stars {
     ) -> Result<Self> {
         let rows = domains::Entity::find()
             .filter(domains::Column::Id.is_in(ids.into_iter().collect::<HashSet<_>>()))
-            .filter(domains::Column::Status.eq(ACTIVE));
+            .filter(domains::Column::Status.eq(ACTIVE))
+            .filter(domains::Column::IsOff.eq(false));
         let mut stars = HashMap::new();
         for row in rows.all(db).await? {
             let Some(host) = star_of(&row.host) else { continue };
@@ -214,9 +215,16 @@ pub async fn chosen(db: &impl ConnectionTrait, id: &str) -> Result<Option<String
     Ok(value.and_then(|value| value.0.as_str().map(str::to_owned)))
 }
 
-/// How many projects and environments give their apps names below this domain.
-pub async fn users_of(db: &impl ConnectionTrait, domain_id: &str) -> Result<usize> {
-    Ok(all_chosen(db).await?.values().filter(|id| *id == domain_id).count())
+/// What to say before this domain goes or is switched off, if apps have names below it.
+pub async fn warning(db: &impl ConnectionTrait, row: &domains::Model) -> Result<Option<String>> {
+    let is_base = all_chosen(db).await?.values().any(|id| *id == row.id);
+    Ok(is_base.then(|| {
+        format!(
+            "It is the base domain of a project or environment. The apps there lose their \
+             addresses below {}.",
+            star_of(&row.host).unwrap_or(&row.host)
+        )
+    }))
 }
 
 /// Where the base is for.

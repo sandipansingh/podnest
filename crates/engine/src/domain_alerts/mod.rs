@@ -72,6 +72,7 @@ pub async fn check(cx: &Cx, dashboard: Option<&str>) -> Result<()> {
         .await?;
     let rows = domains::Entity::find()
         .filter(domains::Column::Status.eq(ACTIVE))
+        .filter(domains::Column::IsOff.eq(false))
         .order_by_asc(domains::Column::Id)
         .all(db)
         .await?;

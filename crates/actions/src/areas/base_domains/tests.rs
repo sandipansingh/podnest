@@ -4,7 +4,9 @@ use super::*;
 use crate::{
     Actor, Outcome,
     areas::{
-        domains::CreateDomain, environments::CreateEnvironment, projects::CreateProject,
+        domains::{CreateDomain, SwitchDomain},
+        environments::CreateEnvironment,
+        projects::CreateProject,
         services::CreateService,
     },
     run,
@@ -111,6 +113,12 @@ async fn apps_of_the_environment_get_a_name_below_it_and_others_do_not() {
         assert_eq!(address(&cx, &one).await, None);
         assert_eq!(address(&cx, &two).await.as_deref(), Some("two.dev.shop.com"));
 
+        // Switched off, it gives no names. Switched on again, it does.
+        for is_off in [true, false] {
+            act(&cx, &team.admin, SwitchDomain { id: star.clone(), is_off }).await;
+            assert_eq!(address(&cx, &two).await.is_none(), is_off);
+        }
+
         // Somebody else proved the name since, or it leads to another place.
         set_status(&cx, &star, "waiting").await;
         assert_eq!(address(&cx, &web).await, None);
@@ -137,7 +145,9 @@ async fn only_an_active_star_of_the_same_team_can_be_chosen() {
         let to_theirs = set(Scope::Project(theirs.clone()), Some(&star));
         assert!(run(&cx, &other.owner, to_theirs).await.is_err());
         act(&cx, &team.owner, set(scope(), Some(&star))).await;
-        assert_eq!(users_of(cx.db.read(), &star).await.unwrap(), 1);
+        let row = domains::Entity::find_by_id(&star).one(cx.db.read()).await.unwrap().unwrap();
+        let warning = warning(cx.db.read(), &row).await.unwrap().unwrap();
+        assert!(warning.contains("below"), "{warning}");
         let hosts: Vec<_> = choices(cx.db.read(), &team.id).await.unwrap();
         assert_eq!(hosts.iter().map(|base| &*base.host).collect::<Vec<_>>(), ["shop.com"]);
 
