@@ -73,6 +73,10 @@ pub struct Rules {
     /// Search engines may list the free addresses. They may always list a domain of a person.
     pub searchable: bool,
     pub login: Option<Login>,
+    /// A pattern for addresses that everybody may open, whatever `allow_ips` and `block_ips` say.
+    /// Only the dashboard has one, see `dashboard_addresses`.
+    #[serde(skip)]
+    pub open_paths: Option<String>,
 }
 
 impl Rules {
@@ -188,8 +192,14 @@ impl Shown {
             bots,
             searchable,
             login,
+            open_paths: None,
         }
     }
+}
+
+/// Addresses and ranges as people type them, each in one way only and without repeats.
+pub(super) fn clean_addresses(field: &str, texts: &[String]) -> Result<Vec<String>> {
+    check::addresses(field, texts)
 }
 
 fn short(text: &str) -> String {
@@ -313,6 +323,7 @@ fn show(rules: Rules) -> Shown {
         bots,
         searchable,
         login,
+        open_paths: _,
     } = rules;
     let login =
         login.map(|login| ShownLogin { version: login.version(), username: login.username });
@@ -412,6 +423,7 @@ impl ChangeSiteRules {
             },
             searchable: self.searchable.unwrap_or(now.searchable),
             login: self.login.clone().unwrap_or(now.login),
+            open_paths: None,
         })
     }
 }

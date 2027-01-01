@@ -13,6 +13,7 @@ import { ProviderFields } from '../connections/ProviderFields'
 import { useRefresh } from '../projects/data'
 import { Copy } from '../teams/parts'
 import { AccountMail } from './AccountMail'
+import { DashboardAddresses } from './DashboardAddresses'
 import { isForbidden, OnlyFirstTeam, Page } from './Page'
 import { type Entered, returnAddress, signInKinds, startsAt, toSend } from './sign-in-providers'
 
@@ -69,6 +70,7 @@ export default function SignInProviders() {
             </Load>
           </Section>
           <AccountMail />
+          <DashboardAddresses />
         </>
       )}
     </Page>

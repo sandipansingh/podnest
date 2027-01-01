@@ -256,6 +256,7 @@ scenario() {
   check "engine has a parent for lost processes" docker exec podnest-engine sh -c 'grep -aq init /proc/1/cmdline'
   check "passes a command on" is "$(echo hello | podnest-admin reset-password 'a b@example.com' --yes 2>&1)" 'admin ["reset-password", "a b@example.com", "--yes"] stdin: hello'
   docker stop -t 0 podnest-web >/dev/null
+  check "opens the dashboard again" is "$(podnest-admin open-dashboard 2>/dev/null </dev/null | tr -d '\n')" 'admin ["open-dashboard"] stdin: '
   check "switches a lost tunnel off" is "$(podnest-admin tunnel-off 2>/dev/null </dev/null | tr -d '\n')" 'admin ["tunnel-off"] stdin: '
   check "also while web is stopped" is "$(podnest-admin change-email a b 2>/dev/null </dev/null | tr -d '\n')" 'admin ["change-email", "a", "b"] stdin: '
   check "nothing is left of that" is "$(docker ps -aq --filter label=com.docker.compose.oneoff=True)" ""
