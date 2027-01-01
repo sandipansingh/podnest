@@ -46,5 +46,7 @@ services:
       timeout: 10s
       retries: 15
     restart: unless-stopped
+    environment:
+      GLIBC_TUNABLES: glibc.pthread.rseq=1
 volumes:
   mongodb_data: null
