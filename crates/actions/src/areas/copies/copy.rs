@@ -442,6 +442,7 @@ async fn copy_crons(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
             limit_minutes: Set(cron.limit_minutes),
             next_at: Set(None),
             run_as: Set(cron.run_as),
+            no_shell: Set(cron.no_shell),
         })
         .exec_without_returning(&**tx)
         .await?;

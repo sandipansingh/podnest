@@ -1,6 +1,8 @@
 //! Runs a scheduled job in a container of its own, made from the live version of its app.
 //!
-//! This is for apps that only have scheduled jobs: nothing of them runs in between. The container has
+//! This is for apps that only have scheduled jobs: nothing of them runs in between. It is also for
+//! images without a shell, where nothing could find or stop a command in the container that runs, and
+//! there it can be a service of a Compose project too. The container has
 //! the ID of the run as its name and goes on when this program ends, so after a restart it is found
 //! again, and a command never starts twice.
 
@@ -8,7 +10,8 @@ use std::{collections::BTreeMap, time::Duration};
 
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
-    crons::OPEN,
+    compose::StackSettings,
+    crons::{OPEN, words},
     deploys::is_stopped,
     services::{Found, only_jobs},
 };
@@ -29,7 +32,8 @@ use super::{
 use crate::{
     Engine,
     commands::{self, COMMAND, NO_SHELL},
-    compose, deploy,
+    compose::{self, Version},
+    deploy,
     host::{ContainerState, Host},
 };
 
@@ -45,10 +49,18 @@ const LOOK_FOR_STOP: Duration = Duration::from_secs(1);
 
 /// Whether a run has a container of its own, or needs one because nothing of its app runs all the
 /// time.
-pub(super) async fn is_for(engine: &Engine, found: &Found, run: &cron_runs::Model) -> Result<bool> {
+pub(super) async fn is_for(
+    engine: &Engine,
+    cron: &crons::Model,
+    found: &Found,
+    run: &cron_runs::Model,
+) -> Result<bool> {
     if run.started_at.is_some() {
         let host = engine.host(&found.service.server_id).await?;
         return Ok(host.state(&run.id).await?.is_some());
+    }
+    if cron.no_shell {
+        return Ok(true);
     }
     // How the live version was made counts, and not what the app should be from its next deploy on.
     let Some(live) = &found.service.live_deploy_id else { return Ok(false) };
@@ -125,15 +137,29 @@ async fn start(
     let id = &found.service.id;
     // A copy of the files of the app, or a move, must not find a new writer in the middle.
     let _held = compose::lock_soon(id).await?;
-    if is_stopped(engine.cx.db.read(), id).await? {
-        return Err(Error::conflict("The app is stopped, so its jobs do not run."));
+    let stopped = match found.service.kind {
+        ServiceKind::App => is_stopped(engine.cx.db.read(), id).await?,
+        _ => StackSettings::read(&found.service.settings.0)?.stopped,
+    };
+    if stopped {
+        return Err(Error::conflict("It is stopped, so its jobs do not run."));
     }
     let (found, live) = commands::live_version(engine, id, &found.service.server_id).await?;
     let own = [(COMMAND.to_owned(), run.id.clone()), (VERSION.to_owned(), live.id.clone())];
-    let spec = commands::copy(engine, &found, &live, &run.id, &cron.command, own).await?;
+    let spec = match found.service.kind {
+        ServiceKind::App => {
+            commands::copy(engine, &found, &live, &run.id, &cron.command, own).await?
+        }
+        _ => commands::alone(part(engine, &found, &live, cron).await?, &run.id, id, own),
+    };
+    let (entrypoint, command) = match cron.no_shell {
+        true => (words(&cron.command)?, None),
+        false => (SHELL.map(str::to_owned).to_vec(), Some(vec![cron.command.clone()])),
+    };
     let user = cron.run_as.clone().or_else(|| spec.extras.user.clone());
     let spec = ContainerSpec {
-        entrypoint: Some(SHELL.map(str::to_owned).to_vec()),
+        entrypoint: Some(entrypoint),
+        command,
         extras: Extras { user, ..spec.extras.clone() },
         ..spec
     };
@@ -143,6 +169,25 @@ async fn start(
     }
     commands::launch(engine, host, &live, &spec).await?;
     Ok(true)
+}
+
+/// The container of the service that a job of a Compose project belongs to.
+async fn part(
+    engine: &Engine,
+    found: &Found,
+    live: &deploys::Model,
+    cron: &crons::Model,
+) -> Result<ContainerSpec> {
+    let version = Version::open(engine, found, live)?;
+    if version.settings.swarm {
+        return Err(Error::conflict("A job without a shell cannot run on a Docker Swarm yet."));
+    }
+    let volumes = compose::files::ensure_volumes(engine, found, &version).await?;
+    let name = cron.part.as_deref().unwrap_or_default();
+    let planned = compose::plan(found, &version, &volumes)?;
+    let planned = planned.into_iter().find(|planned| planned.name == name);
+    let gone = || Error::conflict(format!("This project has no service {name} any more."));
+    Ok(planned.ok_or_else(gone)?.spec)
 }
 
 /// Why a command has to end before it does by itself.
@@ -163,11 +208,11 @@ async fn follow(
     let state = host.state(&run.id).await?;
     // Without the values of its version, nothing that it writes may be shown.
     let hidden = match state.as_ref().and_then(version_of) {
-        Some(version) => hidden(engine, &deploy::find(engine, version).await?).await?,
+        Some(version) => hidden(engine, cron, &deploy::find(engine, version).await?).await?,
         None => BTreeMap::new(),
     };
     let output = Output::new(&run.id);
-    let mut lines = Lines { engine, run, hidden, output, since: 0, no_shell: false };
+    let mut lines = Lines { engine, run, hidden, output, since: 0, missing: false };
     let why = tokio::select! {
         biased;
         () = stop.cancelled() => return Ok(None),
@@ -177,7 +222,7 @@ async fn follow(
             if is_stopping(engine, run).await? {
                 return Ok(Some(Ended::stopped(Some(lines.output.finish(&lines.hidden)))));
             }
-            return Ok(Some(lines.end(last)));
+            return Ok(Some(lines.end(cron, last)));
         }
         why = has_to_end(engine, cron, run) => Some(why),
         () = sleep(left) => None,
@@ -196,8 +241,20 @@ async fn follow(
     Ok(Some(Ended { message: Some(message), output, ..Ended::failed() }))
 }
 
-async fn hidden(engine: &Engine, live: &deploys::Model) -> Result<BTreeMap<String, Secret>> {
-    let values = commands::secrets(engine, live).await?;
+async fn hidden(
+    engine: &Engine,
+    cron: &crons::Model,
+    live: &deploys::Model,
+) -> Result<BTreeMap<String, Secret>> {
+    let found = Found::find(engine.cx.db.read(), &live.service_id).await?;
+    let values = match (&found.service.kind, &cron.part) {
+        (ServiceKind::App, _) => commands::secrets(engine, live).await?,
+        (_, part) => {
+            let version = Version::open(engine, &found, live)?;
+            let own = version.env_of(part.as_deref().unwrap_or_default())?;
+            own.into_values().chain(version.env.into_values()).collect()
+        }
+    };
     Ok(values.into_iter().enumerate().map(|(at, value)| (at.to_string(), value)).collect())
 }
 
@@ -232,8 +289,8 @@ struct Lines<'a> {
     output: Output,
     /// The time of the next line to read.
     since: i64,
-    /// The image has no shell to run it.
-    no_shell: bool,
+    /// The image does not have the program that should start.
+    missing: bool,
 }
 
 impl Lines<'_> {
@@ -272,7 +329,9 @@ impl Lines<'_> {
                 line = lines.try_next() => {
                     let Some(line) = line? else { return Ok(()) };
                     self.since = line.at_ms + 1;
-                    self.no_shell |= line.text.contains("exec /bin/sh failed: No such file");
+                    // The words of Docker's `init`, which starts it.
+                    self.missing |= line.text.contains(" exec ")
+                        && line.text.contains(" failed: No such file");
                     self.output.push(line.text.as_bytes());
                     self.output.push(b"\n");
                 }
@@ -290,7 +349,7 @@ impl Lines<'_> {
         }
     }
 
-    fn end(self, last: Option<ContainerState>) -> Ended {
+    fn end(self, cron: &crons::Model, last: Option<ContainerState>) -> Ended {
         let output = Some(self.output.finish(&self.hidden));
         let Some(last) = last else {
             let message = "Its container is gone, so nobody knows how it ended. This happens when \
@@ -299,9 +358,14 @@ impl Lines<'_> {
         };
         match commands::problem(&last) {
             None => Ended { state: CronState::Done, exit_code: Some(0), message: None, output },
-            // The words of Docker's `init`, which starts the shell.
-            Some(_) if self.no_shell && last.exit_code == Some(127) => {
-                Ended { message: Some(NO_SHELL.to_owned()), ..Ended::failed() }
+            Some(_) if self.missing && last.exit_code == Some(127) => {
+                let message = match words(&cron.command) {
+                    Ok(words) if cron.no_shell => {
+                        format!("The image has no program {}.", words[0])
+                    }
+                    _ => format!("{NO_SHELL} A job can also run without a shell."),
+                };
+                Ended { message: Some(message), ..Ended::failed() }
             }
             message => Ended { exit_code: last.exit_code, message, output, ..Ended::failed() },
         }

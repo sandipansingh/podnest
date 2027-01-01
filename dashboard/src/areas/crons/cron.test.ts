@@ -21,6 +21,7 @@ const old: Filled = {
   limit_minutes: 60,
   run_if_missed: false,
   overlap: false,
+  no_shell: false,
   enabled: true,
 }
 

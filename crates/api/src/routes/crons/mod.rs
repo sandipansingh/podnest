@@ -66,6 +66,8 @@ pub struct Cron {
     pub part: Option<String>,
     /// The user inside the container. Empty means that of the container.
     pub user: Option<String>,
+    /// Whether the command starts without a shell, in a fresh copy of the container.
+    pub no_shell: bool,
     /// Whether it may start while the last run still goes on.
     pub overlap: bool,
     /// Whether it runs once, late, when its time passed while the server was off.
@@ -87,6 +89,7 @@ impl From<crons::Model> for Cron {
             command: row.command,
             part: row.part,
             user: row.run_as,
+            no_shell: row.no_shell,
             overlap: row.overlap,
             run_if_missed: row.run_if_missed,
             limit_minutes: row.limit_minutes,
@@ -113,6 +116,11 @@ pub struct NewCron {
     /// The user inside the container that runs the command, such as `33` or `www-data`. Empty means
     /// that of the container. A server always uses root.
     pub user: Option<String>,
+    /// For an image that has no `/bin/sh`. The command is then a program with its arguments, such as
+    /// `/app report --all`. It starts in a fresh copy of the container, with the same env vars,
+    /// volumes and limits. Names such as `$PORT` are not replaced. Only for apps and Compose
+    /// projects. Empty means no.
+    pub no_shell: Option<bool>,
     /// Whether it may start while the last run still goes on, up to 4 at once. Empty means no.
     pub overlap: Option<bool>,
     /// Whether it runs once, late, when its time passed while the server was off. Empty means no.
@@ -130,6 +138,7 @@ impl From<NewCron> for CronSpec {
             time_zone: new.time_zone.unwrap_or(usual.time_zone),
             part: new.part,
             user: new.user,
+            no_shell: new.no_shell.unwrap_or(usual.no_shell),
             overlap: new.overlap.unwrap_or(usual.overlap),
             run_if_missed: new.run_if_missed.unwrap_or(usual.run_if_missed),
             limit_minutes: new.limit_minutes.unwrap_or(usual.limit_minutes),
@@ -149,6 +158,7 @@ pub struct EditCron {
     pub part: Option<String>,
     /// An empty text goes back to the user of the container. Not while the job runs.
     pub user: Option<String>,
+    pub no_shell: Option<bool>,
     pub overlap: Option<bool>,
     pub run_if_missed: Option<bool>,
     pub limit_minutes: Option<i64>,
@@ -164,6 +174,7 @@ impl EditCron {
         action.command = self.command;
         action.part = self.part;
         action.user = self.user;
+        action.no_shell = self.no_shell;
         action.overlap = self.overlap;
         action.run_if_missed = self.run_if_missed;
         action.limit_minutes = self.limit_minutes;

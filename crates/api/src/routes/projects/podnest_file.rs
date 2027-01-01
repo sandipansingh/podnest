@@ -164,6 +164,9 @@ pub struct FileCron {
     /// The user inside the container. Empty means that of the container.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Starts the command without a shell, in a fresh copy of the container.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_shell: bool,
     #[serde(default)]
     pub overlap: bool,
     #[serde(default)]
@@ -251,6 +254,7 @@ async fn write_service(
         time_zone: row.time_zone,
         command: row.command,
         user: row.run_as,
+        no_shell: row.no_shell,
         overlap: row.overlap,
         run_if_missed: row.run_if_missed,
         limit_minutes: row.limit_minutes,
@@ -453,6 +457,7 @@ fn read_service(service: FileService) -> Result<FoundService> {
     let cron = |cron: FileCron| CronSpec {
         time_zone: cron.time_zone,
         user: cron.user,
+        no_shell: cron.no_shell,
         overlap: cron.overlap,
         run_if_missed: cron.run_if_missed,
         limit_minutes: cron.limit_minutes,

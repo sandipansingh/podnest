@@ -16,6 +16,13 @@ Open the app and choose **Scheduled jobs**. A job has:
 From version 0.1.5-preview.7, a job can have a **User**, such as `www-data` or `33`, for a program that
 refuses to run as root. Without one it runs as the user of the container.
 
+Some images have no `/bin/sh`, such as SurrealDB or a small image of a Go program. From version
+0.1.5-preview.7, choose **Run without a shell** for them. The command is then a program with its
+arguments, such as `/app report --all`. It starts in a new container with the env vars, volumes and
+limits of the app or service, which is removed when it ends. Names such as `$PORT` are not replaced, and
+it reaches the service itself by its name, not by `localhost`. It does not work for databases, servers and
+Docker Swarm.
+
 You can also run it late if it was missed while Podnest was off, and let up to 4 runs go at once.
 
 A repository of scripts does not need a program that runs all the time: see

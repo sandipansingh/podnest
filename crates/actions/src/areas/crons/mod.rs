@@ -68,6 +68,10 @@ pub struct CronSpec {
     /// The user inside the container. Empty means that of the container.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Starts the command as a program of its own, in a fresh copy of the container, for an image
+    /// that has no `/bin/sh`.
+    #[serde(default)]
+    pub no_shell: bool,
     /// Whether it may start while the last run still goes on.
     pub overlap: bool,
     /// Whether to run once, late, when its time passed while the server was off.
@@ -89,6 +93,7 @@ impl CronSpec {
             command: command.into(),
             part: None,
             user: None,
+            no_shell: false,
             overlap: false,
             run_if_missed: false,
             limit_minutes: 60,
@@ -104,6 +109,7 @@ impl CronSpec {
             command: row.command.clone(),
             part: row.part.clone(),
             user: row.run_as.clone(),
+            no_shell: row.no_shell,
             overlap: row.overlap,
             run_if_missed: row.run_if_missed,
             limit_minutes: row.limit_minutes,
@@ -145,6 +151,12 @@ impl CronSpec {
             }
             check_user(user)?;
         }
+        if self.no_shell {
+            if !owner.can_copy() {
+                return wrong("no_shell", "Only an app or a Compose project can have such a job.");
+            }
+            words(command)?;
+        }
         Ok(Self {
             name: clean_name(&self.name)?,
             command: command.to_owned(),
@@ -158,6 +170,16 @@ impl CronSpec {
     fn next(&self, now_ms: i64) -> Result<Option<i64>> {
         let schedule = Schedule::parse(&self.schedule, &self.time_zone)?;
         Ok(if self.enabled { schedule.after(now_ms) } else { None })
+    }
+}
+
+/// The program and its arguments in a command that runs without a shell.
+pub fn words(command: &str) -> Result<Vec<String>> {
+    let words = compose::split_words(command);
+    let words = words.ok_or_else(|| Error::invalid("command", "A quote in it stays open."))?;
+    match words.first() {
+        Some(program) if !program.is_empty() => Ok(words),
+        _ => Err(Error::invalid("command", "It does not start with the name of a program.")),
     }
 }
 
@@ -280,6 +302,11 @@ impl Owner {
         database.then(|| (IN_DATABASE.to_owned(), self.target(cron_id))).into_iter().collect()
     }
 
+    /// Whether `engine` can make a container like the one that runs.
+    fn can_copy(&self) -> bool {
+        matches!(self, Self::Service(found) if found.service.kind != ServiceKind::Database)
+    }
+
     /// Several containers are one service, so somebody has to choose.
     fn has_parts(&self) -> bool {
         matches!(self, Self::Service(found)
@@ -356,6 +383,7 @@ impl<P: Place> Action for CreateAt<P> {
             enabled: spec.enabled,
             part: spec.part,
             run_as: spec.user,
+            no_shell: spec.no_shell,
             overlap: spec.overlap,
             limit_minutes: spec.limit_minutes,
             next_at,
@@ -380,6 +408,7 @@ pub struct ChangeAt<P> {
     pub part: Option<String>,
     /// An empty text goes back to the user of the container.
     pub user: Option<String>,
+    pub no_shell: Option<bool>,
     pub overlap: Option<bool>,
     pub run_if_missed: Option<bool>,
     pub limit_minutes: Option<i64>,
@@ -401,6 +430,7 @@ impl<P: Place> ChangeAt<P> {
             command: None,
             part: None,
             user: None,
+            no_shell: None,
             overlap: None,
             run_if_missed: None,
             limit_minutes: None,
@@ -417,6 +447,7 @@ impl<P: Place> ChangeAt<P> {
             && self.command.is_none()
             && self.part.is_none()
             && self.user.is_none()
+            && self.no_shell.is_none()
             && self.overlap.is_none()
             && self.run_if_missed.is_none()
             && self.limit_minutes.is_none()
@@ -430,6 +461,7 @@ impl<P: Place> ChangeAt<P> {
             command: self.command.clone().unwrap_or(old.command),
             part: self.part.clone().or(old.part),
             user: self.user.clone().or(old.user),
+            no_shell: self.no_shell.unwrap_or(old.no_shell),
             overlap: self.overlap.unwrap_or(old.overlap),
             run_if_missed: self.run_if_missed.unwrap_or(old.run_if_missed),
             limit_minutes: self.limit_minutes.unwrap_or(old.limit_minutes),
@@ -489,6 +521,7 @@ impl<P: Place> Action for ChangeAt<P> {
         row.command = Set(spec.command);
         row.part = Set(spec.part);
         row.run_as = Set(spec.user);
+        row.no_shell = Set(spec.no_shell);
         row.overlap = Set(spec.overlap);
         row.run_if_missed = Set(spec.run_if_missed);
         row.limit_minutes = Set(spec.limit_minutes);
