@@ -17,8 +17,8 @@ use podnest_actions::{
         account::{
             AccountMail, AccountMailRef, AskForNewEmail, ChangeOwnEmail, ChangeOwnName,
             HelpWithLostPhone, HelpWithPassword, NewEmailAsked, ResetForgottenPassword,
-            SetAccountMail, account_mail, account_mail_target, check_can_be_helped,
-            email_connections, is_run_by_company, look_at,
+            SetAccountMail, account_mail, account_mail_target, email_connections,
+            is_run_by_company, look_at,
         },
         password::AccountRef,
     },
@@ -69,9 +69,10 @@ struct Link {
     email: String,
     /// A hash of the password's hash. So the link ends when the password changes.
     of_password: String,
-    /// An Owner made it. Then it is checked again whether they may help this person.
+    /// The Owner who made it, if it was not sent by email. It is checked again then whether they
+    /// may help this person.
     #[serde(default)]
-    from_owner: bool,
+    made_by: Option<String>,
 }
 
 /// An account without a password counts as one with an empty hash.
@@ -150,7 +151,7 @@ async fn forgot_password(
             Some(_) => {
                 let of_password = mark_of(&user);
                 let (user_id, email) = (user.id, user.email.clone());
-                let link = Link { user_id, email, of_password, from_owner: false };
+                let link = Link { user_id, email, of_password, made_by: None };
                 mail::new_password(with_ticket(&state, &page, link, LINK_LASTS_MS)?)
             }
         };
@@ -201,14 +202,16 @@ async fn new_password(
         user.disabled_at.is_none() && user.email == link.email && mark_of(user) == link.of_password
     };
     let Some(user) = user.filter(fits) else { return Ok(old()) };
-    if link.from_owner {
-        check_can_be_helped(state.cx.db.read(), &user.id).await?;
-    }
     let hash = user.password_hash.as_ref().map(|hash| hash.as_str().to_owned()).unwrap_or_default();
     let new = hash_password(given.password).await?;
     let (actor, email) = (Actor::person(&user.id, known(&visitor)), user.email.clone());
     // It checks the hash again, so that of two at once only one works.
-    podnest_actions::run(&state.cx, &actor, ResetForgottenPassword::new(user, hash, new)).await?;
+    podnest_actions::run(
+        &state.cx,
+        &actor,
+        ResetForgottenPassword::new(user, hash, new, link.made_by),
+    )
+    .await?;
     // Wrong tries before this were probably the person's own.
     state.tries.clear(&email);
     names.iter().for_each(|name| state.tries.right(name));
@@ -250,7 +253,8 @@ async fn help_with_password(
     let user = users::Entity::find_by_id(&user_id).one(state.cx.db.read()).await?;
     let user = user.ok_or_else(|| Error::not_found("user"))?;
     let (email, of_password) = (user.email.clone(), mark_of(&user));
-    let link = Link { user_id, email: user.email, of_password, from_owner: true };
+    let link =
+        Link { user_id, email: user.email, of_password, made_by: Some(caller.actor.id.clone()) };
     // Without a domain, as on a developer's machine, the address of the dashboard goes in front.
     let page = link_page(&state).unwrap_or_else(|| "/sign-in/new-password".to_owned());
     let url = with_ticket(&state, &page, link, OWNERS_LINK_LASTS_MS)?;

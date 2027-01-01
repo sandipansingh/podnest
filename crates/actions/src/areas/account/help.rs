@@ -18,7 +18,7 @@ use serde_json::json;
 
 use super::is_run_by_company;
 use crate::{
-    Action, Change, Cx, Risk, Target, Undo,
+    Access, Action, Actor, Change, Cx, Risk, Target, Undo,
     areas::{
         password::{AccountRef, account, find_user},
         sign_in_with::works,
@@ -27,10 +27,10 @@ use crate::{
 };
 
 /// Every right, in the first team and wherever the person has a role.
-async fn every_right(tx: &WriteTx, user_id: &str) -> Result<Vec<(String, Target)>> {
-    let first = instance_team(&**tx).await?;
+async fn every_right(db: &impl ConnectionTrait, user_id: &str) -> Result<Vec<(String, Target)>> {
+    let first = instance_team(db).await?;
     let joined =
-        members::Entity::find().filter(members::Column::UserId.eq(user_id)).all(&**tx).await?;
+        members::Entity::find().filter(members::Column::UserId.eq(user_id)).all(db).await?;
     let mut teams: Vec<_> = joined.into_iter().map(|member| member.team_id).collect();
     teams.push(first);
     teams.sort();
@@ -47,7 +47,7 @@ async fn every_right(tx: &WriteTx, user_id: &str) -> Result<Vec<(String, Target)
 
 /// Refuses for whoever has every right somewhere, for an account of a company, and for one that is
 /// switched off. Asked again when the link is used, because that is later.
-pub async fn check_can_be_helped(db: &impl ConnectionTrait, user_id: &str) -> Result<()> {
+async fn check_can_be_helped(db: &impl ConnectionTrait, user_id: &str) -> Result<()> {
     let user = users::Entity::find_by_id(user_id).one(db).await?;
     if user.ok_or_else(|| Error::not_found("user"))?.disabled_at.is_some() {
         return Err(Error::conflict("This account is switched off."));
@@ -67,6 +67,19 @@ pub async fn check_can_be_helped(db: &impl ConnectionTrait, user_id: &str) -> Re
     }
     if is_run_by_company(db, user_id).await? {
         return Err(Error::conflict("A company manages this account. Ask them to help."));
+    }
+    Ok(())
+}
+
+/// Asked when a link is used. The one who made it may have lost their rights since then, or the
+/// person may have joined a team in which the maker has none.
+pub(super) async fn check_may_still_help(tx: &WriteTx, maker: &str, user_id: &str) -> Result<()> {
+    check_can_be_helped(&**tx, user_id).await?;
+    // The time only matters for keys, and this is a person.
+    let access = Access::load(&**tx, &Actor::person(maker, None), 0).await?;
+    let needs = every_right(&**tx, user_id).await?;
+    if !access.is_active() || !needs.iter().all(|(all, target)| access.allows(all, target)) {
+        return Err(Error::conflict("This link does not work any more. Ask for a new one."));
     }
     Ok(())
 }
@@ -92,7 +105,7 @@ impl Action for HelpWithPassword {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        every_right(tx, &self.user_id).await
+        every_right(&**tx, &self.user_id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -132,7 +145,7 @@ impl Action for HelpWithLostPhone {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        every_right(tx, &self.user_id).await
+        every_right(&**tx, &self.user_id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

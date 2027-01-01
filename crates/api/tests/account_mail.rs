@@ -13,7 +13,9 @@ use podnest_core::new_id;
 use podnest_db::{
     Db,
     entities::{audit_events, jobs, members, roles, scim_users, undo_steps, users},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     testing::both,
     values::Json,
 };
@@ -744,6 +746,54 @@ async fn only_the_owner_of_every_team_helps_and_never_another_owner() {
         let told = install.mail.get(0).await;
         assert_eq!(told.to, "role_admin@team.example");
         assert!(told.text.contains("link for a new password was made"), "{}", told.text);
+    })
+    .await;
+}
+
+/// The link works for a day, and much can happen on that day.
+#[tokio::test]
+async fn a_link_of_the_owner_ends_with_their_rights() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (team, web) = (&install.team, &install.web);
+        let path = format!("/people/{}/password-link", team.member.id);
+        let link_of = async |owner: &Actor| {
+            let session = web.fresh_session(owner).await;
+            let made = install.post(&session, &path, Value::Null).await.is(200);
+            let ticket = after(made["url"].as_str().unwrap(), "#");
+            form_urlencoded::parse(ticket.as_bytes()).next().unwrap().1.into_owned()
+        };
+        // The maker is switched off, or no Owner any more.
+        let second = Team::add(&web.cx, "second").await;
+        join(web, &team.id, &second.owner.id, ROLE_OWNER).await;
+        let ticket = link_of(&second.owner).await;
+        let set = async |disabled_at| {
+            let tx = web.cx.db.begin_write().await.unwrap();
+            let user = users::Entity::find_by_id(&second.owner.id).one(&*tx).await.unwrap();
+            let mut user = user.unwrap().into_active_model();
+            user.disabled_at = Set(disabled_at);
+            user.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        set(Some(1)).await;
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+        set(None).await;
+        let tx = web.cx.db.begin_write().await.unwrap();
+        members::Entity::delete_many()
+            .filter(members::Column::TeamId.eq(&team.id))
+            .filter(members::Column::UserId.eq(&second.owner.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+
+        // The person joined a team in which the maker may do nothing.
+        let ticket = link_of(&team.owner).await;
+        let other = Team::add(&web.cx, "other").await;
+        join(web, &other.id, &team.member.id, ROLE_MEMBER).await;
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+        install.sign_in(MEMBER, PASSWORD).await.is(200);
     })
     .await;
 }
