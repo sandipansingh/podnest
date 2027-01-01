@@ -293,10 +293,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             "response": { "deferred": true, "set": headers(&site.headers)? }
         }));
     }
-    if let SiteTarget::App { .. } | SiteTarget::Deploys = site.to {
-        handle.push(keep_apart());
-    }
-    if let SiteTarget::Outside { .. } = site.to {
+    if let SiteTarget::App { .. } | SiteTarget::Deploys | SiteTarget::Outside { .. } = site.to {
         handle.push(keep_apart());
     }
     if let SiteTarget::Dashboard = site.to {
