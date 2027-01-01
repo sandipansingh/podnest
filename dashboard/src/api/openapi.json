@@ -8977,13 +8977,38 @@
       "NewPreview": {
         "properties": {
           "branch": {
-            "description": "A branch of the app's repository",
-            "type": "string"
+            "description": "A branch of the app's repository. Leave it out for an image",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "days": {
+            "description": "Only with a tag: after how many days without another call it is closed, from 1 to 90. 14 if\nit is left out",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pull_request": {
+            "description": "The number of the pull request that the image was made from. Needed with a tag",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tag": {
+            "description": "For an app that runs a finished image: the tag to run instead of its own, such as `pr-12`.\nThe name of the image always stays",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
-        "required": [
-          "branch"
-        ],
         "type": "object"
       },
       "NewPreviewEnvVar": {
@@ -11998,8 +12023,16 @@
                     "null"
                   ]
                 },
+                "closes_at": {
+                  "description": "When it is closed if nobody asks for it again. Only for an image",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "commit_sha": {
-                  "description": "The newest commit of the pull request or branch",
+                  "description": "The newest commit of the pull request or branch. Empty for an image",
                   "type": "string"
                 },
                 "copy_id": {
@@ -12060,6 +12093,13 @@
                 "service_id": {
                   "description": "The app that the preview is of",
                   "type": "string"
+                },
+                "tag": {
+                  "description": "The tag of the image that it runs. Only for an app that runs a finished image",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "title": {
                   "description": "Written by the author of the pull request, who may be a stranger. For a branch, the message\nof its newest commit, if the Git host told it",
@@ -13997,8 +14037,16 @@
               "null"
             ]
           },
+          "closes_at": {
+            "description": "When it is closed if nobody asks for it again. Only for an image",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "commit_sha": {
-            "description": "The newest commit of the pull request or branch",
+            "description": "The newest commit of the pull request or branch. Empty for an image",
             "type": "string"
           },
           "copy_id": {
@@ -14059,6 +14107,13 @@
           "service_id": {
             "description": "The app that the preview is of",
             "type": "string"
+          },
+          "tag": {
+            "description": "The tag of the image that it runs. Only for an app that runs a finished image",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "title": {
             "description": "Written by the author of the pull request, who may be a stranger. For a branch, the message\nof its newest commit, if the Git host told it",
@@ -39655,7 +39710,7 @@
         "summary": "The previews of an app, newest first"
       },
       "post": {
-        "description": "It shows up in the list a moment later. If it cannot be made, `refused` in the settings says why.\nIt follows each push until the branch is deleted or the preview is closed.",
+        "description": "That of a branch shows up in the list a moment later. If it cannot be made, `refused` in the\nsettings says why. It follows each push until the branch is deleted or the preview is closed.\n\nThat of an image belongs to the number of a pull request. The same call again deploys it again,\nalso if the tag is the same.",
         "operationId": "make_preview",
         "parameters": [
           {
@@ -39741,7 +39796,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Make a preview of a branch, also while previews are switched off",
+        "summary": "Make a preview of a branch or an image, also while previews are switched off",
         "x-podnest-action": "previews.request",
         "x-podnest-permission": "services.create"
       }
@@ -40034,6 +40089,97 @@
         "summary": "Set the env vars that only the previews of an app get",
         "x-podnest-action": "previews.set_vars",
         "x-podnest-permission": "env_vars.update"
+      }
+    },
+    "/services/{id}/previews/pull-requests/{number}": {
+      "delete": {
+        "operationId": "close_preview_of_pull_request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Close the preview of a pull request by its number",
+        "x-podnest-action": "previews.close",
+        "x-podnest-permission": "services.delete"
       }
     },
     "/services/{id}/previews/settings": {

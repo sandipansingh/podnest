@@ -9,7 +9,11 @@ const TWO = '2'.repeat(40)
 const SOON = { timeout: 15_000 }
 
 /** An app or Compose project from a Git host, made through the real API. Ends on its previews. */
-async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose' | 'image' = 'app') {
+async function openPreviews(
+  page: Page,
+  { url }: Podnest,
+  kind: 'app' | 'compose' | 'image' = 'app',
+) {
   const post = async (path: string, data: unknown) => {
     const answer = await page.request.post(`${url}/api/v1${path}`, {
       data,
