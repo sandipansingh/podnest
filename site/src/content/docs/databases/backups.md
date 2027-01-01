@@ -34,15 +34,15 @@ others. One backup can count for its day, its week and its month, so this is at 
 
 - Days, weeks and months are those of the plan's time zone. A week starts on Monday.
 - Only those with a good backup count. If backups stop for a month, the older ones stay.
-- A backup that failed, or that failed its check, never takes the place of a good one. Until the
-  newest backup is checked, the one before it stays too.
+- A backup that failed, or that failed its check, never takes the place of a good one.
 - With a plan that runs every hour, only the last backup of each day stays.
 
 If a change to a plan would delete backups, you see which ones before you save it. Undo brings the
 plan back, but not the backups.
 
 The newest good backup is always kept, even when it is older than the plan allows. If backups have
-stopped working, it is the only one left.
+stopped working, it is the only one left. The newest one that passed its check is kept too, until a
+newer one passes.
 
 A backup that was missed while Podnest was off is made once, when it is back. A stopped database is
 not backed up.

@@ -24,7 +24,6 @@ const KEEP_FAILED_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// How many days, weeks and months keep their newest backup. 0 is none of them. Only those with a
 /// backup count, so a pause never costs an older one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct ByTime {
     pub daily: i64,
     pub weekly: i64,
@@ -80,6 +79,9 @@ impl ByTime {
 
 fn read(row: &settings::Model) -> Option<ByTime> {
     let saved = row.value.as_ref().and_then(|value| ByTime::deserialize(&value.0).ok());
+    // Zeros are never saved. Read as they are, they would keep only the newest backup.
+    let makes_sense = |by: &ByTime| by.daily.min(by.weekly).min(by.monthly) >= 0;
+    let saved = saved.filter(makes_sense).and_then(ByTime::any);
     if saved.is_none() {
         tracing::warn!("{} cannot be read, so all backups of this plan stay", row.key);
     }
@@ -145,13 +147,15 @@ impl Kept {
     /// Which backups can go, the newest first.
     ///
     /// The newest good backup of a service always stays, even if it is too old: when backups have
-    /// stopped working, it is the only one left. Two kinds never take the place of a good one: one that
+    /// stopped working, it is the only one left. So does the newest one that passed its check, because
+    /// nobody knows yet whether those after it work. Two kinds never take the place of a good one: one that
     /// failed its check, and the copy from right before a restore, which may hold the very data that
     /// somebody wanted to get rid of. A file from elsewhere counts like that copy. Those go when their
     /// time is over. But a check can be wrong, so the newest one that failed it stays until there is a
     /// newer good one.
     pub fn old(&self, now: i64) -> Vec<&backups::Model> {
         let mut has_newer = HashSet::new();
+        let mut has_newer_checked = HashSet::new();
         let mut has_newer_broken = HashSet::new();
         let mut of_plan: HashMap<&str, Rule> = HashMap::new();
         let mut old = Vec::new();
@@ -175,13 +179,15 @@ impl Kept {
                 }
                 BackupState::Done => {
                     let only_one = thing(row).is_some_and(|of| has_newer.insert(of));
+                    let works = row.verified_at.is_some()
+                        && thing(row).is_some_and(|of| has_newer_checked.insert(of));
                     let plan = row.plan_id.as_ref().and_then(|id| self.plans.get(id));
                     let over = plan.is_some_and(|plan| {
                         let rule = of_plan.entry(&plan.id).or_insert_with(|| self.rule(plan));
                         !rule.keeps(row)
                     });
                     let expired = row.expires_at.is_some_and(|end| end <= now);
-                    if (over || expired) && !only_one && !named {
+                    if (over || expired) && !only_one && !works && !named {
                         old.push(row);
                     }
                 }
@@ -259,7 +265,6 @@ impl Rule {
 struct Buckets {
     by_time: ByTime,
     zone: Tz,
-    is_first: bool,
     days: HashSet<NaiveDate>,
     /// By their Monday.
     weeks: HashSet<NaiveDate>,
@@ -270,14 +275,10 @@ struct Buckets {
 impl Buckets {
     fn new(by_time: ByTime, zone: Tz) -> Self {
         let (days, weeks, months) = Default::default();
-        Self { by_time, zone, is_first: true, days, weeks, months }
+        Self { by_time, zone, days, weeks, months }
     }
 
     fn keeps(&mut self, row: &backups::Model) -> bool {
-        // Until it is checked, the newest one must not cost the one before it.
-        if std::mem::take(&mut self.is_first) && row.verified_at.is_none() {
-            return true;
-        }
         let made = created_at_ms(&row.id).and_then(DateTime::from_timestamp_millis);
         let Some(made) = made else { return true };
         let day = made.with_timezone(&self.zone).date_naive();
@@ -599,11 +600,15 @@ mod tests {
             failed.rows[0].1.state = state;
             assert!(stays(&mut failed).contains(&"2027-01-05 04:00".to_owned()));
         }
-        // Nobody knows yet whether the newest works. An older one that was never checked counts.
-        let mut unknown = kept();
-        unknown.rows[0].1.verified_at = None;
-        unknown.rows[1].1.verified_at = None;
-        assert_eq!(stays(&mut unknown), ["2027-01-05 05:00", "2027-01-05 04:00"]);
+        // Nobody knows yet whether the newer ones work, so the last one that does stays too.
+        for unknown in [1, 2] {
+            let mut rows = kept();
+            for (_, row) in &mut rows.rows[..unknown] {
+                row.verified_at = None;
+            }
+            let works = format!("2027-01-05 0{}:00", 5 - unknown);
+            assert_eq!(stays(&mut rows), ["2027-01-05 05:00".to_owned(), works]);
+        }
 
         let mut needed = kept();
         needed.rows[2].0 = true;
@@ -616,8 +621,39 @@ mod tests {
         let mut kept = by_time(ALL, "UTC", times.to_vec());
         kept.by_time.insert("bpl_1".into(), None);
         assert_eq!(stays(&mut kept).len(), 2);
+        let saved = |value: serde_json::Value| {
+            let (id, key) = ("set_1".into(), key("bpl_1"));
+            read(&settings::Model {
+                id,
+                key,
+                value: Some(podnest_db::values::Json(value)),
+                value_sealed: None,
+            })
+        };
+        assert_eq!(saved(json!(ALL)), Some(ALL));
+        for wrong in [
+            json!({}),
+            json!({ "daily": 7 }),
+            json!({ "daily": 0, "weekly": 0, "monthly": 0 }),
+            json!({ "daily": 7, "weekly": -1, "monthly": 6 }),
+        ] {
+            assert_eq!(saved(wrong.clone()), None, "{wrong}");
+        }
         let mut kept = by_time(ALL, "Mars/Base", times.to_vec());
         assert_eq!(stays(&mut kept).len(), 2);
+    }
+
+    #[test]
+    fn the_last_one_that_passed_its_check_stays_until_another_does() {
+        for (count, end) in [(Some(1), None), (None, Some(NOW - 1))] {
+            let made = |verified_at| backups::Model {
+                verified_at,
+                ..backup(BackupState::Done, Some("bpl_1"), end)
+            };
+            let rows = vec![made(None), made(None), made(Some(1)), made(Some(1))];
+            assert_eq!(gone(rows, count, &[]), [1, 3]);
+            assert_eq!(gone(vec![made(Some(1)), made(Some(1))], count, &[]), [1]);
+        }
     }
 
     #[test]

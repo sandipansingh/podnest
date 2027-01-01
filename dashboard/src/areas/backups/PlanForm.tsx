@@ -218,7 +218,7 @@ function KeepFields(props: {
           </div>
           <p className="text-muted">
             {total > 0
-              ? `Keeps the last backup of each of them, so at most ${total}, and the newest one until it is checked. All others are deleted.`
+              ? `Keeps the last backup of each of them, so at most ${total}, and the last one that passed its check. All others are deleted.`
               : 'Without any number, every backup is kept.'}
           </p>
         </>
