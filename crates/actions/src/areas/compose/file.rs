@@ -160,13 +160,22 @@ pub struct Service {
 pub struct Build {
     /// Inside the project. Empty is the project's own folder.
     pub context: String,
-    /// Inside the context.
-    pub dockerfile: String,
+    pub dockerfile: Dockerfile,
     pub args: BTreeMap<String, String>,
     /// The stage to stop at, or else the last one.
     pub target: Option<String>,
     /// What the file passes on by name. Only the steps that ask for one see it.
     pub secrets: BTreeMap<String, BuildSecret>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dockerfile {
+    /// A path inside the context.
+    Context(String),
+    /// A path in the project, outside the context.
+    Project(String),
+    /// It is in the Compose file itself.
+    Text(String),
 }
 
 #[derive(Clone, Debug)]
@@ -465,6 +474,35 @@ impl Project {
         ports.filter_map(PublishedPort::opens).collect()
     }
 
+    /// Fails if a path leads further up than `levels` folders above the Compose file.
+    pub fn check_inside(&self, levels: usize) -> Result<()> {
+        for (name, service) in &self.services {
+            let mut paths: Vec<(&str, &str)> = Vec::new();
+            if let Some(build) = &service.build {
+                paths.push(("build", &build.context));
+                if let Dockerfile::Project(path) = &build.dockerfile {
+                    paths.push(("dockerfile", path));
+                }
+                paths.extend(build.secrets.values().filter_map(|secret| match secret {
+                    BuildSecret::Path(path) => Some(("secrets", path.as_str())),
+                    BuildSecret::Text(_) => None,
+                }));
+            }
+            paths.extend(service.env_files.iter().map(|file| ("env_file", file.path.as_str())));
+            paths.extend(service.mounts.iter().filter_map(|mount| match &mount.from {
+                From::Project(path) => Some(("volumes", path.as_str())),
+                _ => None,
+            }));
+            let is_outside = |path: &str| above(path).is_some_and(|(up, _)| up > levels);
+            if let Some((key, _)) = paths.into_iter().find(|(_, path)| is_outside(path)) {
+                return Err(wrong(format!(
+                    "The service {name} uses a path in {key} that is outside the project."
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Fails if a port has an address in front that Podnest would have to ignore. Only for a project
     /// whose ports are opened.
     pub fn check_ports(&self) -> Result<()> {
@@ -637,7 +675,7 @@ impl Known {
             for (name, options) in map(raw.get(kind), kind)? {
                 let get = |key: &str| options.get(key).and_then(Value::as_str);
                 let content = if let Some(path) = get("file") {
-                    match project_path(&fill(path, env)?) {
+                    match path_from_file(&fill(path, env)?) {
                         Some(path) => Content::Path(path),
                         None => Content::Not("is outside the project's folder".into()),
                     }
@@ -820,7 +858,7 @@ impl Reader<'_> {
     fn build(&self, value: &Value) -> Result<Build> {
         let mut build = Build {
             context: String::new(),
-            dockerfile: "Dockerfile".into(),
+            dockerfile: Dockerfile::Context("Dockerfile".into()),
             args: BTreeMap::new(),
             target: None,
             secrets: BTreeMap::new(),
@@ -839,7 +877,21 @@ impl Reader<'_> {
         for (key, value) in options {
             match key.as_str() {
                 "context" => build.context = context(self.text(key, value)?)?,
-                "dockerfile" => build.dockerfile = self.inside(key, &self.text(key, value)?)?,
+                "dockerfile" => {
+                    let path = self.inside(key, &self.text(key, value)?)?;
+                    build.dockerfile = if above(&path).is_none() {
+                        Dockerfile::Context(path)
+                    } else {
+                        let start = options.get("context").map(|value| self.text(key, value));
+                        let start = start.transpose()?.unwrap_or_default();
+                        let path = format!("{start}/{}", self.text(key, value)?);
+                        let path = path.strip_prefix('/').unwrap_or(&path);
+                        Dockerfile::Project(self.inside(key, path)?)
+                    };
+                }
+                "dockerfile_inline" => {
+                    build.dockerfile = Dockerfile::Text(self.text(key, value)?);
+                }
                 "args" => {
                     build.args = self.pairs(key, value)?.into_iter().collect();
                     // They change how it is built. One opens the build cache of other projects.
@@ -1373,7 +1425,7 @@ impl Reader<'_> {
     }
 
     fn inside(&self, key: &str, path: &str) -> Result<String> {
-        project_path(path)
+        path_from_file(path)
             .ok_or_else(|| self.wrong(format!("uses a path in {key} that is outside the project")))
     }
 
@@ -1425,6 +1477,50 @@ fn server_path(path: &str) -> Option<String> {
     let parts: Vec<_> = parts.collect();
     let odd = path.chars().any(|c| c.is_control() || c == ':') || parts.contains(&"..");
     (!odd).then(|| format!("/{}", parts.join("/")))
+}
+
+/// What is above the folder of the Compose file, by how many folders up it starts. It is a path in
+/// the project like all others, so nothing else has to know that it came from above.
+const ABOVE: &str = ".podnest/above/";
+
+/// A path that a Compose file names. It may lead out of the file's own folder, which only a
+/// repository allows: `Project::check_inside`.
+fn path_from_file(path: &str) -> Option<String> {
+    let mut rest = path;
+    let mut inside = Vec::new();
+    let mut up = 0;
+    if path.starts_with('/') {
+        return None;
+    }
+    while !rest.is_empty() {
+        let (part, after) = rest.split_once('/').unwrap_or((rest, ""));
+        match part {
+            "" | "." => {}
+            ".." if inside.is_empty() => up += 1,
+            ".." => _ = inside.pop(),
+            part => inside.push(part),
+        }
+        rest = after;
+    }
+    let inside = project_path(&inside.join("/"))?;
+    let path = if up == 0 { inside } else { format!("{ABOVE}{up}/{inside}") };
+    Some(path.trim_end_matches('/').to_owned())
+}
+
+/// How many folders above the Compose file a path starts, and the rest of it. Nothing for one that
+/// is in the file's own folder.
+pub fn above(path: &str) -> Option<(usize, &str)> {
+    let path = path.strip_prefix(ABOVE)?;
+    let (up, rest) = path.split_once('/').unwrap_or((path, ""));
+    Some((up.parse().ok().filter(|up| *up > 0)?, rest))
+}
+
+/// A path of the project as a person writes it, such as `./conf` or `../conf`.
+pub fn shown_path(path: &str) -> String {
+    match above(path) {
+        Some((up, rest)) => format!("{}{rest}", "../".repeat(up)).trim_end_matches('/').to_owned(),
+        None => format!("./{path}"),
+    }
 }
 
 /// A path without `.` that stays inside the project. Empty is the project's folder itself.

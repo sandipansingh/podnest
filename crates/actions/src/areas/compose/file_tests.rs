@@ -15,7 +15,7 @@ fn read(text: &str) -> Project {
 fn refused(lines: &str) -> String {
     let lines = lines.replace('\n', "\n    ");
     let text = format!("services:\n  app:\n    image: app:1\n    {lines}\n");
-    match read_with(&text, &[]) {
+    match read_with(&text, &[]).and_then(|project| project.check_inside(0)) {
         Err(error) => error.public_message(),
         Ok(_) => panic!("it was accepted: {lines}"),
     }
@@ -674,4 +674,41 @@ services:
     // One that it does need.
     let needs = file.replace(", required: false }", " }");
     assert!(read_with(&needs, &[]).unwrap_err().public_message().contains("left out"));
+}
+
+#[test]
+fn a_path_can_lead_above_the_file_as_far_as_the_repository_goes() {
+    let project = read(
+        r#"
+services:
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    env_file: [ ../app.env, a/../own.env ]
+    volumes: [ "../../conf/./x:/conf", "./own:/own" ]
+  second: { build: { context: ../app, dockerfile: ../docker/Dockerfile } }
+  third: { build: { context: ./app, dockerfile: ../Dockerfile.app } }
+  fourth: { build: { dockerfile_inline: "FROM a" } }
+"#,
+    );
+    let build = |name: &str| project.services[name].build.as_ref().unwrap();
+    assert_eq!(shown_path(&build("web").context), "..");
+    assert_eq!(build("web").dockerfile, Dockerfile::Context("deploy/Dockerfile".into()));
+    let Dockerfile::Project(path) = &build("second").dockerfile else { panic!("not outside") };
+    assert_eq!(shown_path(path), "../docker/Dockerfile");
+    assert_eq!(build("third").dockerfile, Dockerfile::Project("Dockerfile.app".into()));
+    assert_eq!(build("fourth").dockerfile, Dockerfile::Text("FROM a".into()));
+    let web = &project.services["web"];
+    let files: Vec<_> = web.env_files.iter().map(|file| shown_path(&file.path)).collect();
+    assert_eq!(files, ["../app.env", "./own.env"]);
+    assert!(
+        matches!(&web.mounts[0].from, From::Project(path) if above(path) == Some((2, "conf/x")))
+    );
+    assert!(project.check_inside(2).is_ok());
+    for levels in [0, 1] {
+        let error = project.check_inside(levels).unwrap_err().public_message();
+        assert!(error.contains("outside the project"), "{error}");
+    }
+    // Who writes the inner form by hand gets no further.
+    let by_hand = read("services: { web: { image: a, volumes: ['./.podnest/above/1/x:/x'] } }");
+    assert!(by_hand.check_inside(0).is_err());
 }

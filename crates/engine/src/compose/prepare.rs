@@ -2,12 +2,15 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
-    compose::{BuildSecret, Content, From, MOST_BYTES, StackSettings, check_file, missing_warning},
+    compose::{
+        BuildSecret, Content, Dockerfile, From, MOST_BYTES, StackSettings, above, check_file,
+        missing_warning, project_path,
+    },
     deploys::{DeployEnv, RUNNING, is_without_cache},
     previews::is_fork,
     services::{Found, SourceSpec},
@@ -87,11 +90,11 @@ pub(super) async fn prepare(
         change.commit_sha = Set(Some(commit.id));
         let root = folder(code.path(), &from.root_dir)?;
         let (path, text) = compose_file(&root, settings.path.as_deref())?;
-        base = folder(&root, path.rsplit_once('/').map_or("", |(folder, _)| folder))?;
+        base = Base { root, folder: path.rsplit_once('/').map_or("", |(at, _)| at).to_owned() };
         content = Content { compose: text.into(), ..Default::default() };
-        collect(&base, ".env", &mut content.raw)?;
+        base.collect(".env", &mut content.raw)?;
     } else {
-        base = code.path().to_owned();
+        base = Base { root: code.path().to_owned(), folder: String::new() };
         content = settings.open(&engine.cx, service_id)?;
     }
 
@@ -99,7 +102,7 @@ pub(super) async fn prepare(
     let get = |name: &str| version.env.get(name).map(|value| value.expose().to_owned());
     let web = &settings.web;
     let (text, folders) = (content.compose.expose(), &settings.server_folders);
-    let checked = check_file(text, web, folders, settings.open_ports, &get)?;
+    let checked = check_file(text, web, folders, settings.open_ports, base.levels(), &get)?;
     for warning in checked.warnings.into_iter().chain(missing_warning(&checked.missing)) {
         log.say(&warning).await;
     }
@@ -119,22 +122,24 @@ pub(super) async fn prepare(
     if from.is_some() {
         for service in version.project.services.values() {
             for file in &service.env_files {
-                collect(&base, &file.path, &mut content.raw)?;
+                base.collect(&file.path, &mut content.raw)?;
             }
             for mount in &service.mounts {
                 if let From::Project(path) = &mount.from
                     && !version.project.files.contains_key(path)
                 {
-                    collect(&base, path, &mut content.raw)?;
+                    base.collect(path, &mut content.raw)?;
                 }
             }
         }
         settings.seal(&engine.cx, service_id, &content)?;
     } else {
-        write_files(&base, &version.files)?;
+        write_files(&base.root, &version.files)?;
     }
     let is_there = |path: &str| {
-        version.project.files.contains_key(path) || base.join(path).symlink_metadata().is_ok()
+        let on_disk = base.at(path).map(|path| base.root.join(path));
+        version.project.files.contains_key(path)
+            || on_disk.is_ok_and(|path| path.symlink_metadata().is_ok())
     };
     for line in missing::lines(&missing(&version.project, is_there), from.is_some()) {
         log.say(&line).await;
@@ -191,7 +196,7 @@ async fn images(
     engine: &Engine,
     found: &Found,
     (version, env): (&Version, &DeployEnv),
-    base: &Path,
+    base: &Base,
     place: &Place,
     log: &log::Writer,
     stop: &CancellationToken,
@@ -234,17 +239,27 @@ async fn images(
         for (id, secret) in &build.secrets {
             let value = match secret {
                 BuildSecret::Text(text) => text.clone(),
-                BuildSecret::Path(path) => secret_of(base, path)?,
+                BuildSecret::Path(path) => secret_of(&base.root, &base.at(path)?)?,
             };
             env.insert(id.clone(), value);
         }
+        let stage = build.target.clone();
+        let method = match &build.dockerfile {
+            Dockerfile::Context(path) => Method::Dockerfile { path: path.clone(), stage },
+            Dockerfile::Text(text) => Method::Written { text: text.clone(), ignore: None, stage },
+            Dockerfile::Project(path) => {
+                let path = base.at(path)?;
+                let text = text_of(&base.root, &path)?;
+                let ignore = format!("{path}.dockerignore");
+                let ignore = base.root.join(&ignore).exists().then_some(ignore);
+                let ignore = ignore.map(|path| text_of(&base.root, &path)).transpose()?;
+                Method::Written { text, ignore, stage }
+            }
+        };
         let request = BuildRequest {
-            source: base.to_owned(),
-            root_dir: build.context.clone(),
-            method: Method::Dockerfile {
-                path: build.dockerfile.clone(),
-                stage: build.target.clone(),
-            },
+            source: base.root.clone(),
+            root_dir: base.at(&build.context)?,
+            method,
             args: build.args.clone(),
             env,
             facts: BTreeMap::new(),
@@ -293,22 +308,63 @@ fn compose_file(root: &Path, path: Option<&str>) -> Result<(String, String)> {
     }
     let text = std::fs::read_to_string(found)
         .map_err(|_| Error::invalid("compose", format!("{path} is not a text file.")))?;
-    Ok((path.to_owned(), text))
+    Ok((project_path(path).unwrap_or_default(), text))
+}
+
+fn text_of(root: &Path, path: &str) -> Result<String> {
+    let found = file(root, path)?;
+    let text = (found.metadata()?.len() <= MOST_BYTES as u64)
+        .then(|| std::fs::read_to_string(found).ok())
+        .flatten();
+    text.ok_or_else(|| Error::invalid("source", format!("\"{path}\" could not be read.")))
+}
+
+/// Where the files of a project are while it is prepared.
+struct Base {
+    /// What no path may leave.
+    root: PathBuf,
+    /// The folder of the Compose file in it.
+    folder: String,
+}
+
+impl Base {
+    /// How many folders are above the Compose file.
+    fn levels(&self) -> usize {
+        self.folder.split('/').filter(|part| !part.is_empty()).count()
+    }
+
+    /// Where a path of the project is in `root`.
+    fn at(&self, path: &str) -> Result<String> {
+        let (up, rest) = above(path).unwrap_or((0, path));
+        let mut parts: Vec<_> = self.folder.split('/').filter(|part| !part.is_empty()).collect();
+        let left = parts.len().checked_sub(up).ok_or_else(|| {
+            Error::invalid("source", "A path in the Compose file is outside the project.")
+        })?;
+        parts.truncate(left);
+        parts.extend(Some(rest).filter(|rest| !rest.is_empty()));
+        Ok(parts.join("/"))
+    }
+
+    fn collect(&self, path: &str, into: &mut BTreeMap<String, Secret>) -> Result<()> {
+        collect(&self.root, &self.at(path)?, path, into)
+    }
 }
 
 /// Reads a file, or a folder with everything in it. One that is missing becomes an empty folder
-/// later, like Docker does it.
-fn collect(base: &Path, path: &str, into: &mut BTreeMap<String, Secret>) -> Result<()> {
+/// later, like Docker does it. `name` is the path that the project knows it by.
+fn collect(base: &Path, path: &str, name: &str, into: &mut BTreeMap<String, Secret>) -> Result<()> {
     let Ok(kind) = base.join(path).symlink_metadata() else { return Ok(()) };
     if kind.is_dir() {
         for entry in std::fs::read_dir(folder(base, path)?)? {
-            let name = entry?.file_name();
-            let name = name.to_str().filter(|name| !name.chars().any(char::is_control));
-            let name = name.ok_or_else(|| {
+            let own = entry?.file_name();
+            let own = own.to_str().filter(|name| !name.chars().any(char::is_control));
+            let own = own.ok_or_else(|| {
                 Error::invalid("source", format!("A file in \"{path}\" has an odd name."))
             })?;
-            if name != ".git" {
-                collect(base, format!("{path}/{name}").trim_start_matches('/'), into)?;
+            if own != ".git" {
+                let below =
+                    |folder: &str| format!("{folder}/{own}").trim_start_matches('/').to_owned();
+                collect(base, &below(path), &below(name), into)?;
             }
         }
         return Ok(());
@@ -325,7 +381,7 @@ fn collect(base: &Path, path: &str, into: &mut BTreeMap<String, Secret>) -> Resu
         ));
     }
     let text = BASE64_STANDARD.encode(std::fs::read(found)?);
-    into.insert(path.to_owned(), text.into());
+    into.insert(name.to_owned(), text.into());
     Ok(())
 }
 
@@ -361,6 +417,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_path_from_above_is_found_in_the_repository() {
+        let base = |folder: &str| Base { root: PathBuf::new(), folder: folder.to_owned() };
+        let at = |folder: &str, path: &str| base(folder).at(path).ok();
+        assert_eq!(at("", "conf/a").as_deref(), Some("conf/a"));
+        assert_eq!(at("deploy/prod", "conf").as_deref(), Some("deploy/prod/conf"));
+        assert_eq!(at("deploy/prod", "").as_deref(), Some("deploy/prod"));
+        assert_eq!(at("deploy/prod", ".podnest/above/1/conf").as_deref(), Some("deploy/conf"));
+        assert_eq!(at("deploy/prod", ".podnest/above/2").as_deref(), Some(""));
+        assert_eq!(at("deploy/prod", ".podnest/above/3/conf"), None);
+        assert_eq!(at("", ".podnest/above/1"), None);
+        assert_eq!((base("").levels(), base("deploy/prod").levels()), (0, 2));
+    }
+
+    #[test]
     fn collects_only_what_is_inside() {
         let base = tempfile::tempdir().unwrap();
         let write = |path: &str| {
@@ -377,7 +447,7 @@ mod tests {
         link("../other", "conf/link");
         let get = |path: &str| {
             let mut all = BTreeMap::new();
-            collect(base.path(), path, &mut all).map(|()| all.into_keys().collect::<Vec<_>>())
+            collect(base.path(), path, path, &mut all).map(|()| all.into_keys().collect::<Vec<_>>())
         };
         assert_eq!(get("conf").unwrap(), ["conf/a", "conf/deep/b", "conf/link"]);
         assert_eq!(get("").unwrap().len(), 4);

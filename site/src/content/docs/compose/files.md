@@ -8,13 +8,16 @@ control over the server. A key it does not know is refused too, and the message 
 
 ## Accepted
 
-`image`, `build` (from the project's own folder, with `context`, `dockerfile`, `args`, `target` and
-`secrets`), `command`, `entrypoint`, `environment`,
+`image`, `build` (from the project's own folder, with `context`, `dockerfile`, `dockerfile_inline`,
+`args`, `target` and `secrets`), `command`, `entrypoint`, `environment`,
 `env_file`, `volumes`, `tmpfs`, `secrets`, `configs`, `ports`, `expose`, `depends_on`, `healthcheck`,
 `restart`, `networks`, `links`, `container_name`, `hostname`, `user`, `working_dir`, `deploy`,
 `mem_limit`, `cpus`, `shm_size`, `ulimits`, `sysctls`, `extra_hosts`, `init`, `tty`, `stdin_open`,
 `read_only`, `stop_signal`, `stop_grace_period`, `cap_drop` and `profiles`. Some of them accept only
 safe values.
+
+In a repository, a path may lead above the folder of the Compose file, as in `../conf`, but not out of
+the repository or out of the folder that you chose in it.
 
 A service without `build` whose `image` another service builds runs that same image. It is never
 downloaded then. A build gets only the environment variables that **The build sees it too** is on for,

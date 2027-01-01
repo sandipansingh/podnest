@@ -28,3 +28,17 @@ pub fn recipe(root: &Path, path: &str, stage: Option<&str>) -> Result<Recipe> {
         asks_for_secrets: text.contains("secret"),
     })
 }
+
+/// The same for a Dockerfile that is not in the context.
+pub fn written(root: &Path, text: &str, ignore: Option<&str>, stage: Option<&str>) -> Recipe {
+    let mut args = vec![
+        "--frontend=dockerfile.v0".into(),
+        "--local=context=app".into(),
+        "--local=dockerfile=extra".into(),
+        format!("--opt=filename={DEFAULT}"),
+    ];
+    args.extend(stage.map(|stage| format!("--opt=target={stage}")));
+    let mut extra = vec![(DEFAULT.to_owned(), text.as_bytes().to_vec())];
+    extra.extend(ignore.map(|text| (format!("{DEFAULT}.dockerignore"), text.as_bytes().to_vec())));
+    Recipe { context: root.to_owned(), extra, args, asks_for_secrets: text.contains("secret") }
+}

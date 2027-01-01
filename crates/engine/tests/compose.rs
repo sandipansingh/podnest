@@ -554,6 +554,54 @@ secrets:
     });
 }
 
+#[test]
+fn a_compose_file_in_a_folder_uses_the_folder_above_it() {
+    run(async {
+        let world = World::new().await;
+        let repo = world.app("code").await;
+        let file = r#"
+services:
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    env_file: ../app.env
+    expose: [80]
+    volumes: [ "../conf:/conf:ro", "./own:/own:ro" ]
+  second:
+    build: { context: ../app, dockerfile: ../deploy/Dockerfile.second }
+"#;
+        let serve = "CMD echo $GREETING > /www/greeting; exec httpd -f -h /www\n";
+        repo.push(&[
+            ("deploy/compose.yaml", file),
+            ("deploy/Dockerfile", &format!("FROM busybox:1.37\nCOPY app /www\n{serve}")),
+            ("deploy/Dockerfile.second", "FROM busybox:1.37\nCOPY . /app\nCMD sleep 1000\n"),
+            ("deploy/own/a", "own"),
+            ("app/index.html", "from above"),
+            ("app.env", "GREETING=hello\n"),
+            ("conf/a", "conf"),
+        ]);
+        let mut stack = Stack::new("");
+        stack.path = Some("deploy/compose.yaml".into());
+        let mut new = CreateCompose::new(&world.environment, "shop", stack);
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(repo.repo());
+        new.source = Some(source);
+        let shop = Shop::from(&world, new).await;
+        shop.works().await;
+        assert_eq!(shop.visit("/").await, ok("from above"));
+        assert_eq!(shop.visit("/greeting").await, ok("hello"));
+        assert_eq!(shop.sh("web", "cat /conf/a /own/a"), "confown");
+        assert_eq!(shop.sh("second", "cat /app/index.html"), "from above");
+
+        for outside in ["../../conf:/conf", "../../../etc:/conf"] {
+            repo.push(&[("deploy/compose.yaml", &file.replace("../conf:/conf", outside))]);
+            let failed = shop.deploy().await;
+            let why = failed.reason.unwrap();
+            assert!(why.contains("outside the project"), "{why}");
+        }
+        assert_eq!(shop.visit("/").await, ok("from above"));
+    });
+}
+
 /// Another container asks the server at its address in Docker's network, so it is a stranger there.
 fn from_outside(port: u16) -> String {
     let gateway = "ip route | awk '/default/ { print $3 }'";
