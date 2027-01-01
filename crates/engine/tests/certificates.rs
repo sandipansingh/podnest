@@ -277,6 +277,7 @@ fn caddy_leaves_out_what_it_cannot_read_and_asks_nobody_about_the_rest() {
         let site = podnest_engine::routes::Site {
             host: "good.test".into(),
             path: None,
+            below: Vec::new(),
             to: podnest_engine::routes::SiteTarget::Redirect("other.test".into()),
             headers: Default::default(),
             gate: None,

@@ -10,7 +10,7 @@ use podnest_db::{
 use super::{plan::container_name, repair::seen_at};
 use crate::{
     Engine,
-    routes::{Site, SiteTarget, StaticPage},
+    routes::{Below, Site, SiteTarget, StaticPage},
     sites::{Guards, switched_off},
 };
 
@@ -38,6 +38,18 @@ fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTa
         (&service.environment_id, door.unwrap_or_else(name))
     };
     SiteTarget::App { environment_id: network.clone(), container, port: web.port }
+}
+
+/// The other pages that answer a part of this one's address.
+fn below(service: &services::Model, live: &deploys::Model, webs: &[Web], main: &Web) -> Vec<Below> {
+    let sharing = |web: &Web| {
+        let shares = web.shares.as_ref().filter(|shares| shares.with(main))?;
+        let SiteTarget::App { container, port, .. } = target(service, live, web) else {
+            return None;
+        };
+        Some(Below { path: web.path.clone(), strip: shares.strip, container, port })
+    };
+    webs.iter().filter_map(sharing).collect()
 }
 
 /// What a domain says about where it leads.
@@ -166,16 +178,23 @@ pub(crate) async fn own_domains(
             sites.push(switched_off(domain));
             continue;
         }
+        let mut parts = Vec::new();
         let to = match &domain.redirect_to {
             Some(to) => SiteTarget::Redirect(to.clone()),
-            None => match Wish::of(&domain).page(&pages(deploy)) {
-                Some(web) => target(service, deploy, web),
-                None => continue,
-            },
+            None => {
+                let webs = pages(deploy);
+                let Some(web) = Wish::of(&domain).page(&webs) else { continue };
+                parts = below(service, deploy, &webs, web);
+                target(service, deploy, web)
+            }
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
         let path = Some(domain.path).filter(|path| path != "/");
-        sites.push(Site { path, ..guards.site(&service.id, domain.host, to, headers) });
+        sites.push(Site {
+            path,
+            below: parts,
+            ..guards.site(&service.id, domain.host, to, headers)
+        });
     }
     Ok(sites)
 }
@@ -193,7 +212,8 @@ pub(crate) async fn addresses(
         for (web, host) in webs.iter().zip(page_addresses(&service.slug, apps_domain, &webs)) {
             if let Some(host) = host {
                 let to = target(&service, &deploy, web);
-                sites.push(guards.free_site(&service.id, host, to));
+                let below = below(&service, &deploy, &webs, web);
+                sites.push(Site { below, ..guards.free_site(&service.id, host, to) });
             }
         }
     }

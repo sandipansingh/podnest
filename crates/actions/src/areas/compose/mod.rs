@@ -50,8 +50,8 @@ pub use file::*;
 pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
-    Checked, Content, Stack, StackSettings, Web, check_file, check_server_folders, folders_warning,
-    for_sealing_map, missing_warning, page_addresses,
+    Checked, Content, Shares, Stack, StackSettings, Web, check_file, check_server_folders,
+    folders_warning, for_sealing_map, missing_warning, page_addresses,
 };
 pub use state::{PartNow, PartState};
 

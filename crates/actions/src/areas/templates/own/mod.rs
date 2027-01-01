@@ -278,6 +278,7 @@ impl TeamTemplateContent {
             port: web.port,
             domain: domain.to_owned(),
             path: web.path.clone(),
+            strip: false,
         };
         // The pages in their order first, because the first one gets the short address.
         let mut web: Vec<_> = self.web.iter().map(|web| port(web, "")).collect();

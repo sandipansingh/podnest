@@ -180,6 +180,7 @@ impl World {
         let site = Site {
             host: "shop.test".into(),
             path: None,
+            below: Vec::new(),
             to: SiteTarget::App {
                 environment_id: format!("{}-env", self.id),
                 container: format!("{}-app", self.id),

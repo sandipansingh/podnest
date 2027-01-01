@@ -20,7 +20,7 @@ use super::{
     bin::find,
     install::{OPENS_PORTS, count, is_busy, new_seed, start},
     own,
-    stack::{Filled, Own, fill, is_secret, newest},
+    stack::{Filled, Own, fill, is_secret, newest, pages},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -200,7 +200,9 @@ impl Action for UpdateTemplateService {
         // A registry that was taken away counts already.
         let same_settings = settings.registries.iter().all(|id| had.registries.contains(id))
             && had.memory_mb == wanted.unwrap_or(StackSettings::default().memory_mb);
-        if newest && is_live && changed.is_empty() && same_settings {
+        // Older versions of Podnest did not know that pages can share an address.
+        let same_pages = had.web == pages(&template);
+        if newest && is_live && changed.is_empty() && same_settings && same_pages {
             return Err(Error::conflict("It already has the newest version."));
         }
 
