@@ -14,7 +14,7 @@ range, pause, and download. The build log of each version is under **Deploys**.
 
 The live log holds only what the running version still has. To keep lines longer, open **Logs**,
 choose **Older logs**, then **Keep logs**, and pick how long: 1 to 30 days. It is off until you do.
-This comes after version 0.1.5-preview.4, and is experimental.
+This works from version 0.1.5-preview.5, and is experimental.
 
 It works for apps, Compose projects, one-click services and databases, not SQLite. You then also see
 what earlier versions wrote, and can search by text, time and output, and download the lines.

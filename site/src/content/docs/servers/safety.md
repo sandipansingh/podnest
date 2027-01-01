@@ -41,7 +41,7 @@ Java libraries are not checked.
 
 **A known fault in preview 4:** in 0.1.5-preview.4 this check may fail with **The list of known holes
 could not be downloaded**, as [the nightly check](/docs/servers/security-holes/) can. It was not tried
-here. A fix is being made for preview 5.
+here. Fixed in 0.1.5-preview.5: update Podnest.
 
 ## What apps can reach
 
