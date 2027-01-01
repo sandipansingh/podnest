@@ -18,6 +18,7 @@ mod recover;
 mod restore;
 mod schedule;
 mod seal;
+mod upgrade;
 pub mod verify;
 pub mod with_deploy;
 
@@ -117,6 +118,7 @@ fn backup_id(job: &Job) -> Result<&str> {
     job.payload["backup_id"].as_str().ok_or_else(|| Error::not_found("backup"))
 }
 
+const PATIENCE: Duration = Duration::from_secs(180);
 /// Then a backup of files fails, because an app that is offline for longer is worse.
 const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
 
@@ -129,6 +131,8 @@ pub struct Backups<'a> {
     engine: &'a Engine,
     longest_rest: Duration,
     limits: Limits,
+    /// How long a database may take until it answers.
+    patience: Duration,
 }
 
 /// A database that runs, with the server it is on.
@@ -139,7 +143,7 @@ pub struct Source {
 
 impl<'a> Backups<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine, longest_rest: LONGEST_REST, limits: LIMITS }
+        Self { engine, longest_rest: LONGEST_REST, limits: LIMITS, patience: PATIENCE }
     }
 
     /// An app or project may be offline for this long while its files are copied.
@@ -150,6 +154,11 @@ impl<'a> Backups<'a> {
     /// Work on a backup ends after nothing moved for this long.
     pub fn still_at_most(self, still: Duration) -> Self {
         Self { limits: Limits { still, ..self.limits }, ..self }
+    }
+
+    /// A database that does not answer after this long does not start.
+    pub fn waiting_at_most(self, patience: Duration) -> Self {
+        Self { patience, ..self }
     }
 
     /// Work on a backup ends after this long, even if it moves.
@@ -202,7 +211,9 @@ impl<'a> Backups<'a> {
         let service = services::Entity::find_by_id(service_id).one(cx.db.read()).await?;
         let service = service.ok_or_else(|| Error::not_found("database"))?;
         let host = self.engine.host(&service.server_id).await?;
-        Ok((Databases::new(cx.db.clone(), cx.secrets.clone(), host.clone()), host))
+        let mut databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host.clone());
+        databases.patience = self.patience;
+        Ok((databases, host))
     }
 
     /// The database of a service. Fails if it does not run.

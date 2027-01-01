@@ -210,6 +210,22 @@ fn days(count: i64) -> String {
     if count == 1 { "a day".to_owned() } else { format!("{count} days") }
 }
 
+/// Deletes what was saved of a service until now. Also for a project that goes to another team.
+pub(super) async fn clear(cx: &Cx, tx: &WriteTx, service_id: &str, before: Keep) -> Result<()> {
+    let now = cx.clock.now_ms();
+    // Nobody sees them from now on, however long `engine` needs for the files.
+    save(tx, service_id, Keep { since: now, clears: before.clears + 1, ..before }).await?;
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": CLEAR, "service_id": service_id }),
+        server_id: LOCAL_SERVER.to_owned(),
+        group_key: None,
+        run_at_ms: now,
+    };
+    enqueue(tx, job).await?;
+    Ok(())
+}
+
 /// Deletes all lines of a service that were saved until now.
 #[derive(Serialize, Deserialize)]
 pub struct ClearOldLogs {
@@ -249,19 +265,8 @@ impl Action for ClearOldLogs {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(KeepState, Undo)> {
-        let now = cx.clock.now_ms();
         let before = of(&**tx, &self.service_id).await?.unwrap_or_default();
-        // Nobody sees them from now on, however long `engine` needs for the files.
-        save(tx, &self.service_id, Keep { since: now, clears: before.clears + 1, ..before })
-            .await?;
-        let job = NewJob {
-            kind: JobKind::Update,
-            payload: json!({ "handler": CLEAR, "service_id": self.service_id }),
-            server_id: LOCAL_SERVER.to_owned(),
-            group_key: None,
-            run_at_ms: now,
-        };
-        enqueue(tx, job).await?;
+        clear(cx, tx, &self.service_id, before).await?;
         let undo = Undo::Impossible { reason: "The lines are already deleted.".to_owned() };
         Ok((KeepState { on: before.on, days: before.days }, undo))
     }

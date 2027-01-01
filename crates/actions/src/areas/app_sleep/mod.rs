@@ -24,7 +24,7 @@ use crate::{
         deploys::{may_wake, switch_group},
         gate::APPLY,
         ports,
-        services::{Found, Reach, copies},
+        services::{Found, Reach, most_copies},
         spread::copies_of,
     },
     register_action,
@@ -110,10 +110,15 @@ pub async fn blocker(
         Some(live) => deploys::Entity::find_by_id(live).one(db).await?,
         None => None,
     };
-    if Reach::of(service) != Reach::Public || live.is_some_and(|live| Reach::opens_no_port(&live)) {
+    if Reach::of(service) != Reach::Public || live.as_ref().is_some_and(Reach::opens_no_port) {
         return Ok(Some("Visitors cannot open it, so nothing could wake it up."));
     }
-    if copies(&service.settings.0) > 1 || !copies_of(db, &service.id).await?.is_empty() {
+    // Fewer copies count from the next deploy, too.
+    let several = |settings: &Json| most_copies(&settings.0) > 1;
+    if several(&service.settings)
+        || live.is_some_and(|live| several(&live.settings))
+        || !copies_of(db, &service.id).await?.is_empty()
+    {
         return Ok(Some("It runs as several copies, which are there for many visitors."));
     }
     if !ports::of(db, &service.id).await?.is_empty() {

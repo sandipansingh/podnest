@@ -7,8 +7,10 @@ Podnest is an early preview. These pages describe what is in the main branch, wh
 than the preview.
 
 :::caution
-**Everything that talks to an outside service is experimental.** It was tested against stand-ins,
-not with real accounts.
+**Almost everything that talks to an outside service is experimental.** It was tested against
+stand-ins, not with real accounts. Tried for real were GitHub, Let's Encrypt,
+[one certificate for all apps](/docs/domains/certificates/#one-certificate-for-all-apps) through
+Cloudflare's DNS and, once, the [Cloudflare Tunnel](/docs/domains/cloudflare-tunnel/).
 :::
 
 | For | Page |

@@ -118,7 +118,7 @@ impl Oidc {
         let request = reqwest::Request::try_from(request).map_err(|e| self.http.failed(e))?;
         let answer = self.http.execute(request).await?;
         let (status, headers) = (answer.status(), answer.headers().clone());
-        let body = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let body = self.http.body(answer).await?;
         let mut response = HttpResponse::new(body.into());
         *response.status_mut() = status;
         *response.headers_mut() = headers;
