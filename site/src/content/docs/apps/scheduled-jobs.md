@@ -39,3 +39,10 @@ The app itself goes on untouched, and the copy has no public address.
   hidden in it.
 - Up to 3 commands run or wait for one app at a time.
 - The image needs `/bin/sh`. Compose projects, databases and graphics cards do not work with it yet.
+
+## Messages
+
+From version 0.1.5-preview.5, your team can get [a message](/docs/integrations/notifications/) when a job fails,
+takes too long, is cut off or does not run, and one when it works again. The output is never in the
+message: the job's page has it. A failed run that you started by hand sends nothing.
+
