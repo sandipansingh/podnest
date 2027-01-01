@@ -2517,6 +2517,47 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_VisitorSkips": {
+        "allOf": [
+          {
+            "description": "Requests to these paths and from these networks count as requests, but not as views or visitors",
+            "properties": {
+              "addresses": {
+                "description": "Addresses such as `203.0.113.7`. Up to 50. Podnest only knows the network of a visitor, so all of\nit is left out: the first three numbers of an IPv4 address, or the first three groups of an IPv6 one",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "paths": {
+                "description": "Such as `/health`, or `/admin/*` for everything in there. Up to 50",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "paths",
+              "addresses"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "CheckedApp": {
         "properties": {
           "at": {
@@ -14656,13 +14697,18 @@
           "on": {
             "description": "Off by default",
             "type": "boolean"
+          },
+          "skips": {
+            "$ref": "#/components/schemas/VisitorSkips",
+            "description": "What the visitor numbers leave out. Empty at first"
           }
         },
         "required": [
           "on",
           "keep_days",
           "keep_requests",
-          "keep_visitors_days"
+          "keep_visitors_days",
+          "skips"
         ],
         "type": "object"
       },
@@ -18280,6 +18326,30 @@
           "views",
           "requests",
           "errors"
+        ],
+        "type": "object"
+      },
+      "VisitorSkips": {
+        "description": "Requests to these paths and from these networks count as requests, but not as views or visitors",
+        "properties": {
+          "addresses": {
+            "description": "Addresses such as `203.0.113.7`. Up to 50. Podnest only knows the network of a visitor, so all of\nit is left out: the first three numbers of an IPv4 address, or the first three groups of an IPv6 one",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paths": {
+            "description": "Such as `/health`, or `/admin/*` for everything in there. Up to 50",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "paths",
+          "addresses"
         ],
         "type": "object"
       },
@@ -41411,6 +41481,99 @@
           }
         },
         "summary": "Memory, CPU and network for a chart, up to 30 days"
+      }
+    },
+    "/services/{id}/visitor-skips": {
+      "put": {
+        "description": "It counts from now on. What was counted before stays.",
+        "operationId": "set_visitor_skips",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisitorSkips"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_VisitorSkips"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose what the visitor numbers of an app leave out",
+        "x-podnest-action": "request_logs.set_skips",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/visitors": {

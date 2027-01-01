@@ -123,6 +123,38 @@ async fn visitors_are_shown_by_day_with_what_they_looked_at() {
 }
 
 #[tokio::test]
+async fn a_team_chooses_what_the_visitor_numbers_leave_out() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let id = app(&web, &owner, &team).await;
+        let read = async || {
+            let line = format!("GET /services/{id}/request-logs");
+            web.call(&owner, &line, Value::Null).await.is(200)["skips"].clone()
+        };
+        assert_eq!(read().await, json!({ "paths": [], "addresses": [] }));
+        let line = format!("PUT /services/{id}/visitor-skips");
+        let own =
+            json!({ "paths": ["/admin/*", ""], "addresses": [" 203.0.113.7", "2001:DB8::1"] });
+        web.call(&owner, &line, own).await.is(200);
+        let saved = json!({ "paths": ["/admin/*"], "addresses": ["203.0.113.7", "2001:db8::1"] });
+        assert_eq!(read().await, saved);
+
+        for (field, wrong) in [
+            ("paths", json!({ "paths": ["admin"], "addresses": [] })),
+            ("addresses", json!({ "paths": [], "addresses": ["203.0.113"] })),
+        ] {
+            let answer = web.call(&owner, &line, wrong).await.is(400);
+            assert_eq!(answer["error"]["field"], field);
+        }
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, saved.clone()).await.is(403);
+        assert_eq!(read().await, saved);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn it_is_off_at_first_and_other_teams_see_nothing() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
