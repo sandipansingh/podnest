@@ -1040,23 +1040,23 @@ async fn other_apps_answer_at_paths_of_a_host() {
     // The order does not matter: the longest path wins.
     let sites = [
         world.app("site.test", "prod", "front"),
-        part("/api", "api", true),
-        part("/api/live", "live", false),
+        part("/v1", "api", true),
+        part("/v1/live", "live", false),
         Site { to: page("Closed"), ..part("/shut", "api", false) },
     ];
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();
     for (path, body) in [
         ("/", "front"),
-        ("/apis", "front"),
-        ("/api", "api"),
-        ("/api/users", "api"),
-        ("/api/live", "live"),
-        ("/api/live/now", "live"),
+        ("/v1s", "front"),
+        ("/v1", "api"),
+        ("/v1/users", "api"),
+        ("/v1/live", "live"),
+        ("/v1/live/now", "live"),
     ] {
         assert_eq!(world.get("site.test", path).await.unwrap().1, body, "{path}");
     }
     // `/headers` is a page of each app, so this shows which path the app saw.
-    assert!(world.get("site.test", "/api/headers").await.unwrap().1.contains("site.test"));
+    assert!(world.get("site.test", "/v1/headers").await.unwrap().1.contains("site.test"));
     let (status, body) = world.get("site.test", "/shut/x").await.unwrap();
     assert!(status == StatusCode::SERVICE_UNAVAILABLE && body.contains("Closed"));
 
