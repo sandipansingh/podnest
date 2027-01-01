@@ -164,6 +164,18 @@ impl<'a> Shop<'a> {
         (status, text.trim().to_owned())
     }
 
+    /// A repair only starts the containers, so a program may need a moment until it answers.
+    async fn visit_soon(&self, path: &str) -> (u16, String) {
+        for _ in 0..100 {
+            let answer = self.visit(path).await;
+            if answer.0 != 502 {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        self.visit(path).await
+    }
+
     /// What `web` is told about it.
     async fn states(&self) -> Vec<(String, PartState)> {
         let request = Request::get(format!("/compose/{LOCAL_SERVER}/{}", self.id));
@@ -1046,7 +1058,7 @@ fn repair_follows_the_database() {
         docker(&["rm", "-f", &shop.container("extra")]);
         repair(&world.engine).await.unwrap();
         compose::repair(&world.engine).await.unwrap();
-        assert_eq!(shop.visit("/").await, ok("page"));
+        assert_eq!(shop.visit_soon("/").await, ok("page"));
         assert_eq!(shop.visit("/starts").await, ok("1"));
         assert_eq!((shop.docker_id("db"), shop.docker_id("setup")), (database, task));
 
@@ -1196,7 +1208,7 @@ fn a_stopped_project_stays_stopped_until_it_is_started() {
         shop.works().await;
         assert_eq!(world.told_of("deploy.live").await.len(), 1);
         compose::repair(&world.engine).await.unwrap();
-        assert_eq!(shop.visit("/").await, ok("three"));
+        assert_eq!(shop.visit_soon("/").await, ok("three"));
     });
 }
 
