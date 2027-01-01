@@ -502,7 +502,13 @@ async fn too_little_memory_for_this_kind_is_refused_at_once() {
 async fn a_database_is_opened_to_the_internet_and_closed() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        let open = |port| SetPublicAccess { id: shop.id.clone(), port, enabled: true, tls: None };
+        let open = |port| SetPublicAccess {
+            id: shop.id.clone(),
+            port,
+            enabled: true,
+            tls: None,
+            dashboard: None,
+        };
         assert!(SetPublicAccess::RISK == Risk::Risky);
         let (_, event) = shop.run(open(None)).await;
         let (_, database, _) = shop.rows().await;
@@ -521,7 +527,13 @@ async fn a_database_is_opened_to_the_internet_and_closed() {
 
         // The next one gets the next port, and cannot take this one.
         let second = shop.run(shop.create("Second")).await.0.id;
-        let other = |port| SetPublicAccess { id: second.clone(), port, enabled: true, tls: None };
+        let other = |port| SetPublicAccess {
+            id: second.clone(),
+            port,
+            enabled: true,
+            tls: None,
+            dashboard: None,
+        };
         let taken = run(&shop.cx, &shop.team.admin, other(Some(20_000))).await;
         assert_eq!(field(taken), "port");
         shop.run(other(None)).await;
@@ -565,7 +577,8 @@ async fn a_certificate_of_somebody_else_is_never_used() {
         tx.commit().await.unwrap();
         assert!(certificate(shop.cx.db.read(), &shop.id).await.unwrap().is_none());
         let id = shop.id.clone();
-        shop.run(SetPublicAccess { id, port: None, enabled: true, tls: None }).await;
+        shop.run(SetPublicAccess { id, port: None, enabled: true, tls: None, dashboard: None })
+            .await;
         let own = certificate(shop.cx.db.read(), &shop.id).await.unwrap().unwrap();
         assert!(own.chain.starts_with("-----BEGIN CERTIFICATE-----"));
     })
@@ -581,6 +594,7 @@ async fn a_person_is_told_what_opening_and_restoring_mean() {
             port: Some(15_432),
             enabled: true,
             tls: None,
+            dashboard: None,
         };
         // MySQL lets programs in without TLS, and Redis does not.
         let new = CreateDatabase::new(NewDatabase {
@@ -669,7 +683,13 @@ async fn a_database_without_tls_warns_before_it_is_opened() {
             ..Default::default()
         });
         let id = shop.run(new.unwrap()).await.0.id;
-        let open = |tls| SetPublicAccess { id: id.clone(), port: None, enabled: true, tls };
+        let open = |tls| SetPublicAccess {
+            id: id.clone(),
+            port: None,
+            enabled: true,
+            tls,
+            dashboard: None,
+        };
         let plan = crate::preview(&shop.cx, &shop.team.admin, open(None)).await.unwrap();
         assert!(plan.warnings.iter().any(|text| text.contains("not encrypted")), "{plan:?}");
         let wrong = crate::preview(&shop.cx, &shop.team.admin, open(Some(true))).await;
@@ -872,7 +892,8 @@ async fn a_file_has_no_password_no_internet_and_no_stop() {
     both(|db| async move {
         let (shop, _) = with_file(db).await;
         let id = || shop.id.clone();
-        let open = SetPublicAccess { id: id(), enabled: true, port: None, tls: None };
+        let open =
+            SetPublicAccess { id: id(), enabled: true, port: None, tls: None, dashboard: None };
         for said in [
             shop.refused(StopDatabase { id: id() }).await,
             shop.refused(SetPassword::new(id(), None).unwrap()).await,
@@ -1095,6 +1116,68 @@ async fn a_newer_version_leaves_a_way_back() {
         let steal = GoBackToVersion { id: other, volume_id: first };
         let error = run(&shop.cx, &shop.team.admin, steal).await.unwrap_err();
         assert_eq!(error.code(), "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_certificate_names_the_address_that_people_use() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let named = async || {
+            let found = connection(shop.cx.db.read(), &shop.id).await.unwrap().1;
+            (found.certificate_names, found.certificate)
+        };
+        let slug = shop.rows().await.0.slug;
+        let id = || shop.id.clone();
+        let renew = |address: Option<&str>| RenewCertificate {
+            id: id(),
+            address: address.map(Into::into),
+            dashboard: Some("panel.shop.test".into()),
+        };
+        let closed = run(&shop.cx, &shop.team.admin, renew(None)).await.unwrap_err();
+        assert!(closed.public_message().contains("not open to the internet"), "{closed}");
+
+        let dashboard = Some("panel.shop.test".to_owned());
+        let open = SetPublicAccess { id: id(), enabled: true, port: None, tls: None, dashboard };
+        shop.run(open).await;
+        let (names, first) = named().await;
+        assert_eq!(names, [slug.as_str(), "panel.shop.test"]);
+        // Programs get only the authority, and the database both.
+        let chain = certificate(shop.cx.db.read(), &shop.id).await.unwrap().unwrap().chain;
+        let first = first.unwrap();
+        assert_eq!(first.matches("BEGIN").count(), 1);
+        assert_eq!(chain.matches("BEGIN").count(), 2);
+        assert!(chain.ends_with(&first));
+
+        for wrong in ["localhost", "*.shop.test", "shop.test/db", ""] {
+            assert_eq!(field(run(&shop.cx, &shop.team.admin, renew(Some(wrong))).await), "address");
+        }
+        let member = run(&shop.cx, &shop.team.member, renew(None)).await;
+        assert_eq!(member.unwrap_err().code(), "forbidden");
+
+        // The address of the server itself wins over the dashboard's.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let server = shop.rows().await.0.server_id;
+        let server = servers::ActiveModel {
+            id: Set(server),
+            host: Set(Some("203.0.113.7".into())),
+            ..Default::default()
+        };
+        server.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let before = Settings::read(&shop.rows().await.0).unwrap().restarted_at;
+        shop.run(renew(Some("DB.shop.test"))).await;
+        let (names, second) = named().await;
+        assert_eq!(names, [slug.as_str(), "203.0.113.7", "db.shop.test"]);
+        assert_ne!(second.unwrap(), first);
+        assert_ne!(Settings::read(&shop.rows().await.0).unwrap().restarted_at, before);
+        let records = audit_events::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(!format!("{records:?}").contains("PRIVATE KEY"));
+
+        // With IPv6, as some write it.
+        shop.run(renew(Some("[2001:DB8::1]"))).await;
+        assert_eq!(named().await.0[2], "2001:db8::1");
     })
     .await;
 }

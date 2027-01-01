@@ -3,7 +3,7 @@
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
-use podnest_actions::areas::databases::password_place;
+use podnest_actions::areas::databases::{new_tls, password_place};
 use podnest_core::{
     Config, ContainerCommand, ContainerSpec, Error, Result as Answer, Secret, SecretBox, new_id,
 };
@@ -24,9 +24,8 @@ use podnest_engine::{
 };
 use podnest_integrations::{
     Label, Provider,
-    databases::{DatabaseEngine, DbSpec},
+    databases::{DatabaseEngine, DbSpec, Tls},
 };
-use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -399,10 +398,8 @@ impl Shop {
 
     /// As the action `databases.set_public_access` saves it. Returns the certificate.
     async fn open_to_internet(&self, port: u16, tls: bool) -> String {
-        let mut names = CertificateParams::new(vec![self.name.clone()]).unwrap();
-        names.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-        let key = KeyPair::generate().unwrap();
-        let chain = names.self_signed(&key).unwrap().pem();
+        let names = vec![self.name.clone(), "127.0.0.1".into()];
+        let Tls { cert: chain, key } = new_tls(names).unwrap();
         let tx = self.db.begin_write().await.unwrap();
         let mut row = self.row().await.into_active_model();
         row.public_port = Set(Some(port.into()));
@@ -411,7 +408,7 @@ impl Shop {
         if tls {
             let id = self.service.replace("svc_", "crt_");
             let place = format!("certificates.key:{id}");
-            let sealed = self.secrets.seal(key.serialize_pem().as_bytes(), &place).unwrap();
+            let sealed = self.secrets.seal(key.expose().as_bytes(), &place).unwrap();
             certificates::Entity::insert(certificates::ActiveModel {
                 id: Set(id),
                 team_id: Set(teams::Entity::find().one(&*tx).await.unwrap().unwrap().id),
@@ -425,7 +422,7 @@ impl Shop {
             .unwrap();
         }
         tx.commit().await.unwrap();
-        chain
+        chain[chain.rfind("-----BEGIN").unwrap()..].to_owned()
     }
 
     /// Runs a script in a neighbour of the database, as an app would, with a password.
@@ -848,6 +845,7 @@ fn greet(sample: &Sample, port: u16, ca: &str) {
     let address = format!("127.0.0.1:{port}");
     let mut command = Command::new("openssl");
     command.args(["s_client", "-connect", &address, "-CAfile", ca, "-verify_return_error"]);
+    command.args(["-verify_ip", "127.0.0.1"]);
     match sample.engine {
         "postgres" => command.args(["-starttls", "postgres"]),
         "mysql" | "mariadb" => command.args(["-starttls", "mysql"]),

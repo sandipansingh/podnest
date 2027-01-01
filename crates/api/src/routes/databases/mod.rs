@@ -13,7 +13,7 @@ use podnest_actions::{
     areas::{
         databases::{
             self, ChangeDatabase, ConnectApp, CreateDatabase, GoBackToVersion, Limits, NewDatabase,
-            OpenTunnel, SetPassword, SetPublicAccess, UpgradeDatabase,
+            OpenTunnel, RenewCertificate, SetPassword, SetPublicAccess, UpgradeDatabase,
         },
         env_vars::{ConnectDatabase, DatabasePart, DisconnectDatabase},
         services::Found,
@@ -43,6 +43,7 @@ pub fn routes() -> Routes {
         .read(routes!(open_tunnel))
         .change::<SetPassword>(routes!(set_password))
         .change::<SetPublicAccess>(routes!(set_public_access))
+        .change::<RenewCertificate>(routes!(renew_certificate))
         .change::<ConnectApp>(routes!(connect_app))
         .read(routes!(versions))
         .change::<UpgradeDatabase>(routes!(update_version))
@@ -69,9 +70,12 @@ pub struct DatabaseConnection {
     /// or its connection is not encrypted
     pub tls_only: bool,
     /// With this file, a program can check that it talks to this database, such as with
-    /// `sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
+    /// `sslmode=verify-full` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
     /// TLS
     pub certificate: Option<String>,
+    /// The addresses that the certificate is good for. If a program uses another one, it can only
+    /// check who signed it, such as with `sslmode=verify-ca`
+    pub certificate_names: Vec<String>,
     /// Holds the word PASSWORD in place of the password
     pub url_without_password: String,
     /// Whether it is a file, such as SQLite. Apps then get its folder, and `host` and `port` are
@@ -259,6 +263,7 @@ async fn connection(
         tls: found.tls,
         tls_only: found.tls_only,
         certificate: found.certificate,
+        certificate_names: found.certificate_names,
         url_without_password: found.url_without_password,
     }))
 }
@@ -370,7 +375,32 @@ async fn set_public_access(
     Body(new): Body<PublicAccess>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let PublicAccess { enabled, port, tls } = new;
-    caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls }).await
+    let dashboard = state.config.dashboard_domain.clone();
+    caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls, dashboard }).await
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewDatabaseCertificate {
+    /// A domain or an IP address that programs use, in addition to the one that Podnest shows
+    pub address: Option<String>,
+}
+
+/// Make a new certificate for a database that is open to the internet
+///
+/// For one that is older than the address of the server, or if programs use another address. Programs
+/// that check the old one need the new one. The database restarts.
+#[utoipa::path(post, path = "/databases/{id}/certificate",
+    operation_id = "renew_database_certificate", params(("id" = String, Path)),
+    request_body = NewDatabaseCertificate, responses((status = 200, body = Changed<Id>)))]
+async fn renew_certificate(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(NewDatabaseCertificate { address }): Body<NewDatabaseCertificate>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let dashboard = state.config.dashboard_domain.clone();
+    caller.change(&state, plan, RenewCertificate { id, address, dashboard }).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
