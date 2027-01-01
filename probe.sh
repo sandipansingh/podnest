@@ -6,5 +6,5 @@ fi
 docker version -f '{{.Server.Version}}'; docker compose version
 ip -6 addr; ip -6 route; cat /proc/sys/net/ipv6/conf/all/forwarding
 export PODNEST_THROWAWAY=yes
-bash install/tests/on-server.sh ipv6; result=$?
+bash install/tests/on-server.sh ipv6 "$2"; result=$?
 ip -6 route; exit $result
