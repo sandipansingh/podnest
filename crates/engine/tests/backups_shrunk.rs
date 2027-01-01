@@ -120,6 +120,7 @@ impl Shop {
             state: Set(state),
             size_bytes: Set(Some(size)),
             plain_bytes: Set(plain),
+            checksum: Set(Some("5e".into())),
             reason: Set(BackupReason::Schedule),
             verify_result: Set(broken.then(|| "It is damaged.".into())),
             ..Default::default()
@@ -195,6 +196,29 @@ async fn files_that_take_less_room_are_not_missing() {
         assert_eq!(told.len(), 1, "{told:?}");
         let text = told[0]["text"].as_str().unwrap();
         assert!(text.contains("holds 5.0 MB") && text.contains("about 40 MB"), "{text}");
+    })
+    .await;
+}
+
+/// Nobody knows how large the files in them were before.
+#[tokio::test]
+async fn backups_found_again_after_a_lost_server_say_nothing() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.sizes(&[40 * MB, 40 * MB, 40 * MB, 40 * MB]).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let newest = backups::Entity::find_by_id("bak_0003").one(&*tx).await.unwrap().unwrap();
+        let mut newest = newest.into_active_model();
+        newest.size_bytes = Set(Some(4 * MB));
+        newest.checksum = Set(None);
+        newest.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        check(&shop.cx, None).await.unwrap();
+        assert_eq!((shop.told().await.len(), shop.open().await), (0, 0));
+
+        // The next one is compared with those from before.
+        shop.sizes(&[3 * MB]).await;
+        assert_eq!((shop.told().await.len(), shop.open().await), (1, 1));
     })
     .await;
 }
