@@ -85,6 +85,13 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           error={error}
         />
         <Field
+          label="Arguments for the image’s own program"
+          name="start_arguments"
+          defaultValue={settings.start_arguments ?? ''}
+          hint="Instead of a start command, such as tunnel run. Also works for images without a shell. Names of env vars such as $PORT are not replaced here."
+          error={error}
+        />
+        <Field
           label="Command before going live"
           name="before_live_command"
           defaultValue={settings.before_live_command ?? ''}

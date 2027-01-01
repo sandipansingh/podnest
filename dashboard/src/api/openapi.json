@@ -411,6 +411,14 @@
             "description": "Saves a copy of the app's database before each new version starts. If that fails, the new\nversion does not start.",
             "type": "boolean"
           },
+          "start_arguments": {
+            "default": null,
+            "description": "What the image's own program gets, in place of the arguments that the image has, such as\n`tunnel run`. Quotes work as in a shell, but no shell runs: `$NAME` stays as it is. So it also\nworks for an image without a shell. Not together with `start_command`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "start_command": {
             "default": null,
             "description": "Replaces the command of the image. It runs in a shell.",

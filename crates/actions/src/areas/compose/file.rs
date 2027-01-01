@@ -1381,7 +1381,7 @@ fn odd(text: &str) -> bool {
 }
 
 /// Splits a command like a shell does, without running anything. `None` if a quote stays open.
-fn split_words(text: &str) -> Option<Vec<String>> {
+pub(crate) fn split_words(text: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = text.chars();
