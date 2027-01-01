@@ -72,15 +72,27 @@ impl Databases {
             if moving().contains(&service.id) {
                 continue;
             }
-            let engine = open::<dyn DatabaseEngine>(&row.engine, Default::default())?;
-            let state = self.host.state(&service.slug).await?;
-            let own = state.filter(|state| state.labels.get(SERVICE) == Some(&service.id));
-            let found = match own.filter(|_| service.deleted_at.is_none()) {
-                Some(state) => place::is_outside(&*self.host, &*engine, &state.id).await?,
-                None => None,
-            };
-            note_misplaced(&self.db, clock, &service.id, found.as_ref()).await?;
+            // One that fails must not keep the others from being looked at.
+            if let Err(error) = self.look_at(clock, &service, &row.engine).await {
+                tracing::warn!("the data of {} was not looked at: {error}", service.id);
+            }
         }
         Ok(())
+    }
+
+    async fn look_at(
+        &self,
+        clock: &dyn Clock,
+        service: &services::Model,
+        engine: &str,
+    ) -> Result<()> {
+        let engine = open::<dyn DatabaseEngine>(engine, Default::default())?;
+        let state = self.host.state(&service.slug).await?;
+        let own = state.filter(|state| state.labels.get(SERVICE) == Some(&service.id));
+        let found = match own.filter(|_| service.deleted_at.is_none()) {
+            Some(state) => place::is_outside(&*self.host, &*engine, &state.id).await?,
+            None => None,
+        };
+        note_misplaced(&self.db, clock, &service.id, found.as_ref()).await
     }
 }

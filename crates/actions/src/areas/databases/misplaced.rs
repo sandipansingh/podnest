@@ -36,15 +36,25 @@ impl Misplaced {
             None => "with the version of its data, and an image that is made from the official one"
                 .to_owned(),
         };
+        let why = match &self.version {
+            Some(_) => {
+                "Its data is not in its volume, because its image keeps it in another folder than \
+                 the version that is set. Nothing is lost yet, and Podnest leaves it as it is. But \
+                 a new container would be empty"
+            }
+            None => {
+                "Podnest cannot tell whether its data is in its volume, because its image does not \
+                 say enough about it. Nothing is lost yet, and Podnest leaves it as it is. But a \
+                 new container could be empty"
+            }
+        };
         format!(
-            "Its data is not in its volume, because its image keeps it in another folder than the \
-             version that is set. Nothing is lost yet, and Podnest leaves it as it is. But a new container \
-             would be empty, so Podnest refuses changes to it. Please move the data:\n\
+            "{why}, so Podnest refuses changes to it. Please move the data:\n\
              1. Make a backup of it now.\n\
              2. Create a new database {new}, and restore the backup into it.\n\
              3. Connect your apps to the new database, and delete this one when they work.\n\
              Until then, do not go back to preview 7 of Podnest or an older one. They would replace \
-             the container, and the data would be lost."
+             the container, and the data could be lost."
         )
     }
 }
@@ -113,5 +123,21 @@ fn notice(service: &services::Model, project: &str, now: &Misplaced, at_ms: i64)
         facts: vec![Fact { name: "Project".into(), value: project.to_owned() }],
         url: None,
         at_ms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_says_only_what_is_known() {
+        let known = Misplaced { version: Some("17".into()) }.advice();
+        assert!(known.contains("is not in its volume") && known.contains("version 17"), "{known}");
+        let unknown = Misplaced { version: None }.advice();
+        assert!(unknown.contains("cannot tell whether its data is in its volume"), "{unknown}");
+        for text in [known, unknown] {
+            assert!(text.contains("1. Make a backup") && text.contains("preview 7"), "{text}");
+        }
     }
 }
