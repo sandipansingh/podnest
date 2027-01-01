@@ -15,8 +15,9 @@ version is 0.1.5-preview.7 or older, [update Podnest](/docs/operate/update/) bef
 or restore a database. Don't go back to an older preview
 afterwards if a PostgreSQL uses an image of your own. The [databases page](/docs/databases/) has the details.
 
-Known fault in 0.1.5-preview.9: it can't restore a backup of a database with the image `postgis/postgis`.
-The restore stops and changes nothing, and the backup itself stays good. The next preview corrects it.
+0.1.5-preview.9 can't restore a backup of a database with the image `postgis/postgis`. The restore stops and
+changes nothing, and the backup itself stays good. 0.1.5-preview.10 restores it.
+For a database inside a Compose project, older previews had this fault too.
 :::
 
 It holds the one database that Podnest made. If somebody makes a second database or another user in the
