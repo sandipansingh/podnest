@@ -20,10 +20,9 @@ allow() { # Between them, and out to the internet.
 
 one() { # name, number, where its data is
   local name=$1 number=$2 data=$3 net="podnest-$1"
-  mkdir -p "$base/$name" "$data" "/etc/netns/$net"
+  mkdir -p "$base/$name" "$data"
   # The one of systemd names an address that only this machine's own network has.
-  cp -L "$(ls /run/systemd/resolve/resolv.conf 2>/dev/null || echo /etc/resolv.conf)" \
-    "/etc/netns/$net/resolv.conf"
+  cp -L "$(ls /run/systemd/resolve/resolv.conf 2>/dev/null || echo /etc/resolv.conf)" "$base/$name/dns"
   ip netns add "$net"
   ip link add "podnest$number" type veth peer name eth0 netns "$net"
   ip addr add "10.98.$number.1/24" dev "podnest$number"
@@ -33,10 +32,13 @@ one() { # name, number, where its data is
   ip -n "$net" link set eth0 up
   ip -n "$net" route add default via "10.98.$number.1"
   # Without the containerd of this machine it starts its own, so that nothing of them gets mixed up.
+  # Not "ip netns exec", because that hides the cgroups.
   # shellcheck disable=SC2016
-  setsid nohup ip netns exec "$net" sh -c '
+  setsid nohup nsenter --net="/run/netns/$net" unshare --mount sh -c '
     [ ! -d /run/containerd ] || mount -t tmpfs tmpfs /run/containerd
-    exec dockerd --config-file /dev/null "$@"' sh \
+    mount --bind "$1" "$(readlink -f /etc/resolv.conf)"
+    shift
+    exec dockerd --config-file /dev/null "$@"' sh "$base/$name/dns" \
     -H "unix://$base/$name/docker.sock" -p "$base/$name/pid" --data-root "$data" \
     --exec-root "/run/podnest-dockers/$name" --bip "10.21$number.0.1/24" \
     --default-address-pool "base=10.20$number.0.0/16,size=24" \
@@ -77,7 +79,6 @@ case "${1:-}" in
       [ ! -e "$base/$name/pid" ] || kill "$(cat "$base/$name/pid")" || true
       for _ in $(seq 30); do [ -e "$base/$name/pid" ] || break; sleep 1; done
       ip netns del "podnest-$name" 2>/dev/null || true
-      rm -rf "/etc/netns/podnest-$name"
     done
     allow -D || true
     umount "$base/small-disk" || true
