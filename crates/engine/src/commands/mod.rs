@@ -12,7 +12,7 @@ use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     backups::refuse_while_going_back,
     commands::{OPEN, RUN},
-    deploys::{Hidden, open_env},
+    deploys::{EnvValue, Hidden, open_env},
     services::Found,
     volumes,
 };
@@ -203,7 +203,8 @@ async fn spec(
     // The app gets the new password of a database when it starts again. Its version must not change
     // while it runs, so only the command knows it now.
     let newer = deploy::newer_env(engine, found, live).await?.unwrap_or_default();
-    let of_databases = newer.iter().filter(|(_, value)| value.database.is_some());
+    let can_be_new = |value: &EnvValue| value.database.is_some() || value.template.is_some();
+    let of_databases = newer.iter().filter(|(_, value)| can_be_new(value));
     app.env.extend(of_databases.map(|(name, value)| (name.clone(), value.value.clone())));
     Ok(ContainerSpec {
         name: row.id.clone(),

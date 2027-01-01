@@ -277,6 +277,43 @@ async fn env_vars_of_every_level_wait() {
 }
 
 #[tokio::test]
+async fn a_value_that_uses_others_is_compared_as_it_was_typed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let host = CreateEnvVar::new(ScopeType::Project, &shop.project, "HOST", "hunter2".into());
+        let host = shop.go(host).await.0.id;
+        shop.go(shop.var("URL", "http://${{HOST}}", false)).await;
+        let id = shop.begin().await;
+        let row = deploys::Entity::find_by_id(&id).one(shop.db.read()).await.unwrap().unwrap();
+        let mut env = open_env(&shop.cx, &row).unwrap();
+        // What `engine` does when it starts.
+        crate::areas::env_vars::fill_others(&mut env).unwrap();
+        assert_eq!(env["URL"].value.expose(), "http://hunter2");
+        // The project's one is a secret, so this is one too.
+        assert!(env["URL"].secret);
+        let mut row = row.into_active_model();
+        row.env_sealed = Set(Some(crate::areas::deploys::seal_env(&shop.cx, &id, &env).unwrap()));
+        let tx = shop.db.begin_write().await.unwrap();
+        deploys::Entity::update(row).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.finish(&id).await;
+        assert_eq!(shop.seen().await, NOTHING);
+
+        // Only the one that changed is named.
+        let mut change = ChangeEnvVar::new(&host);
+        change.value = Some("hunter3".into());
+        shop.go(change).await;
+        let all = shop.pending().await;
+        let names: Vec<_> = all.changes.iter().map(|one| &*one.name).collect();
+        assert_eq!(names, ["HOST"]);
+        // A name that is gone stops the next deploy, and not this page.
+        shop.go(DeleteEnvVar { id: host }).await;
+        assert_eq!(shop.pending().await.changes.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_secret_only_shows_that_it_changed() {
     both(|db| async move {
         let shop = Shop::new(db).await;

@@ -153,6 +153,7 @@ mod tests {
                 secret: false,
                 store: None,
                 database: None,
+                template: None,
             };
             [(name.to_owned(), value)].into()
         };

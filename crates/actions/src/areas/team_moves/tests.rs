@@ -240,6 +240,7 @@ impl Agency {
             secret: true,
             store: None,
             database: None,
+            template: None,
         };
         let env: DeployEnv =
             env.iter().map(|(name, one)| ((*name).to_owned(), value(one))).collect();
@@ -1306,6 +1307,7 @@ async fn the_address_of_a_database_that_comes_along_is_its_own() {
                 secret: true,
                 store: None,
                 database: Some(from),
+                template: None,
             };
             let env = DeployEnv::from([("DATABASE_URL".to_owned(), value)]);
             all.save(async |tx| {
