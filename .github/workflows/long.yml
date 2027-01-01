@@ -1,0 +1,78 @@
+name: long
+
+# The tests that the other checks leave out, because they download several GB, fill a disk or need
+# more than one server. Start it by hand before a release. It also runs every night, and when a pull
+# request changes what only these tests cover.
+#
+# Not here: the tests that need containers with full rights (server_safety, one in crons and one in
+# inspect, servers and swarm) or the real firewall (sandboxes). Those only run on a machine of our own.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 20 * * *"
+  pull_request:
+    paths:
+      - .github/workflows/long.yml
+      - scripts/more-dockers.sh
+      - crates/engine/src/servers/**
+      - crates/engine/src/server_moves/**
+      - crates/engine/src/spread/**
+      - crates/engine/tests/second_server.rs
+      - crates/engine/tests/spread.rs
+      - crates/engine/tests/done.rs
+
+concurrency:
+  group: long-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: move to another server, run: --test second_server, dockers: true }
+          - { name: one app on several servers, run: --test spread, dockers: true }
+          - { name: small disk of another server, run: --test make_room, dockers: true, small: true }
+          - { name: sample apps, run: --test done, only: the_sample_apps }
+          - { name: build without enough memory, run: --test done, only: a_build_without }
+          - { name: full disk, run: --test done, only: a_full_disk }
+          - { name: builds without a Dockerfile, run: --test build, only: without_a_dockerfile }
+          - { name: commands of a website, run: --test build, only: a_website_is_built }
+          - { name: builds on GitHub, run: --test github_builds }
+          - { name: Dragonfly and libSQL, run: --test databases --test backups }
+          - { name: a command that takes too long, run: --test crons, only: after_a_minute }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc && df -h /
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: full
+          save-if: false
+      - if: matrix.dockers
+        run: |
+          sudo scripts/more-dockers.sh start
+          scripts/more-dockers.sh env | sed 's/^export //' >>"$GITHUB_ENV"
+      - if: matrix.small
+        run: echo "PODNEST_TEST_SECOND_DOCKER=$PODNEST_TEST_SMALL_DOCKER" >>"$GITHUB_ENV"
+      - if: matrix.only == 'a_full_disk'
+        run: |
+          mkdir /tmp/full && sudo mount -t tmpfs -o size=2100m,mode=1777 tmpfs /tmp/full
+          echo PODNEST_TEST_SMALL_DISK=/tmp/full >>"$GITHUB_ENV"
+      # One at a time, because they measure and share servers.
+      - run: |
+          # shellcheck disable=SC2086 # They are several words.
+          scripts/test.sh -p podnest-engine $RUN -- --ignored --test-threads 1 $ONLY
+        env:
+          RUN: ${{ matrix.run }}
+          ONLY: ${{ matrix.only }}
+      - run: df -h /; sudo tail -n 50 /tmp/podnest-dockers/*/log || true
+        if: failure()
