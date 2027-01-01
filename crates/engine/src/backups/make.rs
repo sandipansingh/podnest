@@ -35,7 +35,7 @@ use super::{
 use crate::host::Host;
 
 /// How long a store may take to delete what is left of a backup.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 
 /// What was learned while a file went by.
 #[derive(Default)]
