@@ -3760,7 +3760,7 @@
             ]
           },
           "commit_url": {
-            "description": "The page of the commit at its Git host. Empty if Podnest does not know it, such as for a\nrepository with a deploy key",
+            "description": "The page of the commit at its Git host. Empty if Podnest does not know it, such as for a\nrepository with a deploy key, or if you may not read the connection to an own Git server",
             "type": [
               "string",
               "null"
@@ -10836,7 +10836,7 @@
                   ]
                 },
                 "commit_url": {
-                  "description": "The page of the commit at its Git host. Empty if Podnest does not know it, such as for a\nrepository with a deploy key",
+                  "description": "The page of the commit at its Git host. Empty if Podnest does not know it, such as for a\nrepository with a deploy key, or if you may not read the connection to an own Git server",
                   "type": [
                     "string",
                     "null"

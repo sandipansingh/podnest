@@ -27,22 +27,31 @@ pub fn commit_page(
 /// The same for a repository that is read by its `https` address, without a connection. Only the large
 /// hosts are known by their address.
 pub fn public_commit_page(address: &str, commit: &str) -> Option<String> {
-    let url = Url::parse(address.trim()).ok().filter(|url| url.scheme() == "https")?;
-    if url.port().is_some() {
-        return None;
-    }
-    let host = url.host_str()?;
-    let provider = match host {
-        "github.com" => "github",
-        "gitlab.com" => "gitlab",
-        "bitbucket.org" => "bitbucket",
-        "codeberg.org" => "forgejo",
-        _ => return None,
-    };
+    let url = Url::parse(address.trim()).ok()?;
+    let (host, provider) = (url.host_str()?, public_host(&url)?);
     let path = url.path().trim_matches('/');
     let repo = path.strip_suffix(".git").unwrap_or(path);
     // Made anew, so that no sign-in of the address gets into it.
     page(provider, Url::parse(&format!("https://{host}")).ok()?, repo, commit)
+}
+
+/// The provider of one of the large hosts that everybody knows.
+fn public_host(url: &Url) -> Option<&'static str> {
+    if url.scheme() != "https" || url.port().is_some() {
+        return None;
+    }
+    match url.host_str()? {
+        "github.com" => Some("github"),
+        "gitlab.com" => Some("gitlab"),
+        "bitbucket.org" => Some("bitbucket"),
+        "codeberg.org" => Some("forgejo"),
+        _ => None,
+    }
+}
+
+/// Whether this page is at one of the large hosts that everybody knows.
+pub fn is_at_public_host(page: &str) -> bool {
+    Url::parse(page).is_ok_and(|url| public_host(&url).is_some())
 }
 
 fn page(provider: &str, mut base: Url, repo: &str, commit: &str) -> Option<String> {
@@ -135,8 +144,10 @@ mod tests {
             "https://github.com/",
         ] {
             assert_eq!(public_commit_page(address, SHA), None, "{address}");
+            assert!(address == "https://github.com/" || !is_at_public_host(address), "{address}");
         }
         let public = public_commit_page("https://github.com/acme/shop.git", SHA);
-        assert_eq!(public, Some(format!("https://github.com/acme/shop/commit/{SHA}")));
+        assert_eq!(public.clone(), Some(format!("https://github.com/acme/shop/commit/{SHA}")));
+        assert!(is_at_public_host(&public.unwrap()));
     }
 }

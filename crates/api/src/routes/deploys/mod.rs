@@ -58,7 +58,7 @@ pub struct Deploy {
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     /// The page of the commit at its Git host. Empty if Podnest does not know it, such as for a
-    /// repository with a deploy key
+    /// repository with a deploy key, or if you may not read the connection to an own Git server
     #[serde(default)]
     pub commit_url: Option<String>,
     pub branch: Option<String>,
@@ -175,7 +175,7 @@ async fn list(
     let addresses =
         Addresses::load(db, &state.config, state.cx.clock.now_ms(), services.keys().copied())
             .await?;
-    let commits = CommitPages::load(&state.cx, services.keys().copied()).await?;
+    let commits = CommitPages::load(&state.cx, &caller.access, services.keys().copied()).await?;
     let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &page.items).await?;
     // One that is gone since the first question is left out.
     let items = page.items.into_iter().filter_map(|row| {
@@ -201,7 +201,7 @@ async fn read(
     caller.require("deploys.read", &found.place.target("deploy", &id))?;
     let addresses =
         Addresses::load(db, &state.config, state.cx.clock.now_ms(), [&*deploy.service_id]).await?;
-    let commits = CommitPages::load(&state.cx, [&*deploy.service_id]).await?;
+    let commits = CommitPages::load(&state.cx, &caller.access, [&*deploy.service_id]).await?;
     let rows = [deploy];
     let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &rows).await?;
     let [deploy] = rows;

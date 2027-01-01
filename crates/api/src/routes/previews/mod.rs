@@ -224,7 +224,7 @@ async fn list(
     let live: HashMap<String, deploys::Model> =
         live.all(db).await?.into_iter().map(|row| (row.service_id.clone(), row)).collect();
     let mut copied = all_copied(db, copies.keys().map(|id| &**id)).await?;
-    let commits = CommitPages::load(&state.cx, [&*id]).await?;
+    let commits = CommitPages::load(&state.cx, &caller.access, [&*id]).await?;
     let domain = state.config.apps_domain.as_deref();
     let mut items = Vec::new();
     for row in page.items {
