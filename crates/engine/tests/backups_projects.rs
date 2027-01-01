@@ -784,7 +784,8 @@ async fn downloaded(world: &World, id: &str) -> Vec<String> {
     names
 }
 
-const FILES: &str = "mkdir -p 'a folder/closed'; echo first > 'a folder/ü'; \
+/// Docker's versions differ in the umask of a command, and the old backup was made with this one.
+const FILES: &str = "umask 0; mkdir -p 'a folder/closed'; echo first > 'a folder/ü'; \
     yes 'a line of text' | head -n 2000 > text; head -c 3000 /dev/zero > zeros; \
     chown 999:33 'a folder/ü'; chmod 4640 'a folder/ü'; touch -d '2020-01-02' text; \
     chmod 700 'a folder/closed'; chown 5:6 'a folder/closed'; ln -s ../nowhere link; ln text same";
