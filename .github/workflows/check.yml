@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [lint, others, engine-1, engine-2, engine-3, engine-4, engine-5, e2e]
+        name: [lint, others, api, engine-1, engine-2, engine-3, engine-4, engine-5, e2e]
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -70,7 +70,7 @@ jobs:
       - run: make lint
         if: matrix.name == 'lint'
       - run: scripts/test-part.sh "${{ matrix.name }}"
-        if: matrix.name == 'others' || startsWith(matrix.name, 'engine-')
+        if: contains(fromJSON('["others", "api"]'), matrix.name) || startsWith(matrix.name, 'engine-')
       # Needs ghcr.io, which the threads' own machines cannot reach, so it is left out of make check.
       - run: scripts/test.sh -p podnest-engine --test build -- --ignored builds_node
         if: ${{ !cancelled() && matrix.name == 'engine-1' }}
@@ -80,7 +80,7 @@ jobs:
       - run: scripts/test.sh -p podnest-integrations libsql -- --ignored
         if: ${{ !cancelled() && matrix.name == 'others' }}
       - run: scripts/test.sh -p podnest-actions compose_export -- --ignored
-        if: ${{ !cancelled() && matrix.name == 'others' }}
+        if: ${{ !cancelled() && matrix.name == 'api' }}
       - run: npm --prefix tests/e2e ci && cd tests/e2e && npx playwright install --with-deps chromium
         if: matrix.name == 'e2e'
       # -k, so that a failure in one half does not hide the other.

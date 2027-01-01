@@ -369,7 +369,10 @@ mod tests {
             let volume = docker(&["volume", "create"]);
             let mount = format!("{volume}:{}", spec.mounts[0].target);
             let mut command = Command::new("docker");
-            command.args(["run", "-d", "-v", &mount]);
+            // As in Podnest. At its first start, MongoDB runs twice, and sometimes the second one
+            // finds the port still taken by the first and ends.
+            assert!(spec.restart);
+            command.args(["run", "-d", "--restart", "unless-stopped", "-v", &mount]);
             for (name, value) in &spec.env {
                 command.arg("-e").arg(format!("{name}={}", value.expose()));
             }
@@ -390,7 +393,16 @@ mod tests {
                 }
                 sleep(Duration::from_millis(500));
             }
-            panic!("MongoDB did not start");
+            let state = docker(&["inspect", "-f", "{{json .State}}", &self.id]);
+            let logs =
+                Command::new("docker").args(["logs", "-n", "40", &self.id]).output().unwrap();
+            let asked = self.run(&MongoDb.ready(db), b"");
+            panic!(
+                "MongoDB did not start: {state}\n{}{}\nIts answer: {}",
+                String::from_utf8_lossy(&logs.stdout),
+                String::from_utf8_lossy(&logs.stderr),
+                String::from_utf8_lossy(&asked.stderr),
+            );
         }
 
         fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
