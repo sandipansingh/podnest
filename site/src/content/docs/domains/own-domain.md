@@ -61,9 +61,11 @@ Open an added domain to change:
 
 ## Behind Cloudflare's proxy
 
-An app works behind Cloudflare's proxy, without a redirect loop. Set the record to "DNS only" until
-the domain is live, then switch the proxy on. Know this:
+An app works behind Cloudflare's proxy. Set the record to "DNS only" until the domain is live, then
+switch the proxy on. Know this:
 
+- At Cloudflare, set **SSL/TLS** to **Full (strict)**. With "Flexible", Cloudflare asks your server
+  without HTTPS, and browsers stop with "too many redirects". Podnest shows a message if it sees this.
 - The first visitors can see Cloudflare's error 525 for about half a minute, until Podnest has its
   certificate. This was seen with one domain.
 - Someone who knows your server's address can still reach the app directly, around Cloudflare. If you
@@ -76,7 +78,10 @@ add, and only your team's record counts.
 
 ## If it still does not work
 
-- Delete other A, AAAA or CNAME records with the same name.
+- Delete other A, AAAA or CNAME records with the same name. An old AAAA record often stays when you
+  change the A record, and then there is no certificate.
+- If the server is in a private network, Podnest does not know its public address and shows no record
+  to copy. Use the public address that leads to the server.
 - Check that ports 80 and 443 are open, also in your provider's firewall.
 - At Cloudflare, set the record to "DNS only" until the domain is live.
 - A name under your apps domain that no app uses shows a TLS error, not a page. With

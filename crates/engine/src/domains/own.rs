@@ -77,10 +77,13 @@ pub async fn check(engine: &Engine, names: &OwnDomains) -> Result<Vec<OwnName>> 
 
 impl Server<'_> {
     async fn own(&self, host: &str) -> OwnName {
+        let brought = self.own.iter().any(|own| own.facts.covers(host));
+        let addresses = self.addresses_for(host, brought);
         let late = Seen { silent: true, leads: Vec::new() };
-        let seen = timeout(LOOK_TIMEOUT, self.see(host)).await.unwrap_or(late);
-        let (mut ok, mut problem) =
-            judge(host, seen.silent, &seen.leads, &self.addresses, self.tunnel);
+        let seen = timeout(LOOK_TIMEOUT, self.see(host, &addresses)).await.unwrap_or(late);
+        let (mut ok, mut problem) = judge(host, seen.silent, &seen.leads, &addresses, self.tunnel);
+        // Nobody could open the dashboard to read what is wrong.
+        ok &= problem.is_none();
         if ok
             && will_be_public(&self.engine.config)
             && !self.engine.outside.dns.allows_lets_encrypt(host).await
