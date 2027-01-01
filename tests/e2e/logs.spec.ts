@@ -1,4 +1,5 @@
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, request, type ServerResponse } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
@@ -12,7 +13,7 @@ type Stand = {
 
 /** Stands in for the live logs, so that a test decides what comes and when. */
 const test = base.extend<{ stand: Stand }>({
-  stand: async ({ browserName }, use) => {
+  stand: async ({ browserName, podnest }, use) => {
     const connections: Stand['connections'] = []
     const server = createServer((request, response) => {
       response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -21,14 +22,44 @@ const test = base.extend<{ stand: Stand }>({
       connections.push({ response, lastId: request.headers['last-event-id']?.toString() })
     })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-    const { port } = server.address() as AddressInfo
-    const address = await addressOf(browserName, port)
-    await use({ url: `${address.url}/`, connections })
-    address.close()
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+    // WebKit lets nobody lead a page to another address, so there both have the same one.
+    const both = browserName === 'webkit' ? await inFront(podnest.url, url) : undefined
+    if (both) podnest.url = both.url
+    await use({ url: both ? `${both.url}${STAND_IN}` : url, connections })
+    both?.close()
     server.closeAllConnections()
     server.close()
   },
 })
+
+const STAND_IN = '/stand-in'
+
+/** One address for both: for `web`, and for the stand-in of the logs. */
+async function inFront(web: string, stand: string) {
+  const server = createServer((asked, answer) => {
+    const to = asked.url === STAND_IN ? new URL(stand) : new URL(asked.url ?? '/', web)
+    const ask = to.protocol === 'https:' ? httpsRequest : request
+    const passed = ask(to, { method: asked.method, headers: asked.headers }, (from) => {
+      answer.writeHead(from.statusCode ?? 502, from.headers)
+      answer.flushHeaders()
+      from.on('error', () => answer.destroy()).pipe(answer)
+    })
+    passed.on('error', () => answer.destroy())
+    answer.on('close', () => passed.destroy())
+    asked.pipe(passed)
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  const address = await addressOf('webkit', (server.address() as AddressInfo).port)
+  return {
+    url: address.url,
+    close: () => {
+      address.close()
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
 
 test.beforeEach(({ page }) => {
   noErrors(page)

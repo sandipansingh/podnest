@@ -291,7 +291,12 @@ test('a team with only company login gets there from the password', async ({ pag
 test.describe('passkeys', () => {
   test.use({ domain: 'podnest.localhost' })
 
-  test('a passkey is added, used to sign in, and removed', async ({ page, podnest }) => {
+  test('a passkey is added, used to sign in, and removed', async ({
+    browserName,
+    page,
+    podnest,
+  }) => {
+    test.skip(browserName !== 'chromium', 'only Chromium can play a passkey')
     // Passkeys need https and the exact address, so the browser asks there and the test passes it on.
     const home = 'https://podnest.localhost'
     await page.route(`${home}/**`, async (route) => {
@@ -303,7 +308,19 @@ test.describe('passkeys', () => {
       })
       await route.fulfill({ response: answer })
     })
-    await page.context().credentials.install()
+    // Not `context.credentials` of Playwright, whose passkeys the server refuses in every browser.
+    const devtools = await page.context().newCDPSession(page)
+    await devtools.send('WebAuthn.enable')
+    await devtools.send('WebAuthn.addVirtualAuthenticator', {
+      options: {
+        protocol: 'ctap2',
+        transport: 'internal',
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    })
 
     await account(page, { ...podnest, url: home })
     const part = region(page, 'Passkeys')

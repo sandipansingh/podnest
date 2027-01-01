@@ -134,7 +134,8 @@ async function standIn(
       })
     }
     // Has a test of its own.
-    if (!path.endsWith('/check')) changes.push({ request: `${request.method()} ${path}${search}`, body })
+    if (!path.endsWith('/check'))
+      changes.push({ request: `${request.method()} ${path}${search}`, body })
     if (request.method() === 'DELETE') lists[name] = items.filter((item) => item.id !== id)
     if (request.method() === 'PATCH') {
       lists[name] = items.map((item) =>
@@ -748,13 +749,14 @@ test('a backup is downloaded after a question, and a refusal is shown', async ({
   await question.getByRole('button', { name: 'Download' }).click()
   await expect(question).toContainText('The place does not answer.')
   allowed = true
-  // The browser saves it by itself, so no stand-in can answer this one. The real answer is that there
-  // is no such backup, and Firefox does not call that a download.
+  // The browser saves it by itself. In Firefox the stand-in answers that too, and as it has no file,
+  // there is no download. In the others it gets to the server.
   const file = browserName === 'firefox' ? undefined : page.waitForEvent('download')
   await question.getByRole('button', { name: 'Download' }).click()
   if (file) expect((await file).url()).toBe(`${podnest.url}/api/v1/backups/bkp_1/download`)
   await expect(question).toBeHidden()
-  expect(asked).toEqual(['?check=true', '?check=true'])
+  const checks = ['?check=true', '?check=true']
+  await expect.poll(() => asked).toEqual(file ? checks : [...checks, ''])
 })
 
 test('a file becomes a backup of a database', async ({ browserName, page, podnest }) => {

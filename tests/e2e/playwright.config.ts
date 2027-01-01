@@ -12,12 +12,13 @@ export default defineConfig({
   outputDir: '../../target/e2e',
   projects: browsers.map((name) => ({
     name,
-    // The Linux build of WebKit sometimes crashes in its own way of drawing, which Safari does not have.
-    retries: name === 'webkit' ? 1 : 0,
     use: {
       browserName: name as 'chromium' | 'firefox' | 'webkit',
       // See `addressOf` in podnest.ts.
       ignoreHTTPSErrors: name === 'webkit',
+      // The Linux build of WebKit sometimes crashes while something moves, in a part that draws only
+      // there and not in Safari.
+      ...(name === 'webkit' && { contextOptions: { reducedMotion: 'reduce' as const } }),
     },
   })),
 })

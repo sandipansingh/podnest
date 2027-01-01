@@ -94,18 +94,23 @@ test('a lost file before signing in leaves a page to go on from', async ({ page,
   await expect(page.getByLabel('Email')).toBeVisible()
 })
 
-test('after joining, there is a link in case the next page is slow', async ({
-  page: owner,
-  podnest,
-  browser,
-}) => {
-  const page = await openInvite(owner, podnest, browser)
-  // The next page never comes.
-  await page.route('**/projects', () => {})
-  await join(page)
-  await expect(page.getByText('You are in.')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'open your projects' })).toHaveAttribute(
-    'href',
-    '/projects',
-  )
+test.describe(() => {
+  // With less motion the next page is asked for at once, and then Playwright sees no more of this one
+  // in WebKit.
+  test.use({ contextOptions: { reducedMotion: 'no-preference' } })
+  test('after joining, there is a link in case the next page is slow', async ({
+    page: owner,
+    podnest,
+    browser,
+  }) => {
+    const page = await openInvite(owner, podnest, browser)
+    // The next page never comes.
+    await page.route('**/projects', () => {})
+    await join(page)
+    await expect(page.getByText('You are in.')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'open your projects' })).toHaveAttribute(
+      'href',
+      '/projects',
+    )
+  })
 })

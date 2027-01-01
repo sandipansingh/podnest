@@ -149,13 +149,16 @@ export function noErrors(page: Page) {
   const isWebKit = page.context().browser()?.browserType().name() === 'webkit'
   page.on('console', (message) => {
     const text = message.text()
-    // The second one is Playwright's own style sheet, which it adds in WebKit for a screenshot.
-    const expected =
-      /Failed to load resource/.test(text) ||
-      (isWebKit && text.startsWith('Refused to apply a stylesheet'))
+    // WebKit also complains about what is still on its way when a page is left, and about a style
+    // sheet of Playwright itself, for a screenshot.
+    const inWebKit = /^Refused to apply a stylesheet|due to access control checks\.$/
+    const expected = /Failed to load resource/.test(text) || (isWebKit && inWebKit.test(text))
     expect.soft(message.type() === 'error' && !expected, text).toBe(false)
   })
-  page.on('pageerror', (error) => expect.soft(error, String(error)).toBeUndefined())
+  page.on('pageerror', (error) => {
+    if (isWebKit && /due to access control checks\.$/.test(String(error))) return
+    expect.soft(error, String(error)).toBeUndefined()
+  })
 }
 
 /** What a button has copied. It is pasted, because Firefox lets no page read the clipboard. */

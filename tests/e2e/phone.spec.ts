@@ -57,8 +57,10 @@ test('no field makes a phone zoom in, and people can still zoom', async ({ page,
 })
 
 test('the cabinet above the sign-in form is whole at its lower edge', async ({ page, podnest }) => {
-  // Not the width it has already, because Firefox would wait for a change for ever.
-  for (const width of [820, 390]) {
+  // Firefox hangs when its size changes before there is a page.
+  await page.goto(`${podnest.url}/sign-in`)
+  await expect(page.locator('.cabinet')).toBeVisible()
+  for (const width of [390, 820]) {
     await page.setViewportSize({ width, height: 844 })
     await page.goto(`${podnest.url}/sign-in`)
     const { cabinet, place, logo } = await page.locator('.cabinet').evaluate((element) => ({
