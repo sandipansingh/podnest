@@ -82,6 +82,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             host: format!("*.{domain}"),
             path: None,
             to: SiteTarget::Deploys,
+            below: Vec::new(),
             headers,
             gate: None,
             log: None,
@@ -102,7 +103,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         let (headers, rules) = Default::default();
         let (gate, log, sleep) = (None, None, None);
         let to = SiteTarget::Dashboard;
-        let dashboard = Site { host, path: None, to, headers, gate, log, sleep, rules };
+        let dashboard =
+            Site { host, path: None, to, below: Vec::new(), headers, gate, log, sleep, rules };
         sites.insert(dashboard.host.clone(), dashboard);
     }
     Ok(sites.into_values().collect())
@@ -161,7 +163,7 @@ impl Guards {
         // One that sleeps when this is switched off still has to wake up.
         let sleep = (now || self.may_sleep.contains(service_id))
             .then(|| Sleep { service_id: service_id.to_owned(), now });
-        Site { host, path: None, to, headers, gate, log, sleep, rules }
+        Site { host, path: None, to, below: Vec::new(), headers, gate, log, sleep, rules }
     }
 }
 

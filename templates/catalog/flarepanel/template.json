@@ -86,7 +86,8 @@
       "service": "app",
       "port": 3000,
       "domain": "main_domain",
-      "path": "/api"
+      "path": "/api",
+      "strip": true
     }
   ],
   "files": [

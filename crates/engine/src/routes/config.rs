@@ -10,7 +10,7 @@ use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
 use super::{
-    Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
+    Below, Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
 use crate::{app_sleep, network::network_name, request_logs, site_rules, spread::Shares};
@@ -144,6 +144,11 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     Ok(config)
 }
 
+/// The name of the file for a part of a site. No host has a comma.
+fn below_name(host: &str, number: usize) -> String {
+    format!("{host},{number}")
+}
+
 /// Where each app answers. The config itself does not hold it, see `targets.rs`.
 pub(super) fn targets(sites: &[Site]) -> Targets {
     let mut targets = Targets::new();
@@ -151,6 +156,11 @@ pub(super) fn targets(sites: &[Site]) -> Targets {
         if let SiteTarget::App { environment_id, container, port } = &site.to {
             let address = format!("{container}.{}:{port}", network_name(environment_id));
             targets.entry(file_name(&site.host)).or_insert(address);
+            for (number, below) in site.below.iter().enumerate() {
+                let Below { container, port, .. } = below;
+                let address = format!("{container}.{}:{port}", network_name(environment_id));
+                targets.entry(file_name(&below_name(&site.host, number))).or_insert(address);
+            }
         }
     }
     targets
@@ -320,7 +330,32 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             }
             let app = proxy(&placeholder(&site.host), tls);
             let share = |app| places.shares.share(container, app);
-            maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app, share))
+            let with_pages = |app| site_rules::with_pages(&site.rules, app, share);
+            let whole = with_pages(app);
+            let mut parts: Vec<_> = site.below.iter().enumerate().collect();
+            // Caddy takes the first match, so `/api/live` comes before `/api`.
+            parts.sort_by_key(|(_, below)| std::cmp::Reverse(below.path.len()));
+            let mut routes = Vec::new();
+            for (number, below) in parts {
+                check_name(&below.container)?;
+                check_path(&below.path)?;
+                let path = below.path.trim_end_matches('/');
+                let strip = json!({ "handler": "rewrite", "strip_path_prefix": path });
+                let mut handle: Vec<_> = below.strip.then_some(strip).into_iter().collect();
+                handle.push(with_pages(proxy(&placeholder(&below_name(&site.host, number)), tls)));
+                routes.push(json!({
+                    "match": [{ "path": [path, format!("{path}/*")] }],
+                    "handle": handle,
+                    "terminal": true
+                }));
+            }
+            maintenance.unwrap_or_else(|| {
+                if routes.is_empty() {
+                    return whole;
+                }
+                routes.push(json!({ "handle": [whole] }));
+                json!({ "handler": "subroute", "routes": routes })
+            })
         }
         SiteTarget::Dashboard => {
             let mut dashboard = proxy(WEB, tls);
@@ -601,6 +636,7 @@ mod tests {
             host: host.into(),
             path: None,
             to,
+            below: Vec::new(),
             headers: BTreeMap::new(),
             gate: None,
             log: None,
@@ -633,6 +669,48 @@ mod tests {
         }
         for path in ["", "/", "blog", "/a*", "/{env.HOME}"] {
             assert!(made(path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn parts_of_a_site_go_to_other_containers() {
+        let to = |container: &str| SiteTarget::App {
+            environment_id: "env_1".into(),
+            container: container.into(),
+            port: 80,
+        };
+        let below = |path: &str, strip: bool, container: &str| Below {
+            path: path.into(),
+            strip,
+            container: container.into(),
+            port: 3001,
+        };
+        let parts = vec![below("/api", true, "api"), below("/api/live", false, "live")];
+        let mut site = Site { below: parts, ..site("shop.test", to("front")) };
+        let made = config(std::slice::from_ref(&site), &Tls::Off).unwrap();
+        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][1]["handle"];
+        let handle = handle.as_array().unwrap().last().unwrap();
+        let routes = handle["routes"].as_array().unwrap();
+        assert_eq!(routes.len(), 3);
+        // The longer path is asked first.
+        assert_eq!(routes[0]["match"], json!([{ "path": ["/api/live", "/api/live/*"] }]));
+        assert_eq!(routes[1]["match"], json!([{ "path": ["/api", "/api/*"] }]));
+        let strip = json!({ "handler": "rewrite", "strip_path_prefix": "/api" });
+        assert_eq!(routes[1]["handle"][0], strip);
+        assert_ne!(routes[0]["handle"][0]["handler"], "rewrite");
+        assert_eq!(routes[2]["match"], Value::Null);
+        let file = |name: &str, address: &str| (name.to_owned(), address.to_owned());
+        assert_eq!(
+            targets(std::slice::from_ref(&site)),
+            Targets::from([
+                file("shop.test", "front.podnest-env_1:80"),
+                file("shop.test,0", "api.podnest-env_1:3001"),
+                file("shop.test,1", "live.podnest-env_1:3001"),
+            ])
+        );
+        for path in ["/", "/a*", "/{env.HOME}"] {
+            site.below[0].path = path.into();
+            assert!(config(std::slice::from_ref(&site), &Tls::Off).is_err(), "{path}");
         }
     }
 

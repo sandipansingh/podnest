@@ -299,6 +299,7 @@ fn site(host: &str, to: SiteTarget) -> Site {
     Site {
         host: host.into(),
         path: None,
+        below: Vec::new(),
         to,
         headers: BTreeMap::new(),
         gate: None,
@@ -647,6 +648,7 @@ async fn text_from_people_stays_text() {
     let sites = [Site {
         host: "site.test".into(),
         path: None,
+        below: Vec::new(),
         to: page(text),
         headers,
         gate: None,

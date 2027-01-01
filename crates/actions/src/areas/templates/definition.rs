@@ -75,6 +75,9 @@ pub struct WebPort {
     pub domain: String,
     #[serde(default = "root")]
     pub path: String,
+    /// Whether the service does not get the `path` in front of what visitors ask for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strip: bool,
 }
 
 fn root() -> String {

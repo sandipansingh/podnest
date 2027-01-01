@@ -87,7 +87,7 @@ The converter replaces `minio/minio`, which is gone from Docker Hub, with the co
 | `source` | Collection, file, commit and license it came from |
 | `also` | The same service in the other collection |
 | `needs` | Power it asks for: `docker_socket`, `privileged`, `host_network`, `host_pid`, `host_path`, `devices`, `cap_add`, `gpu`, `ports`. Show this to the person before installing |
-| `web` | `service`, `port`, `path`, and the variable holding the `domain` |
+| `web` | `service`, `port`, `path`, and the variable holding the `domain`. Services with the same `domain` and different paths share one address. `strip: true`: the service does not get the `path` in front |
 | `variables` | How to fill the env file, see below |
 | `files` | `path` and `content` of each file to write under `files/`. Replace `${NAME}` with the value |
 
