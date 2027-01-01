@@ -96,6 +96,12 @@ test('a Compose project is made on the chosen server', async ({ page, podnest })
   await ask.getByRole('button', { name: 'Create anyway' }).click()
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
   expect(await serverOf(page, podnest, 'Stack')).toBe(paris)
+  const top = page.getByRole('main')
+  await expect(top.getByText('Docker Compose · Pasted in · Server Paris')).toBeVisible()
+  await expect(top.getByRole('link', { name: 'Paris' })).toHaveAttribute(
+    'href',
+    `/servers/${paris}`,
+  )
 })
 
 test('a one-click service is installed on the chosen server', async ({ page, podnest }) => {
@@ -152,6 +158,14 @@ test('with one server there is nothing to choose', async ({ page, podnest }) => 
   const details = page.getByRole('region', { name: 'Details' })
   await expect(details.getByText('Limits')).toBeVisible()
   await expect(details.getByText('Server', { exact: true })).toHaveCount(0)
+
+  await page.goto(`${podnest.url}/compose/new/${project}`)
+  await page.getByLabel('Name', { exact: true }).fill('Stack')
+  await page
+    .getByLabel('Compose file')
+    .fill('services:\n  web:\n    image: nginx:1.29\n    ports: ["80"]\n')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByText('Docker Compose · Pasted in', { exact: true })).toBeVisible()
 })
 
 test('without "Runs apps" on its own server, the other one is taken', async ({ page, podnest }) => {
