@@ -14,7 +14,7 @@ use podnest_db::{
     entities::{alerts, backups, deploys, services, uptime_checks, visitor_counts},
     kinds::{BackupReason, BackupState, DeployState, ServiceKind},
     sea_orm::{
-        ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+        ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
         sea_query::Expr,
     },
 };
@@ -143,7 +143,11 @@ async fn read(
     let outages = alerts::Entity::find()
         .filter(alerts::Column::ServiceId.is_in(&ids))
         .filter(alerts::Column::Rule.is_in(OUTAGES))
-        .filter(alerts::Column::ClosedAt.is_null().or(alerts::Column::ClosedAt.gte(from)))
+        .filter(
+            Condition::any()
+                .add(alerts::Column::ClosedAt.is_null())
+                .add(alerts::Column::ClosedAt.gte(from)),
+        )
         .order_by_desc(alerts::Column::OpenedAt)
         .all(db)
         .await?;
