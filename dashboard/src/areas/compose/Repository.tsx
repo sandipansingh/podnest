@@ -3,9 +3,10 @@ import { useState } from 'react'
 import { api } from '../../api/client'
 import type { Connection, Project, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
+import { KeyComesNext } from '../deploy-keys/DeployKey'
 import { Account } from '../projects/NewApp'
 import type { Form } from '../projects/settings'
-import { connectedSource, gitSource } from '../projects/source'
+import { connectedSource, gitSource, isOverSsh } from '../projects/source'
 
 /** The fields that say which repository a Compose file comes from. */
 export const REPOSITORY = ['repo', 'branch', 'root_dir', 'path']
@@ -44,6 +45,7 @@ type Props = {
 
 export function Repository({ project, here, git, error }: Props) {
   const { usable, connection, choose } = git
+  const [written, setWritten] = useState('')
   const repos = api.useQuery(
     'get',
     '/connections/{id}/repos',
@@ -64,11 +66,13 @@ export function Repository({ project, here, git, error }: Props) {
         name="repo"
         required
         autoCapitalize="none"
+        onInput={(event) => setWritten(event.currentTarget.value)}
         suggestions={repos.data?.items.map(({ name }) => name) ?? []}
         placeholder="https://github.com/owner/name"
         hint="An address, or owner/name for GitHub."
         error={error}
       />
+      {!connection && isOverSsh(gitSource(written)) && <KeyComesNext />}
     </>
   )
 }

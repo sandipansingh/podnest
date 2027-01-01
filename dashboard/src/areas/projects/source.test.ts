@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { connectedSource, gitSource, sourceName } from './source'
+import { connectedSource, gitSource, isOverSsh, sourceName } from './source'
 
 test.each([
   ['acme/web', 'acme/web'],
@@ -8,7 +8,6 @@ test.each([
   ['https://github.com/acme/web/', 'acme/web'],
   ['https://www.github.com/acme/web', 'acme/web'],
   ['github.com/acme/web', 'acme/web'],
-  ['git@github.com:acme/web.git', 'acme/web'],
   [' acme/web ', 'acme/web'],
 ])('%s is a GitHub repo', (text, repo) => {
   expect(gitSource(text)).toEqual({ kind: 'github', repo })
@@ -32,6 +31,8 @@ test.each([
   'https://gitlab.com/acme/web.git',
   'https://git.example.com/web',
   'git@gitlab.com:acme/web.git',
+  // Whoever writes it like this wants a key for it. The public ones have an https address.
+  'git@github.com:acme/web.git',
   'https://github.com.bad.example/acme/web',
   'http://user:pass@github.com/acme/web',
   'nonsense',
@@ -60,4 +61,20 @@ test('a repo of a connection is saved by its name', () => {
     repo: 'acme/web',
     connection_id: 'con_2',
   })
+})
+
+test.each(['git@git.example:acme/web.git', 'ssh://git@git.example:2222/acme/web', 'me@host:web'])(
+  '%s needs a deploy key',
+  (repo) => {
+    expect(isOverSsh(gitSource(repo))).toBe(true)
+  },
+)
+
+test('other sources need no deploy key', () => {
+  for (const repo of ['https://git.example/a@b.git', 'acme/web', 'nonsense', '']) {
+    expect(isOverSsh(gitSource(repo))).toBe(false)
+  }
+  expect(isOverSsh({ kind: 'git', repo: 'a@b:c', connection_id: 'con_1' })).toBe(false)
+  expect(isOverSsh({ kind: 'image', repo: 'a@sha256:1' })).toBe(false)
+  expect(isOverSsh(null)).toBe(false)
 })

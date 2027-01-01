@@ -111,7 +111,7 @@ pub(super) fn explain(text: &str) -> Option<Error> {
     let message = if any(&["host key verification failed"]) {
         "The Git server shows another key than before, so Podnest did not connect. Either the \
          server was set up again, or somebody is between it and Podnest. Ask whoever runs it. If \
-         the new key is right, choose \"Accept the new key\" under Deploy key in the settings."
+         the new key is right, choose \"Accept a new server key\" under Deploy key in the settings."
     } else if any(&["permission denied", "not found", "does not exist", "access denied"])
         || (any(&["could not read from remote repository"]) && !any(&away))
     {

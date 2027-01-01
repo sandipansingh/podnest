@@ -5,6 +5,7 @@ import { api } from '../../api/client'
 import type { AppSettings as Settings, EditService, Project, Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { DeployKey } from '../deploy-keys/DeployKey'
 import { DeployHooks } from '../deploys/DeployHooks'
 import { DeployWait } from '../deploy-waits/DeployWait'
 import { GitPoll } from '../git-polls/GitPoll'
@@ -39,6 +40,7 @@ export default function AppSettings({ app, project }: Props) {
   const saved = JSON.stringify([app.name, app.source, settings])
   return (
     <>
+      <DeployKey service={app} project={project} />
       <SettingsForm
         key={saved}
         app={app}

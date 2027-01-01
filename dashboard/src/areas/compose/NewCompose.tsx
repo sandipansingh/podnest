@@ -24,6 +24,7 @@ import {
   StackFields,
   useShownSettings,
 } from './StackFields'
+import { isOverSsh } from '../projects/source'
 import { REPOSITORY, Repository, sourceOf, useGit } from './Repository'
 
 export default function NewCompose() {
@@ -65,8 +66,8 @@ export default function NewCompose() {
 /** The fields under "More settings". `web` has no field of its own to show an error at. */
 const MORE = [...REPOSITORY.slice(1), 'web', 'registries', 'base_images', ...SETTINGS]
 
-/** The project is there, but its deploy did not start because of `failed`. */
-type Made = { id: string; failed?: unknown }
+/** The project is there. Its deploy or its deploy key did not work if there is `failed`. */
+type Made = { id: string; failed?: unknown; needsKey?: boolean }
 
 function NewForm({ project, environments }: { project: Project; environments: Environment[] }) {
   const git = useGit(project)
@@ -95,19 +96,25 @@ function NewForm({ project, environments }: { project: Project; environments: En
         })
       if (plan) return data
       const { id } = data as { id: string }
+      const needsKey = isOverSsh(body.source)
       try {
+        if (needsKey) {
+          // A person has to add it at the Git host before the first deploy.
+          await client.POST('/services/{id}/deploy-key', { params: { path: { id } } })
+          return { id, needsKey }
+        }
         if (deploy) {
           await client.POST('/services/{id}/deploys', { params: { path: { id } }, body: {} })
         }
         return { id }
       } catch (failed) {
-        return { id, failed }
+        return { id, failed, needsKey }
       }
     },
     done: async (answer) => {
-      const { id, failed } = answer as Made
-      setMade({ id, failed })
-      if (!failed) await navigate({ to: `/compose/${id}` })
+      const { id, failed, needsKey } = answer as Made
+      setMade({ id, failed, needsKey })
+      if (!failed) await navigate({ to: `/compose/${id}${needsKey ? '/settings' : ''}` })
       await refresh()
     },
   })
@@ -141,7 +148,10 @@ function NewForm({ project, environments }: { project: Project; environments: En
     return (
       <Panel>
         <div className="flex flex-col items-start gap-3">
-          <p>The project was created, but the deploy did not start.</p>
+          <p>
+            The project was created, but{' '}
+            {made.needsKey ? 'there is no deploy key yet.' : 'the deploy did not start.'}
+          </p>
           <Problem error={made.failed} />
           <Link to={`/compose/${made.id}`} className="underline">
             Open the project
