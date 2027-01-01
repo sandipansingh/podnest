@@ -29,9 +29,10 @@ A fresh install contacts only these addresses:
 |---|---|---|
 | `podnest.dev` | The install script | When you install |
 | Your system's package source, `download.docker.com` | Docker and small tools, if they are missing | When you install |
-| `ghcr.io`, `pkg-containers.githubusercontent.com` | Podnest itself | When you install or update |
+| `ghcr.io`, `pkg-containers.githubusercontent.com` | Podnest itself | When you install or update. Once a day if you switch on "Say when a new version is out" |
 | Docker Hub: `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` | Caddy, the web server, and PostgreSQL if you choose it | When you install or update them |
 | Let's Encrypt: `acme-v02.api.letsencrypt.org` | Certificates for your domains. If one fails, its test address `acme-staging-v02.api.letsencrypt.org` too | When a certificate is new or runs out |
+| ZeroSSL: `acme.zerossl.com`, `api.zerossl.com` | Certificates too. It gets your email address | Only if Let's Encrypt fails and you set `PODNEST_CERTIFICATE_EMAIL` |
 | Cloudflare: `one.one.one.one` | Tells the server its own public address | See below |
 
 Podnest also asks your DNS server where your domains lead. With a free `sslip.io` address, that
