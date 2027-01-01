@@ -126,7 +126,13 @@ fn report(cx: &Cx, waiting: &[&str]) -> Report {
     };
     let waiting = waiting.iter().map(update).collect();
     let updates = Updates { known: true, waiting, ..Default::default() };
-    Report { at: cx.clock.now_ms(), can_update: true, updates, ..Default::default() }
+    Report {
+        at: cx.clock.now_ms(),
+        can_change: true,
+        can_update: true,
+        updates,
+        ..Default::default()
+    }
 }
 
 fn titles(sent: &[Value]) -> Vec<&str> {
