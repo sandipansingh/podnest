@@ -7,7 +7,10 @@ use async_trait::async_trait;
 use http::HeaderMap;
 use podnest_core::{Error, Result, Secret};
 use reqwest::{Method, RequestBuilder};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{
+    Deserialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use serde_json::json;
 use url::Url;
 
@@ -124,6 +127,14 @@ struct PullRequestMessage {
     number: u64,
     pull_request: PullRequestAnswer,
     repository: Named,
+    changes: Option<Changes>,
+}
+
+/// What was edited. Both are the branch to merge into, and older versions say only the first.
+#[derive(Deserialize)]
+struct Changes {
+    r#ref: Option<IgnoredAny>,
+    base: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -197,8 +208,13 @@ fn push(body: &[u8]) -> Result<Option<HookEvent>> {
 
 fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
     let message: PullRequestMessage = read(body)?;
-    // Others, such as a new label, change nothing that is built.
-    if !matches!(message.action.as_str(), "opened" | "reopened" | "synchronized" | "closed") {
+    let counts = match message.action.as_str() {
+        "opened" | "reopened" | "synchronized" | "closed" => true,
+        "edited" => message.changes.is_some_and(|it| it.r#ref.is_some() || it.base.is_some()),
+        // Such as a new label. It changes nothing that is built.
+        _ => false,
+    };
+    if !counts {
         return Ok(None);
     }
     let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
@@ -577,6 +593,24 @@ mod tests {
             signed("pull_request", &body).await.unwrap(),
             Some(HookEvent::PullRequest(PullRequest { from_fork: true, .. }))
         ));
+    }
+
+    #[tokio::test]
+    async fn another_target_branch_counts_and_another_title_does_not() {
+        let edited = pull_request("edited", "open", json!({ "full_name": "acme/shop" }));
+        let mut body: serde_json::Value = serde_json::from_str(&edited).unwrap();
+        for changes in [json!({ "title": { "from": "Search" } }), json!({}), json!(null)] {
+            body["changes"] = changes;
+            assert_eq!(signed("pull_request", &body.to_string()).await.unwrap(), None, "{body}");
+        }
+        let from = json!({ "from": "lower" });
+        // Older versions say only the first.
+        for changes in [json!({ "ref": from }), json!({ "ref": from, "base": { "ref": from } })] {
+            body["changes"] = changes;
+            let read = signed("pull_request", &body.to_string()).await.unwrap();
+            let Some(HookEvent::PullRequest(pull)) = read else { panic!("not read: {body}") };
+            assert!(pull.into == "main" && pull.open && pull.commit == NEXT, "{pull:?}");
+        }
     }
 
     #[tokio::test]

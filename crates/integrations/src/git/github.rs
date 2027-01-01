@@ -19,10 +19,13 @@ use base64::{
     Engine,
     prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD},
 };
-use http::HeaderMap;
+use http::{HeaderMap, header::LOCATION};
 use podnest_core::{Error, Result, Secret};
 use reqwest::{Method, RequestBuilder};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{
+    Deserialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use serde_json::{Value, json};
 use url::Url;
 
@@ -61,7 +64,8 @@ inventory::submit! {
             Field::text(
                 "url",
                 "Address",
-                "Only for GitHub Enterprise Server, such as https://github.example.com.",
+                "Only for GitHub Enterprise Server, such as https://github.example.com, and for \
+                 GitHub Enterprise Cloud at an address of its own, such as https://acme.ghe.com.",
             )
             .optional(),
             Field::text(
@@ -94,11 +98,26 @@ impl Place {
     fn new(settings: &Settings) -> Result<Self> {
         if settings.contains_key("url") {
             let web = settings.url("url")?;
-            return Ok(Self { api: join(&web, ["api", "v3"])?, web });
+            let api = match web.host_str().filter(|host| host.ends_with(OWN_CLOUD)) {
+                Some(host) => on_cloud("api", host)?,
+                None => join(&web, ["api", "v3"])?,
+            };
+            return Ok(Self { api, web });
         }
         let fixed = |text| Url::parse(text).expect("a valid address");
         Ok(Self { api: fixed("https://api.github.com"), web: fixed("https://github.com") })
     }
+}
+
+/// How the addresses of GitHub Enterprise Cloud with data residency end. It is run by GitHub and
+/// works like github.com, with a name of its own for each part:
+/// <https://docs.github.com/en/enterprise-cloud@latest/admin/data-residency>
+pub(super) const OWN_CLOUD: &str = ".ghe.com";
+
+/// Such as `https://api.acme.ghe.com`.
+pub(super) fn on_cloud(part: &str, host: &str) -> Result<Url> {
+    Url::parse(&format!("https://{part}.{host}"))
+        .map_err(|_| Error::invalid("url", "This is not a valid address."))
 }
 
 /// A GitHub App that was just made for this install.
@@ -164,6 +183,8 @@ struct Account {
 #[derive(Deserialize)]
 struct Installation {
     id: u64,
+    /// Empty if it works.
+    suspended_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +245,13 @@ struct PullRequestMessage {
     number: u64,
     pull_request: PullRequestAnswer,
     repository: Named,
+    changes: Option<Changes>,
+}
+
+/// What was edited. The values are the old ones.
+#[derive(Deserialize)]
+struct Changes {
+    base: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -324,8 +352,14 @@ fn push(body: &[u8]) -> Result<Option<HookEvent>> {
 
 fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
     let message: PullRequestMessage = read(body)?;
-    // Others, such as a new label, change nothing that is built.
-    if !matches!(message.action.as_str(), "opened" | "reopened" | "synchronize" | "closed") {
+    let counts = match message.action.as_str() {
+        "opened" | "reopened" | "synchronize" | "closed" => true,
+        // Another branch to merge into. GitHub does it too, when that branch was merged itself.
+        "edited" => message.changes.is_some_and(|changes| changes.base.is_some()),
+        // Such as a new label. It changes nothing that is built.
+        _ => false,
+    };
+    if !counts {
         return Ok(None);
     }
     let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
@@ -355,6 +389,24 @@ fn no_access(owner: &str, name: &str) -> Error {
          GitHub, choose Install, and add the repository."
     );
     Error::invalid("repo", message)
+}
+
+/// GitHub still knows the old name, and sends to the repository's number. Following that could hand
+/// out the code of another repository than the one that a person chose.
+fn renamed(owner: &str, name: &str) -> Error {
+    let message = format!(
+        "{owner}/{name} was renamed or moved at GitHub. Choose it again in the app's settings, under \
+         its new name."
+    );
+    Error::invalid("repo", message)
+}
+
+fn suspended(whose: &str) -> Error {
+    let message = format!(
+        "Podnest's app is suspended at GitHub for {whose}. Open the account's settings at GitHub, \
+         then Applications, choose Configure next to the app, and Unsuspend."
+    );
+    Error::invalid("connection", message)
 }
 
 impl GitHub {
@@ -438,10 +490,23 @@ impl GitHub {
     ) -> Result<Secret> {
         let path = ["repos", owner, name, "installation"];
         let request = self.request(Method::GET, &path, &self.proof()?)?;
-        let installation: Installation = match self.http.json(request).await {
+        let request = request.build().map_err(|error| self.http.failed(error))?;
+        let answer = self.http.ask(request).await?;
+        if answer.status().is_redirection()
+            && answer
+                .headers()
+                .get(LOCATION)
+                .is_some_and(|to| to.to_str().is_ok_and(|to| to.contains("/repositories/")))
+        {
+            return Err(renamed(owner, name));
+        }
+        let installation: Installation = match self.http.read(answer).await {
             Err(Error::NotFound { .. }) => return Err(no_access(owner, name)),
             answer => answer?,
         };
+        if installation.suspended_at.is_some() {
+            return Err(suspended(owner));
+        }
         let wanted = json!({ "repositories": [name], "permissions": permissions });
         self.token(installation.id, wanted).await
     }
@@ -452,12 +517,30 @@ impl GitHost for GitHub {
     async fn repos(&self) -> Result<Vec<Repo>> {
         let own = |page: Vec<Installation>| page;
         let installations = self.all(&["app", "installations"], &self.proof()?, own).await?;
-        let mut repos = Vec::new();
+        let (mut repos, mut works, mut refusal) = (Vec::new(), false, None);
         for installation in installations {
+            if installation.suspended_at.is_some() {
+                refusal.get_or_insert_with(|| suspended("every account that it is installed on"));
+                continue;
+            }
             let wanted = json!({ "permissions": { "metadata": "read" } });
-            let token = self.token(installation.id, wanted).await?;
             let list = |page: ReposAnswer| page.repositories;
-            repos.extend(self.all(&["installation", "repositories"], &token, list).await?);
+            let found = async {
+                let token = self.token(installation.id, wanted).await?;
+                self.all(&["installation", "repositories"], &token, list).await
+            };
+            match found.await {
+                Ok(found) => {
+                    repos.extend(found);
+                    works = true;
+                }
+                // One account says nothing about the others.
+                Err(error @ Error::Invalid { .. }) => refusal = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(refusal) = refusal.filter(|_| !works) {
+            return Err(refusal);
         }
         let repo = |repo: RepoAnswer| Repo {
             name: repo.full_name,
@@ -703,6 +786,57 @@ mod tests {
         );
     }
 
+    /// The app is on two accounts. Gives the answer to the question for all repositories.
+    async fn repos_of_two(installations: serde_json::Value, second: u16) -> Result<Vec<Repo>> {
+        let server = stand_in(json!({ "permissions": { "metadata": "read" } })).await;
+        for (page, body) in [("1", installations), ("2", json!([]))] {
+            Mock::given(path("/api/v3/app/installations"))
+                .and(query_param("page", page))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/api/v3/app/installations/8/access_tokens"))
+            .respond_with(ResponseTemplate::new(second).set_body_json(json!({ "message": "no" })))
+            .mount(&server)
+            .await;
+        let shop = json!({ "repositories": [{ "full_name": "acme/shop" }] });
+        let list = vec![shop, json!({ "repositories": [] })];
+        pages(&server, "/api/v3/installation/repositories", list).await;
+        github(Some(&server.uri())).repos().await
+    }
+
+    #[tokio::test]
+    async fn an_account_that_refuses_does_not_hide_the_others() {
+        let paused = json!({ "id": 8, "suspended_at": "2026-12-01T00:00:00Z" });
+        let works = json!({ "id": 7, "suspended_at": null });
+        for second in [paused.clone(), json!({ "id": 8 })] {
+            let repos = repos_of_two(json!([second, works]), 403).await.unwrap();
+            assert_eq!(repos.len(), 1);
+            assert_eq!(repos[0].name, "acme/shop");
+        }
+        // Half a list would look like the whole one.
+        let error = repos_of_two(json!([works, { "id": 8 }]), 502).await.unwrap_err();
+        assert!(error.public_message().contains("answered"), "{error}");
+        let error = repos_of_two(json!([{ "id": 8 }]), 403).await.unwrap_err();
+        assert!(error.public_message().contains("sign-in details"), "{error}");
+        let error = repos_of_two(json!([paused]), 403).await.unwrap_err();
+        assert!(error.public_message().contains("suspended"), "{error}");
+        assert!(repos_of_two(json!([]), 403).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_suspended_app_is_explained_when_a_repository_is_read() {
+        let server = MockServer::start().await;
+        let answer = json!({ "id": 7, "suspended_at": "2026-12-01T00:00:00Z" });
+        Mock::given(path("/api/v3/repos/acme/shop/installation"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let error = github(Some(&server.uri())).clone_url("acme/shop").await.unwrap_err();
+        assert!(error.public_message().contains("suspended"), "{error}");
+    }
+
     #[tokio::test]
     async fn branches_are_listed_with_their_commits() {
         let wanted = json!({ "repositories": ["shop"], "permissions": { "contents": "read" } });
@@ -746,6 +880,56 @@ mod tests {
         let error = github(Some(&server.uri())).clone_url("acme/shop").await.unwrap_err();
         assert!(error.public_message().contains("acme/shop"), "{error}");
         assert!(error.public_message().contains("Install"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_renamed_repository_is_explained() {
+        // GitHub's own way to say it: the same question, with the repository's number.
+        let renamed =
+            |server: &MockServer| format!("{}/api/v3/repositories/42/installation", server.uri());
+        // Such as a server that wants https.
+        let elsewhere = |_: &MockServer| {
+            "https://github.example.com/api/v3/repos/acme/old/installation".to_owned()
+        };
+        for (to, words) in [
+            (
+                &renamed as &dyn Fn(&MockServer) -> String,
+                ["acme/old was renamed or moved", "Choose it again"],
+            ),
+            (&elsewhere, ["another address", "final address"]),
+        ] {
+            let server = MockServer::start().await;
+            let answer = ResponseTemplate::new(301).insert_header("location", to(&server));
+            Mock::given(path("/api/v3/repos/acme/old/installation"))
+                .respond_with(answer)
+                .expect(1)
+                .mount(&server)
+                .await;
+            let error = github(Some(&server.uri())).clone_url("acme/old").await.unwrap_err();
+            let message = error.public_message();
+            assert!(words.iter().all(|word| message.contains(word)), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_api_is_where_each_kind_of_github_has_it() {
+        for (address, api, web) in [
+            (None, "https://api.github.com/", "https://github.com/"),
+            (Some("https://acme.ghe.com"), "https://api.acme.ghe.com/", "https://acme.ghe.com/"),
+            (
+                Some("https://github.example.com"),
+                "https://github.example.com/api/v3",
+                "https://github.example.com/",
+            ),
+            (
+                Some("https://ghe.com.example.com"),
+                "https://ghe.com.example.com/api/v3",
+                "https://ghe.com.example.com/",
+            ),
+        ] {
+            let place = Place::new(&settings(address)).unwrap();
+            assert_eq!((place.api.as_str(), place.web.as_str()), (api, web));
+        }
     }
 
     #[tokio::test]
@@ -899,6 +1083,20 @@ mod tests {
             let body = pull_request(action, state, head);
             assert_eq!(signed("pull_request", &body).await.unwrap(), read, "{action}");
         }
+    }
+
+    #[tokio::test]
+    async fn another_target_branch_counts_and_another_title_does_not() {
+        let mut body = pull_request("edited", "open", json!({ "full_name": "acme/shop" }));
+        for changes in [json!({ "title": { "from": "Search" } }), json!({}), json!(null)] {
+            body["changes"] = changes;
+            assert_eq!(signed("pull_request", &body).await.unwrap(), None, "{body}");
+        }
+        body["changes"] =
+            json!({ "base": { "ref": { "from": "lower" }, "sha": { "from": MAIN } } });
+        let read = signed("pull_request", &body).await.unwrap();
+        let Some(HookEvent::PullRequest(pull)) = read else { panic!("not read") };
+        assert!(pull.into == "main" && pull.open && pull.commit == NEXT, "{pull:?}");
     }
 
     #[tokio::test]
