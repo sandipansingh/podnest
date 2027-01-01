@@ -25,7 +25,8 @@ use super::{
     sso::check_cannot_join_again,
 };
 use crate::{
-    Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, instance_team, mark, register_action,
+    Action, Change, Cx, GIVE_ACCESS, ROLE_OWNER, Risk, Target, Undo, instance_team, mark,
+    register_action,
 };
 
 pub use help::{HelpWithLostPhone, HelpWithPassword};
@@ -195,7 +196,8 @@ impl Action for SetAccountMail {
 
     /// Whoever chooses the mail server can read the links for new passwords, so can be anyone.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(vec![("*".to_owned(), self.target(tx).await?)])
+        let target = self.target(tx).await?;
+        Ok(vec![("*".to_owned(), target.clone()), (GIVE_ACCESS.to_owned(), target)])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

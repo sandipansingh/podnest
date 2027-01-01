@@ -21,12 +21,13 @@ use super::{
 use crate::{
     Access, Actor, Cx, Outcome, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER,
     areas::{
-        account::{HelpWithLostPhone, HelpWithPassword},
+        account::{HelpWithLostPhone, HelpWithPassword, SetAccountMail},
         keys::{CreateApiKey, CreateTeamKey},
         notifications::{CreateNotificationTarget, Fields},
         password::strict_teams,
         projects::CreateProject,
         scim::{CreateScimGroup, CreateScimToken, GroupEdit, SetScimGroupRole},
+        sign_in_with::SetProvider,
         sso::CreateConnection,
         team_moves::PrepareMove,
     },
@@ -376,6 +377,10 @@ async fn an_owner_who_leaves_on_a_day_opens_no_other_way_in() {
             settings: "{}".to_owned().into(),
         };
         assert_eq!(refused(run(&cx, who, login).await), own);
+        let mail = SetAccountMail::new(None, None);
+        assert_eq!(refused(run(&cx, who, mail).await), own);
+        let provider = SetProvider::new("github", &Default::default());
+        assert_eq!(refused(run(&cx, who, provider).await), own);
         let group = SetScimGroupRole { id: group_id, role_id: Some(ROLE_ADMIN.into()) };
         assert_eq!(refused(run(&cx, who, group).await), own);
         let more = ChangeRole { permissions: Some(vec!["*".into()]), ..ChangeRole::new(role.id) };

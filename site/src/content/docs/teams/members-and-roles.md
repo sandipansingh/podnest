@@ -36,6 +36,8 @@ Your notification channels get a message 3 days before and at the end.
 - Undo the end in the history to give the access back. Deleted API keys do not come back.
 - At least one Owner has no last day.
 - Somebody with a last day cannot invite others or change roles.
+- For an Owner of the first team, a last day is not full protection. They can open a terminal on the
+  server until then, and what they change there stays. Give it only to somebody you trust.
 - People who come from your company's user sync get their end there.
 
 ## Leaving a team
