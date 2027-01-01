@@ -310,6 +310,26 @@ fn a_broken_version_changes_nothing() {
 }
 
 #[test]
+fn a_service_keeps_its_name_in_a_reason_although_a_secret_is_the_same() {
+    run(async {
+        let world = World::new().await;
+        let file = site("one").replace("  web:", "  metabase:");
+        let print = "echo the word is metabase and hunter2-hunter2; exit 3 #";
+        let mut stack = Stack::new(file.replace("httpd -f", print));
+        stack.env.insert("DB_USER".into(), "metabase".into());
+        stack.env.insert("DB_PASSWORD".into(), "hunter2-hunter2".into());
+        stack.timeout_seconds = 4;
+        let shop = Shop::new(&world, "shop", stack).await;
+        let failed = shop.deploy().await;
+        let (reason, log) = (failed.reason.unwrap(), world.log(&failed.id).await.join("\n"));
+        assert!(reason.starts_with("metabase: "), "{reason}");
+        assert!(reason.contains("the word is *** and ***"), "{reason}");
+        assert!(log.contains("Starting metabase") && log.contains(&reason), "{log}");
+        assert!(!log.contains("is metabase") && !log.contains("hunter2"), "{log}");
+    });
+}
+
+#[test]
 fn projects_do_not_mix_up_their_names() {
     run(async {
         let world = World::new().await;
@@ -497,7 +517,8 @@ services:
         let failed = pasted.deploy().await;
         let log = world.log(&failed.id).await.join("\n");
         assert!(log.contains("\"./app.conf\" is not among the files of the project"), "{log}");
-        assert!(failed.reason.unwrap().starts_with("\"./app.conf\" and \"./there.conf\" are"));
+        let reason = failed.reason.unwrap();
+        assert!(reason.starts_with("\"./app.conf\" and \"./there.conf\" are"), "{reason}");
     });
 }
 

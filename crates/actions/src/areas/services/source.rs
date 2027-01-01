@@ -65,6 +65,14 @@ impl SourceSpec {
         }))
     }
 
+    /// Whether the code comes over SSH, with a deploy key. A connection signs in on its own.
+    pub fn is_over_ssh(&self) -> bool {
+        let web = |repo: &str| repo.starts_with("https://") || repo.starts_with("http://");
+        self.kind == SourceKind::Git
+            && self.connection_id.is_none()
+            && self.repo.as_deref().is_some_and(|repo| !web(repo))
+    }
+
     /// Git and Docker get these texts as arguments, so nothing may look like an option.
     pub(crate) async fn check(&self, tx: &WriteTx, team_id: &str) -> Result<()> {
         let repo = self.repo.as_deref().unwrap_or_default();

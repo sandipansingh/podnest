@@ -378,48 +378,59 @@ impl Work {
             command.push("--no-cache".into());
         }
 
-        let (exec, mut output) = inner.exec(command, env).await?;
-        let mut progress = Progress::new(log);
-        let mut lines = Lines::default();
-        let mut size = 0;
-        let mut last = VecDeque::new();
-        while let Some(chunk) = output.next().await {
-            match chunk.internal()? {
-                LogOutput::StdOut { message } => {
-                    size += message.len() as u64;
-                    for to in &to {
-                        // They may have stopped reading. They report that by themselves.
-                        to.send(Ok(message.clone())).await.ok();
-                    }
-                }
-                LogOutput::StdErr { message } => {
-                    for line in lines.push(&message) {
-                        for (source, stream, text) in progress.read(&line) {
-                            log.line(&source, stream, &text).await;
-                            last.push_back(text);
+        let mut tries = registry::Tries::default();
+        let (code, error, last) = loop {
+            let (exec, mut output) = inner.exec(command.clone(), env.clone()).await?;
+            let mut progress = Progress::new(log);
+            let mut lines = Lines::default();
+            let mut size = 0;
+            let mut last = VecDeque::new();
+            while let Some(chunk) = output.next().await {
+                match chunk.internal()? {
+                    LogOutput::StdOut { message } => {
+                        size += message.len() as u64;
+                        for to in &to {
+                            // They may have stopped reading. They report that by themselves.
+                            to.send(Ok(message.clone())).await.ok();
                         }
-                        last.drain(..last.len().saturating_sub(LAST_LINES));
                     }
+                    LogOutput::StdErr { message } => {
+                        for line in lines.push(&message) {
+                            for (source, stream, text) in progress.read(&line) {
+                                log.line(&source, stream, &text).await;
+                                last.push_back(text);
+                            }
+                            last.drain(..last.len().saturating_sub(LAST_LINES));
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
-        if let Some(line) = lines.rest() {
-            progress.read(&line);
-        }
-        for (source, stream, text) in progress.finish() {
-            log.line(&source, stream, &text).await;
-            last.push_back(text);
-        }
-        let code = inner.exit_code(&exec).await?;
-        if code == Some(0) {
-            return Ok(size);
-        }
+            if let Some(line) = lines.rest() {
+                progress.read(&line);
+            }
+            for (source, stream, text) in progress.finish() {
+                log.line(&source, stream, &text).await;
+                last.push_back(text);
+            }
+            let code = inner.exit_code(&exec).await?;
+            if code == Some(0) {
+                return Ok(size);
+            }
+            // Nothing was sent yet, so the build can begin again. What it did is in the cache.
+            let error = progress.error.unwrap_or_default();
+            if size == 0 && code.is_some() && tries.again(registry::image_in(&error), &error).await
+            {
+                log.say("A registry was busy, so the build tries again").await;
+                continue;
+            }
+            break (code, error, last);
+        };
         for to in &to {
             // Without this, the host would take half an image for a whole one.
             to.send(Err(std::io::Error::other("the build failed"))).await.ok();
         }
-        Err(inner.explain(began, code, progress.error, last, req, log).await)
+        Err(inner.explain(began, code, error, last, req, log).await)
     }
 
     /// Runs one command on the app's files in a container that can do nothing else, and returns
@@ -622,11 +633,14 @@ impl Inner {
             Err(error) => return Err(error).internal(),
         }
         let options = CreateImageOptionsBuilder::default().from_image(image).build();
-        let mut pull = self.docker.create_image(Some(options), None, None);
-        while let Some(step) = pull.next().await {
-            step.with_context(|| format!("could not download {image}"))?;
+        let mut tries = registry::Tries::default();
+        loop {
+            let pull = self.docker.create_image(Some(options.clone()), None, None);
+            match pull.try_for_each(async |_| Ok(())).await {
+                Err(error) if tries.again(Some(image), &error.to_string()).await => {}
+                done => return Ok(done.with_context(|| format!("could not download {image}"))?),
+            }
         }
-        Ok(())
     }
 
     /// Packs the files and sends them without keeping them all in memory.
@@ -708,7 +722,7 @@ impl Inner {
         &self,
         began: u64,
         code: Option<i64>,
-        error: Option<String>,
+        error: String,
         mut last: VecDeque<String>,
         req: &BuildRequest,
         log: &BuildLog,
@@ -720,7 +734,6 @@ impl Inner {
                 req.memory_mb
             ));
         }
-        let error = error.unwrap_or_default();
         if error.contains("is not an allowed gateway source") {
             return failed(
                 "The \"# syntax\" line at the start of the Dockerfile names another image than \

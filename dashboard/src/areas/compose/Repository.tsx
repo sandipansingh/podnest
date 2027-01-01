@@ -5,7 +5,7 @@ import type { Connection, Project, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Account } from '../projects/NewApp'
 import type { Form } from '../projects/settings'
-import { connectedSource, gitSource } from '../projects/source'
+import { connectedSource, gitSource, isOverSsh } from '../projects/source'
 
 /** The fields that say which repository a Compose file comes from. */
 export const REPOSITORY = ['repo', 'branch', 'root_dir', 'path']
@@ -15,12 +15,21 @@ export function useGit(project: Project) {
   // Set when somebody comes back from connecting their GitHub.
   const search: { connection?: string } = useSearch({ strict: false })
   const [chosen, choose] = useState(search.connection ?? '')
+  const [written, write] = useState('')
   const connections = api.useQuery('get', '/connections', { params: { query: { limit: 100 } } })
   const usable = connections.data?.items.filter(
     (one) => one.kind === 'git' && one.team_id === project.team_id,
   )
   const connection = usable?.find((one) => one.id === chosen)
-  return { cameBack: search.connection !== undefined, usable: usable ?? [], connection, choose }
+  return {
+    cameBack: search.connection !== undefined,
+    usable: usable ?? [],
+    connection,
+    choose,
+    write,
+    /** Whether the address that somebody types needs a deploy key. */
+    overSsh: !connection && isOverSsh(gitSource(written)),
+  }
 }
 
 /** What the fields say, as the server wants it. */
@@ -43,7 +52,7 @@ type Props = {
 }
 
 export function Repository({ project, here, git, error }: Props) {
-  const { usable, connection, choose } = git
+  const { usable, connection, choose, write } = git
   const repos = api.useQuery(
     'get',
     '/connections/{id}/repos',
@@ -64,6 +73,7 @@ export function Repository({ project, here, git, error }: Props) {
         name="repo"
         required
         autoCapitalize="none"
+        onInput={(event) => write(event.currentTarget.value)}
         suggestions={repos.data?.items.map(({ name }) => name) ?? []}
         placeholder="https://github.com/owner/name"
         hint="An address, or owner/name for GitHub."

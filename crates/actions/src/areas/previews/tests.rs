@@ -15,6 +15,7 @@ use crate::{
         compose::{CreateCompose, Stack, StackSettings, Web},
         connections::CreateConnection,
         databases::{CreateDatabase, NewDatabase},
+        deploy_keys::{self, CreateDeployKey, DeleteDeployKey},
         deploys::{CreateDeploy, open_env},
         env_vars::{ConnectDatabase, CreateEnvVar, DatabasePart, FromStore},
         gate,
@@ -714,6 +715,34 @@ async fn a_branch_gets_a_copy_that_follows_the_app() {
         assert!(shop.push("fix/login", ONE).await);
         let (again, _, copy) = shop.one().await;
         assert_eq!((again.id, again.closed_at, &*copy.slug), (row.id, None, "web-git-fix-login"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_branch_of_an_app_with_a_deploy_key_uses_that_key() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut source = ChangeService::new(&shop.app);
+        let repo = Some("git@git.example:acme/shop.git".to_owned());
+        source.source = Some(SourceSpec { repo, ..SourceSpec::of(SourceKind::Git) });
+        shop.act(source).await;
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 3))).await;
+        let service_id = || shop.app.clone();
+        let made = shop.act(CreateDeployKey { service_id: service_id() }).await;
+        assert!(shop.push("fix/login", ONE).await);
+        let (_, _, copy) = shop.one().await;
+        let key = async |id: &str| deploy_keys::of(shop.cx.db.read(), id).await.unwrap();
+        let copied = key(&copy.id).await.unwrap();
+        assert_eq!(copied.public_key, made.public_key);
+        copied.private(&shop.cx, &copy.id).unwrap();
+        let own = CreateDeployKey { service_id: copy.id.clone() };
+        run(&shop.cx, &shop.team.owner, own).await.unwrap_err();
+
+        // Without it in the app, the next push takes it away here too.
+        shop.act(DeleteDeployKey { service_id: service_id() }).await;
+        assert!(shop.push("fix/login", TWO).await);
+        assert!(key(&copy.id).await.is_none());
     })
     .await;
 }

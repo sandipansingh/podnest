@@ -1516,13 +1516,13 @@ fn only_real_git_addresses_and_commits_are_fetched() {
             "-x@host:repo",
         ];
         for address in addresses {
-            let error = fetch(&address.into(), commit, dir.path(), Reach::new(true), &[])
+            let error = fetch(&Secret::from(address), commit, dir.path(), Reach::new(true), &[])
                 .await
                 .unwrap_err();
             assert_eq!(error.code(), "invalid", "{address}");
         }
         for commit in ["--upload-pack=id", "main", ""] {
-            let url = "https://example.com/a.git".into();
+            let url = Secret::from("https://example.com/a.git");
             assert_eq!(
                 fetch(&url, commit, dir.path(), Reach::new(true), &[]).await.unwrap_err().code(),
                 "invalid"
@@ -1591,7 +1591,7 @@ fn a_redirect_is_followed_only_where_the_address_itself_may_lead() {
                 "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\
                  Connection: close\r\n\r\n"
             );
-            let url = format!("http://{}/repo.git", answer_all(answer).await).into();
+            let url = Secret::from(format!("http://{}/repo.git", answer_all(answer).await));
             refused(newest(&url, None, Reach::new(true)).await).1
         };
         let all = redirect("0.0.0.0").await;
@@ -1743,7 +1743,7 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 fn other_teams_do_not_see_what_the_server_said() {
     run(async {
         let answer = "HTTP/1.1 418 Inside\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        let url = format!("http://{}/repo.git", answer_all(answer.into()).await).into();
+        let url = Secret::from(format!("http://{}/repo.git", answer_all(answer.into()).await));
         let (_, all) = refused(newest(&url, None, Reach::new(true)).await);
         assert!(all.contains("418"), "{all}");
         let (_, all) = refused(newest(&url, None, Reach::new(false)).await);
