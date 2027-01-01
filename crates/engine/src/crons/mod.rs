@@ -8,7 +8,7 @@ pub(crate) mod output;
 mod place;
 mod run;
 
-use podnest_actions::areas::crons::{OPEN, Owner, Schedule, enqueue, is_full};
+use podnest_actions::areas::crons::{OPEN, Owner, STOPPED, Schedule, enqueue, is_full};
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
@@ -137,6 +137,11 @@ struct Ended {
 impl Ended {
     fn failed() -> Self {
         Self { state: CronState::Failed, exit_code: None, message: None, output: None }
+    }
+
+    fn stopped(output: Option<String>) -> Self {
+        let message = Some(STOPPED.to_owned());
+        Self { state: CronState::Stopped, exit_code: None, message, output }
     }
 }
 

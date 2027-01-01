@@ -10,6 +10,7 @@ import {
   type Cron,
   type CronRun,
   isOpen,
+  mayStop,
   placeOf,
   REASONS,
   stateOf,
@@ -142,7 +143,7 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
       </div>
       <Problem error={run.error} />
       {open === 'change' && <CronForm at={at} cron={cron} close={() => setOpen(undefined)} />}
-      {open === 'runs' && <Runs at={at} cron={cron} />}
+      {open === 'runs' && <Runs at={at} cron={cron} mayChange={mayChange} />}
       {open === 'delete' && (
         <Confirm
           look="danger"
@@ -163,7 +164,9 @@ function Row({ at, cron, mayChange, maySeeRuns }: RowProps) {
   )
 }
 
-function Runs({ at, cron }: { at: At; cron: Cron }) {
+type RunsProps = { at: At; cron: Cron; mayChange: boolean }
+
+function Runs({ at, cron, mayChange }: RunsProps) {
   const runs = api.useQuery(
     'get',
     `${at.crons}/{item}/runs`,
@@ -179,7 +182,7 @@ function Runs({ at, cron }: { at: At; cron: Cron }) {
           ) : (
             <ul className="flex flex-col gap-3">
               {items.map((run) => (
-                <Run key={run.id} run={run} timeZone={cron.time_zone} />
+                <Run key={run.id} at={at} cron={cron} run={run} mayChange={mayChange} />
               ))}
             </ul>
           )
@@ -189,17 +192,51 @@ function Runs({ at, cron }: { at: At; cron: Cron }) {
   )
 }
 
-function Run({ run, timeZone }: { run: CronRun; timeZone: string }) {
+function Run({ at, cron, run, mayChange }: RunsProps & { run: CronRun }) {
+  const refresh = useRefresh()
+  const [asked, setAsked] = useState(false)
+  const stop = api.useMutation('post', `${at.crons}/{item}/runs/{run}/stop`, {
+    onSuccess: async () => {
+      setAsked(false)
+      await refresh()
+    },
+  })
   const { word, look } = stateOf(run)
   return (
     <li className="flex flex-col gap-2">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className={`rounded-sm px-2 py-0.5 ${look}`}>{word}</span>
-        <time dateTime={new Date(run.due_at).toISOString()}>{time(run.due_at, timeZone)}</time>
+        <time dateTime={new Date(run.due_at).toISOString()}>
+          {time(run.due_at, cron.time_zone)}
+        </time>
         <span className="text-muted">
           {[REASONS[run.reason], took(run)].filter(Boolean).join(' · ')}
         </span>
+        {mayChange && mayStop(run) && (
+          <Button
+            look="warn-soft"
+            aria-label={`Stop this run of ${cron.name}`}
+            onClick={() => setAsked(true)}
+          >
+            Stop
+          </Button>
+        )}
       </p>
+      {asked && mayStop(run) && (
+        <Confirm
+          look="warn"
+          title={`Stop this run of ${cron.name}?`}
+          action="Stop run"
+          pending={stop.isPending}
+          error={stop.error}
+          onConfirm={() =>
+            stop.mutate({ params: { path: { id: at.id, item: cron.id, run: run.id } } })
+          }
+          close={() => setAsked(false)}
+        >
+          <p>What it did until now stays. The job runs again at its next time.</p>
+        </Confirm>
+      )}
       {run.message && <p className="text-muted">{run.message}</p>}
       {run.output && (
         <details className="contain-inline-size">

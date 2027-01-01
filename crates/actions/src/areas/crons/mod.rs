@@ -40,7 +40,9 @@ pub const IN_DATABASE: &str = "databases.update";
 /// Whoever has it can do everything on a server. A role gets it from the first team only.
 pub const ON_SERVER: &str = "servers.run";
 /// The states of a run that has not ended.
-pub const OPEN: [CronState; 2] = [CronState::Waiting, CronState::Running];
+pub const OPEN: [CronState; 3] = [CronState::Waiting, CronState::Running, CronState::Stopping];
+/// What a run says that somebody stopped.
+pub const STOPPED: &str = "It was stopped by a person.";
 
 /// Runs of one job that may go on at once, with `overlap`. A server has room for 20 of all jobs.
 const MOST_AT_ONCE: u64 = 4;
@@ -150,6 +152,7 @@ pub trait Place: Send + Sync + 'static {
     const CHANGE: &'static str;
     const DELETE: &'static str;
     const RUN: &'static str;
+    const STOP: &'static str;
     /// The service and the server that a new job gets.
     fn ids(id: &str) -> (Option<&str>, Option<&str>);
     fn has(owner: &Owner) -> bool;
@@ -164,6 +167,7 @@ impl Place for InService {
     const CHANGE: &'static str = "crons.change";
     const DELETE: &'static str = "crons.delete";
     const RUN: &'static str = "crons.run";
+    const STOP: &'static str = "crons.stop";
 
     fn ids(id: &str) -> (Option<&str>, Option<&str>) {
         (Some(id), None)
@@ -180,6 +184,7 @@ impl Place for OnServer {
     const CHANGE: &'static str = "servers.crons.change";
     const DELETE: &'static str = "servers.crons.delete";
     const RUN: &'static str = "servers.crons.run";
+    const STOP: &'static str = "servers.crons.stop";
 
     fn ids(id: &str) -> (Option<&str>, Option<&str>) {
         (None, Some(id))
@@ -251,7 +256,7 @@ impl Owner {
         Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
     }
 
-    /// To delete a job or switch it off. That gives nobody a folder.
+    /// To delete a job, switch it off or stop a run. That gives nobody a folder.
     fn needs_to_stop(&self, cron_id: &str) -> Vec<(String, Target)> {
         let database = matches!(self, Self::Service(found)
             if found.service.kind == ServiceKind::Database);
@@ -526,12 +531,7 @@ impl<P: Place> Action for DeleteAt<P> {
             .filter(cron_runs::Column::State.is_in(OPEN))
             .all(&**tx)
             .await?;
-        jobs::Entity::update_many()
-            .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
-            .filter(jobs::Column::Id.is_in(open.into_iter().filter_map(|run| run.job_id)))
-            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
-            .exec(&**tx)
-            .await?;
+        cancel(tx, open.into_iter().filter_map(|run| run.job_id)).await?;
         crons::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         let args = json!({
             "id": row.id,
@@ -595,6 +595,99 @@ impl<P: Place> Action for RunAt<P> {
         let reason = "A command that ran cannot be taken back.".to_owned();
         Ok((Ref { id }, Undo::Impossible { reason }))
     }
+}
+
+/// Stops one run that waits or goes on. The job stays, and runs again at its next time.
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct StopAt<P> {
+    /// The run.
+    id: String,
+    #[serde(skip)]
+    place: PhantomData<P>,
+}
+
+pub type StopCron = StopAt<InService>;
+pub type StopServerCron = StopAt<OnServer>;
+
+impl<P: Place> StopAt<P> {
+    pub fn new(run_id: impl Into<String>) -> Self {
+        Self { id: run_id.into(), place: PhantomData }
+    }
+
+    async fn find(&self, tx: &WriteTx) -> Result<(cron_runs::Model, crons::Model, Owner)> {
+        let run = cron_runs::Entity::find_by_id(&self.id).one(&**tx).await?;
+        let run = run.ok_or_else(|| Error::not_found("run"))?;
+        let (cron, owner) = find::<P>(tx, &run.cron_id).await?;
+        Ok((run, cron, owner))
+    }
+}
+
+register_action!(StopCron);
+register_action!(StopServerCron);
+
+#[async_trait]
+impl<P: Place> Action for StopAt<P> {
+    const NAME: &'static str = P::STOP;
+    const PERMISSION: &'static str = P::PERMISSION;
+    /// A command that ends halfway can leave half of its work.
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let (_, cron, owner) = self.find(tx).await?;
+        Ok(owner.target(&cron.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let (_, cron, owner) = self.find(tx).await?;
+        Ok(owner.needs_to_stop(&cron.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let (run, cron, _) = self.find(tx).await?;
+        // Several runs of one job can go on at once.
+        let show = |state| json!({ "name": cron.name, "command": cron.command, "run": run.id, "state": state });
+        match run.state {
+            CronState::Waiting | CronState::Running => Ok(Change {
+                before: show(run.state),
+                after: show(CronState::Stopped),
+                warnings: vec!["What it did until now stays.".to_owned()],
+            }),
+            CronState::Stopping => Err(Error::conflict("It is being stopped already.")),
+            _ => Err(Error::conflict("This run is over already.")),
+        }
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let (run, _, _) = self.find(tx).await?;
+        let waits = run.state == CronState::Waiting;
+        let job_id = run.job_id.clone();
+        let mut run = run.into_active_model();
+        if waits {
+            // `engine` starts it only while it still waits, so it never runs now.
+            run.state = Set(CronState::Stopped);
+            run.finished_at = Set(Some(cx.clock.now_ms()));
+            run.message = Set(Some(STOPPED.to_owned()));
+            cancel(tx, job_id).await?;
+        } else {
+            run.state = Set(CronState::Stopping);
+        }
+        run.update(&**tx).await?;
+        let reason = "Run the job again instead.".to_owned();
+        Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+/// Cancels the jobs in the queue that belong to runs.
+async fn cancel(tx: &WriteTx, job_ids: impl IntoIterator<Item = String>) -> Result<()> {
+    jobs::Entity::update_many()
+        .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
+        .filter(jobs::Column::Id.is_in(job_ids))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .exec(&**tx)
+        .await?;
+    Ok(())
 }
 
 /// Saves a run together with its job, and returns the ID of the run. Only for `RunCron` and for
