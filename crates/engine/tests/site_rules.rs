@@ -658,7 +658,14 @@ while b"\r\n\r\n" not in said:
 print(said.split(b" ")[1].decode())
 for word in (b"one", b"two", b"three"):
     line.sendall(word)
-    print(line.recv(100).decode())
+    said = b""
+    # Caddy may pass on the first letter alone.
+    while len(said) < len(word):
+        more = line.recv(100)
+        if not more:
+            break
+        said += more
+    print(said.decode())
 "#;
 
 async fn a_socket_works(shop: &Shop<'_>) {

@@ -17,6 +17,8 @@ pub struct Config {
     pub apps_domain: Option<String>,
     /// Certificates from Caddy itself instead of a public authority, for tests and private networks.
     pub tls_internal: bool,
+    /// Off in API-only mode: then `web` sends no pages, only the API.
+    pub dashboard: bool,
 }
 
 impl Config {
@@ -48,6 +50,16 @@ impl Config {
                     return Err(Error::invalid(
                         "PODNEST_TLS",
                         "PODNEST_TLS must be public or internal.",
+                    ));
+                }
+            },
+            dashboard: match or("PODNEST_DASHBOARD", "on").as_str() {
+                "on" => true,
+                "off" => false,
+                _ => {
+                    return Err(Error::invalid(
+                        "PODNEST_DASHBOARD",
+                        "PODNEST_DASHBOARD must be on or off.",
                     ));
                 }
             },
@@ -84,6 +96,7 @@ impl fmt::Debug for Config {
             .field("dashboard_domain", &self.dashboard_domain)
             .field("apps_domain", &self.apps_domain)
             .field("tls_internal", &self.tls_internal)
+            .field("dashboard", &self.dashboard)
             .finish()
     }
 }
@@ -124,6 +137,17 @@ mod tests {
         assert!(tls("internal").unwrap().tls_internal);
         assert!(!tls("public").unwrap().tls_internal);
         assert!(tls("none").is_err());
+    }
+
+    #[test]
+    fn the_dashboard_can_be_left_out() {
+        let dashboard = |kind: &'static str| {
+            Config::from_vars(move |name| (name == "PODNEST_DASHBOARD").then(|| kind.into()))
+        };
+        assert!(Config::default().dashboard);
+        assert!(dashboard("on").unwrap().dashboard);
+        assert!(!dashboard("off").unwrap().dashboard);
+        assert!(dashboard("no").unwrap_err().public_message().contains("PODNEST_DASHBOARD"));
     }
 
     #[test]

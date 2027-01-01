@@ -590,6 +590,52 @@ SQL"#;
     .await;
 }
 
+/// The copy has two letters for each byte of it, and `megabytes` are then more than this database
+/// usually takes at once. With the memory `little`, Linux would end it in the middle of the restore.
+async fn a_large_row_comes_back(sample: &'static Sample, megabytes: u32, little: &str) {
+    both(|db| async move {
+        let shop = Shop::new(db, sample).await;
+        let memory = |size: &str| {
+            docker(&["update", "--memory", size, "--memory-swap", size, &shop.name]).unwrap();
+        };
+        memory("2g");
+        let client = format!(r#"MYSQL_PWD="$2" {} -u"$1" "$3" -Ne "$4""#, sample.engine);
+        let sql = |sql: &str| shop.client(&client, sql).unwrap();
+        sql(&format!(
+            "CREATE TABLE files (id int PRIMARY KEY, raw longblob);
+             INSERT INTO files VALUES (1, repeat(unhex(sha2('a', 512)), {megabytes} * 16384)), (2, 'b')"
+        ));
+        let state = || sql("SELECT id, length(raw), sha2(raw, 256) FROM files ORDER BY id");
+        let (before, made) = (state(), shop.backup().await);
+        sql("DELETE FROM files");
+        assert_eq!(shop.restore(&made.id).await, None);
+        assert_eq!(state(), before);
+
+        sql("DELETE FROM files WHERE id = 2");
+        memory(little);
+        let copy = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let (backups, stop) = (shop.backups(), CancellationToken::new());
+        let failed = backups.try_restore(&made.id, Some(&copy), None, false, &stop).await;
+        let failed = failed.unwrap_err();
+        let error = failed.error.public_message();
+        assert!(error.contains("too little memory"), "{error:.500}");
+        assert!(error.ends_with("Nothing was changed."), "{error:.500}");
+        assert!(failed.kept);
+        assert_eq!(sql("SELECT id FROM files"), "1");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_large_row_comes_back_to_mysql_or_nothing_changes() {
+    a_large_row_comes_back(&MYSQL, 40, "900m").await;
+}
+
+#[tokio::test]
+async fn a_large_row_comes_back_to_mariadb_or_nothing_changes() {
+    a_large_row_comes_back(&MARIADB, 12, "300m").await;
+}
+
 /// Some databases have the whole copy in the container and load it from there, also without engine.
 async fn crash_and_restore(given_up: bool) {
     both(|db| async move {

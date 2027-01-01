@@ -399,7 +399,8 @@
       },
       {
         "name": "API-only mode",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on a real server"
       },
       {
         "name": "Move an app between servers",

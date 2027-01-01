@@ -281,7 +281,9 @@ impl Action for UpgradeDatabase {
         input::limits(&limits)?;
         let mut now = spec(&service, &database, &self.volume_id, Secret::default(), None)?;
         now.version = to.clone();
-        input::engine(&database.engine)?.container(&now)?;
+        let engine = input::engine(&database.engine)?;
+        engine.container(&now)?;
+        input::image_fits(&*engine, &now, self.image.as_deref())?;
         Subject::find(&**tx, &self.id).await?.check_ready(&**tx).await?;
         let store = backups::store_of_team(&**tx, &self.store_id, &project.team_id).await?;
         if is_moving(&**tx, &self.id).await? {

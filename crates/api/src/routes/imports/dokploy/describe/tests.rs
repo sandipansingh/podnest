@@ -240,7 +240,8 @@ fn databases_keep_their_version_or_image() {
         ("mongo", "docker.io/library/mongo:8", Some("8"), None),
         ("redis", "redis", None, None),
         ("mysql", "", None, None),
-        ("postgres", "pgvector/pgvector:pg17", Some("pg17"), Some("pgvector/pgvector:pg17")),
+        ("postgres", "pgvector/pgvector:pg17", Some("17"), Some("pgvector/pgvector:pg17")),
+        ("postgres", "postgis/postgis:17-3.5", Some("17-3.5"), Some("postgis/postgis:17-3.5")),
         ("postgres", "r.example.com:5000/pg", None, Some("r.example.com:5000/pg")),
         ("postgres", "postgresql:1", Some("1"), Some("postgresql:1")),
     ] {
