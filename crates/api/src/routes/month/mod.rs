@@ -2,7 +2,7 @@
 //! It only reads what other parts saved. Uptime checks are kept for as long, so there is no older
 //! month.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use axum::{
     Json,
@@ -14,12 +14,15 @@ use podnest_db::{
     entities::{alerts, backups, deploys, services, uptime_checks, visitor_counts},
     kinds::{BackupReason, BackupState, DeployState, ServiceKind},
     sea_orm::{
-        ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-        sea_query::Expr,
+        ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+        QueryOrder, QuerySelect, sea_query::Expr,
     },
 };
 use serde::Serialize;
-use tokio::sync::Semaphore;
+use tokio::{
+    sync::{Semaphore, SemaphorePermit},
+    time::timeout,
+};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
@@ -27,12 +30,14 @@ use crate::{Answer, AppState, Caller, Places, Routes};
 
 const DAYS: i64 = 30;
 /// More do not fit on a page that somebody reads.
-const MOST_OUTAGES: usize = 50;
+const MOST_OUTAGES: u64 = 50;
 /// What a customer calls an outage. Other alerts are for the team.
 const OUTAGES: [&str; 2] = ["site.down", "app.crashing"];
 
 /// It reads many numbers, so only one at a time.
 static ONE: Semaphore = Semaphore::const_new(1);
+/// Who waits longer is told to try again, so that a large project does not hold up everybody.
+const LONGEST_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Month {
@@ -114,32 +119,18 @@ async fn read(
         .await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
 
-    let _place = ONE.acquire().await.internal()?;
+    let _turn = turn(&ONE, LONGEST_WAIT).await?;
     let checks = checks(state.cx.db.usage(), &ids, from).await?;
     let visits = visits(state.cx.db.usage(), &ids, from).await?;
     let on = request_logs::all_on(db).await?;
-    // A deploy that failed before it began has no other time than the one in its ID.
-    let recent = |id: &str| created_at_ms(id).is_some_and(|at| at >= from);
-    let deploys: Vec<(String, String, DeployState, Option<i64>)> = deploys::Entity::find()
-        .select_only()
-        .columns([
-            deploys::Column::Id,
-            deploys::Column::ServiceId,
-            deploys::Column::State,
-            deploys::Column::LiveAt,
-        ])
-        .filter(deploys::Column::ServiceId.is_in(&ids))
-        .into_tuple()
-        .all(db)
-        .await?;
-    let backups = backups::Entity::find()
-        .filter(backups::Column::ServiceId.is_in(&ids))
-        .filter(
-            backups::Column::Reason.is_not_in([BackupReason::BeforeRestore, BackupReason::Upload]),
-        )
-        .all(db)
-        .await?;
-    let backups: Vec<_> = backups.into_iter().filter(|row| recent(&row.id)).collect();
+    let mut deploys_of: HashMap<String, Vec<Deploy>> = HashMap::new();
+    for (id, service_id, state, live_at) in deploys(db, &ids, from).await? {
+        deploys_of.entry(service_id).or_default().push((id, state, live_at));
+    }
+    let mut backups_of: HashMap<String, Vec<Backup>> = HashMap::new();
+    for (id, service_id, state, verify_result) in backups(db, &ids, from).await? {
+        backups_of.entry(service_id).or_default().push((id, state, verify_result));
+    }
     let outages = alerts::Entity::find()
         .filter(alerts::Column::ServiceId.is_in(&ids))
         .filter(alerts::Column::Rule.is_in(OUTAGES))
@@ -147,23 +138,30 @@ async fn read(
             Condition::any()
                 .add(alerts::Column::ClosedAt.is_null())
                 .add(alerts::Column::ClosedAt.gte(from)),
-        )
-        .order_by_desc(alerts::Column::OpenedAt)
-        .all(db)
-        .await?;
+        );
+    let newest = outages.clone().order_by_desc(alerts::Column::OpenedAt).limit(MOST_OUTAGES + 1);
+    let newest = newest.all(db).await?;
+    // One that goes up and down all day has thousands.
+    let more_outages = match newest.len() as u64 > MOST_OUTAGES {
+        true => outages.count(db).await?.saturating_sub(MOST_OUTAGES) as usize,
+        false => 0,
+    };
 
     let names: HashMap<_, _> = rows.iter().map(|row| (row.id.clone(), row.name.clone())).collect();
     let services = rows.into_iter().filter_map(|row| {
         let place = places.get(&row.environment_id)?;
         let (days, all, failed) = checks.get(&row.id).copied().unwrap_or_default();
-        let of = || deploys.iter().filter(|(_, service_id, ..)| *service_id == row.id);
-        let worked = |backup: &backups::Model| {
-            backup.state == BackupState::Done && backup.verify_result.is_none()
+        let deploys = deploys_of.remove(&row.id).unwrap_or_default();
+        let went_live = |(.., live_at): &&Deploy| live_at.is_some_and(|at| at >= from);
+        // One that failed before it began has no other time than the one in its ID.
+        let failed_now = |(id, state, _): &&Deploy| {
+            *state == DeployState::Failed && created_at_ms(id).is_some_and(|at| at >= from)
         };
-        let own = || backups.iter().filter(|one| one.service_id.as_ref() == Some(&row.id));
-        let broken = |backup: &&backups::Model| {
-            backup.state == BackupState::Failed || backup.verify_result.is_some()
-        };
+        let backups = backups_of.remove(&row.id).unwrap_or_default();
+        let (broken, rest): (Vec<_>, Vec<_>) = backups
+            .into_iter()
+            .partition(|(_, state, broken)| *state == BackupState::Failed || broken.is_some());
+        let worked = || rest.iter().filter(|(_, state, _)| *state == BackupState::Done);
         let counted = |kind: &str| {
             let sum = visits.get(&(row.id.clone(), kind.to_owned())).copied();
             sum.or_else(|| on.contains(&row.id).then_some(0))
@@ -172,16 +170,11 @@ async fn read(
             environment_name: place.environment.name.clone(),
             uptime: (all > 0).then(|| ((all - failed) * 10_000 / all) as f64 / 100.0),
             checked_days: days,
-            deploys: of().filter(|(.., live_at)| live_at.is_some_and(|at| at >= from)).count(),
-            failed_deploys: of()
-                .filter(|(id, _, state, _)| *state == DeployState::Failed && recent(id))
-                .count(),
-            backups: own().filter(|one| worked(one)).count(),
-            failed_backups: own().filter(broken).count(),
-            last_backup_at: own()
-                .filter(|one| worked(one))
-                .filter_map(|one| created_at_ms(&one.id))
-                .max(),
+            deploys: deploys.iter().filter(went_live).count(),
+            failed_deploys: deploys.iter().filter(failed_now).count(),
+            backups: worked().count(),
+            failed_backups: broken.len(),
+            last_backup_at: worked().filter_map(|(id, ..)| created_at_ms(id)).max(),
             visitors: counted(VISITORS),
             views: counted(VIEWS),
             id: row.id,
@@ -190,7 +183,6 @@ async fn read(
         })
     });
     let services = services.collect();
-    let more_outages = outages.len().saturating_sub(MOST_OUTAGES);
     let outage = |alert: alerts::Model| {
         Some(Outage {
             service_name: names.get(alert.service_id.as_ref()?)?.clone(),
@@ -199,8 +191,57 @@ async fn read(
             until: alert.closed_at,
         })
     };
-    let outages = outages.into_iter().take(MOST_OUTAGES).filter_map(outage).collect();
+    let outages = newest.into_iter().take(MOST_OUTAGES as usize).filter_map(outage).collect();
     Ok(Json(Month { project_name, from, until, services, outages, more_outages }))
+}
+
+/// Waits for the place, but not for ever.
+async fn turn(places: &Semaphore, longest: Duration) -> Result<SemaphorePermit<'_>> {
+    let busy = |_| Error::conflict("Podnest is busy right now. Please try again in a moment.");
+    timeout(longest, places.acquire()).await.map_err(busy)?.internal()
+}
+
+/// The smallest ID of this moment. IDs begin with their time, so the database can compare them.
+fn first_id(prefix: &str, at_ms: i64) -> String {
+    const LETTERS: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
+    let time = (0..10).rev().map(|at| LETTERS[(at_ms >> (at * 5)) as usize & 31] as char);
+    format!("{prefix}_{}", time.collect::<String>())
+}
+
+/// ID, state and when it went live
+type Deploy = (String, DeployState, Option<i64>);
+/// ID, state and what is wrong with it
+type Backup = (String, BackupState, Option<String>);
+
+/// Those that began or went live since then. An old one goes live again when somebody goes back.
+async fn deploys(
+    db: &impl ConnectionTrait,
+    ids: &[String],
+    from: i64,
+) -> Result<Vec<(String, String, DeployState, Option<i64>)>> {
+    use deploys::Column::{Id, LiveAt, ServiceId, State};
+    let since = Condition::any().add(Id.gte(first_id("dep", from))).add(LiveAt.gte(from));
+    let rows = deploys::Entity::find()
+        .select_only()
+        .columns([Id, ServiceId, State, LiveAt])
+        .filter(ServiceId.is_in(ids))
+        .filter(since);
+    Ok(rows.into_tuple().all(db).await?)
+}
+
+async fn backups(
+    db: &impl ConnectionTrait,
+    ids: &[String],
+    from: i64,
+) -> Result<Vec<(String, String, BackupState, Option<String>)>> {
+    use backups::Column::{Id, Reason, ServiceId, State, VerifyResult};
+    let rows = backups::Entity::find()
+        .select_only()
+        .columns([Id, ServiceId, State, VerifyResult])
+        .filter(ServiceId.is_in(ids))
+        .filter(Id.gte(first_id("bkp", from)))
+        .filter(Reason.is_not_in([BackupReason::BeforeRestore, BackupReason::Upload]));
+    Ok(rows.into_tuple().all(db).await?)
 }
 
 /// For each service on how many days it was checked, how often, and how often it did not answer.
@@ -244,4 +285,31 @@ async fn visits(
         *sums.entry((row.service_id, row.kind)).or_default() += row.count;
     }
     Ok(sums)
+}
+
+#[cfg(test)]
+mod tests {
+    use podnest_core::new_id;
+
+    use super::*;
+
+    #[test]
+    fn the_first_id_of_a_moment_comes_before_all_others_of_it() {
+        let id = new_id("dep");
+        let at = created_at_ms(&id).unwrap();
+        assert!(first_id("dep", at) < id);
+        assert!(id < first_id("dep", at + 1));
+    }
+
+    #[tokio::test]
+    async fn who_waits_too_long_is_told_to_try_again() {
+        let places = Semaphore::new(1);
+        let first = turn(&places, Duration::from_millis(20)).await.unwrap();
+        assert!(matches!(
+            turn(&places, Duration::from_millis(20)).await,
+            Err(Error::Conflict { .. })
+        ));
+        drop(first);
+        drop(turn(&places, Duration::from_millis(20)).await.unwrap());
+    }
 }

@@ -16,6 +16,13 @@ use serde_json::{Value, json};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
+/// IDs begin with their time, and `new_id` always takes the real one.
+fn id_at(prefix: &str, at_ms: i64, number: i64) -> String {
+    const LETTERS: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
+    let time = (0..10).rev().map(|at| LETTERS[(at_ms >> (at * 5)) as usize & 31] as char);
+    format!("{prefix}_{}{number:016}", time.collect::<String>())
+}
+
 #[tokio::test]
 async fn one_page_tells_what_happened_in_a_project() {
     both(|db| async move {
@@ -39,13 +46,16 @@ async fn one_page_tells_what_happened_in_a_project() {
         let now = web.cx.clock.now_ms();
 
         let tx = web.cx.db.begin_write().await.unwrap();
-        for (number, state, live) in [
-            (1, DeployState::Ready, Some(now - 40 * DAY)),
-            (2, DeployState::Ready, Some(now - DAY)),
-            (3, DeployState::Failed, None),
+        for (number, made, state, live) in [
+            (1, now - 40 * DAY, DeployState::Ready, Some(now - 40 * DAY)),
+            (2, now - DAY, DeployState::Ready, Some(now - DAY)),
+            (3, now - DAY, DeployState::Failed, None),
+            (4, now - 40 * DAY, DeployState::Failed, None),
+            // Somebody went back to this old one.
+            (5, now - 50 * DAY, DeployState::Ready, Some(now - 3 * DAY)),
         ] {
             let deploy = deploys::ActiveModel {
-                id: Set(new_id("dep")),
+                id: Set(id_at("dep", made, number)),
                 service_id: Set(id.clone()),
                 number: Set(number),
                 state: Set(state),
@@ -66,14 +76,15 @@ async fn one_page_tells_what_happened_in_a_project() {
             settings_sealed: Set(String::new().into()),
         };
         store.insert(&*tx).await.unwrap();
-        for (state, reason, broken) in [
-            (BackupState::Done, BackupReason::Schedule, None),
-            (BackupState::Done, BackupReason::Schedule, Some("It is broken.")),
-            (BackupState::Failed, BackupReason::Schedule, None),
-            (BackupState::Done, BackupReason::BeforeRestore, None),
+        for (number, days, state, reason, broken) in [
+            (1, 3, BackupState::Done, BackupReason::Schedule, None),
+            (2, 2, BackupState::Done, BackupReason::Schedule, Some("It is broken.")),
+            (3, 2, BackupState::Failed, BackupReason::Schedule, None),
+            (4, 1, BackupState::Done, BackupReason::BeforeRestore, None),
+            (5, 31, BackupState::Done, BackupReason::Schedule, None),
         ] {
             let backup = backups::ActiveModel {
-                id: Set(new_id("bkp")),
+                id: Set(id_at("bkp", now - days * DAY, number)),
                 service_id: Set(Some(id.clone())),
                 store_id: Set("sto_1".into()),
                 state: Set(state),
@@ -135,9 +146,9 @@ async fn one_page_tells_what_happened_in_a_project() {
         let app = &month["services"][0];
         assert_eq!(app["name"], "Shop");
         assert_eq!(app["uptime"], 66.66);
-        assert_eq!((&app["deploys"], &app["failed_deploys"]), (&json!(1), &json!(1)));
+        assert_eq!((&app["deploys"], &app["failed_deploys"]), (&json!(2), &json!(1)));
         assert_eq!((&app["backups"], &app["failed_backups"]), (&json!(1), &json!(2)));
-        assert!(app["last_backup_at"].is_i64());
+        assert_eq!(app["last_backup_at"], now - 3 * DAY);
         assert_eq!((&app["visitors"], &app["views"]), (&json!(7), &json!(20)));
         // Nothing is known about this one, and it must not look like 0 or 100 percent.
         let worker = &month["services"][1];
@@ -145,6 +156,26 @@ async fn one_page_tells_what_happened_in_a_project() {
         let outages = month["outages"].as_array().unwrap();
         assert_eq!(outages.len(), 1, "{outages:?}");
         assert_eq!(outages[0]["from"], now - 2 * DAY);
+        assert_eq!(month["more_outages"], 0);
+
+        // One that goes up and down all day. Only the newest are named.
+        let many = (0..60).map(|number| alerts::ActiveModel {
+            id: Set(new_id("alr")),
+            team_id: Set(team.id.clone()),
+            service_id: Set(Some(id.clone())),
+            rule: Set("site.down".into()),
+            state: Set(AlertState::Closed),
+            opened_at: Set(now - number * 60_000),
+            closed_at: Set(Some(now - number * 60_000 + 30_000)),
+            ..Default::default()
+        });
+        let tx = web.cx.db.begin_write().await.unwrap();
+        alerts::Entity::insert_many(many).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let month = web.call(&owner, &line, Value::Null).await.is(200);
+        assert_eq!(month["outages"].as_array().unwrap().len(), 50);
+        assert_eq!(month["outages"][0]["from"], now);
+        assert_eq!(month["more_outages"], 11);
 
         web.call(&stranger, &line, Value::Null).await.is(404);
     })
