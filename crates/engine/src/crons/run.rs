@@ -8,7 +8,7 @@ use podnest_db::{
     entities::{cron_runs, crons},
     kinds::{CronReason, CronState},
     queue::{Job, JobKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, sea_query::Expr},
 };
 use tokio::{
     io::AsyncReadExt,
@@ -331,8 +331,16 @@ async fn asked_to_stop(engine: &Engine, run: &cron_runs::Model) {
 }
 
 pub(super) async fn is_stopping(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
-    let row = cron_runs::Entity::find_by_id(&run.id).one(engine.cx.db.read()).await?;
-    Ok(row.is_some_and(|row| row.state == CronState::Stopping))
+    Ok(state_of(engine, &run.id).await? == Some(CronState::Stopping))
+}
+
+/// Without its output, because this is asked every second. `None` if nobody knows this run.
+pub(super) async fn state_of(engine: &Engine, run_id: &str) -> Result<Option<CronState>> {
+    let state = cron_runs::Entity::find_by_id(run_id)
+        .select_only()
+        .column(cron_runs::Column::State)
+        .into_tuple();
+    Ok(state.one(engine.cx.db.read()).await?)
 }
 
 async fn goes_on(

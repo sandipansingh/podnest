@@ -85,22 +85,34 @@ pub(super) async fn list(
     let mut runs_visible = HashSet::new();
     let may_read: HashSet<_> = places.with(access, "logs.read", "service").into_iter().collect();
     let ids = items.iter().filter_map(|row| row.service_id.as_deref());
-    let found = services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
+    // Without the settings. Those of a Compose project can be large.
+    let found: Vec<(String, String, ServiceKind, String)> = services::Entity::find()
+        .select_only()
+        .columns([
+            services::Column::Id,
+            services::Column::Name,
+            services::Column::Kind,
+            services::Column::EnvironmentId,
+        ])
+        .filter(services::Column::Id.is_in(ids))
+        .into_tuple()
+        .all(db)
+        .await?;
     let mut of_service = HashMap::new();
-    for service in found {
-        let Some(place) = places.get(&service.environment_id) else { continue };
-        if may_read.contains(&service.environment_id) {
-            runs_visible.insert(service.id.clone());
+    for (id, name, kind, environment_id) in found {
+        let Some(place) = places.get(&environment_id) else { continue };
+        if may_read.contains(&environment_id) {
+            runs_visible.insert(id.clone());
         }
         let shown = CronService {
-            id: service.id.clone(),
-            name: service.name,
-            kind: service.kind,
+            id: id.clone(),
+            name,
+            kind,
             project_id: place.project.id.clone(),
             project_name: place.project.name.clone(),
             environment_name: place.environment.name.clone(),
         };
-        of_service.insert(service.id, shown);
+        of_service.insert(id, shown);
     }
     let ids = items.iter().filter_map(|row| row.server_id.as_deref());
     let found = servers::Entity::find().filter(servers::Column::Id.is_in(ids)).all(db).await?;
