@@ -28,8 +28,9 @@ export default function ForgotPassword() {
         {({ available }) =>
           !available ? (
             <p>
-              This Podnest does not send emails for new passwords. Ask whoever runs its server. They
-              can set a new one there with <code className="wrap-anywhere">podnest-admin</code>.
+              This Podnest does not send emails for new passwords. Ask its owner for a link. Whoever
+              runs the server can also set a new one there with{' '}
+              <code className="wrap-anywhere">podnest-admin</code>.
             </p>
           ) : sentTo ? (
             <>

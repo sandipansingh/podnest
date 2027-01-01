@@ -46,7 +46,11 @@ under **Sign-in**. A shorter time also counts for everybody who is signed in now
 
 ## If you cannot sign in
 
-The person who runs the server can help, from its terminal:
+The owner of the install can help somebody who is not an owner. In the team, under **People**, choose
+**Help to sign in** next to their name. Podnest then makes a link for a new password, or removes their
+two-factor codes and passkeys if they lost their phone.
+
+The person who runs the server can help everybody, from its terminal:
 
 ```sh
 sudo podnest-admin reset-password you@example.com

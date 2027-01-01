@@ -2166,6 +2166,40 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_PasswordLink": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "description": "The person's ID.",
+                "type": "string"
+              },
+              "url": {
+                "description": "Send it to the person. It is shown only this once, and works once, for a day",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_PreviewSettings": {
         "allOf": [
           {
@@ -13459,6 +13493,23 @@
         "required": [
           "challenge_id",
           "credential"
+        ],
+        "type": "object"
+      },
+      "PasswordLink": {
+        "properties": {
+          "id": {
+            "description": "The person's ID.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Send it to the person. It is shown only this once, and works once, for a day",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url"
         ],
         "type": "object"
       },
@@ -27439,6 +27490,172 @@
         "summary": "Send a test message",
         "x-podnest-action": "notifications.test",
         "x-podnest-permission": "notifications.update"
+      }
+    },
+    "/people/{user_id}/password-link": {
+      "post": {
+        "description": "For a person who forgot theirs, where Podnest sends no emails. It needs every right in the first\nteam and in each team of that person, and a sign-in from the last 10 minutes. It is refused for\nOwners, yourself included, and for accounts that a company manages.",
+        "operationId": "help_with_password",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_PasswordLink"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make a link with which someone chooses a new password",
+        "x-podnest-action": "people.password_link",
+        "x-podnest-permission": "members.update"
+      }
+    },
+    "/people/{user_id}/reset-two-factor": {
+      "post": {
+        "description": "They are signed out everywhere, and sign in with their password. It needs the same as\n`POST /people/{user_id}/password-link`.",
+        "operationId": "help_with_lost_phone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Switch off the two-factor codes and passkeys of someone who lost their phone",
+        "x-podnest-action": "people.reset_two_factor",
+        "x-podnest-permission": "members.update"
       }
     },
     "/plans": {

@@ -14,6 +14,7 @@ import { closeUndo } from '../../ui/undo'
 import { useProjects, useRefresh } from '../projects/data'
 import { useAllEnvironments, useInvites, useMembers, useRoles } from './data'
 import { GrantFields, readGrant } from './Grant'
+import { Help } from './Help'
 import { Face, Filter, FormWindow, IconButton, Named, OnlyOnce, Section, When } from './parts'
 import { byPerson, type Person } from './people'
 import { mayGive } from './permissions'
@@ -190,6 +191,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
   // Nobody changes someone who has more rights than they have themselves.
   const above = !role || !mayGive(me.data?.teams ?? [], role.permissions, place)
   const text = names.inWords(member)
+  const owns = person.roles.some(({ role_id }) => names.role(role_id)?.permissions.includes('*'))
 
   return (
     <>
@@ -215,6 +217,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
           onClick={() => setOpen('remove')}
         />
       )}
+      {first && !myself && !owns && can('*') && can('*', { team_id }) && <Help person={person} />}
       {open === 'add' && (
         <FormWindow
           title={`Give ${name} another role`}
