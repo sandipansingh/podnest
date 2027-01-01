@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { Building2, Fingerprint } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, type Ref, useState } from 'react'
 import { api, codeOf } from '../../api/client'
 import { Button, buttonLook, Field, Load, Problem, Submit } from '../../ui'
 import { focus } from '../../ui/fields'
@@ -112,6 +112,8 @@ function FirstStep({
       ) : (
         <Companies email={company} search={search} close={() => setCompany(undefined)} />
       )}
+      {/* The list below the email has it already. */}
+      {company === undefined && <CompanyButtons search={search} />}
       <Providers search={search} />
     </form>
   )
@@ -127,6 +129,31 @@ function Forgot() {
       className="-mt-1 self-start text-muted underline hover:text-text"
     >
       Forgot password?
+    </a>
+  )
+}
+
+/** The company logins that an owner shows to everybody. */
+function CompanyButtons({ search }: { search: string }) {
+  const buttons = api.useQuery('get', '/sso/buttons')
+  return buttons.data?.map((one) => <CompanyLink key={one.id} {...one} search={search} />)
+}
+
+function CompanyLink(props: {
+  id: string
+  name: string
+  search: string
+  ref?: Ref<HTMLAnchorElement>
+}) {
+  const { id, name, search, ref } = props
+  return (
+    <a
+      ref={ref}
+      href={`/api/v1/sso/${encodeURIComponent(id)}/start`}
+      onClick={() => keepNext(search)}
+      className={`${buttonLook('plain')} min-h-10 wrap-anywhere`}
+    >
+      Continue with {name}
     </a>
   )
 }
@@ -158,15 +185,13 @@ function Companies(props: { email: string; search: string; close: () => void }) 
               <output>There is no company login for {email}. Check the email.</output>
             )}
             {items.map(({ id, name }) => (
-              <a
+              <CompanyLink
                 key={id}
                 ref={items.length === 1 ? focus : undefined}
-                href={`/api/v1/sso/${encodeURIComponent(id)}/start`}
-                onClick={() => keepNext(search)}
-                className={`${buttonLook('plain')} min-h-10 wrap-anywhere`}
-              >
-                Continue with {name}
-              </a>
+                id={id}
+                name={name}
+                search={search}
+              />
             ))}
           </>
         )}

@@ -7,7 +7,7 @@ import type { PendingChange, PendingChanges as All, Project, Service } from '../
 import { Button, buttonLook, Problem } from '../../ui'
 import { List } from '../../ui/Table'
 import { Window } from '../../ui/Window'
-import { useStartDeploy, When } from '../deploys/parts'
+import { useApplyEnv, useStartDeploy, When } from '../deploys/parts'
 import { CHANGES, gapsOf, kindOf, lineOf, nameOf, noteOf, valueOf, whoOf } from './words'
 
 type Props = {
@@ -30,6 +30,7 @@ export function PendingChanges({ app, project, base }: Props) {
     { enabled: Boolean(app.live_deploy_id), refetchInterval: 10_000 },
   )
   const start = useStartDeploy()
+  const apply = useApplyEnv()
   const can = useCan()
   const all = app.live_deploy_id ? pending.data : undefined
   const line = all && lineOf(all, app)
@@ -37,15 +38,26 @@ export function PendingChanges({ app, project, base }: Props) {
 
   const mayDeploy =
     line.deploy && app.source && can('deploys.create', { ...app, team_id: project.team_id })
+  const busy = start.isPending || apply.isPending
+  const problem = <Problem error={apply.error ?? start.error} />
+  const params = { path: { id: app.id } }
   const deploy = mayDeploy && (
-    <Button
-      look="go-soft"
-      disabled={start.isPending}
-      onClick={() => start.mutate({ params: { path: { id: app.id } }, body: {} })}
-    >
-      <Rocket size={16} />
-      Deploy now
-    </Button>
+    <>
+      {all.without_build && !app.auto_deploy_paused_at && (
+        <Button
+          look="plain"
+          title="The same version starts again with the new env vars"
+          disabled={busy}
+          onClick={() => apply.mutate({ params })}
+        >
+          Apply without building
+        </Button>
+      )}
+      <Button look="go-soft" disabled={busy} onClick={() => start.mutate({ params, body: {} })}>
+        <Rocket size={16} />
+        Deploy now
+      </Button>
+    </>
   )
   return (
     <section
@@ -72,7 +84,7 @@ export function PendingChanges({ app, project, base }: Props) {
           {deploy}
         </div>
       </div>
-      {!open && <Problem error={start.error} />}
+      {!open && problem}
       {open && (
         <Window title={line.text} close={() => setOpen(false)} wide>
           <section
@@ -84,7 +96,7 @@ export function PendingChanges({ app, project, base }: Props) {
           >
             <Changes all={all} />
           </section>
-          <Problem error={start.error} />
+          {problem}
           <div className="flex justify-end gap-2">
             <Button look="plain" onClick={() => setOpen(false)}>
               Close

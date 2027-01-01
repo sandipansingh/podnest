@@ -50,6 +50,8 @@ const LASTS_MS: i64 = 10 * 60 * 1000;
 
 /// One address may stand for a whole office, but nobody needs more than this in 10 minutes.
 const MOST_STARTS: usize = 200;
+/// Many people stand behind the shared address. Each start can still cost a question to the provider.
+const MOST_SHARED_STARTS: usize = 5000;
 const MOST_ADDRESSES: usize = 10_000;
 
 /// When each address began, and how often since. Every start can ask the provider something, and
@@ -58,7 +60,10 @@ static STARTS: LazyLock<Mutex<HashMap<String, (i64, usize)>>> = LazyLock::new(Mu
 
 pub(super) fn may_start(visitor: &Visitor, now_ms: i64) -> bool {
     // Not known in tests.
-    let Some(address) = known(visitor).map(guard::counted_address) else { return true };
+    let Some(ip) = known(visitor) else { return true };
+    let shared = Some(ip) == guard::shared_address();
+    let (address, most) =
+        (guard::counted_address(ip), if shared { MOST_SHARED_STARTS } else { MOST_STARTS });
     let mut starts = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
     starts.retain(|_, (since, _)| now_ms < *since + LASTS_MS);
     if starts.len() >= MOST_ADDRESSES && !starts.contains_key(&address) {
@@ -67,7 +72,7 @@ pub(super) fn may_start(visitor: &Visitor, now_ms: i64) -> bool {
     }
     let (_, count) = starts.entry(address).or_insert((now_ms, 0));
     *count += 1;
-    *count <= MOST_STARTS
+    *count <= most
 }
 
 /// What the browser keeps while the person is at the provider's page. It is encrypted.

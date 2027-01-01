@@ -37,17 +37,17 @@ fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTa
         let door = settings.doors.get(&web.service).cloned();
         (&service.environment_id, door.unwrap_or_else(name))
     };
-    SiteTarget::App { environment_id: network.clone(), container, port: web.port }
+    SiteTarget::App { environment_id: network.clone(), container, port: web.port, https: web.https }
 }
 
 /// The other pages that answer a part of this one's address.
 fn below(service: &services::Model, live: &deploys::Model, webs: &[Web], main: &Web) -> Vec<Below> {
     let sharing = |web: &Web| {
         let shares = web.shares.as_ref().filter(|shares| shares.with(main))?;
-        let SiteTarget::App { container, port, .. } = target(service, live, web) else {
+        let SiteTarget::App { container, port, https, .. } = target(service, live, web) else {
             return None;
         };
-        Some(Below { path: web.path.clone(), strip: shares.strip, container, port })
+        Some(Below { path: web.path.clone(), strip: shares.strip, container, port, https })
     };
     webs.iter().filter_map(sharing).collect()
 }
@@ -199,17 +199,19 @@ pub(crate) async fn own_domains(
     Ok(sites)
 }
 
-/// The addresses below the apps domain. Every page has one, also if it has a domain too.
-pub(crate) async fn addresses(
+/// The addresses below the apps domain, or below the base domain of the project: `base` says which.
+/// Every page has one, also if it has a domain too.
+pub(crate) async fn addresses<'a>(
     engine: &Engine,
     server_id: &str,
     guards: &Guards,
+    base: impl Fn(&services::Model) -> Option<&'a str>,
 ) -> Result<Vec<Site>> {
-    let Some(apps_domain) = &engine.config.apps_domain else { return Ok(Vec::new()) };
     let mut sites = Vec::new();
     for (service, deploy) in seen_at(engine, server_id).await? {
+        let Some(domain) = base(&service) else { continue };
         let webs = pages(&deploy);
-        for (web, host) in webs.iter().zip(page_addresses(&service.slug, apps_domain, &webs)) {
+        for (web, host) in webs.iter().zip(page_addresses(&service.slug, domain, &webs)) {
             if let Some(host) = host {
                 let to = target(&service, &deploy, web);
                 let below = below(&service, &deploy, &webs, web);

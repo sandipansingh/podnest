@@ -8,6 +8,7 @@ export const area: Area = {
   path: '/security-holes',
   title: 'Security holes',
   nav: 'settings',
+  needs: { right: 'services.read', in: 'project' },
   group: 'This Podnest',
   icon: ShieldAlert,
   order: 61,

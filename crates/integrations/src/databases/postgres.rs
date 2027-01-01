@@ -120,7 +120,7 @@ SQL
 /// table: all of it belongs to the user of this database. Anything else that fails is an error.
 ///
 /// It runs as the database's user, because `psql` also runs programs that a file names.
-const IMPORT: &str = r#"
+pub(super) const IMPORT: &str = r#"
 set -e
 if [ "$(id -u)" = 0 ]; then exec su -s /bin/sh -c "$1" postgres import "$@"; fi
 user=$2 database=$3
@@ -175,6 +175,8 @@ if [ "$ended" != 0 ]; then tail -n 5 "$log" >&2; exit 1; fi
 filled() {
     sql -d "$1" -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        -- An index or a type is not listed as part of the extension that made it.
+        AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
         AND NOT EXISTS (SELECT FROM pg_depend d
             WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')"
 }

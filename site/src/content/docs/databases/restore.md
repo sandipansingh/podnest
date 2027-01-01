@@ -57,8 +57,15 @@ That is normal. Put the name of your file in place of `backup`:
 | libSQL | `.sql`, SQL text | `sqlite3 new.db < backup.sql` |
 | The files of an app or a Compose project | `.tar`, a folder for each volume | `tar -xf backup.tar` |
 
-Use programs of the same version as the database, or newer. A backup of one database inside a Compose
-project cannot be downloaded.
+Use programs of the same version as the database, or newer.
+
+From version 0.1.5-preview.11, you can also download a backup of one database inside a Compose project.
+If its server holds several databases, you get a `.zip` file with one dump for each. MySQL and MariaDB
+put them all into one `.sql.gz` file, which also creates them: `gunzip -c backup.sql.gz | mysql`. Accounts
+and their passwords are not in the file.
+
+A file of libSQL can hold kinds of data that only libSQL knows, such as vectors. `sqlite3` refuses
+those, so load such a file into libSQL.
 
 ## Go back with the database
 

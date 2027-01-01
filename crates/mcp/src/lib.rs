@@ -9,10 +9,12 @@
 //! adds to the API works at once.
 
 mod api;
+#[cfg(feature = "http")]
+mod http;
 mod operations;
 mod text;
 
-use std::sync::Arc;
+use std::{net::IpAddr, sync::Arc};
 
 use podnest_core::{OrInternal, Result, Secret};
 pub use rmcp::model::Tool;
@@ -76,7 +78,15 @@ pub struct Used {
 impl Server {
     /// `url` is the address of the dashboard. Refuses a key that is not made for an AI.
     pub async fn connect(url: &str, key: Secret) -> Result<Self> {
-        let api = Api::new(url, key)?;
+        Self::with(Api::new(url, key, None)?).await
+    }
+
+    /// For an AI app that reached Podnest itself. `from` is its address, for the history.
+    pub async fn connect_for(url: &str, key: Secret, from: IpAddr) -> Result<Self> {
+        Self::with(Api::new(url, key, Some(from))?).await
+    }
+
+    async fn with(api: Api) -> Result<Self> {
         let team_id = api.check_key().await?;
         let operations = Operations::new(api.description().await?);
         Ok(Self { api, operations, team_id })

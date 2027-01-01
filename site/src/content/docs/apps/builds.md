@@ -44,7 +44,19 @@ After a deploy, visitors see the new pages at once: for files that have a date b
 or `Expires`, Podnest tells browsers to ask each time whether they changed. To let browsers keep some
 for longer, send your own `Cache-Control` from the app.
 
-For a repository with several apps, set **Folder of the app**, such as `apps/web`.
+For a repository with several apps, set **Folder of the app**, such as `apps/web`. The build then gets
+only this folder.
+
+If the apps share packages, such as in a pnpm, npm, Yarn or Bun workspace, leave the folder empty and
+tell Podnest what to run instead:
+
+| Field | Example |
+|---|---|
+| **Build command** | `pnpm --filter web build` |
+| **Start command** | `pnpm --filter web start` |
+
+With a Dockerfile, leave the folder empty too and write its path, such as `apps/web/Dockerfile`. If
+the build misses a lock file above the folder, the build log says so.
 
 ## Where to build
 
@@ -105,6 +117,18 @@ not with **Build on GitHub**.
 
 **Patch** takes the text of a `git diff`, which changes the code before each build. Do not put
 secrets in it.
+
+## The Git folder
+
+A build does not see the folder `.git`. If your Dockerfile runs something like `git rev-parse HEAD`,
+switch on **Keep the Git folder for the build** in the app's settings.
+
+- It holds only the commit that is deployed: no earlier commits, no branches, no tags, and no address or
+  sign-in.
+- It is kept only for a Dockerfile, and only if the app is not in a folder of the repository.
+- `.dockerignore` must not name `.git`. If you copy all files into a folder that visitors can see, leave
+  `.git` out there, or everyone can read your code.
+- If you only need the ID of the commit, [use the env var](/docs/apps/env-vars/) instead.
 
 ## Limits
 

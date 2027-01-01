@@ -88,6 +88,10 @@ async fn the_version_page_shows_how_the_last_update_went() {
             "message": "It did not start.", "at": 1_798_668_000_000_i64,
         });
         assert_eq!(update().await, shown);
+        // Somebody installed it in a terminal since then.
+        let over = json!({ "state": "failed", "tried": env!("CARGO_PKG_VERSION"), "at": 1 });
+        std::fs::write(&file, over.to_string()).unwrap();
+        assert_eq!(update().await, Value::Null);
 
         std::fs::write(web.folder.path().join("update-request"), "latest\n").unwrap();
         assert_eq!(update().await["state"], "waiting");
@@ -138,6 +142,9 @@ async fn the_doctor_finds_what_is_wrong_and_says_what_to_do() {
         std::fs::write(web.folder.path().join("update-status.json"), failed.to_string()).unwrap();
         let update = finding(&web, &owner, "update").await;
         assert!(update["message"].as_str().unwrap().contains("It crashed."), "{update}");
+        let over = json!({ "state": "failed", "tried": env!("CARGO_PKG_VERSION") });
+        std::fs::write(web.folder.path().join("update-status.json"), over.to_string()).unwrap();
+        assert_eq!(finding(&web, &owner, "update").await["ok"], true);
 
         assert_eq!(finding(&web, &owner, "jobs").await["ok"], true);
         web.call(&owner, "POST /system/update", Value::Null).await.is(200);
@@ -291,7 +298,7 @@ async fn nobody_else_fixes_and_an_ai_must_wait() {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(key.clone()),
             team_id: Set(team.id.clone()),
-            user_id: Set(team.owner.id.clone()),
+            user_id: Set(Some(team.owner.id.clone())),
             name: Set("ai".to_owned()),
             token_hash: Set("not used".to_owned()),
             permissions: Set(Json(json!(["*"]))),

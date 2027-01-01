@@ -1,12 +1,20 @@
 mod common;
 
 use common::{Web, request};
-use podnest_actions::{LOCAL_SERVER, testing::Team};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::servers::{Credentials, SaveHostKey},
+    run,
+    testing::Team,
+};
 use podnest_api::guard;
 use podnest_db::{
     entities::{api_keys, jobs, servers, usage_samples},
     kinds::{JobKind, JobState},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, sea_query::Expr},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
+    },
     testing::both,
 };
 use serde_json::{Value, json};
@@ -115,6 +123,43 @@ async fn a_new_key_can_be_trusted() {
         web.call(&owner, &line, body.clone()).await.is(200);
         let local = format!("POST /servers/{LOCAL_SERVER}/trust-new-key");
         web.call(&owner, &local, body).await.fails(409, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_key_waits_and_its_private_half_is_never_shown() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (owner, member) = (web.session(&team.owner).await, web.session(&team.member).await);
+        let id = add(&web, &owner, Some(&team), "203.0.113.7").await;
+        let (line, read) = (format!("POST /servers/{id}/change-key"), format!("GET /servers/{id}"));
+        let body = json!({ "remove_old": true });
+        web.call(&owner, &line, body.clone()).await.fails(409, "conflict");
+        let tx = web.cx.db.begin_write().await.unwrap();
+        let online = servers::Entity::update_many()
+            .col_expr(servers::Column::Status, Expr::value("online"))
+            .filter(servers::Column::Id.eq(&id));
+        online.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        // Nobody knows the server's own key yet, and without that Podnest never signs in.
+        web.call(&owner, &line, body.clone()).await.fails(409, "conflict");
+        let host_key = Credentials::generate().unwrap().public_key;
+        let save = SaveHostKey { id: id.clone(), host_key };
+        run(&web.cx, &team.owner, save).await.unwrap();
+
+        web.call(&member, &line, body.clone()).await.fails(403, "forbidden");
+        let wrong = json!({ "remove_old": true, "private_key": "nonsense" });
+        web.call(&owner, &line, wrong).await.fails(400, "invalid");
+        let before = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(before["next_public_key"], Value::Null);
+        web.call(&owner, &line, body).await.is(200);
+        let now = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!((&now["public_key"], &now["checking"]), (&before["public_key"], &json!(true)));
+        assert!(now["next_public_key"].as_str().unwrap().starts_with("ssh-ed25519 "));
+        assert!(!now.to_string().contains("PRIVATE KEY"));
+        let local = format!("POST /servers/{LOCAL_SERVER}/change-key");
+        web.call(&owner, &local, json!({ "remove_old": false })).await.fails(409, "conflict");
     })
     .await;
 }

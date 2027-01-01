@@ -4,6 +4,7 @@
 //! volume without a name for it, which is deleted together with the container, and the database
 //! comes back empty.
 
+use podnest_actions::areas::databases::Misplaced;
 use podnest_core::{ContainerSpec, Error, Result};
 use podnest_integrations::databases::DatabaseEngine;
 
@@ -26,8 +27,12 @@ fn holder<'a>(folders: &'a Folders, name: &str) -> Option<&'a str> {
 fn version(folders: &Folders, name: &str) -> String {
     match folders.env.get(name) {
         Some(version) => format!("version {version}"),
-        None => "the version that its image has".to_owned(),
+        None => unknown(),
     }
+}
+
+fn unknown() -> String {
+    "the version that its image has".to_owned()
 }
 
 /// Fails if a new container would keep its data outside of the volume. Its image is on the server.
@@ -59,24 +64,38 @@ pub async fn check_new(
     )))
 }
 
-/// Fails if the data of a container would be deleted together with it. Any volume with a name stays: after
-/// going back to an earlier version, the tables already name the other one.
+/// Whether the data of a container would be deleted together with it, and then the main version of its
+/// image, as far as it says where the data is. Any volume with a name stays: after going back to an
+/// earlier version, the tables already name the other one. It only looks.
+pub async fn is_outside(
+    host: &dyn Host,
+    engine: &dyn DatabaseEngine,
+    container: &str,
+) -> Result<Option<Misplaced>> {
+    let Some([data, major]) = engine.says_data() else { return Ok(None) };
+    let Some(folders) = host.folders(container, &[data, major]).await? else { return Ok(None) };
+    if holder(&folders, data).is_some() {
+        return Ok(None);
+    }
+    let version = folders.env.get(major).filter(|_| folders.env.contains_key(data)).cloned();
+    Ok(Some(Misplaced { version }))
+}
+
+/// Fails if the data of a container would be deleted together with it.
 pub async fn check_old(
     host: &dyn Host,
     engine: &dyn DatabaseEngine,
     container: &str,
 ) -> Result<()> {
-    let Some([data, major]) = engine.says_data() else { return Ok(()) };
-    let Some(folders) = host.folders(container, &[data, major]).await? else { return Ok(()) };
-    if holder(&folders, data).is_some() {
+    let Some(Misplaced { version }) = is_outside(host, engine, container).await? else {
         return Ok(());
-    }
+    };
+    let version = version.map_or_else(unknown, |version| format!("version {version}"));
     Err(Error::conflict(format!(
         "The database was left as it is, because its data is not in its volume, and would be lost \
          with a new container. Its image keeps it in another folder than the version that is set \
-         here. Make a backup now, restore it into a new database with {} and the same image, \
-         and connect your apps to that one.",
-        version(&folders, major)
+         here. Make a backup now, restore it into a new database with {version} and the same image, \
+         and connect your apps to that one."
     )))
 }
 

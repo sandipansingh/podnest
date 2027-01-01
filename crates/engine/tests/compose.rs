@@ -728,6 +728,89 @@ services:
     });
 }
 
+#[test]
+fn copies_of_a_service_share_its_visitors() {
+    run(async {
+        let world = World::new().await;
+        let file = |text: &str, copies: u16| {
+            let serve = "mkdir -p /www; hostname > /www/who; echo $TEXT > /www/index.html; \
+                         exec httpd -f -h /www";
+            Secret::from(format!(
+                "services:\n  web:\n    image: busybox:1.37\n    init: true\n    expose: [80]\n    \
+                 environment: {{ TEXT: {text} }}\n    command: ['sh', '-c', {serve:?}]\n    \
+                 deploy: {{ replicas: {copies} }}\n  ask:\n    image: busybox:1.37\n    \
+                 command: sleep 1000\n  data:\n    image: busybox:1.37\n    command: sleep 1000\n    \
+                 volumes: [ '/data' ]\n    deploy: {{ replicas: 2 }}\n"
+            )
+            .replace("$TEXT", "$$TEXT"))
+        };
+        let mut stack = Stack::new("");
+        stack.compose = file("one", 3);
+        let shop = Shop::new(&world, "shop", stack).await;
+        let first = shop.works().await;
+        let log = world.log(&first.id).await.join("\n");
+        assert!(log.contains("web runs 3 times"), "{log}");
+        assert!(log.contains("data runs once, because it keeps data"), "{log}");
+        assert_eq!(first.settings.0["total_memory_mb"], json!(5 * 1024));
+        let names: Vec<_> = shop.states().await.into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["ask", "data", "web", "web.2", "web.3"]);
+        let all = async || {
+            let mut all = std::collections::BTreeSet::new();
+            for _ in 0..60 {
+                let (status, who) = shop.visit("/who").await;
+                assert_eq!(status, 200);
+                all.insert(who);
+            }
+            all.len()
+        };
+        assert_eq!(all().await, 3);
+        let inside = "for n in $(seq 30); do wget -qO- http://web/who; done | sort -u | wc -l";
+        assert_eq!(shop.sh("ask", inside).trim(), "3");
+
+        // One of them is gone, and comes back with the next repair.
+        docker(&["rm", "-f", &shop.container("web-copy-2")]);
+        assert_eq!(all().await, 2);
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(all().await, 3);
+
+        // An update loses no visitor, and all of the new ones get some.
+        shop.change(|change| change.compose = Some(file("two", 3))).await;
+        let done = Cell::new(false);
+        let visits = async {
+            let mut seen = Vec::new();
+            while !done.get() {
+                seen.push(shop.visit("/").await);
+                sleep(Duration::from_millis(20)).await;
+            }
+            seen
+        };
+        let (seen, second) = tokio::join!(visits, async {
+            let second = shop.works().await;
+            done.set(true);
+            second
+        });
+        assert!(seen.iter().all(|one| *one == ok("one") || *one == ok("two")), "{seen:?}");
+        assert_eq!((shop.visit("/").await, all().await), (ok("two"), 3));
+        docker(&["rm", "-f", &shop.container("web-copy-3")]);
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(all().await, 3);
+
+        // What did not change keeps running when there are more or fewer.
+        let web = shop.docker_id("web");
+        shop.change(|change| change.compose = Some(file("two", 4))).await;
+        shop.works().await;
+        assert_eq!((all().await, shop.docker_id("web")), (4, web.clone()));
+        shop.change(|change| change.compose = Some(file("two", 1))).await;
+        shop.works().await;
+        assert_eq!((all().await, shop.docker_id("web")), (1, web));
+
+        // Going back gives all copies again.
+        world.act(Rollback { deploy_id: second.id }).await;
+        world.finish().await;
+        assert_eq!(all().await, 3);
+    });
+}
+
 /// Another container asks the server at its address in Docker's network, so it is a stranger there.
 fn from_outside(port: u16) -> String {
     let gateway = "ip route | awk '/default/ { print $3 }'";
@@ -895,6 +978,30 @@ fn a_service_that_ends_well_runs_once() {
         shop.works().await;
         let policy = "{{.HostConfig.RestartPolicy.Name}}";
         assert_eq!(docker(&["inspect", "-f", policy, &shop.container("once")]), "unless-stopped");
+    });
+}
+
+#[test]
+fn a_known_task_has_no_copies() {
+    run(async {
+        let world = World::new().await;
+        let text = site("one");
+        let file = format!(
+            "{text}  once:\n    image: busybox:1.37\n    command: echo done\n    \
+             deploy: {{ replicas: 3 }}\n"
+        );
+        let shop = Shop::new(&world, "shop", Stack::new(file)).await;
+        shop.works().await;
+        // It may have been a server, so the first version runs all three.
+        assert_eq!(shop.states().await.len(), 4);
+
+        let second = shop.works().await;
+        let names: Vec<_> = shop.states().await.into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["once", "web"]);
+        let log = world.log(&second.id).await.join("\n");
+        assert!(log.contains("once runs once, because it is a task."), "{log}");
+        assert!(!log.contains("once runs 3 times"), "{log}");
+        assert_eq!(second.settings.0["total_memory_mb"], json!(2 * 1024));
     });
 }
 

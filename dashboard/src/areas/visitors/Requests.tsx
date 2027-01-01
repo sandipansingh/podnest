@@ -4,6 +4,8 @@ import type { RequestEntry, Service } from '../../api/schema'
 import { Button, Empty, Field, Load } from '../../ui'
 import { Select } from '../../ui/fields'
 import { clean } from '../logs/clean'
+import { range, TIMES } from '../old-logs/pages'
+import { Moment } from './Moment'
 
 const PAGE = 50
 
@@ -11,10 +13,14 @@ const PAGE = 50
 export function Requests({ app, on }: { app: Service; on: boolean }) {
   const [status, setStatus] = useState('')
   const [path, setPath] = useState('')
+  const [time, setTime] = useState({ choice: '', since: 0 })
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
   const query = {
     limit: PAGE,
     ...(status && { status: Number(status) }),
     ...(path && { path }),
+    ...range(time.choice || null, time.since, from, to),
   }
   const requests = api.useInfiniteQuery(
     'get',
@@ -45,6 +51,24 @@ export function Requests({ app, on }: { app: Service; on: boolean }) {
           value={path}
           onChange={(event) => setPath(event.target.value)}
         />
+        <Select
+          label="When"
+          value={time.choice}
+          onChange={(event) => setTime({ choice: event.target.value, since: Date.now() })}
+        >
+          <option value="">Any time</option>
+          {TIMES.map(([value, text]) => (
+            <option key={value} value={value}>
+              {text}
+            </option>
+          ))}
+        </Select>
+        {time.choice === 'own' && (
+          <div className="flex basis-full flex-wrap gap-2 motion-safe:animate-pop">
+            <Moment label="From" value={from} usual="00:00" max={to} change={setFrom} />
+            <Moment label="To" value={to} usual="23:59" min={from} change={setTo} />
+          </div>
+        )}
       </div>
       <Load query={requests}>
         {({ pages }) => {

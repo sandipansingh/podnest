@@ -14,6 +14,26 @@ the program on your computer.
 
 Then ask it something, such as "Which projects are on Podnest?"
 
+## AI apps that run elsewhere
+
+ChatGPT, claude.ai and other apps in the browser cannot start a program. They take an address instead.
+It is off at first.
+
+1. An Owner of the first team opens **AI tools** and switches on **Address for AI apps**.
+2. Add the address in the AI app as an MCP server or connector, such as
+   `https://podnest.example.com/mcp`. Leave fields for a client ID or secret empty.
+3. The AI app opens your dashboard. Look at the website that gets the access, choose what the app may
+   do, and press **Let it in**.
+
+The app gets a key for an AI under **API keys**. Delete that key to end its access.
+Switching the address off does not end it, because the key still works for the API.
+
+- The AI app must reach your dashboard over the internet, with a certificate that everybody trusts.
+- What the app reads goes to the company behind it.
+- An app that sends people back to another program, such as `cursor://`, cannot sign in this way. Use
+  `podnest mcp` there.
+- This was not yet tried with ChatGPT and claude.ai themselves, only with the official MCP library.
+
 ## What an AI may do
 
 A risky change waits until a person [approves it](/docs/teams/approvals/). The first team can allow

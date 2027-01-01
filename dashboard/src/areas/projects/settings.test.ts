@@ -25,6 +25,7 @@ const app: Service = {
     patch: null,
     start_command: null,
     before_live_command: null,
+    before_live_minutes: null,
     port: null,
     health_path: '/',
     health_timeout_seconds: 60,
@@ -88,6 +89,7 @@ test('only what changed is sent', () => {
   })
   expect(editOf(saving(true), form)).toEqual({ settings: { save_database: null } })
   expect(editOf(saving(false), form)).toBeUndefined()
+  expect(editOf(app, { ...form, https_inside: 'on' })).toEqual({ settings: { https_inside: true } })
   expect(editOf(app, { ...form, undo_on_errors: 'on' })).toEqual({
     settings: { undo_on_errors: true },
   })
@@ -97,7 +99,17 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, start_arguments: 'tunnel run' })).toEqual({
     settings: { start_arguments: 'tunnel run' },
   })
+  expect(editOf(app, { ...form, newest_build_only: 'on' })).toEqual({
+    settings: { newest_build_only: true },
+  })
+  expect(editOf(app, { ...form, keep_git: 'on' })).toEqual({ settings: { keep_git: true } })
   expect(editOf(app, { ...form, stop_first: 'on' })).toEqual({ settings: { stop_first: true } })
+  expect(editOf(app, { ...form, after_live_command: 'npm run warm' })).toEqual({
+    settings: { after_live_command: 'npm run warm' },
+  })
+  expect(editOf(app, { ...form, before_live_minutes: '180' })).toEqual({
+    settings: { before_live_minutes: 180 },
+  })
   expect(editOf(app, { ...form, before_live_command: 'npm run migrate' })).toEqual({
     settings: { before_live_command: 'npm run migrate' },
   })
@@ -249,6 +261,18 @@ test('the folders that deploy are one on each line', () => {
   expect(editOf({ ...app, source: every }, { ...git, watch_paths: '' })).toBeUndefined()
 })
 
+test('an app can be deployed only by hand, and keeps its rules for later', () => {
+  const tags = { ...app, source: { ...app.source!, tag_pattern: 'v*' } }
+  const hand = { ...form, deploy_on: 'hand' }
+  expect(editOf(tags, hand)).toEqual({ settings: { deploy_by_hand: true } })
+  const byHand = { ...tags, settings: { ...(app.settings as object), deploy_by_hand: true } }
+  expect(editOf(byHand, hand)).toBeUndefined()
+  expect(editOf(byHand, { ...form, deploy_on: 'tag', tag_pattern: 'v*' })).toEqual({
+    settings: { deploy_by_hand: null },
+  })
+  expect(editOf(byHand, form)).toBeUndefined()
+})
+
 test('tags deploy instead of commits, and back', () => {
   const tags = { ...app.source!, tag_pattern: 'v*' }
   expect(editOf(app, { ...form, deploy_on: 'tag', tag_pattern: 'v*' })).toEqual({ source: tags })
@@ -303,4 +327,13 @@ test('who can open an app stays as it is without its field', () => {
   expect(editOf(saved, form)).toBeUndefined()
   expect(editOf(saved, { ...form, reach: 'public' })).toEqual({ settings: { reach: 'public' } })
   expect(editOf(saved, { ...form, reach: 'private' })).toBeUndefined()
+})
+
+test('an app that only has scheduled jobs', () => {
+  const only = { reach: 'nobody', only_jobs: true }
+  expect(editOf(app, { ...form, reach: 'jobs' })).toEqual({ settings: only })
+  const saved = { ...app, settings: { ...(app.settings as object), ...only } }
+  expect(editOf(saved, { ...form, reach: 'jobs' })).toBeUndefined()
+  expect(editOf(saved, form)).toBeUndefined()
+  expect(editOf(saved, { ...form, reach: 'nobody' })).toEqual({ settings: { only_jobs: null } })
 })

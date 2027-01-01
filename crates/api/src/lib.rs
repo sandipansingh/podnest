@@ -38,13 +38,15 @@ pub fn app(cx: Cx, engine: EngineClient, config: &Config) -> (Router, OpenApi) {
     let (router, mut description) = api();
     routes::system::features::describe(&mut description, &cx.features);
     let text = as_text(&description);
+    let state = AppState::new(cx, engine, config);
+    let outside = routes::ai_address::outside(state.clone());
     let router = router
         .route("/openapi.json", packed::route(&text, "application/json"))
         .fallback(answer::unknown_address)
         .method_not_allowed_fallback(answer::wrong_method)
         .layer(middleware::from_fn(guard::same_site))
-        .with_state(AppState::new(cx, engine, config));
-    (Router::new().nest(BASE, router), description)
+        .with_state(state);
+    (Router::new().nest(BASE, router).merge(outside), description)
 }
 
 /// Only the description, for tests.

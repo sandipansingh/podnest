@@ -8,6 +8,7 @@ use podnest_actions::{
         deploy_keys,
         git::fits,
         previews::is_fork,
+        repo_ids,
         services::{BaseImage, Found, PrivateSubmodule, SourceSpec},
     },
     instance_team,
@@ -15,6 +16,7 @@ use podnest_actions::{
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
 use podnest_integrations::{
+    git::GitHost,
     network::Reach,
     registries::{ImageRegistry, Login, fit, login_for, registry_of},
 };
@@ -24,8 +26,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     build::{
-        Access, BuildRequest, Builder, Commit, LIMIT, Method, Repository, SshKey, commits, fetch,
-        host_key, is_on, newest, tags,
+        Access, BuildRequest, Builder, Commit, LIMIT, Method, Repository, SshKey, commits,
+        fetch_with, host_key, is_on, newest, tags,
     },
     git,
     host::{
@@ -230,6 +232,7 @@ pub async fn submodules(
     let mut addresses = vec![];
     for PrivateSubmodule { repo, connection_id } in named {
         let host = git::host(engine, &found.place.project.team_id, connection_id).await?;
+        same_repo(engine, found, &*host, connection_id, repo).await?;
         addresses.push(host.clone_url(repo).await.map_err(|error| match error {
             Error::NotFound { .. } => Error::invalid(
                 "submodules",
@@ -241,6 +244,17 @@ pub async fn submodules(
     Ok(addresses)
 }
 
+/// How the code is fetched.
+#[derive(Default)]
+pub struct Fetching<'a> {
+    /// This commit was deployed before, so nobody has to check that it is on the branch.
+    pub trusted: bool,
+    /// The submodules that a person allowed, with their sign-in.
+    pub private: &'a [Secret],
+    /// Leaves the folder `.git`.
+    pub keep_git: bool,
+}
+
 /// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not
 /// `trusted` must be on the service's branch, or have a tag that it follows. `private` are the
 /// addresses of `submodules`.
@@ -249,14 +263,15 @@ pub async fn get(
     found: &Found,
     source: &SourceSpec,
     commit: Option<&str>,
-    trusted: bool,
-    private: &[Secret],
+    way: Fetching<'_>,
     into: &Path,
 ) -> Result<Commit> {
+    let Fetching { trusted, private, keep_git } = way;
     // Git servers only give out whole ones.
     if commit.is_some_and(|commit| !matches!(commit.len(), 40 | 64)) {
         return Err(Error::invalid("commit_sha", "Please give the full ID of the commit."));
     }
+    is_known(engine, found, source).await?;
     let (url, reach) = (address(engine, found, source).await?, reach(engine, found).await?);
     let mut wanted = Commit::default();
     match commit {
@@ -285,7 +300,7 @@ pub async fn get(
             None => wanted = newest(&url, source.branch.as_deref(), reach).await?,
         },
     }
-    let got = fetch(&url, &wanted.id, into, reach, private).await?;
+    let got = fetch_with(&url, &wanted.id, into, reach, private, keep_git).await?;
     Ok(Commit { branch: wanted.branch, ..got })
 }
 
@@ -365,6 +380,53 @@ pub(crate) async fn address(
         }
         (SourceKind::Image | SourceKind::Upload | SourceKind::Inline, _) => Err(Error::NotBuiltYet),
     }
+}
+
+/// Call it before code is taken, because a name at a Git host can go to somebody else. Looking for new
+/// commits does without, or every look would cost the host's limit more questions.
+pub(crate) async fn is_known(engine: &Engine, found: &Found, source: &SourceSpec) -> Result<()> {
+    let (SourceKind::Git | SourceKind::Github, Some(id), Some(repo)) =
+        (source.kind, &source.connection_id, &source.repo)
+    else {
+        return Ok(());
+    };
+    let host = git::host(engine, &found.place.project.team_id, id).await?;
+    same_repo(engine, found, &*host, id, repo).await
+}
+
+/// Refuses a repository that only has the name of the one that the code came from so far.
+async fn same_repo(
+    engine: &Engine,
+    found: &Found,
+    host: &dyn GitHost,
+    connection_id: &str,
+    repo: &str,
+) -> Result<()> {
+    let service_id = &found.service.id;
+    let known = repo_ids::of(engine.cx.db.read(), service_id, connection_id, repo).await?;
+    let id = match (host.repo_id(repo).await, &known) {
+        (Ok(Some(id)), _) => id,
+        (Ok(None), _) => return Ok(()),
+        (Err(error), Some(_)) => return Err(error),
+        // Some tokens may read the code and nothing else. Reading the code says what is wrong.
+        (Err(error), None) => {
+            tracing::warn!("the ID of the repository {repo} is not known: {error}");
+            return Ok(());
+        }
+    };
+    let known = match known {
+        Some(known) => known,
+        None => repo_ids::remember(&engine.cx, service_id, connection_id, repo, &id).await?,
+    };
+    if known == id {
+        return Ok(());
+    }
+    let message = format!(
+        "{repo} is another repository than before. The old one was renamed or deleted, and this one \
+         has its name now. If you want to deploy this one, choose any other repository in the \
+         settings, save, and choose {repo} again."
+    );
+    Err(Error::invalid("source", message))
 }
 
 /// The key that a person made for this address. At the first use, it also remembers the key of the

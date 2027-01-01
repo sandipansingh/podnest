@@ -5,10 +5,12 @@
 
 mod address;
 mod all;
+mod apply_env;
 mod from_hook;
 mod hide;
 mod paused;
 mod power;
+mod power_all;
 pub mod turns;
 mod undo;
 
@@ -37,10 +39,10 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
-        deploy_times,
-        env_vars::{FromDatabase, FromStore, open},
+        deploy_times, deploy_waits,
+        env_vars::{FromDatabase, FromStore, maybe_sealed, open, uses_others},
         pending_changes, previews,
-        services::{Found, Reach, SourceSpec},
+        services::{AppSettings, Found, Reach, SourceSpec},
         teams::limits,
         volumes::{beside_folders, needs_for_version},
     },
@@ -49,11 +51,14 @@ use crate::{
 
 pub use address::{Addresses, WAKE, Waking, can_open, may_wake, must_sleep, wake};
 pub use all::{DeployAll, DeployedAll};
+pub use apply_env::{ApplyEnv, same_image_as};
+pub(crate) use from_hook::with_tag;
 pub use from_hook::{LetHookChoose, choosers, tag_of};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use paused::{holds, went_back};
 pub(super) use power::restart_later;
 pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
+pub use power_all::{StartAll, StopAll, SwitchedAll};
 pub use undo::{UNDO, UndoDeploy};
 
 /// Not over yet.
@@ -78,11 +83,25 @@ pub struct EnvValue {
     /// which it does again whenever it starts this version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database: Option<FromDatabase>,
+    /// What was typed, if it uses other env vars with `${{NAME}}`. `engine` puts their values into
+    /// `value`, and does it again when one of them is new.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "maybe_sealed")]
+    pub template: Option<Secret>,
+}
+
+impl EnvValue {
+    /// As a person wrote it.
+    pub(crate) fn typed(&self) -> &Secret {
+        self.template.as_ref().unwrap_or(&self.value)
+    }
 }
 
 fn yes() -> bool {
     true
 }
+
+/// The reason of a live version starts with this if only its command after going live failed.
+pub const AFTER_FAILED: &str = "The command after going live failed";
 
 /// Where an app listens if neither its settings nor its image say something else.
 pub const PORT: u16 = 8080;
@@ -90,6 +109,11 @@ pub const PORT: u16 = 8080;
 /// The port that a built deploy listens on.
 pub fn port(row: &deploys::Model) -> u16 {
     row.settings.0["port"].as_u64().and_then(|port| port.try_into().ok()).unwrap_or(PORT)
+}
+
+/// Whether the app of a deploy speaks only HTTPS at `port`.
+pub fn is_https(row: &deploys::Model) -> bool {
+    row.settings.0["https_inside"] == true
 }
 
 /// The env vars that a deploy was made with. Only for `engine`.
@@ -266,7 +290,7 @@ impl Action for CreateDeploy {
         queue::cancel_waiting(tx, &group).await?;
         deploys::Entity::update_many()
             .col_expr(deploys::Column::State, Expr::value(DeployState::Canceled))
-            .col_expr(deploys::Column::Reason, Expr::value("A newer deploy was started."))
+            .col_expr(deploys::Column::Reason, Expr::value(NEWER))
             .filter(deploys::Column::ServiceId.eq(&*self.service_id))
             .filter(
                 Condition::any().add(deploys::Column::State.eq(DeployState::Queued)).add(
@@ -301,12 +325,52 @@ impl Action for CreateDeploy {
         if self.no_cache {
             payload[NO_CACHE] = true.into();
         }
+        deploy_waits::apps::note(tx, &self.service_id, &mut payload).await?;
         if self.at_any_time || !deploy_times::hold(cx, tx, &found, &payload).await? {
+            // Not for one that waits itself, or nothing would go live meanwhile.
+            if self.trigger == DeployTrigger::Push && newest_build_only(&found.service)? {
+                stop_builds(tx, &group).await?;
+            }
             enqueue(cx, tx, &found, JobKind::Deploy, payload).await?;
         }
         let reason = "A deploy cannot be taken back. Go back to an earlier one instead.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
+}
+
+/// Why a deploy was skipped.
+const NEWER: &str = "A newer deploy was started.";
+
+fn newest_build_only(service: &podnest_db::entities::services::Model) -> Result<bool> {
+    Ok(service.kind == ServiceKind::App
+        && AppSettings::read(&service.settings.0)?.newest_build_only)
+}
+
+/// Stops the builds that an older push started. One that has its image is left alone: its command
+/// before going live may already change the database.
+async fn stop_builds(tx: &WriteTx, group: &str) -> Result<()> {
+    let running = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(group))
+        .filter(jobs::Column::State.eq(JobState::Running))
+        .all(&**tx)
+        .await?;
+    for job in running {
+        let Some(id) = job.payload.0["deploy_id"].as_str() else { continue };
+        let deploy = deploys::Entity::find_by_id(id).one(&**tx).await?;
+        if let Some(deploy) = deploy.filter(|deploy| {
+            deploy.state == DeployState::Building && deploy.trigger == DeployTrigger::Push
+        }) {
+            let mut deploy = deploy.into_active_model();
+            deploy.state = Set(DeployState::Canceled);
+            deploy.reason = Set(Some(NEWER.to_owned()));
+            deploy.update(&**tx).await?;
+            // A worker learns it with its next heartbeat, and stops.
+            let mut job = job.into_active_model();
+            job.state = Set(JobState::Canceled);
+            job.update(&**tx).await?;
+        }
+    }
+    Ok(())
 }
 
 /// The biggest upload that is accepted, gzipped.
@@ -639,12 +703,20 @@ pub fn switch_group(service_id: &str) -> String {
     format!("switch:{service_id}")
 }
 
+/// The handler and the start of the group of the job that looks whether an old version has finished
+/// its work. The payload holds the `deploy_id`.
+pub const ENDING: &str = "ending";
+
 /// In the job of a deploy.
 const NO_CACHE: &str = "no_cache";
 
 /// Whether a deploy was asked for without the build cache. Its first job says it, also when a later
 /// one goes on with it.
 pub async fn is_without_cache(db: &impl ConnectionTrait, deploy: &deploys::Model) -> Result<bool> {
+    Ok(jobs_of(db, deploy).await?.iter().any(|job| job.payload.0[NO_CACHE] == true))
+}
+
+async fn jobs_of(db: &impl ConnectionTrait, deploy: &deploys::Model) -> Result<Vec<jobs::Model>> {
     // IDs begin with their time, and the job is made after the deploy got its own.
     let since = deploy.id.split_once('_').map_or("", |(_, time)| time);
     let jobs = jobs::Entity::find()
@@ -652,9 +724,7 @@ pub async fn is_without_cache(db: &impl ConnectionTrait, deploy: &deploys::Model
         .filter(jobs::Column::Id.gte(format!("job_{since}")))
         .all(db)
         .await?;
-    Ok(jobs
-        .iter()
-        .any(|job| job.payload.0["deploy_id"] == *deploy.id && job.payload.0[NO_CACHE] == true))
+    Ok(jobs.into_iter().filter(|job| job.payload.0["deploy_id"] == *deploy.id).collect())
 }
 
 async fn enqueue(
@@ -706,8 +776,14 @@ pub(crate) async fn current_env(
     // First, so that what a person sets wins.
     if let Some(number) = previews::number_of(db, &found.service.environment_id).await? {
         let value = number.to_string().into();
-        let value =
-            EnvValue { value, build_time: true, secret: false, store: None, database: None };
+        let value = EnvValue {
+            value,
+            build_time: true,
+            secret: false,
+            store: None,
+            database: None,
+            template: None,
+        };
         env.insert(previews::NUMBER.to_owned(), value);
     }
     let fork = previews::is_fork(db, &found.service.id).await?;
@@ -736,12 +812,17 @@ pub(crate) async fn current_env(
             {
                 from.database_id = own;
             }
+            let store = FromStore::of(&var);
+            // What another system gives is not ours to read.
+            let is_typed = store.is_none() && database.is_none();
+            let template = (is_typed && uses_others(value.expose())).then(|| value.clone());
             let value = EnvValue {
                 value,
                 build_time: var.build_time,
                 secret: var.secret,
-                store: FromStore::of(&var),
+                store,
                 database,
+                template,
             };
             env.insert(var.name, value);
         }

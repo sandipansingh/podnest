@@ -11,7 +11,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -94,6 +94,7 @@ impl GitHub {
             tests: shop.host.tests.clone(),
             pulls: shop.host.pulls.clone(),
             deployments: git_host::Deployments::default(),
+            number: shop.host.number.clone(),
         };
         let code = Router::new().fallback(git_host::answer).with_state(code);
         let router = Router::new()
@@ -699,6 +700,24 @@ async fn watch(world: &World) {
     let mut checks = inventory::iter::<podnest_engine::work::Every>.into_iter();
     let check = checks.find(|check| check.name == "github_builds.watch").unwrap();
     (check.run)(world.engine.clone()).await.unwrap();
+}
+
+#[test]
+fn another_repository_of_the_same_name_does_not_build() {
+    run(async {
+        let world = world().await;
+        let shop = Shop::new(&world, "github").await;
+        let github = GitHub::start(&shop).await;
+        pushed(&shop, &shop.app.push_text("one")).await;
+        shop.host.number.store(1, Ordering::Relaxed);
+        let commit = shop.app.push_text("from somebody else");
+        shop.send(shop.message("main", &commit)).await;
+        world.finish().await;
+        let last = shop.deploys().await.pop().unwrap();
+        assert_eq!(last.state, DeployState::Failed);
+        assert!(last.reason.unwrap().contains("another repository"));
+        assert_eq!(github.started().len(), 1);
+    });
 }
 
 #[test]

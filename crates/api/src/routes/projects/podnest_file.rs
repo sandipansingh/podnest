@@ -164,6 +164,12 @@ pub struct FileCron {
     /// The user inside the container. Empty means that of the container.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Starts the command without a shell, in a fresh copy of the container.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_shell: bool,
+    /// Runs the command in a fresh copy of the container.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_copy: bool,
     #[serde(default)]
     pub overlap: bool,
     #[serde(default)]
@@ -251,6 +257,8 @@ async fn write_service(
         time_zone: row.time_zone,
         command: row.command,
         user: row.run_as,
+        no_shell: row.no_shell,
+        own_copy: row.own_copy,
         overlap: row.overlap,
         run_if_missed: row.run_if_missed,
         limit_minutes: row.limit_minutes,
@@ -271,7 +279,7 @@ async fn write_service(
     let without = site_rules::Shown { maintenance: false, login: None, ..rules.clone() };
     let any = without != site_rules::Shown::default();
     Ok(FileService {
-        password: rules.login.is_some(),
+        password: site_rules::login_of(db, id).await?.is_some(),
         site_rules: any.then_some(FileRules {
             pages,
             allow_ips,
@@ -453,6 +461,8 @@ fn read_service(service: FileService) -> Result<FoundService> {
     let cron = |cron: FileCron| CronSpec {
         time_zone: cron.time_zone,
         user: cron.user,
+        no_shell: cron.no_shell,
+        own_copy: cron.own_copy,
         overlap: cron.overlap,
         run_if_missed: cron.run_if_missed,
         limit_minutes: cron.limit_minutes,

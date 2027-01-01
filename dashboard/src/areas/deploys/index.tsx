@@ -6,6 +6,7 @@ export const area: Area = {
   path: '/deploys',
   title: 'Deploys',
   nav: 'main',
+  needs: { right: 'deploys.read', in: 'project' },
   icon: Rocket,
   order: 2,
   Component: lazy(() => import('./Deploys')),

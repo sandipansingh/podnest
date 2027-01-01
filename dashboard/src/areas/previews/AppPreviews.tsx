@@ -3,25 +3,30 @@ import { type FormEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Preview, Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Panel, Problem } from '../../ui'
+import { Button, Empty, Field, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { Check, Select, TextArea } from '../../ui/fields'
+import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { CommitId } from '../deploys/CommitId'
-import { isRunning } from '../deploys/words'
+import { ago, isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { PreviewData, Retry } from './PreviewData'
+import { PreviewVars } from './PreviewVars'
 import {
   canHear,
+  changedText,
+  endOf,
   isBranch,
   linesOf,
   liveData,
   MOST,
   nameOf,
+  ofImage,
   originOf,
   stateOf,
   thingOf,
   urlsOf,
 } from './preview'
+import { Window } from '../../ui/Window'
 
 const LOOKS = {
   live: 'bg-live-bg text-live',
@@ -51,6 +56,8 @@ export default function AppPreviews({ app, project }: { app: Service; project: P
             ) : (
               <PreviewData app={app} project={project} mayChange={mayChange} />
             )}
+            <PreviewVars app={app} project={project} />
+            <Refused app={app} />
             <List app={app} project={project} />
           </div>
         )
@@ -97,9 +104,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
   const change = api.useMutation('patch', '/services/{id}/previews/settings', {
     onSuccess: async (answer, { body }) => {
       setAsking(false)
-      const what = body.comments === undefined ? 'Previews' : 'Comments about previews'
-      const on = body.comments ?? body.on
-      offerUndo(`${what} of ${app.name} were switched ${on ? 'on' : 'off'}.`, answer)
+      offerUndo(changedText(app.name, body), answer)
       await refresh()
     },
   })
@@ -117,13 +122,13 @@ function Switch({ app, project }: { app: Service; project: Project }) {
         Previews of pull requests
       </h2>
       <Load query={settings}>
-        {({ on, comments, data }) => (
+        {({ on, comments, data, only_touched, label, any_base }) => (
           <Panel>
             <div className="flex flex-col items-start gap-3">
               <p>
                 <strong className="font-medium">{on ? 'On' : 'Off'}: </strong>
                 {on
-                  ? `each pull request gets its own copy of this ${thing}, at its own address.`
+                  ? `each pull request${label ? ` with the label ${label}` : ''} gets its own copy of this ${thing}, at its own address.`
                   : `pull requests get no copy of this ${thing}.`}
               </p>
               <ul className="list-disc pl-5 text-muted">
@@ -132,9 +137,19 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                   At most {MOST} previews run at once, those of branches too. {MOST} more from other
                   repositories can wait for an approval.
                 </li>
+                <li>
+                  With <code className="font-mono">[skip preview]</code> in its title, a pull
+                  request gets none.
+                </li>
                 <li>Previews count for the limits of the team and the project.</li>
               </ul>
-              {!hears && (
+              {!hears && ofImage(app.source) && (
+                <p className="text-muted">
+                  This app runs a finished image. Your CI job asks for each preview with a tag and
+                  the number of the pull request, or you make one below.
+                </p>
+              )}
+              {!hears && !ofImage(app.source) && (
                 <p className={on ? 'text-failed' : 'text-muted'}>
                   Podnest does not hear about pull requests of this {thing}. Its code has to come
                   from a{' '}
@@ -153,7 +168,54 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                   onChange={() => change.mutate({ ...here, body: { comments: !comments } })}
                 />
               )}
-              {Boolean(failed) && !asking && <Problem error={failed} />}
+              {on && hears && Boolean(app.source?.watch_paths?.length) && (
+                <Check
+                  label="Only for pull requests that change what this app watches"
+                  hint={`The others get no copy of this ${thing}. The folders are in its settings, under "Only if one of these changed".`}
+                  checked={only_touched}
+                  disabled={change.isPending || !may('services.update')}
+                  onChange={() => change.mutate({ ...here, body: { only_touched: !only_touched } })}
+                />
+              )}
+              {on && hears && (
+                <Check
+                  label="Also pull requests into other branches"
+                  hint={`Such as one into the branch of another pull request. Without it, only those into the branch of this ${thing} get a preview.`}
+                  checked={any_base}
+                  disabled={change.isPending || !may('services.update')}
+                  onChange={() => change.mutate({ ...here, body: { any_base: !any_base } })}
+                />
+              )}
+              {on && hears && (
+                <form
+                  key={label ?? ''}
+                  className="flex w-full max-w-120 flex-col items-start gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const form = new FormData(event.currentTarget)
+                    change.mutate({ ...here, body: { label: String(form.get('label')).trim() } })
+                  }}
+                >
+                  <div className="w-full">
+                    <Field
+                      label="Only with this label"
+                      name="label"
+                      defaultValue={label ?? ''}
+                      placeholder="Empty: every pull request"
+                      autoComplete="off"
+                      disabled={!may('services.update')}
+                      hint="A pull request gets its preview with the label, and loses it with the label. Works with GitHub, GitLab, Gitea and Forgejo."
+                      error={change.error}
+                    />
+                  </div>
+                  {may('services.update') && (
+                    <Button type="submit" look="plain" disabled={change.isPending}>
+                      Save label
+                    </Button>
+                  )}
+                </form>
+              )}
+              {Boolean(failed) && !asking && <Problem error={failed} fields={['label']} />}
               {may('services.update') && (on || hears) && (
                 <Button look={on ? 'warn-soft' : 'go-soft'} onClick={() => setAsking(true)}>
                   {on ? 'Switch previews off' : 'Switch previews on'}
@@ -182,14 +244,15 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                 ) : (
                   <>
                     <p>
-                      Everyone who can push to the repository can then run code with the env vars of
-                      this {thing}.{!data && ` ${liveData(app)}`}
+                      Everyone who can push to the repository can then run code with the env vars
+                      {app.kind === 'app' && !data && ' and config files'} of this {thing}.
+                      {!data && ` ${liveData(app)}`}
                     </p>
                     <p className="text-muted">
                       {!data &&
                         app.kind === 'app' &&
                         'To prevent it, choose a copy of the database below first. '}
-                      Pull requests from other repositories get no env vars, and wait for your
+                      Pull requests from other repositories get none of that, and wait for your
                       approval.
                     </p>
                   </>
@@ -342,6 +405,39 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
   )
 }
 
+/** Pull requests that got nothing although previews are on. Nobody would know why otherwise. */
+function Refused({ app }: { app: Service }) {
+  const settings = api.useQuery(
+    'get',
+    '/services/{id}/previews/settings',
+    { params: { path: { id: app.id } } },
+    { refetchInterval: 10_000 },
+  )
+  const refused = settings.data?.refused ?? []
+  if (refused.length === 0) return null
+  return (
+    <section aria-labelledby="previews-refused" className="flex flex-col gap-3">
+      <h2 id="previews-refused" className="font-medium">
+        Without a preview
+      </h2>
+      <Panel>
+        <ul className="flex flex-col gap-3">
+          {refused.map(({ pull_request, branch, title, reason, at }) => (
+            <li key={pull_request ?? branch} className="wrap-anywhere">
+              <span className="font-medium">{branch ?? `#${pull_request} ${title}`}</span>
+              <p className="text-failed">{reason}</p>
+              <p className="text-muted">
+                Last tried {ago(at, settings.dataUpdatedAt)}.
+                {!branch && ' Its next push tries again.'}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+    </section>
+  )
+}
+
 function List({ app, project }: { app: Service; project: Project }) {
   // There are never more open ones than fit on one page.
   const previews = api.useQuery(
@@ -351,11 +447,22 @@ function List({ app, project }: { app: Service; project: Project }) {
     { refetchInterval: 5_000 },
   )
   const may = useMay(app, project)
+  const mayMake = may('services.create') && may('deploys.create')
+  const [making, setMaking] = useState(false)
   return (
     <section aria-labelledby="previews-open" className="flex flex-col gap-3">
-      <h2 id="previews-open" className="font-medium">
-        Open previews
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="previews-open" className="font-medium">
+          Open previews
+        </h2>
+        {mayMake && (canHear(app.source) || ofImage(app.source)) && (
+          <Button look="plain" onClick={() => setMaking(true)}>
+            Make a preview
+          </Button>
+        )}
+      </div>
+      {making && !ofImage(app.source) && <Make app={app} close={() => setMaking(false)} />}
+      {making && ofImage(app.source) && <MakeOfImage app={app} close={() => setMaking(false)} />}
       <Load query={previews}>
         {({ items }) =>
           items.length === 0 ? (
@@ -377,6 +484,118 @@ function List({ app, project }: { app: Service; project: Project }) {
         }
       </Load>
     </section>
+  )
+}
+
+/** Asks for the preview of one branch, also while previews are off. */
+function Make({ app, close }: { app: Service; close: () => void }) {
+  const refresh = useRefresh()
+  const make = api.useMutation('post', '/services/{id}/previews', {
+    onSuccess: async (answer, { body }) => {
+      offerUndo(`The preview of ${body.branch} is on its way.`, answer)
+      await refresh()
+      close()
+    },
+  })
+  return (
+    <Window title="Make a preview of a branch" close={close}>
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const branch = String(new FormData(event.currentTarget).get('branch')).trim()
+          make.mutate({ params: { path: { id: app.id } }, body: { branch } })
+        }}
+      >
+        <Field
+          label="Branch"
+          name="branch"
+          required
+          ref={focus}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="feature/search"
+          hint="The preview follows each push until the branch is deleted or you remove it."
+          error={make.error}
+        />
+        <p className="text-muted">
+          The branch runs with the env vars of this {thingOf(app)}. {liveData(app)}
+        </p>
+        <Problem error={make.error} fields={['branch']} />
+        <div className="flex justify-end gap-2">
+          <Button look="quiet" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={make.isPending}>
+            Make it
+          </Button>
+        </div>
+      </form>
+    </Window>
+  )
+}
+
+/** Asks for the preview of an image that a CI job already pushed. */
+function MakeOfImage({ app, close }: { app: Service; close: () => void }) {
+  const refresh = useRefresh()
+  const make = api.useMutation('post', '/services/{id}/previews', {
+    onSuccess: async (answer, { body }) => {
+      offerUndo(`The preview of pull request ${body.pull_request} is on its way.`, answer)
+      await refresh()
+      close()
+    },
+  })
+  return (
+    <Window title="Make a preview of an image" close={close}>
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          const body = {
+            tag: String(form.get('tag')).trim(),
+            pull_request: Number(form.get('pull_request')),
+          }
+          make.mutate({ params: { path: { id: app.id } }, body })
+        }}
+      >
+        <Field
+          label="Tag of the image"
+          name="tag"
+          required
+          ref={focus}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="pr-12"
+          hint="Push the image first. It is the image of this app with another tag."
+          error={make.error}
+        />
+        <Field
+          label="Number of the pull request"
+          name="pull_request"
+          type="number"
+          min={1}
+          required
+          hint="It gives the preview its name and address. The same number again updates the preview."
+          error={make.error}
+        />
+        <p className="text-muted">
+          The image runs with the env vars of this app. {liveData(app)} The preview is removed after
+          14 days if nobody asks for it again.
+        </p>
+        <Problem error={make.error} fields={['tag', 'pull_request']} />
+        <div className="flex justify-end gap-2">
+          <Button look="quiet" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={make.isPending}>
+            Make it
+          </Button>
+        </div>
+      </form>
+    </Window>
   )
 }
 
@@ -402,7 +621,7 @@ function Row({ preview, of, projectId, mayApprove, mayRemove }: RowProps) {
   ).data?.items[0]
   const state = stateOf(preview, newest)
   const name = nameOf(preview)
-  const facts = [originOf(preview), !isBranch(preview) && preview.branch]
+  const facts = [originOf(preview), !isBranch(preview) && preview.branch, endOf(preview)]
     .filter(Boolean)
     .join(' · ')
 
@@ -423,7 +642,13 @@ function Row({ preview, of, projectId, mayApprove, mayRemove }: RowProps) {
             </Link>
           </h3>
           <p className="text-muted wrap-anywhere">
-            {facts || preview.title || 'Branch'} · <CommitId of={preview} />
+            {facts || preview.title || 'Branch'}
+            {preview.commit_sha && (
+              <>
+                {' Â· '}
+                <CommitId of={preview} />
+              </>
+            )}
           </p>
           {urlsOf(preview).map((url) => (
             <a
@@ -558,8 +783,8 @@ function Remove({ preview, close }: { preview: Preview; close: () => void }) {
     >
       <p>
         Its address stops, and what it saved is deleted. You cannot undo this. The{' '}
-        {isBranch(preview) ? 'branch itself stays' : 'pull request itself stays open'}, and the next
-        push to it makes a new preview.
+        {isBranch(preview) ? 'branch itself stays' : 'pull request itself stays open'}, and the next{' '}
+        {preview.tag ? 'call for it' : 'push to it'} makes a new preview.
       </p>
     </Confirm>
   )

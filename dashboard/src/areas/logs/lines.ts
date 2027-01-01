@@ -98,6 +98,24 @@ export class LogLines {
     this.#changed()
   }
 
+  /** Forgets all lines but not the filter, because the log comes again from further back. */
+  restart() {
+    this.#kept = []
+    this.#keptSize = 0
+    this.#waiting = []
+    this.#waitingSize = 0
+    this.#gap = false
+    this.#known = undefined
+    this.#oldest = -Infinity
+    this.#newest = -Infinity
+    this.shown = []
+    this.shownDropped = 0
+    this.dropped = 0
+    this.paused = false
+    this.sources = []
+    this.#changed()
+  }
+
   filter(filter: Filter) {
     this.#filter = { ...filter, search: filter.search.toLowerCase() }
     this.shown = this.#kept.filter((line) => this.#fits(line))

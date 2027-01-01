@@ -6,6 +6,7 @@ export const area: Area = {
   path: '/ci-runners',
   title: 'GitHub runners',
   nav: 'settings',
+  needs: { right: 'ci_runners.update', in: 'team' },
   group: 'This Podnest',
   icon: CirclePlay,
   order: 65,

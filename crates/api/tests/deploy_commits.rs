@@ -74,6 +74,9 @@ async fn open_preview(web: &Web, owner: &str, app: &str, connection: &str) {
         author: None,
         from_repo: None,
         changed_at: None,
+        labels: None,
+        relabeled: false,
+        main: None,
     };
     let system = Actor::system("git");
     previews::received(&web.cx, &system, &row.unwrap().unwrap(), &pull).await.unwrap();

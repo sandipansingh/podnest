@@ -376,9 +376,24 @@ impl Action for RemoveMember {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let before = find(tx, &self.id).await?.describe(tx).await?;
+        let member = find(tx, &self.id).await?;
+        let keys = api_keys::Entity::find()
+            .filter(api_keys::Column::TeamId.eq(&*member.team_id))
+            .filter(api_keys::Column::UserId.eq(&*member.user_id))
+            .all(&**tx)
+            .await?;
+        let names: Vec<_> = keys.into_iter().map(|key| key.name).collect();
+        let keys = match names.is_empty() {
+            true => "They have no API keys of this team. Keys of the team itself stay.".to_owned(),
+            false => format!(
+                "With their last role here, their API keys of this team are deleted, and what uses \
+                 them stops: {}. Keys of the team itself stay.",
+                names.join(", ")
+            ),
+        };
         // An invite does not save who sent it, so a person has to look.
         let warnings = vec![
-            "With their last role here, their API keys of this team are deleted.".to_owned(),
+            keys,
             "Invites that they sent to others still work. Check the open invites.".to_owned(),
         ];
         Ok(Change { before, after: Value::Null, warnings })

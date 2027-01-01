@@ -3,7 +3,7 @@ import { CloudOff, type LucideIcon, RotateCw, TriangleAlert } from 'lucide-react
 import type { ReactNode } from 'react'
 import { Button, buttonLook, Screen } from '.'
 import { Logo, useTitle } from './branding'
-import { reasonOf } from './lost'
+import { loadAgain, reasonOf } from './lost'
 
 const LOST = 'This page did not load'
 const BROKEN = 'This page stopped working'
@@ -61,7 +61,7 @@ function What({ error, title }: { error: unknown; title?: ReactNode }) {
         )}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => window.location.reload()}>
+        <Button onClick={() => void loadAgain()}>
           <RotateCw size={16} />
           Try again
         </Button>

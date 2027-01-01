@@ -12,8 +12,9 @@ import { Tile } from '../../ui/Tile'
 import { Window } from '../../ui/Window'
 import { ChangeConnection, DeleteConnection } from './ChangeConnection'
 import { type Team, useConnections, useTeams } from './data'
-import { type Group, groupsOf, messagesOf, providerOf, statusOf } from './form'
+import { canTest, type Group, groupsOf, messagesOf, providerOf, statusOf } from './form'
 import { NewConnection } from './NewConnection'
+import { TestConnection } from './TestConnection'
 
 export default function Connections() {
   const [adding, setAdding] = useState(false)
@@ -73,7 +74,10 @@ function Accounts({ connections, groups, teams, empty }: AccountsProps) {
   const can = useCan()
   const now = useNow()
   const [text, find] = useState('')
-  const [open, setOpen] = useState<{ what: 'change' | 'delete'; connection: Connection }>()
+  const [open, setOpen] = useState<{
+    what: 'test' | 'change' | 'delete'
+    connection: Connection
+  }>()
   const close = () => setOpen(undefined)
   const nameOf = ({ kind, provider }: Connection) =>
     providerOf(groups, kind, provider)?.name ?? provider
@@ -139,6 +143,15 @@ function Accounts({ connections, groups, teams, empty }: AccountsProps) {
         ]}
         actions={(connection) => (
           <>
+            {canTest(connection.kind) && (
+              <Button
+                look="plain"
+                aria-label={`Test ${connection.name}`}
+                onClick={() => setOpen({ what: 'test', connection })}
+              >
+                Test
+              </Button>
+            )}
             {can('connections.update', { team_id: connection.team_id }) && (
               <Button
                 look="plain"
@@ -160,6 +173,7 @@ function Accounts({ connections, groups, teams, empty }: AccountsProps) {
           </>
         )}
       />
+      {open?.what === 'test' && <TestConnection connection={open.connection} close={close} />}
       {open?.what === 'change' && (
         <Window title={`Change ${open.connection.name}`} close={close}>
           <ChangeConnection connection={open.connection} groups={groups} close={close} />

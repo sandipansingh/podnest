@@ -146,6 +146,26 @@ export function restoreProblem(backup: Backup): string | undefined {
   return undefined
 }
 
+/** Whether it can be stopped. The copy from before a restore or an update is a part of that work. */
+export const canBeStopped = ({ state, reason }: Pick<Backup, 'state' | 'reason'>) =>
+  (state === 'queued' || state === 'running') &&
+  (reason === 'schedule' || reason === 'manual' || reason === 'before_deploy')
+
+/** What happens if it is stopped. */
+export function stopLines(
+  { reason }: Pick<Backup, 'reason'>,
+  source: Pick<Source, 'name' | 'kind' | 'part'> | undefined,
+): string[] {
+  const offline = source && !source.part && !['database', 'podnest'].includes(source.kind)
+  return [
+    'What was copied so far is removed. Older backups stay.',
+    ...(offline ? [`If ${source.name} is offline for it, it runs again after a few seconds.`] : []),
+    ...(reason === 'before_deploy'
+      ? ['The deploy that waits for it fails, and the live version stays.']
+      : []),
+  ]
+}
+
 /** Whether a check of this backup can start now. It needs what the backup was made from. */
 export const canBeChecked = (backup: Backup, service: Pick<Source, 'name'> | undefined) =>
   backup.state === 'done' && !isOpen(backup.check) && service !== undefined

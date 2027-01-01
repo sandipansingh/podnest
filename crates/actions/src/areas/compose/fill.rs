@@ -10,7 +10,7 @@ const DEEPEST: usize = 20;
 
 /// Fills in the variables of a text. A `$` that starts none stays as it is.
 pub fn fill(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String> {
-    fill_at(text, &Values { env, empty: &|_| () }, 0)
+    fill_at(text, &Values { env, empty: &|_| (), must: true }, 0)
 }
 
 /// Adds the variables that become empty without a word, because they have neither a value nor
@@ -24,13 +24,29 @@ pub(super) fn add_missing(
         missing.borrow_mut().insert(name.to_owned());
     };
     // A mistake in the text is told where the text is used.
-    let _ = fill_at(text, &Values { env, empty: &empty }, 0);
+    let _ = fill_at(text, &Values { env, empty: &empty, must: true }, 0);
+}
+
+/// The variables that a file needs but has no value for, also those with `${NAME:?why}`. One with
+/// another text for that case, as in `${NAME:-2g}`, needs none.
+pub(super) fn needed(text: &str, env: &dyn Fn(&str) -> Option<String>) -> BTreeSet<String> {
+    let needed = RefCell::new(BTreeSet::new());
+    let empty = |name: &str| {
+        needed.borrow_mut().insert(name.to_owned());
+    };
+    // Line by line, because a mistake in one, such as in a comment, says nothing about the others.
+    for line in text.lines() {
+        let _ = fill_at(line, &Values { env, empty: &empty, must: false }, 0);
+    }
+    needed.into_inner()
 }
 
 struct Values<'a> {
     env: &'a dyn Fn(&str) -> Option<String>,
     /// Hears of each variable without a value.
     empty: &'a dyn Fn(&str),
+    /// Whether `${NAME:?why}` without a value is a mistake.
+    must: bool,
 }
 
 impl Values<'_> {
@@ -116,6 +132,7 @@ fn braces(text: &str, env: &Values, depth: usize) -> Result<String> {
         (Some('-' | '?'), Some(value)) => Ok(value),
         (Some('-'), None) | (Some('+'), Some(_)) => fill_at(word, env, depth + 1),
         (Some('+'), None) => Ok(String::new()),
+        (Some('?'), None) if !env.must => Ok(env.or_empty(name)),
         (Some('?'), None) => {
             let why = fill_at(word, env, depth + 1)?;
             let why = if why.is_empty() { String::new() } else { format!(" ({why})") };

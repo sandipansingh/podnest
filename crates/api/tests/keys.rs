@@ -3,7 +3,7 @@ mod common;
 use std::time::Duration;
 
 use common::{Reply, Web, request};
-use podnest_actions::{Actor, ROLE_MEMBER, testing::Team};
+use podnest_actions::{Actor, ROLE_MEMBER, ROLE_OWNER, testing::Team};
 use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
@@ -59,7 +59,7 @@ async fn a_key_is_shown_once_and_only_its_hash_is_kept() {
 
         let saved = row(&db, &id).await.unwrap();
         assert_eq!(saved.token_hash, guard::hash_token(&token));
-        assert_eq!(saved.user_id, team.owner.id);
+        assert_eq!(saved.user_id.as_ref(), Some(&team.owner.id));
 
         for line in [format!("GET /api-keys/{id}"), "GET /api-keys".into()] {
             let answer = web.call(&owner, &line, Value::Null).await;
@@ -390,6 +390,133 @@ async fn a_key_is_useless_when_its_person_leaves_or_is_disabled() {
         // Nor can they touch the team through the key they once had.
         let edit = json!({ "name": "Still here" });
         web.call(&admin, &format!("PATCH /api-keys/{key_id}"), edit).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_key_of_the_team_goes_on_without_its_maker() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let other = Team::add(&web.cx, "other").await;
+        change_member(&db, &team.admin, members::Column::RoleId, ROLE_OWNER).await;
+        let (maker, owner) = (web.fresh_session(&team.admin).await, web.session(&team.owner).await);
+        let project = json!({ "team_id": team.id, "name": "Shop" });
+        let project = web.call(&owner, "POST /projects", project).await.is(200)["id"].clone();
+        let new = json!({
+            "team_id": team.id, "name": "Terraform", "permissions": ["projects.read"],
+        });
+        let plan = web.call(&maker, "POST /api-keys/for-team?plan=true", new.clone()).await.is(200);
+        assert!(plan["change"]["warnings"][0].as_str().unwrap().contains("goes on working"));
+        let made = web.call(&maker, "POST /api-keys/for-team", new).await.is(200);
+        let (id, token) = (made["id"].as_str().unwrap(), made["token"].as_str().unwrap());
+        assert_eq!(row(&db, id).await.unwrap().user_id, None);
+
+        // Its maker leaves, and the account is deleted.
+        let tx = db.begin_write().await.unwrap();
+        users::Entity::delete_by_id(&team.admin.id).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let seen = web.with_key(token, "GET /projects", Value::Null).await.is(200);
+        assert_eq!(seen["items"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            web.with_key(token, "GET /api-keys/current", Value::Null).await.is(200)["id"],
+            id
+        );
+
+        // It does only what it was given, in its team, and nothing that needs a person.
+        let path = format!("/projects/{}", project.as_str().unwrap());
+        let edit = json!({ "name": "New" });
+        web.with_key(token, &format!("PATCH {path}"), edit).await.fails(403, "forbidden");
+        web.with_key(token, "GET /me", Value::Null).await.fails(409, "conflict");
+        let theirs = json!({ "team_id": other.id, "name": "Theirs" });
+        let others = web.session(&other.owner).await;
+        let theirs = web.call(&others, "POST /projects", theirs).await.is(200)["id"].clone();
+        let theirs = format!("GET /projects/{}", theirs.as_str().unwrap());
+        web.with_key(token, &theirs, Value::Null).await.fails(404, "not_found");
+
+        // Everybody who reads keys sees whose it is. Nobody changes it, and an Owner deletes it.
+        let one = format!("/api-keys/{id}");
+        let shown = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
+        assert_eq!(shown["user_id"], Value::Null);
+        let more = json!({ "permissions": ["*"] });
+        web.call(&owner, &format!("PATCH {one}"), more).await.fails(409, "conflict");
+        let member = web.session(&team.member).await;
+        let delete = format!("DELETE {one}");
+        web.call(&member, &delete, Value::Null).await.fails(403, "forbidden");
+        web.call(&others, &delete, Value::Null).await.fails(404, "not_found");
+        web.call(&owner, &delete, Value::Null).await.is(200);
+        web.with_key(token, "GET /projects", Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_an_owner_who_just_signed_in_makes_a_key_of_the_team() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let other = Team::add(&web.cx, "other").await;
+        let line = "POST /api-keys/for-team";
+        let new = |more: Value| {
+            let mut new = json!({ "team_id": team.id, "name": "CI", "permissions": ["*"] });
+            new.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            new
+        };
+        let plain = || new(json!({}));
+        for (person, status, code) in [
+            (&team.admin, 403, "forbidden"),
+            (&team.member, 403, "forbidden"),
+            (&other.owner, 404, "not_found"),
+        ] {
+            let session = web.fresh_session(person).await;
+            web.call(&session, line, plain()).await.fails(status, code);
+        }
+        let old = web.session(&team.owner).await;
+        web.call(&old, line, plain()).await.fails(403, "sign_in_again");
+
+        let owner = web.fresh_session(&team.owner).await;
+        let theirs = web.session(&other.owner).await;
+        let project = json!({ "team_id": other.id, "name": "Theirs" });
+        let project = web.call(&theirs, "POST /projects", project).await.is(200)["id"].clone();
+        let foreign = new(json!({ "project_id": project }));
+        web.call(&owner, line, foreign).await.fails(404, "not_found");
+        let over = new(json!({ "expires_at": 1 }));
+        web.call(&owner, line, over).await.fails(400, "invalid");
+
+        // Not even one that may do everything makes another, or a team that nobody owns.
+        let made = web.call(&owner, line, plain()).await.is(200);
+        let token = made["token"].as_str().unwrap();
+        web.with_key(token, line, plain()).await.fails(409, "conflict");
+        let key = json!({ "team_id": team.id, "name": "x", "permissions": ["*"] });
+        web.with_key(token, "POST /api-keys", key).await.fails(409, "conflict");
+        let message = web.with_key(token, "POST /teams", json!({ "name": "New" })).await;
+        assert!(message.fails(409, "conflict").contains("belongs to no person"));
+
+        // The time ends it like any other.
+        let end = web.cx.clock.now_ms() + 1000;
+        let short = web.call(&owner, line, new(json!({ "expires_at": end }))).await.is(200);
+        let short = short["token"].as_str().unwrap();
+        web.with_key(short, "GET /projects", Value::Null).await.is(200);
+        team.clock.advance(Duration::from_secs(2));
+        web.with_key(short, "GET /projects", Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn who_removes_somebody_sees_which_keys_stop() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let member = web.session(&team.member).await;
+        let key =
+            json!({ "team_id": team.id, "name": "Deploys", "permissions": ["projects.read"] });
+        web.call(&member, "POST /api-keys", key).await.is(200);
+        let rows = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        let id = rows.one(db.read()).await.unwrap().unwrap().id;
+        let owner = web.session(&team.owner).await;
+        let plan = format!("DELETE /members/{id}?plan=true");
+        let plan = web.call(&owner, &plan, Value::Null).await.is(200);
+        let warning = plan["change"]["warnings"][0].as_str().unwrap();
+        assert!(warning.contains("what uses them stops: Deploys."), "{warning}");
     })
     .await;
 }

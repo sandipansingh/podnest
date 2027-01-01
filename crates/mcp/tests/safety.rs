@@ -121,6 +121,24 @@ async fn live_logs_end_by_themselves_and_keep_the_newest_lines() {
 }
 
 #[tokio::test]
+async fn a_log_that_says_hello_and_takes_two_seconds_still_comes() {
+    let live = get(async || {
+        let text = stream::iter([Ok::<_, Infallible>(":\n\n".to_owned())])
+            .chain(stream::once(async {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                Ok("data: {\"text\":\"from another server\"}\n\n".to_owned())
+            }))
+            .chain(stream::pending());
+        ([("content-type", "text/event-stream")], Body::from_stream(text))
+    });
+    let routes = Router::new().route("/things/{id}/logs", live);
+    let ai = Ai::connect(&serve(stand_in(routes, paths())).await, "pod_test").await;
+    let logs =
+        ai.ok("read", json!({ "operation": "GET /things/{id}/logs", "path": { "id": "x" } })).await;
+    assert!(logs.contains("from another server"), "{logs}");
+}
+
+#[tokio::test]
 async fn an_answer_that_is_too_long_is_cut_and_says_so() {
     let long = get(async || Json(json!({ "text": "ä".repeat(3_000_000) })));
     let some = get(async || Json(json!({ "text": "ä".repeat(100_000) })));

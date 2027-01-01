@@ -6,6 +6,7 @@ pub mod cloud;
 #[cfg(test)]
 mod cloud_tests;
 mod credentials;
+mod new_key;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +43,7 @@ use crate::{
 
 use credentials::check_fingerprint;
 pub use credentials::{Credentials, fingerprint};
+pub use new_key::{ChangeServerKey, KeyStep, NextKey, OldKey, SaveKeyStep, Tried};
 
 /// Added or changed, but Podnest has not connected to it since.
 pub const WAITING: &str = "waiting";

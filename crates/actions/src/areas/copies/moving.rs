@@ -55,7 +55,9 @@ impl Action for ChangeEnvironment {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let (Found { service, place: from }, to) = self.places(tx).await?;
+        let (found, to) = self.places(tx).await?;
+        let opens = visitor_access::warning_of_move(tx, &found, &to).await?;
+        let Found { service, place: from } = found;
         same_team(&from, &to)?;
         not_a_preview(&from)?;
         not_a_preview(&to)?;
@@ -89,7 +91,7 @@ impl Action for ChangeEnvironment {
         refuse_any_deploy(&**tx, &service.id, message).await?;
         refuse_while_going_back(&**tx, &service.id).await?;
         refuse_connected(tx, &service).await?;
-        let mut warnings = Vec::new();
+        let mut warnings: Vec<String> = opens.into_iter().collect();
         if service.live_deploy_id.is_some() {
             warnings.push("It does not answer for a moment, while it starts again.".to_owned());
         }

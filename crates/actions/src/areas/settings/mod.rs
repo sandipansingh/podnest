@@ -34,6 +34,8 @@ const KNOWN: &[(&str, Kind)] = &[
     // The risky actions an AI may do without approval. Each action says itself whether it can be
     // on this list. Whoever shows it should say that a deleted database is gone after 7 days.
     ("mcp.allowed_actions", Kind::AiActions),
+    // Whether AI apps that run elsewhere can sign in and use the address /mcp. Off when missing.
+    ("mcp.by_address", Kind::Switch),
     // Whether the /metrics page for Prometheus answers. Off when missing.
     ("metrics.enabled", Kind::Switch),
     // Whether usage of servers and services is measured. Off when missing.

@@ -133,7 +133,7 @@ pub fn tag_of(image: &str) -> Option<&str> {
 }
 
 /// The same image with another tag. The name of the image always stays.
-pub(super) fn with_tag(source: &SourceSpec, tag: &str) -> Result<SourceSpec> {
+pub(crate) fn with_tag(source: &SourceSpec, tag: &str) -> Result<SourceSpec> {
     let image = source.repo.as_deref().filter(|_| source.kind == SourceKind::Image);
     let Some(image) = image else {
         return Err(Error::invalid("tag", "Only an app that runs a finished image has a tag."));

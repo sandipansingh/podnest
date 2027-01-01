@@ -13,6 +13,7 @@ import { useCheck, useRefreshServers } from './data'
 
 import { editOf } from './server'
 import { mayChange, mayRemove } from './tabs'
+import { ChangeKey } from './ChangeKey'
 
 export default function ServerSettings({ server }: { server: ServerDetails }) {
   const can = useCan()
@@ -23,6 +24,7 @@ export default function ServerSettings({ server }: { server: ServerDetails }) {
   return (
     <div className="flex max-w-4xl flex-col gap-8">
       {change && <Edit key={JSON.stringify(saved)} server={server} />}
+      {change && server.fingerprint && <ChangeKey server={server} />}
       {change && server.fingerprint && <NewKey server={server} />}
       {mayRemove(can, server) && (
         <Section title="Remove">

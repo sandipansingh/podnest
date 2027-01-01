@@ -9,10 +9,12 @@
 
 use std::{
     io,
+    pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
+    task::{Context, Poll},
     time::Duration,
 };
 
@@ -20,7 +22,7 @@ use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use podnest_core::{ContainerCommand, Error, Result};
 use tokio::{
-    io::{copy, sink},
+    io::{AsyncRead, ReadBuf, copy, sink},
     time::{Instant, sleep},
 };
 use tokio_util::io::{ReaderStream, StreamReader};
@@ -123,6 +125,40 @@ pub(super) fn counted_to_end(data: BoxRead, moved: Arc<AtomicU64>) -> BoxRead {
     });
     let data = ReaderStream::with_capacity(counted(data, moved), 64 * 1024);
     Box::pin(StreamReader::new(data.chain(end)))
+}
+
+/// Lets go of the data when it is dropped, whoever still holds its reader.
+pub(super) struct Held(Arc<Mutex<Option<BoxRead>>>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let data = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        drop(data);
+    }
+}
+
+struct Loose(Arc<Mutex<Option<BoxRead>>>);
+
+impl AsyncRead for Loose {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match &mut *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(data) => data.as_mut().poll_read(cx, buffer),
+            // Never like an end, or half a file would look like a whole one.
+            None => Poll::Ready(Err(io::Error::other("The work with this data was ended."))),
+        }
+    }
+}
+
+/// The connection to a place that does not answer can keep its reader for minutes after the work
+/// was ended. Docker does not remove a container while somebody may still read from it, and an app
+/// waits for that.
+pub(super) fn held(data: BoxRead) -> (BoxRead, Held) {
+    let data = Arc::new(Mutex::new(Some(data)));
+    (Box::pin(Loose(data.clone())), Held(data))
 }
 
 /// Returns when neither the data nor the container did anything between two looks, or between more

@@ -139,6 +139,10 @@ pub(super) fn helper(name: String, service: &services::Model) -> ContainerSpec {
     }
 }
 
+fn helper_of(service_id: &str) -> String {
+    format!("backup-{service_id}")
+}
+
 /// As Docker knows them.
 fn names(volumes: &[volumes::Model]) -> Vec<String> {
     volumes.iter().map(|row| row.id.clone()).collect()
@@ -275,6 +279,22 @@ impl Backups<'_> {
         }
     }
 
+    /// Lets a service run again whose copy was dropped halfway, without `Copying::end`.
+    pub(super) async fn end_rest(&self, row: &backups::Model) -> Result<()> {
+        let Some(id) = &row.service_id else { return Ok(()) };
+        let service = self.service(id).await?;
+        if !is_of_files(row, &service) {
+            return Ok(());
+        }
+        // Other work uses a helper with the same name, but only with the lock.
+        let lock = compose::lock_soon(id).await?;
+        let host = self.engine.host(&service.server_id).await?;
+        let removed = host.remove(&helper_of(id)).await;
+        drop(lock);
+        self.wake(id).await?;
+        removed
+    }
+
     /// Puts the files of a backup in place of those in the volumes. Call `wake` afterwards.
     pub(super) async fn load_project(&self, service_id: &str, data: BoxRead) -> Result<()> {
         let (contents, files) = Contents::read(data).await?;
@@ -385,7 +405,7 @@ impl Resting {
                 (SERVICE.to_owned(), id.clone()),
                 (COMPOSE.to_owned(), "backup".to_owned()),
             ]),
-            ..helper(format!("backup-{id}"), &self.service)
+            ..helper(helper_of(id), &self.service)
         };
         self.host.remove(&spec.name).await?;
         self.host.start(&spec).await

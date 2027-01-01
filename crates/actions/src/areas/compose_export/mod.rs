@@ -299,6 +299,15 @@ impl<'a> Writer<'a> {
                 service.slug
             );
         }
+        if let Some(command) = &settings.after_live_command {
+            let command = self.shown(command).replace('\n', "; ");
+            let _ = writeln!(
+                self.about,
+                "  - Podnest runs this in each new version after it went live. Here you have to, in \
+                 the shell of `docker compose exec {} sh`: `{command}`",
+                service.slug
+            );
+        }
         if let Some(command) = &settings.start_command {
             entries.push(("entrypoint".to_owned(), Yaml::texts(["/bin/sh", "-c"])));
             let command = &start_line(command);

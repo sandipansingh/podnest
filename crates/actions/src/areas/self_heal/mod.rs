@@ -62,6 +62,11 @@ pub async fn is_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> 
     Ok(get(db, KEY, service_id).await?.is_some())
 }
 
+/// Podnest also restarts the copy of an app. It starts counting anew.
+pub async fn copy(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+    put(tx, KEY, to, get(&**tx, KEY, from).await?).await
+}
+
 /// What was seen of the live version of an app.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {

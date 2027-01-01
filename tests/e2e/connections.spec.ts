@@ -9,16 +9,47 @@ test('an account is saved, changed, deleted and brought back, and its token stay
   await page.getByRole('button', { name: 'New connection' }).click()
   await page.getByLabel('Provider').selectOption('git/gitea')
   await page.getByLabel('Name', { exact: true }).fill('Our Gitea')
-  const address = page.getByLabel(/address/i)
+  const address = page.getByRole('textbox', { name: /address/i })
   const token = page.getByLabel(/token/i)
   await address.fill('https://git.example.com')
   await token.fill('very secret')
   await page.getByRole('button', { name: 'Save connection' }).click()
+  const webhook = page.getByText(/\/api\/v1\/hooks\/git\/con_/)
+  await expect(webhook).toContainText(podnest.url)
+  const shown = await webhook.textContent()
+  await expect(page.getByText('To deploy on a push, save a secret here first.')).toBeVisible()
+  // Podnest can add it there by itself. The Git host is played here.
+  await page.route(/\/connections\/[^/]+\/repos/, (route) =>
+    route.fulfill({ json: { items: [{ name: 'acme/shop', default_branch: 'main' }], next: null } }),
+  )
+  let asked: unknown
+  await page.route(/\/connections\/[^/]+\/webhooks/, (route) => {
+    asked = route.request().postDataJSON()
+    return route.fulfill({ json: { id: 'con_1', created: true, audit_event_id: 'aud_1' } })
+  })
+  await page.getByRole('button', { name: 'Create the webhook for me' }).click()
+  await page.getByLabel('Repository').selectOption('acme/shop')
+  await page.getByRole('button', { name: 'Create webhook' }).click()
+  await expect(page.getByText('The webhook of acme/shop is ready.')).toBeVisible()
+  expect(asked).toEqual({ repo: 'acme/shop' })
+  await page.getByRole('button', { name: 'Done' }).click()
   await expect(page.getByText('Our Gitea', { exact: true })).toBeVisible()
   await expect(page.getByText('Not used yet')).toBeVisible()
 
+  // The provider is not asked for real here.
+  const problem = 'Gitea does not accept the token.'
+  await page.route(/\/connections\/[^/]+\/test$/, (route) =>
+    route.fulfill({ json: { ok: false, problem } }),
+  )
+  await page.getByRole('button', { name: 'Test Our Gitea' }).click()
+  const tested = page.getByRole('dialog', { name: 'Test Our Gitea' })
+  await expect(tested.getByText('Does not work')).toBeVisible()
+  await expect(tested.getByText(problem)).toBeVisible()
+  await tested.getByRole('button', { name: 'Close' }).last().click()
+
   // A saved token must not be sent to a new address.
   await page.getByRole('button', { name: 'Change Our Gitea' }).click()
+  await expect(webhook).toHaveText(shown!)
   await expect(token).toHaveValue('')
   await address.fill('https://git2.example.com')
   await expect(page.getByText(/Fill it in again/)).toBeVisible()

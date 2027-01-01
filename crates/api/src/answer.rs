@@ -1,11 +1,17 @@
 //! What goes in and out: one shape for errors, for changes and for wrong input.
 
+use std::time::Duration;
+
 use axum::{
     Json,
     extract::{FromRequest, FromRequestParts, Request, rejection::JsonRejection},
     http::{StatusCode, request::Parts},
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response, Sse,
+        sse::{Event, KeepAlive},
+    },
 };
+use futures_util::{Stream, StreamExt, stream};
 use podnest_actions::{Change, Outcome};
 use podnest_core::Error;
 use serde::{Serialize, de::DeserializeOwned};
@@ -48,6 +54,17 @@ pub(crate) fn error(status: u16, code: &str, message: &str, field: Option<&str>)
     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let body = json!({ "error": { "code": code, "message": message, "field": field } });
     (status, Json(body)).into_response()
+}
+
+/// Events as they come. A comment goes first, because Firefox tells a page that it is connected only
+/// when the first byte is there, and a quiet log would stay at "Connecting" until the next sign of
+/// life.
+pub(crate) fn live<E: Into<axum::BoxError> + Send + 'static>(
+    events: impl Stream<Item = Result<Event, E>> + Send + 'static,
+) -> Sse<impl Stream<Item = Result<Event, E>> + Send> {
+    let hello = stream::once(async { Ok(Event::default().comment("")) });
+    let alive = KeepAlive::new().interval(Duration::from_secs(15));
+    Sse::new(hello.chain(events)).keep_alive(alive)
 }
 
 pub(crate) async fn unknown_address() -> ApiError {

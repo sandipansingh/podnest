@@ -3,6 +3,7 @@
 mod all;
 pub(super) mod commits;
 mod logs;
+mod power_all;
 pub(super) mod upload;
 mod waits;
 
@@ -17,8 +18,8 @@ use podnest_actions::{
     areas::{
         backups::GoBackWithDatabase,
         deploys::{
-            Addresses, CancelDeploy, CreateDeploy, DeployAll, RUNNING, ResumeDeploys, Rollback,
-            UploadDeploy, message,
+            Addresses, ApplyEnv, CancelDeploy, CreateDeploy, DeployAll, RUNNING, ResumeDeploys,
+            Rollback, StartAll, StopAll, UploadDeploy, message,
         },
         services::Found,
     },
@@ -109,6 +110,9 @@ pub fn routes() -> Routes {
         .read(routes!(logs::logs))
         .change::<CreateDeploy>(routes!(create))
         .change::<DeployAll>(routes!(all::create_all))
+        .change::<ApplyEnv>(routes!(apply_env))
+        .change::<StopAll>(routes!(power_all::stop_all))
+        .change::<StartAll>(routes!(power_all::start_all))
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))
@@ -271,6 +275,26 @@ async fn create(
     let mut action = CreateDeploy::new(id, new.commit_sha);
     action.no_cache = new.no_cache.unwrap_or_default();
     action.commit_message = message(new.message)?;
+    action.actor_id = Some(caller.actor.id.clone());
+    if caller.actor.kind != ActorKind::Person {
+        action.trigger = DeployTrigger::Api;
+    }
+    caller.change(&state, plan, action).await
+}
+
+/// Give the live version of an app the env vars that are saved now, without a new build
+///
+/// It is a deploy of the same commit and image. Refused if the build uses one of the env vars that
+/// have changed, or if anything else has changed
+#[utoipa::path(post, path = "/services/{id}/apply-env", operation_id = "apply_env",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn apply_env(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let mut action = ApplyEnv::new(id);
     action.actor_id = Some(caller.actor.id.clone());
     if caller.actor.kind != ActorKind::Person {
         action.trigger = DeployTrigger::Api;

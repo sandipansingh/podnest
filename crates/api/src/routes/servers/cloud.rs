@@ -23,7 +23,7 @@ use utoipa_axum::routes;
 
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes,
-    later::Id,
+    later::Id, routes::connections::room,
 };
 
 pub(super) fn add_to(routes: Routes) -> Routes {
@@ -145,7 +145,8 @@ async fn options(
     let target = target_of(&row.team_id, &row.id);
     caller.require("connections.read", &target)?;
     caller.require("servers.create", &target)?;
-    let options = open::<dyn CloudProvider>(&state.cx, &row).await?.options().await?;
+    let asked = async { open::<dyn CloudProvider>(&state.cx, &row).await?.options().await };
+    let options = room::ask(&row.team_id, room::LONGEST, asked).await?;
     Ok(Json(CloudChoices {
         locations: options.locations.into_iter().map(Into::into).collect(),
         sizes: options.sizes.into_iter().map(Into::into).collect(),

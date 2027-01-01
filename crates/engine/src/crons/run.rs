@@ -8,7 +8,7 @@ use podnest_db::{
     entities::{cron_runs, crons},
     kinds::{CronReason, CronState},
     queue::{Job, JobKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, sea_query::Expr},
 };
 use tokio::{
     io::AsyncReadExt,
@@ -16,7 +16,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Ended, ON_TIME_MS, end, output::Output, place::Place};
+use super::{Ended, ON_TIME_MS, copy, end, output::Output, place::Place};
 use crate::{Engine, work::Handler};
 
 const LOOK_EVERY: Duration = Duration::from_secs(5);
@@ -25,9 +25,9 @@ const LOOK_EVERY_ON_SERVER: Duration = Duration::from_secs(30);
 /// How soon a run ends after somebody asked for it.
 const LOOK_FOR_STOP: Duration = Duration::from_secs(1);
 /// What a command writes is saved this often at first, because somebody may watch, and later less.
-const SAVE_EVERY: Duration = Duration::from_secs(2);
-const SAVE_LATER: Duration = Duration::from_secs(10);
-const AT_FIRST: Duration = Duration::from_secs(5 * 60);
+pub(super) const SAVE_EVERY: Duration = Duration::from_secs(2);
+pub(super) const SAVE_LATER: Duration = Duration::from_secs(10);
+pub(super) const AT_FIRST: Duration = Duration::from_secs(5 * 60);
 /// After a restart of the server, an app needs a moment to be there again.
 const APP_COMES_BACK: Duration = Duration::from_secs(120);
 
@@ -49,6 +49,13 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     }
     let result = async {
         let owner = Owner::of(db, &cron).await?;
+        let copy = match &owner {
+            Owner::Service(found) if copy::is_for(engine, &cron, found, &run).await? => Some(found),
+            _ => None,
+        };
+        if let Some(found) = copy.filter(|_| run.started_at.is_some()) {
+            return copy::run(engine, &cron, found, &run, stop).await;
+        }
         if run.started_at.is_some() {
             return after_restart(engine, &cron, &owner, &run, stop).await;
         }
@@ -61,7 +68,10 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
                 ..Ended::failed()
             }));
         }
-        first_time(engine, &cron, &owner, &run, stop).await
+        match copy {
+            Some(found) => copy::run(engine, &cron, found, &run, stop).await,
+            None => first_time(engine, &cron, &owner, &run, stop).await,
+        }
     }
     .await;
     match result {
@@ -92,7 +102,7 @@ async fn begin(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
 }
 
 /// Saves what a command wrote so far.
-async fn save(engine: &Engine, run: &cron_runs::Model, text: String) -> Result<()> {
+pub(super) async fn save(engine: &Engine, run: &cron_runs::Model, text: String) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     cron_runs::Entity::update_many()
         .col_expr(cron_runs::Column::Output, Expr::value(text))
@@ -320,9 +330,17 @@ async fn asked_to_stop(engine: &Engine, run: &cron_runs::Model) {
     }
 }
 
-async fn is_stopping(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
-    let row = cron_runs::Entity::find_by_id(&run.id).one(engine.cx.db.read()).await?;
-    Ok(row.is_some_and(|row| row.state == CronState::Stopping))
+pub(super) async fn is_stopping(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
+    Ok(state_of(engine, &run.id).await? == Some(CronState::Stopping))
+}
+
+/// Without its output, because this is asked every second. `None` if nobody knows this run.
+pub(super) async fn state_of(engine: &Engine, run_id: &str) -> Result<Option<CronState>> {
+    let state = cron_runs::Entity::find_by_id(run_id)
+        .select_only()
+        .column(cron_runs::Column::State)
+        .into_tuple();
+    Ok(state.one(engine.cx.db.read()).await?)
 }
 
 async fn goes_on(
@@ -349,11 +367,11 @@ async fn canceled(engine: &Engine, place: &Place, run: &cron_runs::Model) -> Res
     Ok(None)
 }
 
-fn limit_of(cron: &crons::Model) -> Duration {
+pub(super) fn limit_of(cron: &crons::Model) -> Duration {
     Duration::from_secs(cron.limit_minutes.max(0) as u64 * 60)
 }
 
-fn too_long(cron: &crons::Model) -> String {
+pub(super) fn too_long(cron: &crons::Model) -> String {
     let unit = if cron.limit_minutes == 1 { "minute" } else { "minutes" };
     format!("It was stopped, because it took longer than {} {unit}.", cron.limit_minutes)
 }

@@ -6,8 +6,9 @@
 mod apps;
 mod folder;
 mod input;
+mod misplaced;
 mod overview;
-mod password;
+pub(crate) mod password;
 mod public;
 mod state;
 #[cfg(test)]
@@ -46,15 +47,16 @@ pub(in crate::areas) use folder::needs_for;
 pub use folder::{ConnectApp, Folder, folders, is_file, volume_of};
 pub(crate) use input::engine;
 pub use input::version_of;
+pub use misplaced::{Misplaced, misplaced, note_misplaced};
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::{SetPassword, in_logs};
-pub use public::{SetPublicAccess, certificate, open_certificate};
+pub use public::{RenewCertificate, SetPublicAccess, certificate, new_tls, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
 pub use tunnel::OpenTunnel;
 pub use upgrade::{
-    GoBackToVersion, UPGRADE, Upgrade, UpgradeDatabase, Versions, WayBack, newer, versions,
-    volume_in_use, way_back,
+    EmptyDatabase, GoBackToVersion, UPGRADE, Upgrade, UpgradeDatabase, Versions, WayBack, newer,
+    versions, volume_in_use, way_back,
 };
 
 /// The name of the job's handler in `engine`. The job's payload also holds the `service_id`.
@@ -500,6 +502,8 @@ pub struct Connection {
     /// To check that a program outside really talks to this database. Only while it is open with
     /// TLS.
     pub certificate: Option<String>,
+    /// The addresses that it is good for.
+    pub certificate_names: Vec<String>,
     /// Whether it is a file that apps get as a folder. It then has no address and no port.
     pub is_file: bool,
     /// The apps that have the folder.
@@ -550,7 +554,8 @@ pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, 
         public_port: found.database.public_port,
         tls: found.database.tls,
         tls_only: found.database.tls && engine.refuses_plain(),
-        certificate,
+        certificate_names: certificate.as_deref().map(public::names_in).unwrap_or_default(),
+        certificate: certificate.as_deref().map(public::to_trust),
         server_host: server.and_then(|server| server.host),
     };
     Ok((found.target(), connection))

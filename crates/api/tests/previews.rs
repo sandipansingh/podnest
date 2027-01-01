@@ -79,6 +79,9 @@ impl Shop {
             author: None,
             from_repo: None,
             changed_at: None,
+            labels: None,
+            relabeled: false,
+            main: None,
         };
         previews::received(&self.web.cx, &Actor::system("git"), &self.connection, &pull)
             .await
@@ -100,7 +103,8 @@ async fn previews_are_switched_on_listed_and_closed() {
         let read = format!("GET {settings}");
         assert_eq!(
             web.call(&shop.member, &read, Value::Null).await.is(200),
-            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "comments": true, "data": null })
+            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "comments": true, "data": null,
+                    "only_touched": false, "label": null, "any_base": false, "refused": [] })
         );
         assert_eq!(shop.hear(7, ONE, false).await, 0);
 
@@ -194,7 +198,11 @@ async fn branches_have_settings_of_their_own() {
         web.call(&shop.member, &change, body.clone()).await.fails(403, "forbidden");
         web.call(&shop.owner, &change, body).await.is(200);
         let now = web.call(&shop.member, &read, Value::Null).await.is(200);
-        assert_eq!(now, json!({ "on": false, "branches": wanted, "comments": true, "data": null }));
+        let expected = json!({
+            "on": false, "branches": wanted, "comments": true, "data": null,
+            "only_touched": false, "label": null, "any_base": false, "refused": [],
+        });
+        assert_eq!(now, expected);
         let wrong = json!({ "branches": { "on": true, "names": [], "most": 11 } });
         web.call(&shop.owner, &change, wrong).await.fails(400, "invalid");
         // Leaving the names out would mean every branch.
@@ -256,6 +264,115 @@ async fn previews_get_a_copy_of_the_database_with_hidden_data() {
         web.call(&shop.member, &again, Value::Null).await.fails(403, "forbidden");
         web.call(&shop.owner, &format!("DELETE {path}/data"), Value::Null).await.is(200);
         assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200)["data"], Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pull_request_without_a_preview_is_named() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let line = format!("/services/{}/previews/settings", shop.app);
+        let change = json!({ "on": true, "only_touched": true });
+        let done = shop.web.call(&shop.owner, &format!("PATCH {line}"), change).await.is(200);
+        assert_eq!(done["only_touched"], json!(true));
+        for number in 1..=11 {
+            shop.hear(number, ONE, false).await;
+        }
+        let now = shop.web.call(&shop.member, &format!("GET {line}"), Value::Null).await.is(200);
+        assert_eq!(now["only_touched"], json!(true));
+        let all = now["refused"].as_array().unwrap();
+        assert_eq!((all.len(), &all[0]["pull_request"]), (1, &json!(11)));
+        assert_eq!(all[0]["title"], json!("Make it blue"));
+        assert!(all[0]["reason"].as_str().unwrap().contains("10 previews"), "{all:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn env_vars_only_for_previews_are_set_and_read() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, path) = (&shop.web, format!("/services/{}/previews/env-vars", shop.app));
+        let (read, set) = (format!("GET {path}"), format!("PUT {path}"));
+        let none = json!({ "items": [] });
+        assert_eq!(web.call(&shop.owner, &read, Value::Null).await.is(200), none);
+
+        let new = json!({ "items": [
+            { "name": "KEY", "value": "hunter2" },
+            { "name": "APP_URL", "value": "${PODNEST_URL}", "secret": false, "build_time": false },
+        ] });
+        web.call(&shop.member, &set, new.clone()).await.fails(403, "forbidden");
+        web.call(&shop.owner, &set, new).await.is(200);
+        let saved = json!({ "items": [
+            { "name": "APP_URL", "value": "${PODNEST_URL}", "secret": false, "build_time": false },
+            { "name": "KEY", "value": null, "secret": true, "build_time": true },
+        ] });
+        assert_eq!(web.call(&shop.owner, &read, Value::Null).await.is(200), saved);
+
+        // What is left out is removed, and a value that is left out stays.
+        let fewer = json!({ "items": [{ "name": "KEY" }] });
+        web.call(&shop.owner, &set, fewer).await.is(200);
+        let now = web.call(&shop.owner, &read, Value::Null).await.is(200);
+        assert_eq!(now["items"], json!([saved["items"][1]]));
+        let visible = json!({ "items": [{ "name": "KEY", "secret": false }] });
+        web.call(&shop.owner, &set, visible).await.fails(400, "invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_label_and_a_branch_can_be_asked_for() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, path) = (&shop.web, format!("/services/{}/previews", shop.app));
+        let change = format!("PATCH {path}/settings");
+        web.call(&shop.owner, &change, json!({ "label": "preview" })).await.is(200);
+        let now = web.call(&shop.member, &format!("GET {path}/settings"), Value::Null).await;
+        assert_eq!(now.is(200)["label"], json!("preview"));
+        let make = format!("POST {path}");
+        let new = json!({ "branch": "blue" });
+        web.call(&shop.member, &make, new.clone()).await.fails(403, "forbidden");
+        web.call(&shop.owner, &make, new).await.is(200);
+        web.call(&shop.owner, &make, json!({ "branch": "main" })).await.fails(400, "invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_ci_job_makes_and_closes_the_preview_of_an_image() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, app) = (&shop.web, format!("/services/{}", shop.app));
+        let image = json!({ "source": { "kind": "image", "repo": "acme/shop:v1" } });
+        web.call(&shop.owner, &format!("PATCH {app}"), image).await.is(200);
+        let make = format!("POST {app}/previews");
+        let new = json!({ "tag": "pr-12", "pull_request": 12, "days": 3 });
+        web.call(&shop.member, &make, new.clone()).await.fails(403, "forbidden");
+        let made = web.call(&shop.owner, &make, new.clone()).await.is(200);
+        assert_eq!(web.call(&shop.owner, &make, new).await.is(200)["id"], made["id"]);
+
+        let list = format!("GET {app}/previews?open=true");
+        let all = web.call(&shop.member, &list, Value::Null).await.is(200);
+        let [one] = all["items"].as_array().unwrap().as_slice() else { panic!("{all}") };
+        assert_eq!((&one["id"], &one["tag"]), (&made["id"], &json!("pr-12")));
+        assert_eq!(one["pull_request"], json!(12));
+        assert!(one["closes_at"].is_i64());
+        for wrong in [
+            json!({}),
+            json!({ "tag": "pr-12" }),
+            json!({ "branch": "blue" , "tag": "pr-12", "pull_request": 12 }),
+            json!({ "branch": "blue" , "days": 3 }),
+        ] {
+            web.call(&shop.owner, &make, wrong).await.fails(400, "invalid");
+        }
+
+        let close = format!("DELETE {app}/previews/pull-requests/12");
+        web.call(&shop.member, &close, Value::Null).await.fails(403, "forbidden");
+        web.call(&shop.owner, &close, Value::Null).await.is(200);
+        web.call(&shop.owner, &close, Value::Null).await.fails(404, "not_found");
+        let all = web.call(&shop.member, &list, Value::Null).await.is(200);
+        assert_eq!(all["items"], json!([]));
     })
     .await;
 }

@@ -6,7 +6,10 @@ use std::{fs, process::Command};
 
 use podnest_actions::{
     areas::{
-        backups::{CreateBackup, CreatePlan, CreateStore, Fields, RestoreData, VerifyBackup},
+        backups::{
+            BackupFromFile, CreateBackup, CreatePlan, CreateStore, Fields, RestoreData,
+            VerifyBackup, dump_file,
+        },
         compose::{CreateCompose, Stack},
         deploys::CreateDeploy,
     },
@@ -20,7 +23,10 @@ use podnest_db::{
     testing::both,
 };
 use podnest_engine::backups::Backups;
-use tokio::time::{Duration, sleep, timeout};
+use tokio::{
+    io::AsyncReadExt,
+    time::{Duration, sleep, timeout},
+};
 use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
 
@@ -206,6 +212,34 @@ impl<'a> Shop<'a> {
         self.rows().await.pop().unwrap()
     }
 
+    /// What a person gets who downloads it, and what its name ends with.
+    async fn download(&self, id: &str) -> (&'static str, Vec<u8>) {
+        let backups = Backups::new(&self.world.engine);
+        let (ending, mut data) = backups.for_people(id).await.unwrap();
+        let mut all = Vec::new();
+        data.read_to_end(&mut all).await.unwrap();
+        (ending.unwrap(), all)
+    }
+
+    /// Sends a file as `web` does. Returns its backup, and why it could not be read.
+    async fn load(&self, file: &[u8], database: Option<&str>) -> (backups::Model, Option<String>) {
+        let action = BackupFromFile::new(&self.id, &self.store)
+            .only(Some("db".into()), database.map(str::to_owned));
+        let id = action.id().to_owned();
+        let path = dump_file(&self.world.engine.config.data_dir, &self.id, &id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, file).unwrap();
+        self.world.act(action).await;
+        self.world.finish().await;
+        assert!(!path.exists(), "the file is removed");
+        assert_eq!(runs(&format!("check-{id}-file")), None);
+        let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id);
+        let jobs = jobs.all(self.world.cx.db.read()).await.unwrap();
+        let job = jobs.into_iter().find(|job| job.payload.0["backup_id"] == *id).unwrap();
+        let row = backups::Entity::find_by_id(&id).one(self.world.cx.db.read()).await;
+        (row.unwrap().unwrap(), job.error)
+    }
+
     /// Returns what is wrong with a backup.
     async fn check(&self, id: &str) -> Option<String> {
         // Podnest checks new backups by itself too, and may be a moment faster.
@@ -250,7 +284,28 @@ async fn comes_back(world: &World, sample: &'static Sample) {
     assert!(!bytes.windows(16).any(|part| part == b"podnest_database"), "it is not encrypted");
     assert_eq!(shop.check(&made.id).await, None);
 
+    // For a person's computer, it is a file of the database's own program.
+    let (ending, file) = shop.download(&made.id).await;
+    let (wanted, start): (_, &[u8]) = match sample.program {
+        "pg_dump" => ("dump", b"PGDMP"),
+        "mongodump" => ("archive.gz", b"\x1f\x8b"),
+        _ => ("sql.gz", b"\x1f\x8b"),
+    };
+    assert_eq!(ending, wanted);
+    assert!(file.starts_with(start));
+
     shop.write(id, "second");
+    // It can go back from there.
+    let (loaded, error) = shop.load(&file, None).await;
+    assert_eq!((loaded.state, error), (BackupState::Done, None));
+    assert_eq!((loaded.reason, loaded.part.as_deref()), (BackupReason::Upload, Some("db")));
+    assert!(loaded.location.as_ref().unwrap().starts_with("shop.files.db.db/"));
+    assert!(loaded.verified_at.is_some() && loaded.verify_result.is_none(), "it was also checked");
+    shop.holds(id, "second");
+    assert_eq!(shop.restore(&loaded.id, None).await, None);
+    shop.holds(id, "first");
+    shop.write(id, "second");
+
     assert_eq!(shop.restore(&made.id, None).await, None);
     shop.holds(id, "first");
 
@@ -306,6 +361,40 @@ fn nothing_changes_if_a_backup_does_not_fit_or_is_not_complete() {
         let id = &*shop.id;
         shop.write(id, "first");
         let made = shop.backup().await;
+
+        // With two databases in it, a download is an archive. The program of PostgreSQL reads both.
+        shop.sh(id, "psql -U postgres -c 'CREATE DATABASE \"my blog\"'");
+        shop.sh(id, "psql -U postgres -d 'my blog' -c 'CREATE TABLE posts (v text)'");
+        let two = shop.backup().await;
+        let (ending, file) = shop.download(&two.id).await;
+        assert_eq!(ending, "zip");
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("two.zip"), file).unwrap();
+        let unzip = ["-m", "zipfile", "-e", "two.zip", "."];
+        let out = Command::new("python3").args(unzip).current_dir(&folder).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        for (name, table) in [("my-blog", "posts"), ("postgres", "t")] {
+            let file = folder.path().join(format!("{name}.dump"));
+            docker(&["cp", file.to_str().unwrap(), &format!("{id}-db:/tmp/{name}.dump")]);
+            let holds = shop.sh(id, &format!("pg_restore --list /tmp/{name}.dump"));
+            assert!(holds.contains(&format!("TABLE public {table} ")), "{holds}");
+        }
+        // Such a file goes only where a person says.
+        let blog = fs::read(folder.path().join("my-blog.dump")).unwrap();
+        let (row, error) = shop.load(&blog, None).await;
+        assert_eq!(row.state, BackupState::Failed);
+        let error = error.unwrap();
+        assert!(error.contains("several databases: my blog, postgres."), "{error}");
+        shop.sh(id, "psql -U postgres -d 'my blog' -c 'DROP TABLE posts'");
+        let (loaded, error) = shop.load(&blog, Some("my blog")).await;
+        assert_eq!((loaded.state, error), (BackupState::Done, None));
+        assert_eq!(shop.restore(&loaded.id, None).await, None);
+        shop.sh(id, "psql -U postgres -v ON_ERROR_STOP=1 -d 'my blog' -c 'SELECT * FROM posts'");
+        shop.holds(id, "first");
+        let (row, error) = shop.load(b"SELECT 1;", Some("my blog")).await;
+        assert_eq!(row.state, BackupState::Failed);
+        assert!(error.unwrap().contains("no tables"));
+        shop.sh(id, "psql -U postgres -c 'DROP DATABASE \"my blog\"'");
 
         // Another project with the same kind of database, and one with another kind.
         let copy = shop.project("copy", &POSTGRES).await;

@@ -153,7 +153,7 @@ impl Hetzner {
         name: &str,
         filter: &[(&str, &str)],
     ) -> Result<Vec<T>> {
-        let mut all = Vec::new();
+        let (mut all, mut pages) = (Vec::new(), 0);
         let mut page = Some(1);
         while let Some(number) = page {
             let request = self
@@ -164,6 +164,8 @@ impl Hetzner {
             let items = serde_json::from_value::<Vec<T>>(answer[name].take())
                 .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
             all.extend(items);
+            pages += 1;
+            self.http.check_shown(pages, all.len())?;
             page = answer["meta"]["pagination"]["next_page"].as_u64();
         }
         Ok(all)
@@ -343,6 +345,17 @@ mod tests {
         let requests = server.received_requests().await.unwrap();
         let posts = requests.iter().filter(|r| r.method.as_str() == "POST" && r.url.path() == at);
         posts.map(|r| serde_json::from_slice(&r.body).unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_list_of_short_items_has_an_end() {
+        let server = MockServer::start().await;
+        let keys = vec![json!({ "id": 1 }); 20_000];
+        let body = json!({ "ssh_keys": keys, "meta": { "pagination": { "next_page": 2 } } });
+        on(&server, "GET", "/ssh_keys", 200, body).await;
+        let error = hetzner(&server).create(&new_server()).await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
     }
 
     #[tokio::test]

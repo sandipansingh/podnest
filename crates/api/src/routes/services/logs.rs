@@ -10,10 +10,7 @@ use std::{
 use axum::{
     extract::{FromRequestParts, Path, State},
     http::request::Parts,
-    response::{
-        IntoResponse, Response, Sse,
-        sse::{Event, KeepAlive},
-    },
+    response::{IntoResponse, Response, sse::Event},
 };
 use futures_util::{Stream, StreamExt, stream};
 use podnest_actions::{
@@ -30,7 +27,7 @@ use podnest_core::{Error, LogLine, OrInternal, Result};
 use podnest_db::{
     entities::{deploys, services},
     kinds::{DeployState, ServiceKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
 use serde::Deserialize;
 use tokio::time::{sleep, timeout};
@@ -39,8 +36,12 @@ use utoipa::IntoParams;
 use crate::{ApiError, AppState, Caller, Query, answer, engine_client::ON_SWARM};
 
 const FIRST_LINES: u32 = 1000;
+/// A browser keeps 50,000, so new lines still fit. `MOST` in dashboard/src/areas/logs/start.ts.
+const MOST_LINES: u32 = 40_000;
 /// Handled together at most. A line can have 256 KB.
 const MOST_AT_ONCE: usize = 50;
+/// The secret values of so many versions are hidden in the log of a Compose project.
+const NEWEST_HIDDEN: u64 = 10;
 /// How soon a new version is followed, or a container that was away.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// Someone who may not read the log any more must not go on reading it.
@@ -53,12 +54,16 @@ pub struct Which {
     service: Option<String>,
     /// Only for an app with several copies: the number of one, from 1 on. Without it, the first
     copy: Option<u16>,
+    /// How many of the last lines to start with, from 1 to 40,000. Without it, 1,000
+    #[param(minimum = 1, maximum = 40_000)]
+    lines: Option<u32>,
 }
 
 /// The log of an app or a database as it is written
 ///
 /// Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000
-/// lines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.
+/// lines, or as many as `lines` says, or after the one in `Last-Event-ID`, and goes on with the
+/// next version after a deploy.
 ///
 /// A database writes data of failed queries to its log, so that one needs `databases.update` as
 /// well, and an AI cannot read it.
@@ -76,6 +81,10 @@ pub async fn logs(
     let place = place.and_then(|id| Position::read(id.to_str().ok()?)).unwrap_or_default();
     let found = Found::find_active(state.cx.db.read(), &id).await?;
     may_read(&caller, &found)?;
+    let first = which.lines.unwrap_or(FIRST_LINES);
+    if !(1..=MOST_LINES).contains(&first) {
+        return Err(Error::invalid("lines", "Choose from 1 to 40,000 lines.").into());
+    }
     let is_database = found.service.kind == ServiceKind::Database;
     if is_database {
         if caller.actor.kind == ActorKind::Mcp {
@@ -99,11 +108,12 @@ pub async fn logs(
         source: part.clone().unwrap_or_else(|| found.service.slug.clone()),
         part,
         copy: which.copy.unwrap_or(1).max(1),
+        first,
         database: is_database.then_some(found.service.slug),
         server_id: String::new(),
         place,
         lines: None,
-        hidden: Vec::new(),
+        hidden: Hidden::default(),
         asked: Instant::now(),
         looked: Instant::now(),
     };
@@ -124,8 +134,7 @@ pub async fn logs(
             }
         }
     });
-    let events = Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)));
-    Ok(events.into_response())
+    Ok(answer::live(events).into_response())
 }
 
 fn may_read(caller: &Caller, found: &Found) -> Result<()> {
@@ -198,6 +207,8 @@ struct Log {
     part: Option<String>,
     /// Which copy of an app, from 1 on.
     copy: u16,
+    /// How many old lines to start with.
+    first: u32,
     /// The container of a database, which has no deploys.
     database: Option<String>,
     /// The name people know, instead of the container's.
@@ -205,9 +216,9 @@ struct Log {
     server_id: String,
     place: Position,
     lines: Option<Lines>,
-    /// The secret values that this version was started with, or all passwords that a database had
+    /// The secret values that the version and those around it were started with, or all passwords that a database had
     /// since the reader came.
-    hidden: Vec<Hidden>,
+    hidden: Hidden,
     asked: Instant,
     looked: Instant,
 }
@@ -261,9 +272,7 @@ impl Log {
                     lines.skip = 0;
                     self.place.add(&line);
                     line.source.clone_from(&self.source);
-                    for hidden in &self.hidden {
-                        line.text = hidden.hide(&line.text);
-                    }
+                    line.text = self.hidden.hide(&line.text);
                     return Event::default().id(self.place.id()).json_data(line).internal();
                 }
                 Ok(end) => {
@@ -313,22 +322,19 @@ impl Log {
     /// The password of a database can change while its log is open.
     async fn look_for_passwords(&mut self) -> Result<()> {
         if self.database.is_some() {
-            let now = hidden_of_service(&self.state.cx, &self.id).await?;
-            if !self.hidden.contains(&now) {
-                self.hidden.push(now);
-            }
+            self.hidden.add(&hidden_of_service(&self.state.cx, &self.id).await?);
         }
         Ok(())
     }
 
-    async fn hidden(&mut self, container: &str) -> Result<Vec<Hidden>> {
+    async fn hidden(&mut self, container: &str) -> Result<Hidden> {
         let cx = &self.state.cx;
         if self.part.is_none() {
             let deploy = container.split('-').next().unwrap_or(container);
-            return Ok(vec![hidden_of_deploy(cx, deploy).await?]);
+            return hidden_of_deploy(cx, deploy).await;
         }
         // A container can be of the live version, or already of one that is about to go live or
-        // just failed. So the values of all of these are hidden.
+        // just failed, or still of the one before. So the values of all of these are hidden.
         let db = cx.db.read();
         let live = Found::find_active(db, &self.id).await?.service.live_deploy_id;
         let own = || {
@@ -338,14 +344,14 @@ impl Log {
         };
         let moving = [DeployState::Building, DeployState::Starting, DeployState::Checking];
         let moving = own().filter(deploys::Column::State.is_in(moving)).all(db).await?;
-        let newest = own().one(db).await?;
+        let newest = own().limit(NEWEST_HIDDEN).all(db).await?;
         let mut ids: Vec<_> = moving.into_iter().chain(newest).map(|deploy| deploy.id).collect();
         ids.extend(live);
         ids.sort();
         ids.dedup();
-        let mut all = Vec::new();
+        let mut all = Hidden::default();
         for id in ids {
-            all.push(hidden_of_deploy(cx, &id).await?);
+            all.add(&hidden_of_deploy(cx, &id).await?);
         }
         Ok(all)
     }
@@ -371,7 +377,7 @@ impl Log {
                 .map(|lines| Box::pin(lines) as _)
         } else {
             engine
-                .last_logs(&self.server_id, &container, of, FIRST_LINES)
+                .last_logs(&self.server_id, &container, of, self.first)
                 .await
                 .map(|lines| Box::pin(lines) as _)
         };

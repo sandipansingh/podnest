@@ -69,7 +69,9 @@ From version 0.1.5-preview.6, `server.*` and `app.*` also tell you when
 [memory or processor time runs out](/docs/servers/monitoring/#memory-and-processor-alerts). From
 version 0.1.5-preview.5, `server.*` also tells you when Podnest had to
 [start its web server again](/docs/servers/monitoring/#the-web-server). From version 0.1.5-preview.11,
-`server.*` also tells the first team when an [update of Podnest](/docs/operate/update/) failed.
+`server.*` also tells the first team when an [update of Podnest](/docs/operate/update/) failed, and
+when [security updates or a restart wait](/docs/servers/safety/#a-message-when-something-waits), if
+you switch that on.
 
 ## Alerts for some apps only
 
