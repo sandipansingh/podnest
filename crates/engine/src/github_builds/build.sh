@@ -49,7 +49,7 @@ done
 # in the history of the image.
 take_arguments() {
   local entry name lines
-  lines="$(sed -E '/^[[:space:]]*#/d;:a;/\\[[:space:]]*$/{N;s/\\[[:space:]]*\n/ /;ba}' "$1" |
+  lines="$(sed '/^[[:space:]]*#/d' "$1" | sed -E ':a;/\\[[:space:]]*$/{N;s/\\[[:space:]]*\n/ /;ba}' |
     grep -Ei '^[[:space:]]*ARG[[:space:]]' || true)"
   for entry in "${values[@]}"; do
     name="${entry%%=*}"
