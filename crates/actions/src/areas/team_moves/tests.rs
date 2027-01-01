@@ -27,13 +27,14 @@ use crate::{
         backups::{RestoreData, hold_data},
         compose::{Content, CreateCompose, Stack, StackSettings},
         databases::{CreateDatabase, NewDatabase},
+        deploy_keys::{self, CreateDeployKey, DeleteDeployKey},
         deploy_times::{PlanDeploy, UnplanDeploy, planned},
         deploys::{CreateDeploy, DeployEnv, EnvValue, seal_env},
         env_vars::{CreateEnvVar, DatabasePart, FromDatabase},
         git::{Pushed, received},
         old_logs, pending_changes,
         projects::{CreateProject, RenameProject},
-        services::{CreateService, Found as Service, SourceSpec},
+        services::{ChangeService, CreateService, Found as Service, SourceSpec},
         templates::{
             CreateTeamTemplate, InstallTemplate, TeamTemplateContent, UpdateTemplateService,
         },
@@ -145,6 +146,14 @@ impl Agency {
             Outcome::Done { value, audit_event_id } => (value, audit_event_id),
             Outcome::Waiting { .. } => panic!("it waits for approval"),
         }
+    }
+
+    async fn over_ssh(&self) {
+        let mut change = ChangeService::new(&self.app);
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some("git@git.example:acme/shop.git".into());
+        change.source = Some(source);
+        self.go(change).await;
     }
 
     fn away(&self) -> MoveProject {
@@ -1683,6 +1692,30 @@ async fn a_planned_deploy_never_starts_in_the_new_team() {
         all.free().await;
         all.go(all.away()).await;
         assert!(planned(db.read(), &all.app).await.unwrap().is_none());
+    })
+    .await;
+}
+
+/// Somebody in both teams could open the old team's code for the new one.
+#[tokio::test]
+async fn a_removed_deploy_key_does_not_come_back_in_another_team() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        all.over_ssh().await;
+        let service_id = || all.app.clone();
+        all.go(CreateDeployKey { service_id: service_id() }).await;
+        let (_, removed) = all.go(DeleteDeployKey { service_id: service_id() }).await;
+        all.go(all.away()).await;
+
+        let error = undo(&all.cx, &all.boss, &removed).await.err().unwrap();
+        assert!(error.public_message().contains("another team"), "{error:?}");
+        assert!(deploy_keys::of(db.read(), &all.app).await.unwrap().is_none());
+
+        // Back in its own team, it is its own again.
+        let back = MoveProject { project_id: all.project.clone(), team_id: all.team.id.clone() };
+        all.go(back).await;
+        undo(&all.cx, &all.boss, &removed).await.unwrap();
+        assert!(deploy_keys::of(db.read(), &all.app).await.unwrap().is_some());
     })
     .await;
 }

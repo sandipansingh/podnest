@@ -238,10 +238,11 @@ impl Action for DeleteDeployKey {
 
     async fn apply(&self, _: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let key = existing(tx, &self.service_id).await?;
+        let team_id = self.target(tx).await?.team_id;
         save(tx, &self.service_id, None).await?;
         let undo = Undo::Run {
             action: RestoreDeployKey::NAME,
-            args: json!({ "service_id": self.service_id, "key": key }),
+            args: json!({ "service_id": self.service_id, "team_id": team_id, "key": key }),
             expects: shown(None)?,
         };
         Ok((Ref { id: self.service_id.clone() }, undo))
@@ -252,10 +253,24 @@ impl Action for DeleteDeployKey {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RestoreDeployKey {
     service_id: String,
+    /// Whose key it is.
+    team_id: String,
     key: DeployKey,
 }
 
 register_action!(RestoreDeployKey);
+
+impl RestoreDeployKey {
+    /// The project may be with another team by now, which must not read the first one's code.
+    async fn same_team(&self, tx: &WriteTx) -> Result<()> {
+        if self.target(tx).await?.team_id == self.team_id {
+            return Ok(());
+        }
+        let message = "This key belongs to another team, because the project moved since then. \
+                       Make a new one.";
+        Err(Error::conflict(message))
+    }
+}
 
 #[async_trait]
 impl Action for RestoreDeployKey {
@@ -269,11 +284,13 @@ impl Action for RestoreDeployKey {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        self.same_team(tx).await?;
         let before = shown(of(&**tx, &self.service_id).await?.as_ref())?;
         Ok(Change { before, after: shown(Some(&self.key))?, ..Default::default() })
     }
 
     async fn apply(&self, _: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        self.same_team(tx).await?;
         save(tx, &self.service_id, Some(&self.key)).await?;
         let undo = Undo::Run {
             action: DeleteDeployKey::NAME,

@@ -403,6 +403,11 @@ fn read_service(service: FileService) -> Result<FoundService> {
                 let text = "Its source is private. Choose a connection for it before you deploy.";
                 notes.push(text.to_owned());
             }
+            if !private_source && source.as_ref().is_some_and(SourceSpec::is_over_ssh) {
+                let text = "Its deploy key is not in the file. In its settings, make a deploy key \
+                            before you deploy, and add it at the Git host.";
+                notes.push(text.to_owned());
+            }
             if source.as_ref().is_some_and(|source| source.kind == SourceKind::Inline) {
                 let text = "Its pasted Dockerfile is not in the file, because it can hold \
                             passwords. Paste it in its settings before you deploy.";
