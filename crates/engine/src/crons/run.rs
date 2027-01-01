@@ -25,9 +25,9 @@ const LOOK_EVERY_ON_SERVER: Duration = Duration::from_secs(30);
 /// How soon a run ends after somebody asked for it.
 const LOOK_FOR_STOP: Duration = Duration::from_secs(1);
 /// What a command writes is saved this often at first, because somebody may watch, and later less.
-const SAVE_EVERY: Duration = Duration::from_secs(2);
-const SAVE_LATER: Duration = Duration::from_secs(10);
-const AT_FIRST: Duration = Duration::from_secs(5 * 60);
+pub(super) const SAVE_EVERY: Duration = Duration::from_secs(2);
+pub(super) const SAVE_LATER: Duration = Duration::from_secs(10);
+pub(super) const AT_FIRST: Duration = Duration::from_secs(5 * 60);
 /// After a restart of the server, an app needs a moment to be there again.
 const APP_COMES_BACK: Duration = Duration::from_secs(120);
 
@@ -102,7 +102,7 @@ pub(super) async fn begin(engine: &Engine, run: &cron_runs::Model) -> Result<boo
 }
 
 /// Saves what a command wrote so far.
-async fn save(engine: &Engine, run: &cron_runs::Model, text: String) -> Result<()> {
+pub(super) async fn save(engine: &Engine, run: &cron_runs::Model, text: String) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     cron_runs::Entity::update_many()
         .col_expr(cron_runs::Column::Output, Expr::value(text))

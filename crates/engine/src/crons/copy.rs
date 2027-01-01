@@ -18,13 +18,13 @@ use podnest_db::{
     kinds::{CronState, ServiceKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use tokio_util::sync::CancellationToken;
 
 use super::{
     Ended,
     output::Output,
-    run::{begin, is_stopping, limit_of, too_long},
+    run::{AT_FIRST, SAVE_EVERY, SAVE_LATER, begin, is_stopping, limit_of, save, too_long},
 };
 use crate::{
     Engine,
@@ -166,7 +166,8 @@ async fn follow(
         Some(version) => hidden(engine, &deploy::find(engine, version).await?).await?,
         None => BTreeMap::new(),
     };
-    let mut lines = Lines { output: Output::new(&run.id), since: 0, no_shell: false };
+    let output = Output::new(&run.id);
+    let mut lines = Lines { engine, run, hidden, output, since: 0, no_shell: false };
     let why = tokio::select! {
         biased;
         () = stop.cancelled() => return Ok(None),
@@ -174,9 +175,9 @@ async fn follow(
             let last = last?;
             // Somebody may have asked for the end just before it came by itself.
             if is_stopping(engine, run).await? {
-                return Ok(Some(Ended::stopped(Some(lines.output.finish(&hidden)))));
+                return Ok(Some(Ended::stopped(Some(lines.output.finish(&lines.hidden)))));
             }
-            return Ok(Some(lines.end(last, &hidden)));
+            return Ok(Some(lines.end(last)));
         }
         why = has_to_end(engine, cron, run) => Some(why),
         () = sleep(left) => None,
@@ -186,7 +187,7 @@ async fn follow(
     if let Err(error) = lines.read(host, &run.id, false).await {
         tracing::warn!("the last lines of the run {} are missing: {error}", run.id);
     }
-    let output = Some(lines.output.finish(&hidden));
+    let output = Some(lines.output.finish(&lines.hidden));
     let message = match why {
         Some(Why::Asked) => return Ok(Some(Ended::stopped(output))),
         Some(Why::NoApp) => "It was stopped, because its app was deleted.".to_owned(),
@@ -224,7 +225,10 @@ async fn has_to_end(engine: &Engine, cron: &crons::Model, run: &cron_runs::Model
 }
 
 /// What a command writes.
-struct Lines {
+struct Lines<'a> {
+    engine: &'a Engine,
+    run: &'a cron_runs::Model,
+    hidden: BTreeMap<String, Secret>,
     output: Output,
     /// The time of the next line to read.
     since: i64,
@@ -232,7 +236,7 @@ struct Lines {
     no_shell: bool,
 }
 
-impl Lines {
+impl Lines<'_> {
     /// Returns what Docker says about the container at its end, if it is still there.
     async fn until_it_ends(&mut self, host: &dyn Host, id: &str) -> Result<Option<ContainerState>> {
         let mut answered = Instant::now();
@@ -260,17 +264,34 @@ impl Lines {
     /// With `follow`, reads until the container stops or the connection breaks.
     async fn read(&mut self, host: &dyn Host, id: &str, follow: bool) -> Result<()> {
         let mut lines = host.logs(id, self.since, follow).await?;
-        while let Some(line) = lines.try_next().await? {
-            self.since = line.at_ms + 1;
-            self.no_shell |= line.text.contains("exec /bin/sh failed: No such file");
-            self.output.push(line.text.as_bytes());
-            self.output.push(b"\n");
+        let (begun, mut saved) = (Instant::now(), Instant::now());
+        let mut look = interval(SAVE_EVERY);
+        look.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                line = lines.try_next() => {
+                    let Some(line) = line? else { return Ok(()) };
+                    self.since = line.at_ms + 1;
+                    self.no_shell |= line.text.contains("exec /bin/sh failed: No such file");
+                    self.output.push(line.text.as_bytes());
+                    self.output.push(b"\n");
+                }
+                _ = look.tick() => {
+                    let every = if begun.elapsed() < AT_FIRST { SAVE_EVERY } else { SAVE_LATER };
+                    if saved.elapsed() >= every && let Some(text) = self.output.so_far(&self.hidden) {
+                        // It is only for who watches. The whole of it is saved at the end.
+                        if let Err(error) = save(self.engine, self.run, text).await {
+                            tracing::warn!("saving what the run {id} wrote: {error}");
+                        }
+                        saved = Instant::now();
+                    }
+                }
+            }
         }
-        Ok(())
     }
 
-    fn end(self, last: Option<ContainerState>, hidden: &BTreeMap<String, Secret>) -> Ended {
-        let output = Some(self.output.finish(hidden));
+    fn end(self, last: Option<ContainerState>) -> Ended {
+        let output = Some(self.output.finish(&self.hidden));
         let Some(last) = last else {
             let message = "Its container is gone, so nobody knows how it ended. This happens when \
                            the app moves to another server, or Podnest copies its files.";

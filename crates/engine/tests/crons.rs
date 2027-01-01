@@ -594,7 +594,12 @@ fn an_app_that_only_has_jobs_runs_nothing_in_between() {
         world.act(RunCron::new(&cron)).await;
         world.work.look().await.unwrap();
         let id = world.last(&cron).await.id;
-        until("the start", || runs(&id) == Some(true)).await;
+        // What it writes is there while it runs.
+        let start = Instant::now();
+        while world.last(&cron).await.output.as_deref() != Some("0") {
+            assert!(start.elapsed() < Duration::from_secs(20), "nothing is saved");
+            sleep(Duration::from_millis(200)).await;
+        }
         world.act(StopCron::new(&id)).await;
         world.finish().await;
         let run = world.last(&cron).await;
