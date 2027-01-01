@@ -54,7 +54,9 @@ export function PermissionPicker({ value, onChange, place, error }: PickerProps)
               {thing.title}
             </legend>
             <div className="flex flex-wrap gap-x-4 gap-y-2 max-md:clear-left">
-              {thing.verbs.map((verb) => box(`${thing.name}.${verb}`, verbInWords(verb)))}
+              {thing.verbs.map((verb) =>
+                box(`${thing.name}.${verb}`, verbInWords(verb, thing.name)),
+              )}
               {thing.verbs.length > 1 && box(`${thing.name}.*`, 'everything')}
             </div>
           </fieldset>

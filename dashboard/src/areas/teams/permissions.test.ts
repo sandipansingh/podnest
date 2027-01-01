@@ -36,6 +36,8 @@ test('permissions are said in words', () => {
   expect(inWords('*.read')).toBe('Read everything')
   expect(inWords('env_vars.*')).toBe('Env vars: everything')
   expect(inWords('deploys.rollback')).toBe('Deploys: go back')
+  expect(inWords('sandboxes.run')).toBe('Sandboxes: run commands')
+  expect(inWords('servers.run')).toBe('Servers: run commands as root')
   // One that this page does not know yet is still shown.
   expect(inWords('robots.dance')).toBe('robots.dance')
 })
@@ -56,8 +58,8 @@ test('every permission is listed once', () => {
 })
 
 /**
- * The permissions that the server's code asks for. They stand there in three ways: an action's
- * `PERMISSION`, a route's `require` or `allows`, and what an action `needs` besides its own.
+ * The permissions that the server's code asks for. They stand there in these ways: an action's
+ * `PERMISSION`, a route's `require`, `allows` or `with`, and what an action `needs` besides its own.
  * A name such as `ON_SERVER` is looked up in the same file.
  */
 function asked() {
@@ -77,6 +79,7 @@ function asked() {
     const uses = [
       /\bPERMISSION: &(?:'static )?str =\s*([^;]+);/g,
       /\.(?:require|allows)\(\s*([^,]+),/g,
+      /\.with\([^,()]+,\s*([^,]+),/g,
       /\(\s*("[a-z_]+\.[a-z_]+"|[A-Z_]+)\.(?:to_owned|into)\(\),/g,
     ]
     // Elsewhere such a pair is something else, such as a file and its text.

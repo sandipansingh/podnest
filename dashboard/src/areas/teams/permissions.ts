@@ -49,12 +49,15 @@ const VERBS: Record<string, string> = {
   terminal: 'open a terminal',
   verify: 'check',
   protect: 'change protection',
-  mount: 'use its folders',
   run: 'run commands',
   purge: 'delete forever',
+  // Whoever has one of these controls the whole server.
+  'servers.mount': 'use its folders (full control)',
+  'servers.run': 'run commands as root',
 }
 
-export const verbInWords = (verb: string) => VERBS[verb] ?? verb
+export const verbInWords = (verb: string, thing = '') =>
+  VERBS[`${thing}.${verb}`] ?? VERBS[verb] ?? verb
 
 /** `deploys.rollback` as `Deploys: go back`. */
 export function inWords(permission: string): string {
@@ -62,7 +65,7 @@ export function inWords(permission: string): string {
   const [name, verb = ''] = permission.split('.')
   if (name === '*') return `${verbInWords(verb).replace(/^./, (c) => c.toUpperCase())} everything`
   const thing = things.find((one) => one.name === name)
-  return thing ? `${thing.title}: ${verbInWords(verb)}` : permission
+  return thing ? `${thing.title}: ${verbInWords(verb, name)}` : permission
 }
 
 /** Whether a list such as `['projects.*']` gives a permission. */
