@@ -10,6 +10,7 @@
 #
 # It takes about 2 hours and goes on when you close the connection. Everything on B may be lost: the power is cut,
 # and its SSH key is changed. Nothing that was on A before is changed.
+# second-server-play/play.sh plays both servers on one machine, to try this script.
 # ROWS is the size of the database that moves: 6000000 rows are about 1 GB.
 set -uo pipefail
 trial=/root/podnest-trial dir=/root/podnest-second log=/root/podnest-second/report.txt
@@ -22,7 +23,7 @@ case ${1:-} in
   report) cat $log; exit ;;
   mend) mend; exit ;;
   start | remove | run) ;;
-  *) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  *) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
 
 stop() { echo "$1 Nothing was changed."; exit 2; }
@@ -57,6 +58,7 @@ fi
 # real-server.sh names its own things there, such as site, orders and store. So none of these names is used below.
 . $trial/choices; . $dir/b; touch $dir/saved; . $dir/saved
 dashes=${B//./-}
+trusted="with a certificate that is trusted"; [ "$TLS" != internal ] || trusted="over HTTPS, and nobody checked its certificate"
 say() { echo "$(date +%T) $*" | tee -a $log; }
 check() { local what=$1; shift
   if "$@" >$dir/check 2>&1; then say "  ok    $what"; else say "  FAIL  $what"; cut -c1-400 $dir/check | tail -12 | sed 's/^/                  /' | tee -a $log; return 1; fi; }
@@ -187,7 +189,7 @@ step_2() { say "== 2 A ready-made image and an app that A builds, both on B"
   check "the second too" new_service built "\"kind\":\"app\",\"name\":\"Built\",\"server_id\":\"$second\",\"dockerfile\":\"FROM caddy:2.11.9-alpine\\nRUN head -c 50000000 /dev/urandom >/large\\n\",\"settings\":{\"port\":8080,$start_command}"
   local one; for one in ready built; do
     word "${!one}" one; ok POST "/services/${!one}/domains" "{\"host\":\"$(at_b $one)\"}"; deploy "${!one}" >/dev/null; done
-  check "the ready-made image answers on B, with a certificate that is trusted" becomes one 300 page "$B" "$(at_b ready)"
+  check "the ready-made image answers on B, $trusted" becomes one 300 page "$B" "$(at_b ready)"
   check "the app that A built does too" becomes one 300 page "$B" "$(at_b built)"
   check "both run on B and not on A" is "$(runs A $ready)$(runs A $built) $(runs B $ready)$(runs B $built)" "00 11"
   check "nothing was built on B" is "$(on B 'docker ps -aq --filter name=podnest-buildkit | wc -l')" 0
@@ -205,7 +207,7 @@ step_4() { say "== 4 The built app moves from B to A and back, with visitors"
   visit "$B" "$(at_b built)"; sleep 3
   check "it moves from B to A" move "$built" srv_local 1
   sleep 10; visits_end; check "no visitor of B was lost" none_lost
-  check "it answers on A, with a certificate that is trusted" becomes "$now" 240 page 127.0.0.1 "$free"
+  check "it answers on A, $trusted" becomes "$now" 240 page 127.0.0.1 "$free"
   check "B still serves those who come there" is "$(page "$B" "$(at_b built)")" "$now"
   visit 127.0.0.1 "$free"; sleep 3
   check "it moves back from A to B" move "$built" "$second" 1
@@ -230,8 +232,9 @@ step_6() { say "== 6 The same move, but the line is cut in the middle of the cop
   move "$stored" "$second" 0 1500 >$dir/moved 2>&1 & local mover=$! i size
   for i in $(seq 600); do # the copy runs when the new volume holds something
     size=$(on B "du -sm \"/var/lib/docker/volumes/$volume\" 2>/dev/null | cut -f1"); [ "${size:-0}" -ge "${CUT_AT:-100}" ] && break; kill -0 $mover 2>/dev/null || break; sleep 0.3; done
-  say "        B has ${size:-0} MB of the copy"; cut_off
+  say "        B has ${size:-0} MB of the copy"; cut_off; local at; at=$(date +%s)
   check "the database is back on A with all its rows, while B is away" becomes "$before" 420 rows A
+  say "        that took $(($(date +%s) - at)) s after the cut. The database was offline all that time"
   wait $mover; say "        Podnest says: $(field error <$dir/moving)"
   check "the move failed, and says so" grep -q '"state":"failed"' $dir/moving
   check "the database belongs to A" is "$(place "$stored")" srv_local
@@ -322,9 +325,9 @@ step_11() { say "== 11 B gets another SSH key"
   check "a person agrees to the real one" ok POST "/servers/$second/trust-new-key" "{\"fingerprint\":\"$real\"}"
   ok POST "/servers/$second/check"
   check "B is online again" becomes online 300 server; }
-refused_or_useless() { # it is taken or not, but B must stay away
+refused_or_useless() { # Podnest then waits for a machine with that key. This B must stay out
   call POST "/servers/$second/trust-new-key" '{"fingerprint":"SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}' >/dev/null
-  ok POST "/servers/$second/check"; sleep 45; is "$(server)" offline; }
+  ok POST "/servers/$second/check"; sleep 45; local now; now=$(server); echo "B is $now"; [ -n "$now" ] && [ "$now" != online ]; }
 
 step_12() { say "== 12 B goes"
   check "B cannot go while an app is there" refused DELETE "/servers/$second"; say "        it says: $(field message <$dir/answer)"

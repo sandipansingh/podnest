@@ -153,6 +153,8 @@ PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an i
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
 PODNEST_THROWAWAY=yes install/tests/real-server.sh start # on a rented, empty server: the public line, a restart and four power cuts. It says what else it needs
+PODNEST_THROWAWAY=yes install/tests/second-server.sh start # after that one with KEEP=1: a real second server. It says what else it needs
+PODNEST_THROWAWAY=yes install/tests/second-server-play/play.sh up IMAGE # plays both of these servers on this machine, then: play.sh start, play.sh remove
 ```
 
 `on-server.sh` uses a stand-in for the Podnest image (`tests/stand-in`), and refuses to run where Podnest is
