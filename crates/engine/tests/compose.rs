@@ -954,6 +954,40 @@ fn repair_follows_the_database() {
     });
 }
 
+/// A version from before Podnest read `COMPOSE_PROFILES` has no images for the services in it.
+#[test]
+fn an_old_version_starts_no_profile_by_itself() {
+    run(async {
+        let world = World::new().await;
+        let mail = site("mail").replace("services:\n  web:", "  mail:\n    profiles: [dev]");
+        let mut stack = Stack::new(format!("{}{mail}", site("page")));
+        stack.env.insert("COMPOSE_PROFILES".into(), "dev".into());
+        stack.web = vec![Web::new("web", 80)];
+        let shop = Shop::new(&world, "shop", stack).await;
+        let first = shop.works().await;
+        assert_eq!(runs(&shop.container("mail")), Some(true));
+
+        let mut settings = first.settings.0.clone();
+        let all = settings.as_object_mut().unwrap();
+        assert!(all.remove("reads_profiles").is_some());
+        all["images"].as_object_mut().unwrap().remove("mail");
+        let mut row = first.into_active_model();
+        row.settings = Set(Json(settings));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        docker(&["rm", "-f", &shop.container("mail")]);
+        // Here the page still knows the name of the other one. Before, it never did.
+        compose::repair(&world.engine).await.unwrap();
+        let web = shop.docker_id("web");
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!((runs(&shop.container("mail")), shop.docker_id("web")), (None, web));
+
+        shop.works().await;
+        assert_eq!(runs(&shop.container("mail")), Some(true));
+    });
+}
+
 /// The repair waits for the database before it starts what is missing. Exactly then, a person deletes
 /// the project, and whoever removes it finds its lock taken.
 #[test]

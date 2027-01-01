@@ -93,7 +93,10 @@ impl Version {
         let env = env.map(|text| settings.read_env_file(&text, &own)).transpose()?;
         let mut env = env.unwrap_or_default();
         env.extend(own);
-        let get = |name: &str| env.get(name).map(|value| value.expose().to_owned());
+        let get = |name: &str| {
+            let value = env.get(name).filter(|_| settings.reads(name));
+            value.map(|value| value.expose().to_owned())
+        };
         let mut project = Project::read(content.compose.expose(), &get)?;
         project.run_once(&settings.run_once);
         if !settings.own_volumes {
@@ -267,6 +270,20 @@ mod tests {
             version.project.volumes.len()
         };
         assert_eq!((volumes(false), volumes(true)), (1, 2));
+    }
+
+    #[test]
+    fn a_version_from_before_profiles_runs_what_it_always_ran() {
+        let compose = "services: { web: { image: a }, mail: { image: b, profiles: [dev] } }";
+        let content = Content { compose: compose.into(), ..Default::default() };
+        let own = BTreeMap::from([("COMPOSE_PROFILES".to_owned(), Secret::from("dev"))]);
+        let services = |reads_profiles: bool| {
+            let settings = StackSettings { reads_profiles, ..Default::default() };
+            let version = Version::read("dep_1", settings, &content, own.clone()).unwrap();
+            version.project.services.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(services(false), ["web"]);
+        assert_eq!(services(true), ["mail", "web"]);
     }
 
     #[test]
