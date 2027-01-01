@@ -35,6 +35,8 @@ use crate::{
 
 /// The label with the version that the container was made from. Its run is in `COMMAND`.
 const VERSION: &str = "dev.podnest.cron";
+/// Errors go the same way as the rest. In two streams, their order would be lost.
+const SHELL: [&str; 4] = ["/bin/sh", "-c", r#"exec /bin/sh -c "$1" 2>&1"#, "podnest"];
 /// Docker or the way to the server may be gone for a moment.
 const NO_ANSWER: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -130,7 +132,11 @@ async fn start(
     let own = [(COMMAND.to_owned(), run.id.clone()), (VERSION.to_owned(), live.id.clone())];
     let spec = commands::copy(engine, &found, &live, &run.id, &cron.command, own).await?;
     let user = cron.run_as.clone().or_else(|| spec.extras.user.clone());
-    let spec = ContainerSpec { extras: Extras { user, ..spec.extras.clone() }, ..spec };
+    let spec = ContainerSpec {
+        entrypoint: Some(SHELL.map(str::to_owned).to_vec()),
+        extras: Extras { user, ..spec.extras.clone() },
+        ..spec
+    };
     commands::prepare(engine, host, &found, &spec).await?;
     if !begin(engine, run).await? {
         return Ok(false);
