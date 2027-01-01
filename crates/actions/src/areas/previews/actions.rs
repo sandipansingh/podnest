@@ -18,7 +18,9 @@ use serde_json::json;
 use super::{
     MOST_OPEN, Pull,
     data::{self, Swap},
-    files, refused,
+    files,
+    pulls::running,
+    refused,
     state::{Branches, Details, OF_BRANCH, Wanted, all_details, clean_later},
     vars::preview_vars,
 };
@@ -227,6 +229,9 @@ pub struct UpdatePreview {
     /// Whether a person asked for it.
     #[serde(default)]
     asked: bool,
+    /// The job that looked at it before. What arrived since then wins.
+    #[serde(default)]
+    look: Option<String>,
 }
 
 impl UpdatePreview {
@@ -239,7 +244,12 @@ impl UpdatePreview {
             provider: provider.to_owned(),
             pull,
             asked: false,
+            look: None,
         }
+    }
+
+    pub(super) fn after_look(self, job_id: &str) -> Self {
+        Self { look: Some(job_id.to_owned()), ..self }
     }
 
     /// For a branch without a pull request. `title` is the message of its newest commit.
@@ -366,6 +376,11 @@ impl Action for UpdatePreview {
         can_have(tx, &found.service).await?;
         if found.place.environment.kind == EnvironmentKind::Preview {
             return Err(Error::conflict("This is a preview itself."));
+        }
+        if let Some(job_id) = &self.look
+            && running(tx, job_id).await?.is_none()
+        {
+            return Err(Error::conflict(OLD_NEWS));
         }
         let wanted = Wanted::read(&**tx, &self.service_id).await?;
         let (number, branch) = (self.number()?, &self.pull.branch);

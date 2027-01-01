@@ -45,7 +45,7 @@ pub use data::{
     Copied, DATA, DataJob, DataState, HIDEABLE, HiddenData, RetryPreviewData, SetPreviewData,
     all_copied, copied, data_done, hidden_data, newest_backup,
 };
-pub use pulls::{PULL, PullJob, SKIP_PREVIEW, make, received};
+pub use pulls::{PULL, PullJob, SKIP_PREVIEW, received};
 pub use refused::{Refused, note_branch, refused};
 pub use request::RequestPreview;
 pub use state::{
