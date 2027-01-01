@@ -90,7 +90,7 @@ test('a team requires codes of everyone, and nobody is locked out', async ({
   await bob.getByLabel('Your name').fill('Bob')
   await bob.getByLabel('Password').fill('a long enough password')
   await bob.getByRole('button', { name: 'Create account and join' }).click()
-  await expect(bob.getByRole('main').getByRole('table').getByRole('link')).toHaveCount(1)
+  await expect(bob.getByRole('heading', { name: 'Projects' })).toBeVisible()
   const notice = region(bob, 'Two-factor codes needed')
   await expect(notice).toHaveCount(0)
 

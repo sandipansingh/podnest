@@ -56,7 +56,7 @@ test('a server is asked for its graphics cards, and says what is missing', async
 test('it shows which app uses which card', async ({ page, podnest }) => {
   await page.route('**/api/v1/services?*', (route) =>
     route.fulfill({
-      json: { items: [{ id: 'svc_1', name: 'Chat', project_id: 'prj_1' }] },
+      json: { items: [{ id: 'svc_1', name: 'Chat', kind: 'app', project_id: 'prj_1' }] },
     }),
   )
   await answer(page, {
