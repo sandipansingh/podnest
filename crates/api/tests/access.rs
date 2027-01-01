@@ -377,6 +377,10 @@ async fn another_team_a_stranger_and_whose_access_ended_reach_nothing_on_any_rou
                 wrong.push(format!("signed out: {line}: {}", answer.status));
             }
             for (who, person, cookie) in &strangers {
+                // They may delete their own account, and then the rest would prove nothing.
+                if person.id == team.admin.id && route.is_own_account() && route.method != "GET" {
+                    continue;
+                }
                 let answer = web.call(cookie, &line, body.clone()).await;
                 if route.path.starts_with(SCIM) {
                     if answer.status != 401 {
@@ -387,16 +391,19 @@ async fn another_team_a_stranger_and_whose_access_ended_reach_nothing_on_any_rou
                     if route.path.contains('{') && answer.status < 400 {
                         wrong.push(format!("{who}, own: {line}: {}", answer.status));
                     }
-                } else if route.permission.is_some() || route.path.contains('{') && !route.is_open() {
+                } else if route.permission.is_some() || route.path.contains('{') && !route.is_open()
+                {
                     // "Not found", so that nobody learns what exists in another team.
                     let fine = answer.status == 404
-                        || answer.status >= 400 && stops_everyone(&web, &owner, &line, body.clone()).await;
+                        || answer.status >= 400
+                            && stops_everyone(&web, &owner, &line, body.clone()).await;
                     if !fine {
                         wrong.push(format!("{who}: {line}: {} {}", answer.status, answer.text));
                     }
                 } else if let Some((list, _)) = {
                     let shown = without_own_records(&answer.text, &person.id);
-                    routes.ids.iter().find(|(_, id)| shown.contains(&format!("\"{id}\"")))
+                    let of_others = routes.ids.iter().filter(|(_, id)| **id != person.id);
+                    of_others.into_iter().find(|(_, id)| shown.contains(&format!("\"{id}\"")))
                 } {
                     wrong.push(format!("{who}: {line} shows {list}: {}", answer.text));
                 }

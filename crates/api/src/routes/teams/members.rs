@@ -68,7 +68,8 @@ fn target(row: &members::Model) -> Target {
 /// Everyone may see their own role.
 fn may_read(caller: &Caller, row: &members::Model) -> bool {
     caller.access.allows("members.read", &target(row))
-        || caller.person().is_ok_and(|person| person == row.user_id)
+        || caller.access.sees_team(&row.team_id)
+            && caller.person().is_ok_and(|person| person == row.user_id)
 }
 
 async fn describe(state: &AppState, rows: Vec<members::Model>) -> Result<Vec<Member>> {

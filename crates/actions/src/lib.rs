@@ -25,8 +25,8 @@ pub use actor::{Actor, ActorKind};
 pub use audit::{Change, Target, first_broken_record, mark, record};
 pub use features::{Feature, Features};
 pub use permission::{
-    Access, BUILT_IN_ROLES, GIVE_ACCESS, LOCAL_SERVER, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, instance_team, seed,
-    set_instance_team,
+    Access, BUILT_IN_ROLES, GIVE_ACCESS, LOCAL_SERVER, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER,
+    instance_team, seed, set_instance_team,
 };
 pub use plan::{approve, reject, reveal};
 pub use registry::{Entry, Registry};

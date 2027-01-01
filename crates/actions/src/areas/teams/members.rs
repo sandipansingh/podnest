@@ -290,13 +290,7 @@ pub struct ChangeMember {
 
 impl ChangeMember {
     pub fn new(id: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            role_id: None,
-            project_id: None,
-            environment_id: None,
-            ends_at: None,
-        }
+        Self { id: id.into(), role_id: None, project_id: None, environment_id: None, ends_at: None }
     }
 
     fn changed(&self, old: &Membership) -> Membership {

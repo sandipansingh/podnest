@@ -107,6 +107,32 @@ test('someone is invited, joins, gets another role and is removed', async ({
   await expect(bob.getByText('You are not in a team.')).toBeVisible()
 })
 
+test('a freelancer gets a last day, and it is taken away again', async ({
+  page,
+  podnest,
+  browser,
+}) => {
+  await start(page, podnest)
+  await join(browser, await invite(page, 'bob@example.com', 'Member'), 'Bob')
+  await page.reload()
+  const bob = region(page, 'People').getByRole('row', { name: 'Bob bob@example.com' })
+  const change = page.getByRole('button', { name: 'Change Bob: Member in the whole team' })
+  await change.click()
+  const form = page.getByRole('dialog', { name: 'Change the role of Bob' })
+  await form.getByRole('button', { name: 'Last day: No end' }).click()
+  const days = page.getByRole('dialog', { name: 'Last day' })
+  await days.getByRole('button', { name: 'Next month' }).click()
+  await days.locator('[data-day$="-15"]').click()
+  await form.getByRole('button', { name: 'Save role' }).click()
+  await expect(bob).toContainText('Until 15 ')
+
+  await change.click()
+  await form.getByRole('button', { name: /^Last day: .*15/ }).click()
+  await days.getByRole('button', { name: 'Clear' }).click()
+  await form.getByRole('button', { name: 'Save role' }).click()
+  await expect(bob).not.toContainText('Until')
+})
+
 test('the last Owner stays, and the reason is shown', async ({ page, podnest }) => {
   await start(page, podnest)
   await page.getByRole('button', { name: 'Remove Ada: Owner in the whole team' }).click()

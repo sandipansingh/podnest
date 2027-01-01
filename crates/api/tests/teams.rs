@@ -178,7 +178,7 @@ async fn someone_new_joins_with_an_invite() {
         let look = web.call("", "POST /sign-in/invite/check", json!({ "token": token })).await;
         assert_eq!(
             look.is(200),
-            json!({ "team": "team", "email": "new@b.example", "role": "Member" })
+            json!({ "team": "team", "email": "new@b.example", "role": "Member", "ends_at": null })
         );
         let join = |password: &str| json!({ "token": token, "name": "New", "password": password });
         web.call("", "POST /sign-in/invite", join("short")).await.fails(400, "invalid");
@@ -208,6 +208,46 @@ async fn someone_new_joins_with_an_invite() {
 }
 
 #[tokio::test]
+async fn a_freelancer_is_out_after_their_last_day() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.fresh_session(&team.owner).await;
+        web.new_project(&owner, &team, "Shop").await;
+        let end = web.cx.clock.now_ms() + 60_000;
+        let new = json!({
+            "team_id": team.id, "email": "new@b.example", "role_id": ROLE_MEMBER, "ends_at": end,
+        });
+        let token = invite(&web, &owner, new).await;
+        let list = web.call(&owner, "GET /invites", Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["ends_at"], end);
+        let look = web.call("", "POST /sign-in/invite/check", json!({ "token": token })).await;
+        assert_eq!(look.is(200)["ends_at"], end);
+        let join = json!({ "token": token, "name": "New", "password": "a long password" });
+        let cookie = web.call("", "POST /sign-in/invite", join).await.cookie.unwrap();
+        let cookie = cookie.split(';').next().unwrap();
+        let projects = web.call(cookie, "GET /projects", Value::Null).await.is(200);
+        assert_eq!(names(&projects, "name"), ["Shop"]);
+
+        team.clock.advance(std::time::Duration::from_secs(60));
+        let projects = web.call(cookie, "GET /projects", Value::Null).await.is(200);
+        assert_eq!(projects["items"], json!([]));
+        let me = web.call(cookie, "GET /me", Value::Null).await.is(200);
+        assert_eq!(me["teams"], json!([]));
+
+        // The same session works again as soon as the end is taken away.
+        let list = web.call(&owner, "GET /members", Value::Null).await.is(200);
+        let all = list["items"].as_array().unwrap();
+        let member = all.iter().find(|member| member["email"] == "new@b.example").unwrap();
+        assert_eq!(member["ends_at"], end);
+        let line = format!("PATCH /members/{}", member["id"].as_str().unwrap());
+        web.call(&owner, &line, json!({ "ends_at": null })).await.is(200);
+        let projects = web.call(cookie, "GET /projects", Value::Null).await.is(200);
+        assert_eq!(names(&projects, "name"), ["Shop"]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_invite_is_no_way_into_an_account_that_exists() {
     both(|db| async move {
         let (web, team) = Web::with_team(db.clone()).await;
@@ -219,7 +259,10 @@ async fn an_invite_is_no_way_into_an_account_that_exists() {
         let join = json!({ "token": token, "name": "Me", "password": "a long password" });
         // Whoever sent the invite has the link too, and must not learn that this account exists.
         let look = web.call("", "POST /sign-in/invite/check", join.clone()).await.is(200);
-        assert_eq!(look, json!({ "team": "team", "email": email, "role": "Admin" }));
+        assert_eq!(
+            look,
+            json!({ "team": "team", "email": email, "role": "Admin", "ends_at": null })
+        );
 
         let refused = web.call("", "POST /sign-in/invite", join.clone()).await;
         assert!(refused.cookie.is_none());

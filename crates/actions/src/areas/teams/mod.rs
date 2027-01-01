@@ -4,12 +4,12 @@
 //! here says so in `needs`, so undo and approved plans are held to it as well.
 
 pub mod ends;
+#[cfg(test)]
+mod ends_tests;
 pub mod invites;
 pub mod limits;
 pub mod members;
 pub mod roles;
-#[cfg(test)]
-mod ends_tests;
 #[cfg(test)]
 mod tests;
 

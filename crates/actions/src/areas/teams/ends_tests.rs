@@ -271,7 +271,9 @@ async fn whoever_leaves_on_a_day_cannot_stay_or_bring_others() {
         // Not even an Owner, with a key that would stay.
         let role = Some(ROLE_OWNER.to_owned());
         let id = row(&db, &team.admin).await.id;
-        run(&cx, &team.owner, ChangeMember { role_id: role, ..ChangeMember::new(id) }).await.unwrap();
+        run(&cx, &team.owner, ChangeMember { role_id: role, ..ChangeMember::new(id) })
+            .await
+            .unwrap();
         let key = CreateTeamKey {
             id: new_id("key"),
             token_hash: "team".into(),

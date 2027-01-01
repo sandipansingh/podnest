@@ -6,7 +6,9 @@ import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
 import type { Invite, Member, Role, Team } from '../../api/schema'
 import { Button, Field, Load, Problem } from '../../ui'
+import { today } from '../../ui/calendar'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { DayField } from '../../ui/DayField'
 import { Check, focus } from '../../ui/fields'
 import { useNow } from '../../ui/now'
 import { Table, Tools } from '../../ui/Table'
@@ -22,7 +24,7 @@ import { byPerson, type Person } from './people'
 import { mayGive } from './permissions'
 
 const WHOLE_TEAM = 'The whole team'
-const FIELDS = ['email', 'project_id', 'environment_id', 'role_id', 'ends_at']
+const FIELDS = ['email', 'project_id', 'environment_id', 'role_id']
 
 /** One role of a person. Those with several have a row for each. */
 type Line = { member: Member; person: Person; first: boolean }
@@ -77,7 +79,12 @@ export default function Members({ team }: { team: Team }) {
                     </Named>
                   ),
                 },
-                { title: 'Role', cell: ({ member }) => <RoleCell {...names.said(member)} ends_at={member.ends_at} /> },
+                {
+                  title: 'Role',
+                  cell: ({ member }) => (
+                    <RoleCell {...names.said(member)} ends_at={member.ends_at} />
+                  ),
+                },
                 {
                   title: 'Where',
                   wideOnly: true,
@@ -107,17 +114,16 @@ function RoleCell(props: { role: string; where: string; ends_at?: number | null 
   )
 }
 
-/** For a freelancer, or a helper for some days. */
-function LastDay({ given, error }: { given?: number | null; error: unknown }) {
+/** For a freelancer, or a helper for some days. Read it with `readEnd`. */
+function LastDay({ given }: { given?: number | null }) {
+  const [day, choose] = useState(() => lastDay(given))
   return (
-    <Field
-      label="Last day"
-      name="ends_at"
-      type="date"
-      hint="The access ends by itself after this day. Leave it empty for no end."
-      defaultValue={lastDay(given)}
-      error={error}
-    />
+    <div className="flex flex-col gap-2">
+      <span className="font-medium">Last day</span>
+      <DayField label="Last day" value={day} min={today()} choose={choose} empty="No end" />
+      <input type="hidden" name="ends_at" value={day} />
+      <p className="text-muted">After this day the access ends by itself.</p>
+    </div>
   )
 }
 
@@ -260,7 +266,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
           close={close}
         >
           <GrantFields team_id={team_id} permission="members.create" error={add.error} />
-          <LastDay error={add.error} />
+          <LastDay />
         </FormWindow>
       )}
       {open === 'change' && (
@@ -284,7 +290,7 @@ function RoleActions({ member, person, first, team }: Line & { team: Team }) {
             given={member}
             error={change.error}
           />
-          <LastDay given={member.ends_at} error={change.error} />
+          <LastDay given={member.ends_at} />
         </FormWindow>
       )}
       {open === 'remove' && (
@@ -436,7 +442,7 @@ function NewInvite({ team }: { team: Team }) {
             error={create.error}
           />
           <GrantFields team_id={team.id} permission="invites.create" error={create.error} />
-          <LastDay error={create.error} />
+          <LastDay />
           <SendEmail />
         </FormWindow>
       )}
@@ -467,7 +473,10 @@ function OpenInvites({ team }: { team: Team }) {
                     title: 'Email',
                     cell: (invite) => <Named icon={<Face icon={Mail} />}>{invite.email}</Named>,
                   },
-                  { title: 'Role', cell: (invite) => <RoleCell {...names.said(invite)} ends_at={invite.ends_at} /> },
+                  {
+                    title: 'Role',
+                    cell: (invite) => <RoleCell {...names.said(invite)} ends_at={invite.ends_at} />,
+                  },
                   {
                     title: 'Where',
                     wideOnly: true,
@@ -486,7 +495,8 @@ function OpenInvites({ team }: { team: Team }) {
                 actions={(invite) => (
                   <>
                     {invite.expires_at <= now && !(invite.ends_at && invite.ends_at <= now) && (
- <NewLink invite={invite} done={setMade} />)}
+                      <NewLink invite={invite} done={setMade} />
+                    )}
                     <TakeBack invite={invite} />
                   </>
                 )}

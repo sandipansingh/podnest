@@ -4874,6 +4874,14 @@
       "EditMember": {
         "description": "What is missing stays as it is.",
         "properties": {
+          "ends_at": {
+            "description": "When it ends by itself. `null` takes the end away.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "environment_id": {
             "description": "`null` means every environment.",
             "type": [
@@ -7074,6 +7082,14 @@
           "email": {
             "type": "string"
           },
+          "ends_at": {
+            "description": "When the access ends that it gives. Empty means never.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "environment_id": {
             "description": "Empty means every environment.",
             "type": [
@@ -7082,6 +7098,7 @@
             ]
           },
           "expires_at": {
+            "description": "When the link stops working.",
             "format": "int64",
             "type": "integer"
           },
@@ -7115,6 +7132,14 @@
         "properties": {
           "email": {
             "type": "string"
+          },
+          "ends_at": {
+            "description": "When the access ends by itself. Empty means never.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "role": {
             "type": "string"
@@ -7735,6 +7760,14 @@
         "properties": {
           "email": {
             "type": "string"
+          },
+          "ends_at": {
+            "description": "When their access ends by itself. Empty means never.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "environment_id": {
             "description": "Empty means every environment.",
@@ -8706,6 +8739,14 @@
           "email": {
             "type": "string"
           },
+          "ends_at": {
+            "description": "When the access ends by itself. Empty means never.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "environment_id": {
             "description": "Empty means every environment.",
             "type": [
@@ -8809,6 +8850,14 @@
       },
       "NewMember": {
         "properties": {
+          "ends_at": {
+            "description": "When this role ends by itself. Empty means never.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "environment_id": {
             "type": [
               "string",
@@ -11406,6 +11455,14 @@
                 "email": {
                   "type": "string"
                 },
+                "ends_at": {
+                  "description": "When the access ends that it gives. Empty means never.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "environment_id": {
                   "description": "Empty means every environment.",
                   "type": [
@@ -11414,6 +11471,7 @@
                   ]
                 },
                 "expires_at": {
+                  "description": "When the link stops working.",
                   "format": "int64",
                   "type": "integer"
                 },
@@ -11615,6 +11673,14 @@
               "properties": {
                 "email": {
                   "type": "string"
+                },
+                "ends_at": {
+                  "description": "When their access ends by itself. Empty means never.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "environment_id": {
                   "description": "Empty means every environment.",
