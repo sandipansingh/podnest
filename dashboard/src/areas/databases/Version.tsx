@@ -8,6 +8,7 @@ import { Select } from '../../ui/fields'
 import { useStores } from '../backups/data'
 import { StoreSelect } from '../backups/parts'
 import { type Database, type Place, useChanged, useVersions } from './data'
+import { imageFor } from './extras'
 import { limitsOf, versionFrom } from './form'
 import { Ask, Line, Waits } from './parts'
 
@@ -102,6 +103,7 @@ function Update(props: {
   const { id, name, settings } = database
   const stores = useStores()
   const [chosen, setChosen] = useState<string>()
+  const [to, setTo] = useState(newer[0] ?? '')
   const changed = useChanged()
   const update = api.useMutation('post', '/databases/{id}/version', {
     onSuccess: async (answer) => {
@@ -135,15 +137,24 @@ function Update(props: {
         If anything fails, version {from} goes on with all its data. After the update, you can go
         back for 7 days.
       </p>
-      <Select label="New version" name="version" error={update.error}>
+      <Select
+        label="New version"
+        name="version"
+        value={to}
+        onChange={(event) => setTo(event.target.value)}
+        error={update.error}
+      >
         {newer.map((version) => (
           <option key={version}>{version}</option>
         ))}
       </Select>
       {own && (
         <Field
+          // Another version starts with its own image.
+          key={to}
           label="Own image"
           name="image"
+          defaultValue={imageFor(own, from, to)}
           hint={`Now ${own}. Fill in the one for the new version, or leave it empty for the official one.`}
           error={update.error}
         />

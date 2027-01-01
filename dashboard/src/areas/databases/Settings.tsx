@@ -82,7 +82,12 @@ function Change({ database }: { database: Database }) {
               error={save.error}
             />
             {!file && (
-              <LimitFields now={limitsOf(database.settings)} engine={engine} error={save.error} />
+              <LimitFields
+                now={limitsOf(database.settings)}
+                engine={engine}
+                version={database.database.version}
+                error={save.error}
+              />
             )}
           </div>
           {!edit && (
