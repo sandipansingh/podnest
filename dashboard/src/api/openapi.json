@@ -7733,6 +7733,37 @@
         ],
         "type": "object"
       },
+      "MemoryRoom": {
+        "description": "Its limit is at least twice as high as it needs",
+        "properties": {
+          "days": {
+            "description": "How long it was measured",
+            "format": "int64",
+            "type": "integer"
+          },
+          "enough_mb": {
+            "description": "Half as much again as the most, rounded up",
+            "format": "int64",
+            "type": "integer"
+          },
+          "limit_mb": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "most_mb": {
+            "description": "The most in any measurement of these days",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit_mb",
+          "most_mb",
+          "enough_mb",
+          "days"
+        ],
+        "type": "object"
+      },
       "MoveService": {
         "properties": {
           "old_server_hours": {
@@ -14757,6 +14788,86 @@
         ],
         "type": "object"
       },
+      "RoomToSave": {
+        "properties": {
+          "apps": {
+            "description": "Only those with something to change. Those that use the most memory for nobody come first",
+            "items": {
+              "$ref": "#/components/schemas/RoomyApp"
+            },
+            "type": "array"
+          },
+          "counted": {
+            "description": "How many of them counted their visitors for at least 14 days",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "measured": {
+            "description": "How many of them were measured for at least 7 days",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "running": {
+            "description": "How many apps run",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "apps",
+          "running",
+          "measured",
+          "counted"
+        ],
+        "type": "object"
+      },
+      "RoomyApp": {
+        "properties": {
+          "environment_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemoryRoom"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "unvisited": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Unvisited"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "project_id",
+          "project_name",
+          "environment_name"
+        ],
+        "type": "object"
+      },
       "Rules": {
         "additionalProperties": false,
         "description": "The rules of the whole install.",
@@ -18009,6 +18120,34 @@
         },
         "required": [
           "state"
+        ],
+        "type": "object"
+      },
+      "Unvisited": {
+        "description": "No person opened a page of it",
+        "properties": {
+          "days": {
+            "description": "For how many days nobody did, 30 at most",
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "description": "What it uses on average. Empty while monitoring is off",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "requests": {
+            "description": "What programs asked for in this time, such as search engines or the users of an API",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "requests"
         ],
         "type": "object"
       },
@@ -29039,6 +29178,24 @@
         "summary": "Change a role for everyone who has it",
         "x-podnest-action": "roles.change",
         "x-podnest-permission": "roles.update"
+      }
+    },
+    "/room-to-save": {
+      "get": {
+        "description": "Nothing is changed by itself. An app counts as not visited only if its visitor counts are on, and\nif it had no new version in the last 14 days.",
+        "operationId": "read_room_to_save",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomToSave"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Apps that nobody visits, or that need less memory than they may use"
       }
     },
     "/sandbox-settings": {
