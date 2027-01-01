@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LogLine, Stream } from '../../api/schema'
 import { Button } from '../../ui'
+import { isError } from './level'
 import type { Filter, LogLines } from './lines'
 import { parts, rowsInView } from './rows'
 
@@ -16,11 +17,13 @@ const clock = new Intl.DateTimeFormat('en-GB', {
   second: '2-digit',
 })
 
+const PLAIN = 'text-text/85 hover:bg-raised'
 const LOOKS: Record<Stream, string> = {
-  out: 'text-text/85 hover:bg-raised',
-  err: 'bg-failed/6 text-text/85 hover:bg-failed/12',
+  out: PLAIN,
+  err: PLAIN,
   podnest: 'font-semibold hover:bg-raised',
 }
+const ERROR = 'bg-failed/6 text-text/85 hover:bg-failed/12'
 
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -28,14 +31,16 @@ type Props = {
   lines: Pick<LogLines, 'shown' | 'shownDropped' | 'sources'>
   filter: Filter
   empty: string
-  /** Not for builds, where many tools write everything to the error output. */
+  /** Gives lines that say they are errors a red ground. Not for builds. */
   marksErrors: boolean
+  /** Leaves out the word "err". Databases write everything to the error output. */
+  hidesErr?: boolean
   /** What stands beside the day, over the lines. */
   children: ReactNode
 }
 
 /** The lines that fit the filter. It follows new ones until someone scrolls up. */
-export function LogRows({ lines, filter, empty, marksErrors, children }: Props) {
+export function LogRows({ lines, filter, empty, marksErrors, hidesErr, children }: Props) {
   const box = useRef<HTMLElement>(null)
   const [view, setView] = useState({ top: 0, height: 0 })
   // The filter in which someone scrolled up. Another filter starts at the newest line again.
@@ -98,7 +103,7 @@ export function LogRows({ lines, filter, empty, marksErrors, children }: Props) 
                 key={shownDropped + first + at}
                 aria-setsize={count}
                 aria-posinset={first + at + 1}
-                className={`flex gap-4 border-b border-line/40 px-4 whitespace-pre ${LOOKS[line.stream === 'err' && !marksErrors ? 'out' : line.stream]}`}
+                className={`flex gap-4 border-b border-line/40 px-4 whitespace-pre ${marksErrors && line.stream !== 'podnest' && isError(line.text) ? ERROR : LOOKS[line.stream]}`}
                 style={{ height: ROW, lineHeight: `${ROW - 1}px` }}
               >
                 <time
@@ -117,17 +122,11 @@ export function LogRows({ lines, filter, empty, marksErrors, children }: Props) 
                     {line.source}
                   </span>
                 )}
-                {line.stream !== 'out' && !(manySources && line.stream === line.source) && (
-                  <span
-                    className={
-                      line.stream === 'err' && marksErrors
-                        ? 'text-failed'
-                        : 'font-normal text-muted'
-                    }
-                  >
-                    {line.stream}
-                  </span>
-                )}
+                {line.stream !== 'out' &&
+                  !(hidesErr && line.stream === 'err') &&
+                  !(manySources && line.stream === line.source) && (
+                    <span className="font-normal text-muted">{line.stream}</span>
+                  )}
                 <Text text={line.text.slice(0, LONGEST)} search={filter.search} />
                 {line.text.length > LONGEST && (
                   <button

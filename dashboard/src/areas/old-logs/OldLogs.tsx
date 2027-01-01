@@ -188,6 +188,7 @@ function Lines({ service, part, name, kept }: Of & { kept: Kept }) {
           filter={filter}
           empty={emptyText({ busy: isFetching, on: kept.on, filtered, more: hasNextPage })}
           marksErrors
+          hidesErr={service.kind === 'database'}
         >
           <output className="ml-auto truncate tabular-nums">
             {isFetching ? 'Searching…' : countText(all.shown.length, reached, hasNextPage)}
