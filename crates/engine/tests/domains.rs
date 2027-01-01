@@ -17,7 +17,7 @@ use podnest_actions::{
         deploys::CreateDeploy,
         domains::{
             ACTIVE, ChangeDomain, Check, CheckAgain, CreateDomain, DeleteDomain, PROOF_DAYS,
-            UseAnyway, WAITING, checks, proof_value, save,
+            SwitchDomain, UseAnyway, WAITING, checks, proof_value, save,
         },
         projects::CreateProject,
         site_rules::certificates::CreateCertificate,
@@ -706,6 +706,20 @@ fn a_redirect_and_headers_work_and_the_way_to_https_too() {
         app_answers(&world, "/blog", true).await;
         app_answers(&world, "/", false).await;
         app_answers(&world, "/blogs", false).await;
+
+        // Switched off, it stays proven. So it answers again at once.
+        world.act(SwitchDomain { id: id.clone(), is_off: true }).await;
+        world.finish().await;
+        let url = format!("https://shop.test:{}/blog", secure.port());
+        let answer = client.get(&url).send().await.unwrap();
+        assert_eq!(answer.status(), 503);
+        assert!(!answer.headers().contains_key("x-frame-options"));
+        assert!(answer.text().await.unwrap().contains("switched off"));
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, ACTIVE);
+        world.act(SwitchDomain { id: id.clone(), is_off: false }).await;
+        world.finish().await;
+        app_answers(&world, "/blog", true).await;
 
         let ask = async |host: &str| {
             let url = format!("http://{plain}/a?b=c");

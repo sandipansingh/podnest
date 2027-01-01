@@ -77,6 +77,12 @@ Later updates keep it, and the old address still leads to the service. What the 
 with the old address, such as links in old posts, stays as it is. Before you remove the domain, choose
 the address from Podnest as the main one in the same place.
 
+## Switch a domain off for a while
+
+Choose the power button next to a domain. Visitors then see a page that says the address is switched
+off. The domain keeps its settings and its certificate, and nobody else can take it. The same button
+switches it on again at once. Other addresses of the app stay as they are.
+
 ## Behind Cloudflare's proxy
 
 An app works behind Cloudflare's proxy. Set the record to "DNS only" until the domain is live, then

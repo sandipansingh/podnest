@@ -9,6 +9,7 @@ mod names;
 mod proof;
 mod records;
 mod star;
+mod switch;
 mod wildcard;
 
 use std::collections::BTreeMap;
@@ -53,6 +54,7 @@ pub use star::{
     GetCertificate, STATE, StarAccount, StopCertificate, below_of_others, forget_star,
     star_accounts, star_states,
 };
+pub use switch::SwitchDomain;
 pub use wildcard::{WILDCARD, Wildcard, wildcard};
 
 /// It does not lead to its server yet, or nobody looked. Visitors get nothing.
@@ -78,6 +80,9 @@ pub struct CreateDomain {
     pub headers: BTreeMap<String, String>,
     certificate_id: Option<String>,
     access_rules: Value,
+    /// Only an undo of a deletion sets it.
+    #[serde(default)]
+    is_off: bool,
 }
 
 impl CreateDomain {
@@ -93,6 +98,7 @@ impl CreateDomain {
             headers: BTreeMap::new(),
             certificate_id: None,
             access_rules: json!({}),
+            is_off: false,
         }
     }
 
@@ -179,6 +185,7 @@ impl Action for CreateDomain {
             headers: Set(Json(json!(wanted.headers))),
             access_rules: Set(Json(self.access_rules.clone())),
             status: Set(WAITING.to_owned()),
+            is_off: Set(self.is_off),
         })
         .exec_without_returning(&**tx)
         .await?;
@@ -340,6 +347,7 @@ impl Action for DeleteDomain {
             "headers": wanted.headers,
             "certificate_id": row.certificate_id,
             "access_rules": row.access_rules.0,
+            "is_off": row.is_off,
         });
         domains::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         forget(tx, &self.id).await?;

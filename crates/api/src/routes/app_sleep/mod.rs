@@ -182,7 +182,8 @@ async fn read(
     if cannot.is_none() && free.is_none() {
         let own = domains::Entity::find()
             .filter(domains::Column::ServiceId.eq(&id))
-            .filter(domains::Column::Status.eq("active"));
+            .filter(domains::Column::Status.eq("active"))
+            .filter(domains::Column::IsOff.eq(false));
         if own.one(db).await?.is_none() {
             cannot = Some("It has no address, so no visitor could wake it up.");
         }

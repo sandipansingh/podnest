@@ -165,6 +165,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
     let domains = domains::Entity::find()
         .filter(domains::Column::RedirectTo.is_null())
         .filter(domains::Column::Status.eq("active"))
+        .filter(domains::Column::IsOff.eq(false))
         .order_by_asc(domains::Column::Id);
     for domain in domains.all(db).await? {
         if !domain.host.starts_with('*') {

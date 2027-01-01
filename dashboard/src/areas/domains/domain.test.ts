@@ -25,6 +25,7 @@ const domain: Domain = {
   access_rules: {},
   status: 'live',
   used_anyway: false,
+  is_off: false,
 }
 
 test('reads a DNS record into its parts', () => {
