@@ -3503,8 +3503,12 @@ name = "podnest-mcp"
 version = "0.1.5-preview.8"
 dependencies = [
  "axum",
+ "bytes",
  "futures-util",
  "getrandom 0.4.4",
+ "http",
+ "http-body",
+ "http-body-util",
  "percent-encoding",
  "podnest-actions",
  "podnest-api",
@@ -4007,21 +4011,30 @@ version = "3.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1926ae6175835d2965f93664808b54539fee7e5a9a788369c3d23e7424627739"
 dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
  "futures",
+ "http",
+ "http-body",
+ "http-body-util",
  "indexmap 2.15.0",
  "jiff 1.1.1",
  "libc",
  "pastey",
  "percent-encoding",
  "pin-project-lite",
+ "rand 0.10.5",
  "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sse-stream",
  "thiserror 2.0.27",
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tower-service",
  "tracing",
  "unicode-general-category",
  "unicode-normalization",
@@ -5110,6 +5123,19 @@ dependencies = [
  "thiserror 2.0.27",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "sse-stream"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c25ac7aff0abd1dbc474536e40416e1102c7dd9bfba0b9861c6d357f835dcfb4"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "pin-project-lite",
 ]
 
 [[package]]
