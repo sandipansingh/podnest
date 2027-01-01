@@ -3,15 +3,16 @@
 //! Only while the setting `monitoring.enabled` is `true`.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     time::Duration,
 };
 
 use anyhow::anyhow;
 use futures_util::{StreamExt, stream};
+use podnest_actions::areas::spread;
 use podnest_core::{Result, new_id};
 use podnest_db::{
-    entities::{servers, usage_samples},
+    entities::{servers, services, usage_samples},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 use tokio::time::timeout;
@@ -34,8 +35,8 @@ const ROWS_AT_ONCE: usize = 1000;
 pub struct Meter {
     /// By server.
     last: HashMap<String, Last>,
-    /// What was used in the last minutes, by the service and the version. The database has only the
-    /// sum of everything that runs for a service, such as old versions and one-off commands.
+    /// What the live versions used in the last minutes. The database has only the sum of everything
+    /// that runs for a service, such as old versions and one-off commands.
     recent: HashMap<Part, Vec<Used>>,
 }
 
@@ -96,20 +97,22 @@ impl Meter {
             .collect()
             .await;
 
+        let live = Live::load(watch).await?;
         let mut samples = Vec::new();
         for (server, at, (containers, whole)) in readings {
             let last = self.last.entry(server.id.clone()).or_default();
             match containers {
                 Ok(containers) => {
                     let parts = last.parts(at, containers);
-                    for (part, sum) in &parts.1 {
+                    for (part, sum) in parts.1.iter().filter(|(part, _)| live.has(part, &server.id))
+                    {
                         self.recent.entry(part.clone()).or_default().push(Used {
                             at,
                             cpu_milli: milli(sum.cpu_total_ns, parts.0),
                             memory_bytes: sum.memory_bytes as i64,
                         });
                     }
-                    samples.extend(services(at, parts));
+                    samples.extend(sums(at, parts));
                 }
                 Err(error) => {
                     tracing::warn!("the apps on {} could not be measured: {error}", server.name);
@@ -131,8 +134,34 @@ impl Meter {
     }
 }
 
+/// What runs where. A server only counts for its own apps.
+struct Live {
+    /// The server and the live deploy of each service.
+    services: HashMap<String, (String, Option<String>)>,
+    /// The services and the servers that run a copy of them.
+    copies: HashSet<(String, String)>,
+}
+
+impl Live {
+    async fn load(watch: &Watch<'_>) -> Result<Self> {
+        let db = watch.db.read();
+        let rows = services::Entity::find().filter(services::Column::DeletedAt.is_null());
+        let rows = rows.all(db).await?.into_iter();
+        let services = rows.map(|row| (row.id, (row.server_id, row.live_deploy_id))).collect();
+        Ok(Self { services, copies: spread::all(db).await?.into_iter().collect() })
+    }
+
+    fn has(&self, (service_id, deploy_id): &Part, server_id: &str) -> bool {
+        self.services.get(service_id).is_some_and(|(server, live)| {
+            live == deploy_id
+                && (server == server_id
+                    || self.copies.contains(&(service_id.clone(), server_id.to_owned())))
+        })
+    }
+}
+
 /// Adds up everything that runs for a service.
-fn services(
+fn sums(
     at: i64,
     (elapsed_ms, parts): (i64, BTreeMap<Part, ContainerUsage>),
 ) -> impl Iterator<Item = usage_samples::ActiveModel> {
