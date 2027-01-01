@@ -25,7 +25,7 @@ use podnest_db::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    count,
+    count, learn,
     missing::{self, missing},
     remove_images, save,
     version::Version,
@@ -119,9 +119,7 @@ pub(super) async fn prepare(
     }
     settings.count(Some(&version.project));
     count(engine, service_id, &settings).await?;
-    if settings.web.is_empty() {
-        settings.web.extend(version.project.guess_web());
-    }
+    learn::from_live(engine, found, &version.project, &mut settings).await;
     if from.is_some() {
         for service in version.project.services.values() {
             for file in &service.env_files {

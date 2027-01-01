@@ -713,3 +713,21 @@ services:
     let by_hand = read("services: { web: { image: a, volumes: ['./.podnest/above/1/x:/x'] } }");
     assert!(by_hand.check_inside(0).is_err());
 }
+
+#[test]
+fn only_a_service_nobody_connects_to_may_run_once() {
+    let mut project = read(
+        r#"
+services:
+  task: { image: a }
+  says: { image: a, restart: always }
+  port: { image: a, ports: ["80:80"] }
+  test: { image: a, healthcheck: { test: "true" } }
+"#,
+    );
+    let names: Vec<String> = project.services.keys().cloned().collect();
+    project.run_once(&names);
+    let once = |name: &str| project.services[name].restart == Restart::OnFailure;
+    assert!(once("task"));
+    assert!(!once("says") && !once("port") && !once("test"));
+}

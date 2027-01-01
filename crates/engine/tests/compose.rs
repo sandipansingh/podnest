@@ -20,7 +20,7 @@ use podnest_actions::{
     areas::{
         compose::{
             ChangeCompose, CreateCompose, DeleteCompose, PartNow, PartState, RestartCompose,
-            RestoreCompose, Stack, StartCompose, StopCompose, Web, save_version,
+            RestoreCompose, Stack, StackSettings, StartCompose, StopCompose, Web, save_version,
         },
         copies::DuplicateService,
         deploys::{CreateDeploy, Rollback},
@@ -732,6 +732,73 @@ fn udp_ports_open_like_all_others() {
         let mut answer = [0; 100];
         let length = socket.recv(&mut answer).unwrap();
         assert_eq!(answer[..length].trim_ascii(), b"packet");
+    });
+}
+
+#[test]
+fn a_port_that_is_no_website_needs_no_page() {
+    run(async {
+        let world = World::new().await;
+        // Like a game: it answers, but not in HTTP.
+        let game = "services:\n  game:\n    image: busybox:1.37\n    init: true\n    \
+                    ports: [\"7000:7000\"]\n    command: nc -lk -p 7000 -e cat\n";
+        let shop = Shop::new(&world, "game", Stack::new(game)).await;
+        let first = shop.works().await;
+        assert_eq!(shop.live().await.as_ref(), Some(&first.id));
+        let settings = StackSettings::read(&first.settings.0).unwrap();
+        assert_eq!((settings.web, settings.not_a_website), (vec![], Some(Web::new("game", 7000))));
+        let log = world.log(&first.id).await.join("\n");
+        assert!(log.contains("does not speak HTTP"), "{log}");
+        let container = shop.docker_id("game");
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(shop.docker_id("game"), container, "it is right as it is");
+        // Known by now, so the next version does not have to find it out again.
+        let second = shop.works().await;
+        let log = world.log(&second.id).await.join("\n");
+        assert!(!log.contains("does not speak HTTP"), "{log}");
+
+        // A website that is broken is still a website.
+        let broken = game.replace("-e cat", "-e printf 'HTTP/1.1 500 Broken\\r\\n\\r\\n'");
+        let mut broken = Stack::new(broken);
+        broken.timeout_seconds = 15;
+        let broken = Shop::new(&world, "broken", broken).await.deploy().await;
+        assert_eq!(broken.state, DeployState::Failed);
+        assert!(broken.reason.as_ref().unwrap().contains("the error 500"), "{:?}", broken.reason);
+    });
+}
+
+#[test]
+fn a_service_that_ends_well_runs_once() {
+    run(async {
+        let world = World::new().await;
+        let once = |command: &str| {
+            let text = site("one");
+            format!("{text}  once:\n    image: busybox:1.37\n    command: {command}\n")
+        };
+        let shop = Shop::new(&world, "shop", Stack::new(once("echo done"))).await;
+        let first = shop.works().await;
+        assert_eq!(shop.visit("/").await, ok("one"));
+        let log = world.log(&first.id).await.join("\n");
+        assert!(log.contains("once ended without an error"), "{log}");
+        let finished = ("once".to_owned(), PartState::Finished);
+        assert!(shop.states().await.contains(&finished));
+        let container = shop.docker_id("once");
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(shop.docker_id("once"), container, "it does not run again");
+
+        // The next version knows it, and runs it once.
+        let second = shop.works().await;
+        assert!(shop.states().await.contains(&finished));
+        let log = world.log(&second.id).await.join("\n");
+        assert!(!log.contains("once ended without an error"), "{log}");
+        assert_eq!(docker(&["logs", &shop.container("once")]), "done");
+
+        // As a server, it has to run again.
+        let server = once("sleep 1000");
+        shop.change(|change| change.compose = Some(server.into())).await;
+        shop.works().await;
+        let policy = "{{.HostConfig.RestartPolicy.Name}}";
+        assert_eq!(docker(&["inspect", "-f", policy, &shop.container("once")]), "unless-stopped");
     });
 }
 
