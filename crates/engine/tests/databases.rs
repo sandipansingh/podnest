@@ -273,6 +273,7 @@ impl Shop {
             dashboard_domain: None,
             apps_domain: None,
             tls_internal: false,
+            certificate_email: None,
         };
         let host = Arc::new(LocalHost::new(Path::new("/var/run/docker.sock").into(), &config));
         let [team, server, project, environment, service, database, volume] =

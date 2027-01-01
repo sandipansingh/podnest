@@ -27,6 +27,18 @@ This was tried with a real Cloudflare account and Let's Encrypt, on 0.1.5-previe
 tried yet: the first one is due around 1 March 2027. Other DNS providers are experimental, as
 they were not tried with a real account.
 
+## When Let's Encrypt does not answer
+
+From version 0.1.5-preview.8, Podnest can ask a second company, ZeroSSL, when Let's Encrypt fails, such
+as at one of its limits. This is off by default, because ZeroSSL needs an email address. On the server:
+
+1. Open `/opt/podnest/.env` and add the line `PODNEST_CERTIFICATE_EMAIL=you@example.com`.
+2. Run `sudo podnest-admin start`. The dashboard is away for some seconds. Your sites keep running.
+
+Both companies then get that address. If your domain has CAA records, one more must allow
+`sectigo.com`, which ZeroSSL uses. The one certificate for all apps, above, still comes only from
+Let's Encrypt. This is **experimental**: it was not tried with the real ZeroSSL.
+
 ## Hetzner and Hostinger
 
 From version 0.1.5-preview.6 you can connect these under DNS too. Both are **experimental**: neither

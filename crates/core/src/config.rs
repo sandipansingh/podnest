@@ -17,6 +17,8 @@ pub struct Config {
     pub apps_domain: Option<String>,
     /// Certificates from Caddy itself instead of a public authority, for tests and private networks.
     pub tls_internal: bool,
+    /// Switches on ZeroSSL for when Let's Encrypt fails. Both get this address.
+    pub certificate_email: Option<String>,
 }
 
 impl Config {
@@ -51,6 +53,7 @@ impl Config {
                     ));
                 }
             },
+            certificate_email: var("PODNEST_CERTIFICATE_EMAIL").map(check_email).transpose()?,
             data_dir,
         })
     }
@@ -63,6 +66,24 @@ impl Config {
     /// Where the key for `SecretBox` is kept.
     pub fn key_file(&self) -> PathBuf {
         self.data_dir.join("secret.key")
+    }
+}
+
+fn check_email(email: String) -> Result<String> {
+    let is_plain = |c: char| c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '<' | '>' | ',');
+    match email.split_once('@') {
+        Some((name, host))
+            if !name.is_empty()
+                && host.contains('.')
+                && !host.contains('@')
+                && email.chars().all(is_plain) =>
+        {
+            Ok(email)
+        }
+        _ => Err(Error::invalid(
+            "PODNEST_CERTIFICATE_EMAIL",
+            "PODNEST_CERTIFICATE_EMAIL must be one email address, such as you@example.com.",
+        )),
     }
 }
 
@@ -84,6 +105,7 @@ impl fmt::Debug for Config {
             .field("dashboard_domain", &self.dashboard_domain)
             .field("apps_domain", &self.apps_domain)
             .field("tls_internal", &self.tls_internal)
+            .field("certificate_email", &self.certificate_email)
             .finish()
     }
 }
@@ -124,6 +146,21 @@ mod tests {
         assert!(tls("internal").unwrap().tls_internal);
         assert!(!tls("public").unwrap().tls_internal);
         assert!(tls("none").is_err());
+    }
+
+    #[test]
+    fn the_email_for_certificates_is_optional_and_checked() {
+        let email = |text: &'static str| {
+            Config::from_vars(move |name| {
+                (name == "PODNEST_CERTIFICATE_EMAIL").then(|| text.to_owned())
+            })
+        };
+        assert_eq!(Config::default().certificate_email, None);
+        assert_eq!(email("a@b.test").unwrap().certificate_email.as_deref(), Some("a@b.test"));
+        for wrong in ["a", "a@b", "@b.test", "a@b.test, c@d.test", "a b@c.test", "a@b@c.test"] {
+            let error = email(wrong).unwrap_err().public_message();
+            assert!(error.contains("PODNEST_CERTIFICATE_EMAIL"), "{wrong}: {error}");
+        }
     }
 
     #[test]

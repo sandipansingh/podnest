@@ -755,13 +755,18 @@ async fn the_servers_of_a_domain_are_asked_directly() {
     assert_eq!(dns.addresses("nobody.shop.test").await, Ok(vec![]));
     assert_eq!(dns.addresses("silent.example").await, Err(Silent));
 
-    assert!(dns.allows_lets_encrypt("a.shop.test").await);
+    assert!(dns.allows_certificate("a.shop.test", false).await);
     let only = |who: &str| {
         let who = Some(Name::from_ascii(who).unwrap());
         vec![RData::CAA(rdata::CAA::new_issue(false, who, vec![]))]
     };
     names.set("shop.test", RecordType::CAA, only("pki.goog"));
-    assert!(!dns.allows_lets_encrypt("a.shop.test").await);
+    assert!(!dns.allows_certificate("a.shop.test", false).await);
     names.set("a.shop.test", RecordType::CAA, only("letsencrypt.org"));
-    assert!(dns.allows_lets_encrypt("a.shop.test").await);
+    assert!(dns.allows_certificate("a.shop.test", false).await);
+
+    // ZeroSSL counts only on a server that asks it too.
+    names.set("a.shop.test", RecordType::CAA, only("sectigo.com"));
+    assert!(!dns.allows_certificate("a.shop.test", false).await);
+    assert!(dns.allows_certificate("a.shop.test", true).await);
 }

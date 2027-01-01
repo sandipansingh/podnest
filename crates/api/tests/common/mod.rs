@@ -77,6 +77,7 @@ pub fn config(folder: &Path) -> Config {
         dashboard_domain: Some("deploy.example.com".to_owned()),
         apps_domain: Some("apps.example.com".to_owned()),
         tls_internal: true,
+        certificate_email: None,
         ..Config::default()
     }
 }

@@ -776,6 +776,19 @@ mod tests {
     }
 
     #[test]
+    fn zerossl_is_asked_second_and_only_with_an_email_address() {
+        let sources = |email: Option<&str>| {
+            let config = config(&[], &Tls::Public { email: email.map(Into::into) }).unwrap();
+            config["apps"]["tls"]["automation"]["policies"][0]["issuers"].clone()
+        };
+        assert_eq!(sources(None), Value::Null);
+        let both = sources(Some("a@b.test"));
+        assert_eq!(both[0], json!({ "module": "acme", "email": "a@b.test" }));
+        assert_eq!(both[1]["ca"], "https://acme.zerossl.com/v2/DV90");
+        assert_eq!(both.as_array().unwrap().len(), 2);
+    }
+
+    #[test]
     fn caddys_messages_never_name_a_whole_address_or_a_header() {
         let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
         let public = Tls::Public { email: None };
