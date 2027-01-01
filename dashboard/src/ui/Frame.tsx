@@ -9,6 +9,7 @@ import { Load, Problem } from '.'
 import { Logo } from './branding'
 import { UndoNotice } from './changes'
 import { useSlide } from './slide'
+import { opensSearch } from './find'
 import { Bar } from './Trail'
 import { closeUndo } from './undo'
 
@@ -33,7 +34,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const [searching, setSearching] = useState(false)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return
+      if (!opensSearch(event)) return
       if (document.querySelector('dialog[open]')) return
       event.preventDefault()
       setSearching(true)
