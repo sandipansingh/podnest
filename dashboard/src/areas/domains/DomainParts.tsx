@@ -51,8 +51,10 @@ function PartsForm({ app, domain, apps, close }: Props & { apps: Service[] }) {
       close()
     },
   })
-  const edit = (key: number, to: Partial<PartLine>) =>
+  const edit = (key: number, to: Partial<PartLine>) => {
+    setMistake(undefined)
     setLines((all) => all.map((line) => (line.key === key ? { ...line, ...to } : line)))
+  }
 
   const send = () => {
     const { parts, problem } = readParts(lines)
