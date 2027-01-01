@@ -13,6 +13,7 @@
 #   install/tests/on-server.sh automatic-updates   # updates that nobody asked for
 #   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
 #   install/tests/on-server.sh ipv6                # reaches a server that has only IPv6, if this machine has IPv6
+#   install/tests/on-server.sh ipv6-visitors       # shows apps who comes over IPv6, if this machine has IPv6
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -898,6 +899,74 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   remove_all
 }
 
+# Who Caddy says came: from the other server over IPv6, or from here over IPv4.
+who_route() {
+  curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X PUT -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes/0 \
+    -d '{"match":[{"host":["who.apps.podnest.test"]}],"handle":[{"handler":"static_response","body":"{http.request.remote.host}"}]}'
+}
+comes_as() { ip netns exec podnest-far curl -ksS -m 5 --noproxy '*' --resolve 'who.apps.podnest.test:443:[2001:db8:7::1]' https://who.apps.podnest.test/; }
+front_has_network6() { docker network inspect -f '{{.EnableIPv6}}' podnest; }
+helper_in_front() { docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' podnest-test-port | grep -qw podnest; }
+ipv6_visitors() {
+  local old
+  echo; echo "== visitors who come over IPv6"
+  newest 0.1.0; forget
+  check "installs" install_podnest
+  check "without IPv6" is "$(front_has_network6)" false
+  check "needs on or off" no admin ipv6-visitors
+  check "nothing to switch off" admin ipv6-visitors off
+  check "really" said "already off"
+  if ! awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; then
+    check "not on a server without IPv6" no admin ipv6-visitors on --yes
+    check "says why" said "has no IPv6 address"
+    check "and changes nothing" is "$(version) $(grep -c IPV6 /opt/podnest/.env)" "0.1.0 0"
+  fi
+  hosted_app; who_route
+  docker run -d --name podnest-test-port --network podnest caddy:2.11.9-alpine sleep 9999 >/dev/null # stands for a helper
+  # Without IPv6, this tries at least that the network can be made again.
+  echo PODNEST_IPV6_VISITORS=on >>/opt/podnest/.env
+  check "a switch that is killed half way" no breaks "docker\\ network\\ rm\\ podnest" env KILL=1 podnest-admin ipv6-visitors off --yes
+  check "it did stop there" really_broke
+  check "leaves Caddy away" no docker inspect podnest-caddy
+  check "the same command goes on with it" admin ipv6-visitors off --yes
+  check "and Podnest runs again" all_is_well 0.1.0 '[]'
+  check "a hosted app answers" app_answers
+  check "a helper is back in the network" helper_in_front
+  sed -i /PODNEST_IPV6/d /opt/podnest/.env
+  if [ ! -e /proc/net/if_inet6 ]; then
+    echo "  SKIP  this machine has no IPv6 at all, so the rest was not tried"
+    docker rm -f podnest-test-port >/dev/null
+    remove_all
+    return
+  fi
+
+  check "there is a visitor with IPv6" far_server
+  ip addr add 2001:db8:7::1/64 dev far-test0 nodad
+  old=$(comes_as); echo "  before: $old"
+  check "who seems to be somebody else at first" no is "$old" 2001:db8:7::2
+  check "asks first" no admin ipv6-visitors on
+  check "and changes nothing without an answer" is "$(front_has_network6)" false
+  check "switches it on" admin ipv6-visitors on --yes
+  check "now the address is the visitor's own" is "$(comes_as)" 2001:db8:7::2
+  check "a hosted app answers" app_answers
+  check "a helper is back in the network" helper_in_front
+  check "the server still listens to its router" is "$(cat /proc/sys/net/ipv6/conf/far-test0/accept_ra)" 2
+  check "nothing to do the second time" admin ipv6-visitors on
+  newest 0.2.0
+  check "updates" admin update
+  check "and still sees who it is" is "$(comes_as)" 2001:db8:7::2
+  check "the update does not ask to replace Caddy" no said "with-caddy"
+  check "goes back" admin back --yes
+  check "and still sees who it is" is "$(comes_as)" 2001:db8:7::2
+  check "switches it off" admin ipv6-visitors off --yes
+  check "the network has no IPv6 any more" is "$(front_has_network6)" false
+  check "a hosted app answers" app_answers
+  check "nothing is left for the next start" test ! -e /etc/sysctl.d/90-podnest-ipv6.conf
+  docker rm -f podnest-test-port >/dev/null
+  remove_all
+  no_far_server
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -981,6 +1050,11 @@ case ${1:-all} in
     prepare
     automatic_updates
     ;;
+  ipv6-visitors)
+    trap cleanup EXIT
+    prepare
+    ipv6_visitors
+    ;;
   ipv6)
     trap cleanup EXIT
     prepare
@@ -996,7 +1070,7 @@ case ${1:-all} in
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6 postgres; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6 postgres; ipv6_visitors; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

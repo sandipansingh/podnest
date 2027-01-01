@@ -48,6 +48,8 @@ Usage: podnest-admin <command>
   stop-sites                   Stop Caddy, so that nobody can open a site or the dashboard. It stays
                                stopped until "start-sites", also after a restart or an update
   start-sites                  Let visitors in again
+  ipv6-visitors on | off       Show apps and IP rules the address of visitors who come over IPv6, or stop
+                               that. All sites pause for a few seconds
   ipv6 on | off                Let Podnest reach other servers that have only an IPv6 address, or stop that.
                                Only Podnest itself restarts. Hosted sites are not touched
   tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
@@ -89,7 +91,7 @@ check_settings() { # command
   done
   case $(setting PODNEST_DATABASE) in sqlite | postgres) ;; *) damaged PODNEST_DATABASE ;; esac
   case $1 in
-    update | back | uninstall | ipv6 | use-postgres | restore-database | restore-server | change-domain)
+    update | back | uninstall | ipv6 | ipv6-visitors | use-postgres | restore-database | restore-server | change-domain)
       compose --profile postgres config -q 2>/dev/null || fail "Docker cannot read $app/compose.yml with $app/.env. Nothing was changed."
       ;;
   esac
@@ -105,11 +107,13 @@ remove_images() { # image without a version
 compose() {
   local files=(-f "$app/compose.yml")
   ! uses_ipv6 || files+=(-f "$app/files/ipv6.yml")
+  ! shows_ipv6_visitors || files+=(-f "$app/files/ipv6-visitors.yml")
   docker compose --project-directory "$app" "${files[@]}" "$@"
 }
 # Without IPv6 in Linux, Docker could not make the network, and Podnest would not start. The file is missing
 # while an older version is put back.
 uses_ipv6() { [ "$(setting PODNEST_IPV6)" = on ] && [ -e "$app/files/ipv6.yml" ] && has_ipv6; }
+shows_ipv6_visitors() { [ "$(setting PODNEST_IPV6_VISITORS)" = on ] && [ -e "$app/files/ipv6-visitors.yml" ] && has_ipv6; }
 has_ipv6() { awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; } # an address that is not only for the local cable
 uses_postgres() { [ "$(setting PODNEST_DATABASE)" = postgres ]; }
 use_database() { # sqlite or postgres
@@ -169,7 +173,7 @@ start() {
     systemctl -q enable --now podnest-update.path podnest-domains.path
   fi
 
-  ! uses_ipv6 || keep_ipv6_routes
+  if uses_ipv6 || shows_ipv6_visitors; then keep_ipv6_routes; fi
   if uses_postgres; then
     compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
   fi
@@ -946,11 +950,15 @@ recover() {
   if [ "$(cat "$marker")" = "copying ipv6" ]; then
     say "Switching IPv6 was cut off. Going on with it..."
     remove_engine_network
+  elif [ "$(cat "$marker")" = "copying ipv6-visitors" ]; then
+    say "Switching IPv6 for visitors was cut off. Going on with it..."
+    remove_front_network
   else
     say "An update was cut off. Putting back the version from before it..."
   fi
   put_back_cut_off
   "$app/podnest-admin" start || fail "Podnest did not start. The copy is in $copies/$name"
+  join_networks_again
   rm -rf "$marker" "${copies:?}/$name"
   if grep -qs '"state":"running"' "$answer"; then
     tell failed "The update was cut off. Podnest is back on version $(setting PODNEST_VERSION)."
@@ -999,7 +1007,7 @@ ipv6() { # on or off
   if [ "$1" = on ]; then
     say "Podnest can now reach servers that have only an IPv6 address. Check the server again in the dashboard."
   else
-    rm -f "$routes_file"
+    shows_ipv6_visitors || rm -f "$routes_file"
     say "Podnest reaches other servers only over IPv4 again. Until its next restart, this server still passes on IPv6 packets, as Docker set it."
   fi
 }
@@ -1007,6 +1015,62 @@ ipv6() { # on or off
 remove_engine_network() {
   compose --progress quiet rm -sf engine >/dev/null 2>&1 || true
   docker network rm podnest-system_engine >/dev/null 2>&1 || true
+}
+
+ipv6_visitors() { # on or off
+  local before
+  case "$#${1:-}" in 1on | 1off) ;; *) fail "Use: podnest-admin ipv6-visitors on, or: podnest-admin ipv6-visitors off" ;; esac
+  recover quiet
+  before=$(setting PODNEST_IPV6_VISITORS)
+  if [ "${before:-off}" = "$1" ]; then
+    say "Nothing to do: it is already $1."
+    return 0
+  fi
+  ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
+  [ "$1" = off ] || has_ipv6 || fail "This server has no IPv6 address, so nobody comes over IPv6. Nothing was changed."
+  [ "$(free_kb "$app")" -gt 102400 ] || fail "The disk is full. Free some space first. Nothing was changed."
+  confirm "Start Caddy and the dashboard again now? All sites pause for a few seconds."
+  trap '' HUP INT TERM
+  mark copying ipv6-visitors
+  save_setting PODNEST_IPV6_VISITORS "$1"
+  remove_front_network
+  if ! "$app/podnest-admin" start; then
+    show_why
+    save_setting PODNEST_IPV6_VISITORS "${before:-off}"
+    remove_front_network
+    "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-caddy"
+    join_networks_again
+    rm -f "$marker"
+    fail "Podnest did not start with that. It runs as before."
+  fi
+  join_networks_again
+  rm -f "$marker"
+  if [ "$1" = on ]; then
+    say "Apps, request logs and IP rules now see the address of visitors who come over IPv6."
+  else
+    uses_ipv6 || rm -f "$routes_file"
+    say "Apps see Docker's address again for visitors who come over IPv6."
+  fi
+}
+# Docker cannot change a network, only make it again. "start" makes this one, Caddy and web.
+remove_front_network() {
+  local other
+  # Of a switch that was cut off, the first list is the right one.
+  [ -e "$app/.networks" ] || {
+    docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} podnest-caddy{{println}}{{end}}' podnest-caddy | grep -v '^podnest '
+    docker network inspect -f '{{range .Containers}}podnest {{.Name}}{{println}}{{end}}' podnest | grep -Ev ' (podnest-web|podnest-caddy)?$'
+  } 2>/dev/null >"$app/.networks" || true
+  compose --progress quiet rm -sf web caddy >/dev/null 2>&1 || true
+  sed -n 's/^podnest //p' "$app/.networks" | while read -r other; do docker network disconnect -f podnest "$other" >/dev/null 2>&1 || true; done
+  docker network rm podnest >/dev/null 2>&1 || true
+}
+join_networks_again() { # those of the apps for Caddy, and the one of Caddy for helpers
+  local network container
+  [ -e "$app/.networks" ] || return 0
+  while read -r network container; do
+    [ -z "$container" ] || docker network connect "$network" "$container" >/dev/null 2>&1 || true
+  done <"$app/.networks"
+  rm -f "$app/.networks"
 }
 
 uninstall() {
@@ -1145,7 +1209,7 @@ main() {
       only_one "$command"
       "$command" "$@"
       ;;
-    change-domain | stop-sites | start-sites | recovery-file | use-postgres | restore-database | restore-server)
+    change-domain | ipv6-visitors | stop-sites | start-sites | recovery-file | use-postgres | restore-database | restore-server)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "${command//-/_}" "$@"

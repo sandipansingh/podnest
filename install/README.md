@@ -83,6 +83,10 @@ listens to its router. So `podnest-admin` keeps it listening, in `/etc/sysctl.d/
 `ipv6 off` removes that file, but the server passes on IPv6 packets until its next restart. A switch that was cut
 off is finished by `recover`, which `podnest-room` also runs each minute.
 
+`ipv6-visitors on` adds `ipv6-visitors.yml` in the same way. It gives the network `podnest`, which Caddy and `web`
+are in, IPv6. Docker then passes on who comes over IPv6, instead of its own address. Caddy is made again for that,
+so all sites pause for a few seconds, and it joins the networks of the apps again.
+
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 
 ## What apps can reach
