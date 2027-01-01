@@ -38,6 +38,9 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret)
   await page.getByRole('link', { name: 'Open the database' }).click()
   await expect(page.getByRole('heading', { name: 'Shop DB' })).toBeVisible()
+  // With one server, its name says nothing.
+  await expect(page.getByText('Memory limit', { exact: true })).toBeVisible()
+  await expect(page.getByText('Server', { exact: true })).toHaveCount(0)
   await expect(page.getByText('postgres://app:PASSWORD@shop-db:5432/app')).toBeVisible()
   await expect(page.getByText(secret)).toHaveCount(0)
   await expect(page.getByText(`podnest login ${podnest.url}`)).toBeVisible()

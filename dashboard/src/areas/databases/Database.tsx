@@ -12,6 +12,7 @@ import { AppTile } from '../notes/AppTile'
 import { Note } from '../notes/Note'
 import { Trail } from '../../ui/Trail'
 import { ago } from '../deploys/words'
+import { useRunsOn } from '../projects/runs-on'
 import {
   type Database as Saved,
   nameOf,
@@ -135,6 +136,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
 function DatabaseFacts({ database }: { database: Saved }) {
   const { is_file: file, engine_name } = database.database
   const connection = useConnection(database.id, !file).data
+  const server = useRunsOn(database.server_id)
   const now = useNow()
   const { memory_mb, cpu_milli } = limitsOf(database.settings)
   const { created_at } = database
@@ -155,6 +157,18 @@ function DatabaseFacts({ database }: { database: Saved }) {
                   : '–',
               },
             ]),
+        ...(server
+          ? [
+              {
+                title: 'Server',
+                value: (
+                  <Link to={`/servers/${server.id}`} className="hover:underline">
+                    {server.name}
+                  </Link>
+                ),
+              },
+            ]
+          : []),
         {
           title: 'Created',
           value: (
