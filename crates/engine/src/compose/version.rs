@@ -8,7 +8,8 @@ use std::{
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
     compose::{
-        Content, MOST_FILLED_IN, Project, Service, StackSettings, read_env_file, read_old_env_file,
+        Content, MOST_FILLED_IN, Project, Service, StackSettings, original, read_env_file,
+        read_old_env_file,
     },
     deploys::{DeployEnv, Hidden, open_env},
     services::Found,
@@ -113,6 +114,7 @@ impl Version {
         if !settings.own_volumes {
             project.share_volumes();
         }
+        project.add_copies(&settings.copies);
         for (path, text) in &project.files {
             files.insert(path.clone(), text.expose().as_bytes().to_vec());
         }
@@ -138,7 +140,7 @@ impl Version {
         let is_built = |service: &Service| service.build.is_some();
         let service = self.project.services.get(name);
         if service.is_some_and(is_built) || self.project.built_by(name).is_some() {
-            let image = self.settings.images.get(name).cloned();
+            let image = self.settings.images.get(original(name)).cloned();
             return image.ok_or_else(|| {
                 Error::conflict(
                     "This version is not on the server any more. Please deploy it again.",
@@ -146,7 +148,7 @@ impl Version {
             });
         }
         // `run::apply` downloads it again if it was removed.
-        Ok(own_image(service_id, &self.id, name))
+        Ok(own_image(service_id, &self.id, original(name)))
     }
 
     /// The names in its env files whose values are not as they are written there, and were so in

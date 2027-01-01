@@ -24,6 +24,8 @@ pub const MOST_FILLED_IN: usize = 4 * 1024 * 1024;
 const MOST_SERVICES: usize = 100;
 /// Of one service, on Docker Swarm.
 const MOST_COPIES: u32 = 100;
+/// Without Docker Swarm they are all on one server.
+const MOST_COPIES_HERE: u32 = 10;
 const LONGEST_MESSAGE: usize = 1000;
 
 /// The env var with the profiles that start.
@@ -114,7 +116,7 @@ pub struct Project {
     once_shared: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Service {
     /// `deploy.update_config.order`: two of it must never run at the same time.
     pub stop_first: bool,
@@ -163,7 +165,7 @@ pub struct Service {
     pub stop_seconds: Option<u32>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Build {
     /// Inside the project. Empty is the project's own folder.
     pub context: String,
@@ -192,7 +194,7 @@ pub enum BuildSecret {
     Path(String),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvFile {
     pub path: String,
     pub required: bool,
@@ -262,7 +264,7 @@ pub enum After {
     Done,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Health {
     /// Empty keeps the test of the image. `["NONE"]` switches it off.
     pub test: Vec<String>,
@@ -503,12 +505,63 @@ impl Project {
         found
     }
 
+    /// The services that run more than once on one server, and how often. The second part says for a
+    /// person what becomes of `replicas`.
+    pub fn copies(
+        &self,
+        open_ports: bool,
+        tasks: &BTreeSet<String>,
+    ) -> (BTreeMap<String, u32>, Vec<String>) {
+        let (mut all, mut notes) = (BTreeMap::new(), Vec::new());
+        for (name, service) in &self.services {
+            let Some(wanted) = service.copies.filter(|copies| *copies > 1) else { continue };
+            let copies = wanted.min(MOST_COPIES_HERE);
+            let opens = open_ports && service.ports.iter().any(|port| port.opens().is_some());
+            let once = if service.stays() {
+                "it keeps data"
+            } else if opens {
+                "it opens a port of the server"
+            } else if service.restart == Restart::Never || tasks.contains(name) {
+                "it is a task"
+            } else if (2..=copies).any(|copy| self.services.contains_key(&long_copy(name, copy))) {
+                "another service has the name of a copy"
+            } else {
+                notes
+                    .push(format!("{name} runs {copies} times. Each copy may use all its memory."));
+                all.insert(name.clone(), copies);
+                continue;
+            };
+            notes.push(format!("{name} runs once, because {once}."));
+        }
+        (all, notes)
+    }
+
+    /// Adds every copy as a service of its own. Their names have a dot, which no name in a file has.
+    pub fn add_copies(&mut self, copies: &BTreeMap<String, u32>) {
+        for (name, copies) in copies {
+            let Some(service) = self.services.get(name).cloned() else { continue };
+            for copy in 2..=*copies {
+                self.services.insert(format!("{name}.{copy}"), service.clone());
+            }
+        }
+    }
+
     /// How much memory, and thousandths of a processor core, all services may use together. A service
     /// without a limit gets `memory_mb`. Without a processor limit it may take everything, so then
-    /// there is no sum. `swarm` counts every copy.
-    pub fn totals(&self, memory_mb: u64, swarm: bool) -> (u64, Option<u64>) {
-        let all =
-            || self.services.values().map(|one| (one, if swarm { one.on_swarm() } else { 1 }));
+    /// there is no sum. Each copy counts, on Docker Swarm or as in `copies`.
+    pub fn totals(
+        &self,
+        memory_mb: u64,
+        swarm: bool,
+        copies: &BTreeMap<String, u32>,
+    ) -> (u64, Option<u64>) {
+        let of = |(name, service): (_, &Service)| match swarm {
+            true => service.on_swarm(),
+            false => copies.get(name).copied().unwrap_or(1),
+        };
+        // Those of `add_copies` are in the number of their original.
+        let own = || self.services.iter().filter(|(name, _)| original(name) == name.as_str());
+        let all = || own().map(|one| (one.1, of(one)));
         let memory = all().map(|(service, copies)| {
             service.memory_mb.unwrap_or(memory_mb).saturating_mul(copies.into())
         });
@@ -713,6 +766,16 @@ impl Project {
             }
         }
     }
+}
+
+/// The service in the file that this one is a copy of, or the service itself.
+pub fn original(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(name, _)| name)
+}
+
+/// A copy's name where a dot has another meaning, such as in the network.
+pub fn long_copy(name: &str, copy: impl std::fmt::Display) -> String {
+    format!("{name}-copy-{copy}")
 }
 
 /// Names become part of container names. Caddy finds an app as `<container>.<network>`, so a dot
@@ -1362,7 +1425,8 @@ impl Reader<'_> {
                     match service.copies {
                         Some(0) => stopped = true,
                         Some(1) => {}
-                        _ => self.note("runs once, unless the project is on Docker Swarm"),
+                        // `Project::copies` says what comes of it.
+                        _ => {}
                     }
                 }
                 "resources" => {

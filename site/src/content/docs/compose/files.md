@@ -45,8 +45,14 @@ A service in a profile is left out, unless the environment variable `COMPOSE_PRO
 profile. It can name several, as in `debug,mail`, or all with `*`.
 
 Some keys are left out with a note, because Podnest decides them or they make no difference. Examples
-are `logging`, `labels`, `dns`, `platform`, `pull_policy` and `scale`. Each service runs as one
-container.
+are `logging`, `labels`, `dns`, `platform`, `pull_policy` and `scale`.
+
+`deploy: { replicas: 3 }` runs three copies of a service on the same server, up to 10, and visitors are
+shared among them. Each copy may use the memory of its service, and all of them count in the limits of
+your team. A service that keeps data, opens a port of the server or is a task runs once, and the log of
+the deploy says so. After an update without a downtime, other services in the project reach only the
+first copy by the name of the service. If you only raise the number, the new copies get visitors as soon
+as they listen, also while they still warm up.
 
 ## Refused
 
