@@ -343,7 +343,7 @@ pub(super) mod tests {
     use super::*;
     use crate::databases::{Tls, sample};
 
-    fn docker(args: &[&str]) -> Output {
+    pub fn docker(args: &[&str]) -> Output {
         Command::new("docker").args(args).output().unwrap()
     }
 
