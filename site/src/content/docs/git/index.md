@@ -99,6 +99,10 @@ projects from Git. There is nothing to switch on. It was tried with Gitea, not w
 
 - **Git submodules must be public**, or named as [private submodules](#private-submodules).
 - Builds never reach a private network.
+- An app stays with the repository that it had at its first deploy. If that one is renamed or deleted and
+  another one gets its name, deploys stop and say so. To use the other one, choose any other repository,
+  save, and choose it again. This works only if the token may also read about the repository. With a
+  token that may only read code, Podnest goes by the name.
 - A server that reaches the internet only through a web proxy needs [one setting](#behind-a-web-proxy).
 - For a ready image that needs a login, see [private images](/docs/apps/private-images/).
 

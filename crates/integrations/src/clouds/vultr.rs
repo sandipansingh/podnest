@@ -116,7 +116,7 @@ impl Vultr {
 
     /// Reads all pages of the list that is called `name` in the answer.
     async fn list<T: DeserializeOwned>(&self, path: &str, name: &str) -> Result<Vec<T>> {
-        let mut all = Vec::new();
+        let (mut all, mut pages) = (Vec::new(), 0);
         let mut cursor = String::new();
         loop {
             let mut request = self.request(Method::GET, &[path])?.query(&[("per_page", 500)]);
@@ -127,6 +127,8 @@ impl Vultr {
             let items = serde_json::from_value::<Vec<T>>(answer[name].take())
                 .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
             all.extend(items);
+            pages += 1;
+            self.http.check_shown(pages, all.len())?;
             match answer["meta"]["links"]["next"].as_str() {
                 Some(next) if !next.is_empty() => cursor = next.to_owned(),
                 _ => return Ok(all),

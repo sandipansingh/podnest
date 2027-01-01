@@ -525,14 +525,16 @@ fn proxy(dial: &str, tls: &Tls) -> Value {
         // the WebSockets of all sites.
         "stream_close_delay": "1h"
     });
+    // Apps read the visitor's address from any of these, so this is the one place that sets them.
+    let address = json!(["{http.vars.client_ip}"]);
+    let request = &mut proxy["headers"]["request"];
+    request["set"] = json!({ VISITOR_ADDRESS: address, "X-Real-Ip": address });
+    request["delete"] = json!(["Forwarded", "True-Client-Ip", "X-Client-Ip"]);
     if !matches!(tls, Tls::Off) {
-        // Cloudflare passes on what a visitor wrote into some of these, so all are set here.
-        proxy["headers"]["request"]["set"] = json!({
-            VISITOR_ADDRESS: ["{http.vars.client_ip}"],
-            "X-Forwarded-For": ["{http.vars.client_ip}"],
-            "X-Forwarded-Host": ["{http.request.hostport}"],
-            "X-Forwarded-Proto": ["https"]
-        });
+        // Cloudflare passes on what a visitor wrote into some of these.
+        request["set"]["X-Forwarded-For"] = address;
+        request["set"]["X-Forwarded-Host"] = json!(["{http.request.hostport}"]);
+        request["set"]["X-Forwarded-Proto"] = json!(["https"]);
     }
     proxy
 }
@@ -822,7 +824,8 @@ mod tests {
         let config = config(&sites, &Tls::Public { email: None }).unwrap();
         let route = &config["apps"]["http"]["servers"]["main"]["routes"][1];
         assert_eq!(route["handle"][1]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
-        assert_eq!(route["handle"][1]["headers"]["request"]["delete"][0], SERVICE);
+        let deleted = route["handle"][1]["headers"]["request"]["delete"].as_array().unwrap();
+        assert!(deleted.contains(&json!(SERVICE)));
     }
 
     #[test]
@@ -933,7 +936,7 @@ mod tests {
         for request in [&dashboard, &check] {
             assert_eq!(request["set"][VISITOR_ADDRESS][0], "{http.vars.client_ip}");
         }
-        assert_eq!(dashboard["delete"][0], SERVICE);
+        assert!(dashboard["delete"].as_array().unwrap().contains(&json!(SERVICE)));
         assert!(dashboard["set"][SERVICE].is_null());
         assert_eq!(check["set"][SERVICE][0], "svc_1");
     }

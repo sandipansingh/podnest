@@ -8,10 +8,15 @@ use std::{
 };
 
 use podnest_core::{Error, Result};
+use podnest_integrations::at_most;
 use tokio::time::timeout;
 
 /// Enough for all questions of one request together, such as the pages of a list.
 pub(crate) const LONGEST: Duration = Duration::from_secs(30);
+/// For a list that can have a hundred pages.
+pub(crate) const LONGEST_LIST: Duration = Duration::from_secs(60);
+/// Of all answers to one request together. Ten thousand repositories at GitHub still fit.
+const MOST_BYTES: usize = 64 * 1024 * 1024;
 /// For each team.
 const AT_ONCE: usize = 2;
 
@@ -51,8 +56,7 @@ impl Drop for Place {
 }
 
 /// Asks a provider for a team, with one limit for everything that `question` does. `TooMany` if the
-/// team asks for too much at once. How much of an answer is kept is for `question` to limit, because
-/// only it reads the answer.
+/// team asks for too much at once.
 pub(crate) async fn ask<T>(
     team_id: &str,
     longest: Duration,
@@ -60,7 +64,7 @@ pub(crate) async fn ask<T>(
 ) -> Result<T> {
     let _place = Place::take(team_id)?;
     let late = |_| Err(Error::conflict("The provider did not answer in time."));
-    timeout(longest, question).await.unwrap_or_else(late)
+    timeout(longest, at_most(MOST_BYTES, question)).await.unwrap_or_else(late)
 }
 
 #[cfg(test)]
