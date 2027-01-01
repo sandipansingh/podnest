@@ -113,7 +113,10 @@ pub(super) fn total_of_next(
         give_at_least(&mut stack, chosen).ok()?;
     }
     let file = read(stack.compose.expose()).ok()?;
-    Some(project(&stack, &file).ok()?.totals(stack.memory_mb, false).0)
+    let project = project(&stack, &file).ok()?;
+    let open_ports = template.needs.iter().any(|need| need == "ports");
+    let (copies, _) = project.copies(open_ports, &BTreeSet::new());
+    Some(project.totals(stack.memory_mb, false, &copies).0)
 }
 
 fn describe(found: &Found, memory_mb: Option<u64>) -> Value {
