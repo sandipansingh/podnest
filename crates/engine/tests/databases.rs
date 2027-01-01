@@ -3,14 +3,16 @@
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
-use podnest_actions::areas::databases::password_place;
+use podnest_actions::areas::databases::{self as area, Misplaced, password_place};
 use podnest_core::{
-    Config, ContainerCommand, ContainerSpec, Error, Result as Answer, Secret, SecretBox, new_id,
+    Config, ContainerCommand, ContainerSpec, Error, Result as Answer, Secret, SecretBox,
+    SystemClock, new_id,
 };
 use podnest_db::{
     Db,
     entities::{
-        certificates, databases, environments, projects, servers, services, teams, volumes,
+        certificates, databases, environments, jobs, notification_targets, projects, servers,
+        services, teams, volumes,
     },
     kinds::{EnvironmentKind, ServerKind, ServiceKind, VolumeKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
@@ -358,6 +360,28 @@ impl Shop {
             name,
             sample,
         }
+    }
+
+    /// A chat of its team that hears about backups.
+    async fn wants_messages(&self) {
+        let id = new_id("ntt");
+        let sealed = self.secrets.seal(b"{}", &format!("notification_targets:{id}")).unwrap();
+        let tx = self.db.begin_write().await.unwrap();
+        let environment =
+            environments::Entity::find_by_id(&self.environment).one(&*tx).await.unwrap().unwrap();
+        let project = projects::Entity::find_by_id(&environment.project_id);
+        notification_targets::ActiveModel {
+            id: Set(id),
+            team_id: Set(project.one(&*tx).await.unwrap().unwrap().team_id),
+            provider: Set("webhook".into()),
+            name: Set("Chat".into()),
+            settings_sealed: Set(sealed.into()),
+            events: Set(Json(json!(["backup.*"]))),
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
 
     async fn apply(&self) -> podnest_core::Result<()> {
@@ -1271,37 +1295,42 @@ async fn an_image_that_would_lose_its_data_does_not_start() {
     .await;
 }
 
-/// Databases that an older Podnest has started like this.
+/// A database that an older Podnest has started, with its data outside of the volume.
+async fn misplaced(db: Db) -> Shop {
+    let shop = Shop::new(db, &POSTGRES).await;
+    shop.version("18").await;
+    shop.settings(json!({ "memory_mb": 512, "image": VECTOR })).await;
+    // It is refused, but what it would have started with is known then.
+    shop.apply().await.unwrap_err();
+    let labels = [
+        format!("{ENVIRONMENT}={}", shop.environment),
+        "dev.podnest.managed=true".to_owned(),
+        format!("dev.podnest.service={}", shop.service),
+        "dev.podnest.made-from=before".to_owned(),
+    ];
+    docker(&["volume", "create", "--label", &labels[0], &shop.volume]).unwrap();
+    let volume = format!("{}:/var/lib/postgresql", shop.volume);
+    let network = format!("podnest-{}", shop.environment);
+    let image = docker(&["images", "-q", &format!("podnest-app/{}", shop.service)]).unwrap();
+    let password = format!("POSTGRES_PASSWORD={FIRST}");
+    let mut run = vec!["run", "-d", "--name", &shop.name, "--network", &network, "-v", &volume];
+    for label in &labels {
+        run.extend(["--label", label]);
+    }
+    run.extend(["-e", "POSTGRES_USER=shop", "-e", "POSTGRES_DB=shop", "-e", &password, &image]);
+    docker(&run).unwrap();
+    while shop.client("pg_isready -q -d \"$1\"", FIRST).await.is_err() {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    shop.write(FIRST).await;
+    shop
+}
+
 #[tokio::test]
 async fn data_outside_of_the_volume_is_never_thrown_away() {
     both(|db| async move {
-        let shop = Shop::new(db, &POSTGRES).await;
-        shop.version("18").await;
-        shop.settings(json!({ "memory_mb": 512, "image": VECTOR })).await;
-        // It is refused, but what it would have started with is known then.
-        shop.apply().await.unwrap_err();
-        let labels = [
-            format!("{ENVIRONMENT}={}", shop.environment),
-            "dev.podnest.managed=true".to_owned(),
-            format!("dev.podnest.service={}", shop.service),
-            "dev.podnest.made-from=before".to_owned(),
-        ];
-        docker(&["volume", "create", "--label", &labels[0], &shop.volume]).unwrap();
-        let volume = format!("{}:/var/lib/postgresql", shop.volume);
-        let network = format!("podnest-{}", shop.environment);
-        let image = docker(&["images", "-q", &format!("podnest-app/{}", shop.service)]).unwrap();
-        let password = format!("POSTGRES_PASSWORD={FIRST}");
-        let mut run = vec!["run", "-d", "--name", &shop.name, "--network", &network, "-v", &volume];
-        for label in &labels {
-            run.extend(["--label", label]);
-        }
-        run.extend(["-e", "POSTGRES_USER=shop", "-e", "POSTGRES_DB=shop", "-e", &password, &image]);
-        docker(&run).unwrap();
+        let shop = misplaced(db).await;
         let first = shop.container().await.unwrap();
-        while shop.client("pg_isready -q -d \"$1\"", FIRST).await.is_err() {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        }
-        shop.write(FIRST).await;
 
         let with = async |what: &str, password: &str| {
             let error = shop.apply().await.unwrap_err().to_string();
@@ -1331,6 +1360,51 @@ async fn data_outside_of_the_volume_is_never_thrown_away() {
         shop.ask_for_password(SECOND).await;
         shop.apply().await.unwrap_err();
         assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    })
+    .await;
+}
+
+/// Right after an update, and not only when something refuses to change.
+#[tokio::test]
+async fn the_team_hears_once_of_data_outside_of_the_volume() {
+    both(|db| async move {
+        let good = Shop::new(db.clone(), &POSTGRES).await;
+        good.apply().await.unwrap();
+        good.wants_messages().await;
+        let shop = misplaced(db.clone()).await;
+        shop.wants_messages().await;
+        let now = |name: &str| {
+            docker(&["inspect", "-f", "{{.Id}} {{.State.StartedAt}} {{.RestartCount}}", name])
+        };
+        let before = (now(&good.name), now(&shop.name));
+
+        let clock = SystemClock;
+        for _ in 0..2 {
+            for one in [&good, &shop] {
+                one.databases.tell_misplaced(&clock, &one.server).await.unwrap();
+            }
+        }
+        let told = jobs::Entity::find().all(db.read()).await.unwrap();
+        let told: Vec<_> = told.iter().map(|job| &job.payload.0["notice"]).collect();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0]["event"], "backup.data_at_risk");
+        let text = told[0]["text"].as_str().unwrap();
+        for part in ["1. Make a backup", "version 17 and the same image", "3. Connect", "preview 7"]
+        {
+            assert!(text.contains(part), "{text}");
+        }
+        let ids = [&*good.service, &*shop.service];
+        let noted = area::misplaced(db.read(), ids).await.unwrap();
+        let wanted = Misplaced { version: Some("17".into()) };
+        assert_eq!(noted, [(shop.service.clone(), wanted)].into());
+        assert_eq!((now(&good.name), now(&shop.name)), before);
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+        // It is over when the database is deleted.
+        shop.change_service(|row| row.deleted_at = Set(Some(1))).await;
+        shop.databases.tell_misplaced(&clock, &shop.server).await.unwrap();
+        assert!(area::misplaced(db.read(), ids).await.unwrap().is_empty());
+        assert_eq!((now(&good.name), now(&shop.name)), before);
     })
     .await;
 }

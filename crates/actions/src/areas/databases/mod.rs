@@ -6,6 +6,7 @@
 mod apps;
 mod folder;
 mod input;
+mod misplaced;
 mod overview;
 mod password;
 mod public;
@@ -46,6 +47,7 @@ pub(in crate::areas) use folder::needs_for;
 pub use folder::{ConnectApp, Folder, folders, is_file, volume_of};
 pub(crate) use input::engine;
 pub use input::version_of;
+pub use misplaced::{Misplaced, misplaced, note_misplaced};
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::{SetPassword, in_logs};
