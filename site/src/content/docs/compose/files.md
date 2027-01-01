@@ -8,7 +8,8 @@ control over the server. A key it does not know is refused too, and the message 
 
 ## Accepted
 
-`image`, `build` (from the project's own folder), `command`, `entrypoint`, `environment`,
+`image`, `build` (from the project's own folder, with `context`, `dockerfile`, `args`, `target` and
+`secrets`), `command`, `entrypoint`, `environment`,
 `env_file`, `volumes`, `tmpfs`, `secrets`, `configs`, `ports`, `expose`, `depends_on`, `healthcheck`,
 `restart`, `networks`, `links`, `container_name`, `hostname`, `user`, `working_dir`, `deploy`,
 `mem_limit`, `cpus`, `shm_size`, `ulimits`, `sysctls`, `extra_hosts`, `init`, `tty`, `stdin_open`,

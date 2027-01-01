@@ -7,7 +7,7 @@ use std::{
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
-    compose::{Content, From, MOST_BYTES, StackSettings, check_file, missing_warning},
+    compose::{BuildSecret, Content, From, MOST_BYTES, StackSettings, check_file, missing_warning},
     deploys::{DeployEnv, RUNNING, is_without_cache},
     previews::is_fork,
     services::{Found, SourceSpec},
@@ -41,6 +41,9 @@ const USUAL_NAMES: [&str; 4] =
 /// They are saved with every version.
 const MOST_FILES: usize = 1000;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
+
+/// A build takes no longer secret. `build::check_env` says so too, after the file was read.
+const MOST_SECRET_BYTES: u64 = 100 * 1024;
 
 /// Gets the files and images of a version, and saves with it what is needed to run it again. `None`
 /// means that another job goes on, when a build server has a place.
@@ -227,12 +230,23 @@ async fn images(
             continue;
         };
         log.say_of("Building", name).await;
+        let mut env = for_build.clone();
+        for (id, secret) in &build.secrets {
+            let value = match secret {
+                BuildSecret::Text(text) => text.clone(),
+                BuildSecret::Path(path) => secret_of(base, path)?,
+            };
+            env.insert(id.clone(), value);
+        }
         let request = BuildRequest {
             source: base.to_owned(),
             root_dir: build.context.clone(),
-            method: Method::Dockerfile { path: build.dockerfile.clone(), stage: None },
+            method: Method::Dockerfile {
+                path: build.dockerfile.clone(),
+                stage: build.target.clone(),
+            },
             args: build.args.clone(),
-            env: for_build.clone(),
+            env,
             facts: BTreeMap::new(),
             no_cache,
             login: None,
@@ -250,6 +264,18 @@ async fn images(
         })?;
     }
     Ok(ids)
+}
+
+/// A file whose text a build gets as a secret.
+fn secret_of(base: &Path, path: &str) -> Result<Secret> {
+    let found = file(base, path)?;
+    let text = (found.metadata()?.len() <= MOST_SECRET_BYTES)
+        .then(|| std::fs::read_to_string(found).ok())
+        .flatten();
+    text.map(Secret::from).ok_or_else(|| {
+        let message = format!("{path} cannot be a secret of a build. It may be 100 KB of text.");
+        Error::invalid("source", message)
+    })
 }
 
 fn compose_file(root: &Path, path: Option<&str>) -> Result<(String, String)> {

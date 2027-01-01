@@ -465,6 +465,37 @@ fn limits_give_no_power_over_the_server() {
 }
 
 #[test]
+fn a_build_has_a_stage_and_secrets_by_name() {
+    let file = r#"
+services:
+  web:
+    build:
+      context: .
+      target: ${STAGE}
+      secrets: [ token, { source: note, target: other } ]
+secrets:
+  token: { environment: TOKEN }
+  note: { file: ./note.txt }
+  away: { external: true }
+"#;
+    let of = |text: &str| read_with(text, &[("TOKEN", "abc"), ("STAGE", "web-1.2")]);
+    let mut project = of(file).unwrap();
+    let build = project.services.remove("web").unwrap().build.unwrap();
+    assert_eq!(build.target.as_deref(), Some("web-1.2"));
+    assert!(matches!(&build.secrets["token"], BuildSecret::Text(text) if text.expose() == "abc"));
+    assert!(matches!(&build.secrets["other"], BuildSecret::Path(path) if path == "note.txt"));
+    for (from, to, why) in [
+        ("${STAGE}", "--opt", "target"),
+        ("target: other", "target: \"a,src=/etc/x\"", "secrets"),
+        ("[ token,", "[ away,", "external"),
+        ("[ token,", "[ nobody,", "nobody"),
+    ] {
+        let error = of(&file.replace(from, to)).unwrap_err().public_message();
+        assert!(error.contains(why), "{error}");
+    }
+}
+
+#[test]
 fn a_build_cannot_change_how_it_is_built() {
     for lines in [
         "build: { context: ., args: { BUILDKIT_CACHE_MOUNT_NS: podnest-app/svc_1 } }",

@@ -163,6 +163,17 @@ pub struct Build {
     /// Inside the context.
     pub dockerfile: String,
     pub args: BTreeMap<String, String>,
+    /// The stage to stop at, or else the last one.
+    pub target: Option<String>,
+    /// What the file passes on by name. Only the steps that ask for one see it.
+    pub secrets: BTreeMap<String, BuildSecret>,
+}
+
+#[derive(Clone, Debug)]
+pub enum BuildSecret {
+    Text(Secret),
+    /// A file of the project.
+    Path(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -811,6 +822,8 @@ impl Reader<'_> {
             context: String::new(),
             dockerfile: "Dockerfile".into(),
             args: BTreeMap::new(),
+            target: None,
+            secrets: BTreeMap::new(),
         };
         let context = |text: String| {
             let remote = text.contains("://") || text.starts_with("git@");
@@ -837,6 +850,21 @@ impl Reader<'_> {
                         return Err(self.wrong(message));
                     }
                 }
+                "target" => {
+                    let stage = self.text(key, value)?;
+                    let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+                    let starts = stage.starts_with(|c: char| c.is_ascii_alphanumeric());
+                    if !stage.is_empty() && !(starts && stage.chars().all(plain)) {
+                        return Err(self.not_right(key));
+                    }
+                    build.target = Some(stage).filter(|stage| !stage.is_empty());
+                }
+                "secrets" => {
+                    for value in self.list(key, value)? {
+                        let (name, secret) = self.build_secret(value)?;
+                        build.secrets.insert(name, secret);
+                    }
+                }
                 "labels" | "cache_from" | "cache_to" | "pull" | "tags" | "platforms"
                 | "no_cache" => {}
                 _ if value.is_null() || key.starts_with("x-") => {}
@@ -847,6 +875,28 @@ impl Reader<'_> {
             }
         }
         Ok(build)
+    }
+
+    /// The name that the Dockerfile uses, and the value.
+    fn build_secret(&self, value: &Value) -> Result<(String, BuildSecret)> {
+        let of = |name: &str| value.get(name).and_then(Value::as_str);
+        let name = value.as_str().or_else(|| of("source"));
+        let name = name.ok_or_else(|| self.not_right("secrets"))?;
+        let target = of("target").unwrap_or(name);
+        // It is an argument of the build program.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+        if target.is_empty() || !target.chars().all(plain) {
+            return Err(self.not_right("secrets"));
+        }
+        let secret = match self.known.files.get(&("secrets", name.to_owned())) {
+            None => return Err(self.wrong(format!("uses {name}, which is not in secrets"))),
+            Some(Content::Not(why)) => {
+                return Err(self.wrong(format!("uses {name} from secrets, which {why}")));
+            }
+            Some(Content::Path(path)) => BuildSecret::Path(path.clone()),
+            Some(Content::Text(text)) => BuildSecret::Text(text.clone()),
+        };
+        Ok((target.to_owned(), secret))
     }
 
     fn variables(&self, value: &Value) -> Result<BTreeMap<String, Secret>> {

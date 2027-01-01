@@ -527,6 +527,33 @@ volumes: { data: {} }
     });
 }
 
+#[test]
+fn a_build_can_stop_at_a_stage_and_ask_for_named_secrets() {
+    run(async {
+        let world = World::new().await;
+        let file = r#"
+services:
+  web:
+    build: { context: ., target: page, secrets: [ token, { source: text, target: other } ] }
+    expose: [80]
+secrets:
+  token: { environment: NPM_TOKEN }
+  text: { file: ./note.txt }
+"#;
+        let mut stack = Stack::new(file);
+        let dockerfile = "FROM busybox:1.37 AS page\n\
+            RUN --mount=type=secret,id=token --mount=type=secret,id=other mkdir /www; \
+            cd /run/secrets; cat token other | wc -c > /www/index.html\n\
+            CMD [\"httpd\", \"-f\", \"-h\", \"/www\"]\nFROM page\nRUN false\n";
+        stack.files.insert("Dockerfile".into(), dockerfile.into());
+        stack.files.insert("note.txt".into(), "12345".into());
+        stack.env.insert("NPM_TOKEN".into(), "abcdefg".into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        shop.works().await;
+        assert_eq!(shop.visit("/").await, ok("12"));
+    });
+}
+
 /// Another container asks the server at its address in Docker's network, so it is a stranger there.
 fn from_outside(port: u16) -> String {
     let gateway = "ip route | awk '/default/ { print $3 }'";
