@@ -27,7 +27,7 @@ export function CommitDeploy({ app }: { app: Service }) {
       : 'It must be on the main branch of the repository'
   return (
     <>
-      <Button look="plain" className="self-start" onClick={() => setOpen(true)}>
+      <Button look="go-soft" className="self-start" onClick={() => setOpen(true)}>
         <GitCommitHorizontal size={16} />
         Deploy a commit
       </Button>
