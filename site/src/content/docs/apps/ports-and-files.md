@@ -63,6 +63,7 @@ minutes for one task gets them with `900`, and the most is an hour (`3600`):
 
 - The new version runs at once. The old one gets its stop signal, finishes its task and ends.
 - Both use memory meanwhile. Three old versions at most get more than a minute.
+- With a volume, both versions can write to the same files for that long.
 - If you go back to a version that is still ending, it is cut off and starts anew.
 - A minute is the most when you stop the app, when it has open ports on the server, when a backup
   needs its files, and for its copies on other servers.
