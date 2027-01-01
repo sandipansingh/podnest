@@ -617,7 +617,9 @@ lost_server() {
   remove_all
 }
 
-far_server() { # a server on a cable of its own that has only IPv6, and the router that is there too. Podnest's firewall would close a cable whose name begins with podnest-
+# A server on a cable of its own that has only IPv6, and the router that is there too. The cable must not be
+# called podnest-something, because Podnest's firewall closes those.
+far_server() {
   ip netns add podnest-far && ip link add far-test0 type veth peer name far-test1 netns podnest-far &&
     sysctl -qw net.ipv6.conf.far-test0.accept_ra=1 &&
     ip link set far-test0 up && ip -n podnest-far link set far-test1 up && ip -n podnest-far link set lo up &&
