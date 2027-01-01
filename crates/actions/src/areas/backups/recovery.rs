@@ -109,7 +109,7 @@ pub(super) async fn forget_data(tx: &WriteTx, service_ids: &[String]) -> Result<
     Ok(())
 }
 
-async fn save(tx: &WriteTx, key: &str, value: serde_json::Value) -> Result<()> {
+pub(super) async fn save(tx: &WriteTx, key: &str, value: serde_json::Value) -> Result<()> {
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
         key: Set(key.to_owned()),

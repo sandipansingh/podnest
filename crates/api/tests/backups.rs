@@ -184,6 +184,11 @@ async fn a_plan_says_when_it_runs_next() {
         web.call(&owner, &format!("PATCH {one}"), off).await.is(200);
         let shown = read().await;
         assert_eq!((&shown["next_run_at"], &shown["keep_count"]), (&Value::Null, &Value::Null));
+        let by_time = json!({ "keep_daily": 7, "keep_monthly": 6 });
+        web.call(&owner, &format!("PATCH {one}"), by_time).await.is(200);
+        let shown = read().await;
+        assert_eq!((&shown["keep_daily"], &shown["keep_monthly"]), (&json!(7), &json!(6)));
+        assert_eq!(shown["keep_weekly"], Value::Null);
         let list = web.call(&owner, "GET /backup-plans", Value::Null).await.is(200);
         assert_eq!(list["items"], json!([shown]));
         let done = web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
