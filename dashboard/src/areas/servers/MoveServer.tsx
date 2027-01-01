@@ -13,7 +13,7 @@ import { useLookFirst } from '../copies/data'
 import { Warnings } from '../copies/Warnings'
 import { useRefresh } from '../projects/data'
 import { useServers } from './data'
-import { canTake, inSentence, targetsFor } from './move'
+import { canTake, inSentence, rightsFor, targetsFor } from './move'
 
 type Props = { service: Service; team_id: string }
 
@@ -41,8 +41,7 @@ export function MoveServer({ service, team_id }: Props) {
   }, [moving, refresh])
   const all = servers.data ?? []
   const targets = targetsFor(all, service.server_id, team_id)
-  const rights = ['services.update', ...(service.kind === 'database' ? ['databases.update'] : [])]
-  if (!rights.every((right) => can(right, place)) || targets.length === 0) return null
+  if (!rightsFor(service).every((right) => can(right, place)) || targets.length === 0) return null
   // Only the server knows whether an app keeps data. It says so before a move starts.
   const offered = has('move_data') || (service.kind === 'app' && has('move_app'))
   if (!offered && !move?.state) return null

@@ -16,6 +16,7 @@ import { useServerHistory } from '../usage/data'
 import { Measuring, Pick, PickTime } from '../usage/parts'
 import { bytes, cores, type Hours } from '../usage/usage'
 import { useHeaviest, useUsage } from './data'
+import { MoveServices } from './MoveServices'
 import { orderWord, priceOf } from './order'
 import { Box, Details } from './parts'
 import { commandFor, runsOn, workOf } from './server'
@@ -260,7 +261,12 @@ function Apps({ server }: { server: ServerDetails }) {
       {(all) => {
         const here = runsOn(server.id, all, heaviest?.items)
         return (
-          <Box title="Runs here" icon={Boxes} about={here.length || undefined}>
+          <Box
+            title="Runs here"
+            icon={Boxes}
+            about={here.length || undefined}
+            actions={<MoveServices server={server} services={all} />}
+          >
             {here.length === 0 ? (
               <p className="text-muted">
                 Nothing yet. Choose this server when you make an app or a database.

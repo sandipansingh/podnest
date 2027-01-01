@@ -1039,6 +1039,45 @@ fn a_database_moves_with_its_data_and_back() {
 
 #[test]
 #[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn several_that_are_asked_for_at_once_all_move() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let over = |args: &[&str]| there(args).unwrap();
+        let (database, name) = postgres(&world).await;
+        assert_eq!(add(docker, &name, 1), "1");
+        let mut apps = Vec::new();
+        for app in ["shop", "blog"] {
+            let app = world.app(app).await;
+            app.push_text("hello");
+            assert_eq!(app.deploy().await.state, DeployState::Ready);
+            apps.push(app);
+        }
+
+        // As the page of a server does it: all are asked for before the first one begins.
+        world.act(MoveService::new(&database, &second.id)).await;
+        for app in &apps {
+            world.act(MoveService::new(&app.id, &second.id)).await;
+        }
+        // One that waited too long for its turn comes back a minute later.
+        for _ in 0..5 {
+            world.finish().await;
+            world.team.clock.advance(Duration::from_secs(61));
+        }
+        end_of_move(&world, &database).await.unwrap();
+        for app in &apps {
+            end_of_move(&world, &app.id).await.unwrap();
+            assert_eq!(server_of(&world, app).await, second.id);
+        }
+        assert_eq!(add(over, &name, 2), "1,2");
+        assert_eq!(runs(&name), None);
+        there(&["rm", "-f", &name]).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
 fn a_database_that_cannot_move_keeps_its_data() {
     assert!(has_its_own_docker());
     run(async {
