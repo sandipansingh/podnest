@@ -21,6 +21,10 @@ pub struct TemplateSettings {
     /// template stays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
+    /// The domains that it uses in its links and sign-ins in place of an address from Podnest, by the
+    /// env var that holds them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub main_addresses: BTreeMap<String, String>,
     /// There from right before the data is copied until the update has ended, so a crash in between
     /// is noticed. While it is there and not `over`, only the update may start the service.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -29,6 +29,7 @@ const details = {
   license: "MIT",
   checked_at: 1_798_000_000_000,
   compose: "services: {}",
+  uses_address: true,
   variables: [
     { name: "SMTP_HOST", default: null, required: true, secret: false },
     { name: "SMTP_PASSWORD", default: null, required: false, secret: true },
@@ -724,4 +725,62 @@ test("a template starts from a Compose project, without its values", async ({
   await expect(
     page.getByText(/values of its env vars were left out/),
   ).toBeVisible();
+});
+
+test("an own domain becomes the main address of a service", async ({
+  page,
+  podnest,
+}) => {
+  const project = await start(page, podnest);
+  const { service } = await installed(page, project);
+  const domain = {
+    id: "dom_1",
+    host: "shop.example.org",
+    path: "/",
+    port: null,
+    redirect_to: null,
+    headers: {},
+    access_rules: {},
+    status: "waiting_for_dns",
+  };
+  await page.route(/\/services\/svc_1\/domains(\?|$)/, (route) =>
+    route.fulfill({ json: { items: [domain], next: null } }),
+  );
+  await page.route(/\/services\/svc_1\/login-gate$/, (route) =>
+    route.fulfill({ json: { on: false } }),
+  );
+  const asked: unknown[] = [];
+  await page.route(/\/services\/svc_1\/main-address$/, (route) => {
+    asked.push(route.request().postDataJSON());
+    service.settings = {
+      template: "blog",
+      main_addresses: { HOST: "shop.example.org" },
+    };
+    return route.fulfill({ json: { id: "svc_1", audit_event_id: "evt_1" } });
+  });
+  const use = page.getByRole("button", {
+    name: "Use shop.example.org as the main address",
+  });
+  const address = `${podnest.url}/templates/installed/svc_1/domains`;
+  await page.goto(address);
+  await expect(page.getByRole("link", { name: "shop.example.org" })).toBeVisible();
+  await expect(use).toBeHidden();
+
+  domain.status = "live";
+  await page.goto(address);
+  await expect(
+    page.getByText("Our blog uses our-blog.example.com in its links"),
+  ).toBeVisible();
+  await use.click();
+  await page.getByRole("button", { name: "Use it and start again" }).click();
+  await expect(
+    page.getByText("Our blog uses shop.example.org in its links"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Use our-blog.example.com as the main address",
+    }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  expect(asked).toEqual([{ host: "shop.example.org" }]);
 });

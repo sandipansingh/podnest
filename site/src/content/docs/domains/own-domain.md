@@ -61,6 +61,19 @@ Open an added domain to change:
   of this domain see.
 - **Headers:** added to every answer, one on each line, such as `X-Frame-Options: DENY`.
 
+## The main address of a one-click service
+
+Many one-click services put their own address in links, mails and sign-ins. After you add a domain,
+it leads to the service, but the service still uses the address it began with. To change that:
+
+1. Open the service and choose **Domains**.
+2. When your domain is live, choose **Use shop.example.org as the main address**.
+3. Confirm. The service is offline while its data is copied and it starts again.
+
+Later updates keep it, and the old address still leads to the service. What the service itself saved
+with the old address, such as links in old posts, stays as it is. Before you remove the domain, choose
+the address from Podnest as the main one in the same place.
+
 ## Behind Cloudflare's proxy
 
 An app works behind Cloudflare's proxy. Set the record to "DNS only" until the domain is live, then

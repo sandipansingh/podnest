@@ -14,8 +14,9 @@ use podnest_actions::{
     areas::{
         backups::ByTime,
         templates::{
-            self, ChangeTeamTemplate, ChangeTemplateMemory, ChangeTemplateRegistries,
-            CreateTeamTemplate, Definition, DeleteTeamTemplate, UpdateTemplateService,
+            self, ChangeTeamTemplate, ChangeTemplateAddress, ChangeTemplateMemory,
+            ChangeTemplateRegistries, CreateTeamTemplate, Definition, DeleteTeamTemplate,
+            UpdateTemplateService,
         },
     },
 };
@@ -66,6 +67,8 @@ pub struct TemplateDetails {
     pub uses_mb: Option<u64>,
     /// Whether it has volumes, so that its data can be backed up
     pub keeps_data: bool,
+    /// Whether it puts its address in links, sign-ins or the like, so that it has a main address
+    pub uses_address: bool,
     /// What a person can fill in. Passwords and addresses are made by Podnest
     pub variables: Vec<TemplateVariable>,
 }
@@ -128,6 +131,12 @@ pub struct TemplateMemory {
     pub memory_mb: Option<u64>,
 }
 
+#[derive(Deserialize, ToSchema)]
+pub struct MainAddress {
+    /// A domain of the service that leads to it already, or its address from Podnest
+    pub host: String,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct InstalledTemplate {
     pub id: String,
@@ -145,6 +154,7 @@ pub fn routes() -> Routes {
         .change::<UpdateTemplateService>(routes!(update))
         .change::<ChangeTemplateRegistries>(routes!(change_registries))
         .change::<ChangeTemplateMemory>(routes!(change_memory))
+        .change::<ChangeTemplateAddress>(routes!(change_address))
         .read(routes!(own::list))
         .read(routes!(own::read))
         .change::<CreateTeamTemplate>(routes!(own::create))
@@ -256,6 +266,7 @@ fn details(definition: Definition) -> TemplateDetails {
         docs: definition.docs.clone(),
         keeps_data: templates::keeps_data(&definition),
         uses_mb: definition.uses_mb,
+        uses_address: definition.uses_address(),
         compose: definition.compose.clone(),
         template: definition.into(),
         team_id: None,
@@ -361,5 +372,24 @@ async fn change_memory(
     Body(new): Body<TemplateMemory>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let action = ChangeTemplateMemory { id, memory_mb: new.memory_mb };
+    caller.change(&state, plan, action).await
+}
+
+/// Choose the main address of a one-click service
+///
+/// It uses this one in its links and sign-ins, and starts again at once with the newest tested
+/// version. Its other addresses still lead to it. Later updates keep it.
+#[utoipa::path(put, path = "/services/{id}/main-address", operation_id = "change_template_address",
+    params(("id" = String, Path)), request_body = MainAddress,
+    responses((status = 200, body = Changed<Id>)))]
+async fn change_address(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<MainAddress>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let mut action = ChangeTemplateAddress::new(id, &new.host);
+    action.apps_domain.clone_from(&state.config.apps_domain);
     caller.change(&state, plan, action).await
 }

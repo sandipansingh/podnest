@@ -13,6 +13,7 @@ import { AddDomain } from './DomainForms'
 import { DomainWindow, type Opened } from './DomainWindow'
 import { otherWww } from './host'
 import { LoginGate } from './LoginGate'
+import { MainAddress } from './MainAddress'
 import { Address, Certificate, RowButtons, State } from './parts'
 import { LOCAL_SERVER, useTunnel } from './tunnel'
 import { nounOf } from '../projects/noun'
@@ -68,6 +69,9 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
                 })}
               />
               {mayAdd && <Twins app={app} all={items} />}
+              {app.kind === 'template' &&
+                can('services.update', place) &&
+                can('env_vars.update', place) && <MainAddress app={app} domains={items} />}
             </>
           )}
         </Load>
