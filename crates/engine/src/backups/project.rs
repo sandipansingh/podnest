@@ -186,7 +186,11 @@ impl Backups<'_> {
         service.ok_or_else(|| Error::not_found("service"))
     }
 
-    /// Fails if the files of this backup would fill the server's disk. Those of now make room first.
+    /// Fails if the files of this backup would fill the server's disk. Those of now make room first, but
+    /// only in the volumes that it holds: a newer one stays as it is.
+    ///
+    /// Known limit: millions of tiny files take more on a disk than in an archive, because a disk gives
+    /// each at least one block. The reserve of `fits` covers about half a million.
     pub(super) async fn check_volumes(
         &self,
         service: &services::Model,
@@ -194,7 +198,9 @@ impl Backups<'_> {
     ) -> Result<()> {
         let host = self.engine.host(&service.server_id).await?;
         let volumes = volumes_of(self.engine.cx.db.read(), &service.id).await?;
-        let volumes = names(&volumes);
+        let (contents, _) = Contents::read(self.read(&backup.id).await?).await?;
+        let volumes: Vec<String> =
+            contents.places(&volumes)?.into_values().map(str::to_owned).collect();
         let (service_id, environment_id) = (&*service.id, &*service.environment_id);
         let of = SpaceOf { service_id, environment_id, volumes: &volumes };
         let used: u64 = match host.space(of).await {

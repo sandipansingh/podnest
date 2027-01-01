@@ -2,11 +2,14 @@
 
 mod world;
 
-use podnest_actions::areas::{
-    backups::{CreateBackup, CreateStore, Fields, PODNEST, RestoreData, VerifyBackup},
-    compose::{ChangeCompose, CreateCompose, Stack, StartCompose, StopCompose},
-    deploys::{CreateDeploy, StartApp, StopApp, Waking, wake},
-    volumes::CreateVolume,
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        backups::{CreateBackup, CreateStore, Fields, PODNEST, RestoreData, VerifyBackup},
+        compose::{ChangeCompose, CreateCompose, Stack, StartCompose, StopCompose},
+        deploys::{CreateDeploy, StartApp, StopApp, Waking, wake},
+        volumes::CreateVolume,
+    },
 };
 use podnest_core::Secret;
 use podnest_db::{
@@ -598,5 +601,45 @@ fn an_app_keeps_running_if_its_files_do_not_fit() {
         world.act(RestoreData::new(&made.id, false)).await;
         world.finish().await;
         assert_eq!(inside(&one, "cat picture"), "cat");
+    });
+}
+
+#[test]
+fn a_volume_that_a_restore_leaves_alone_makes_no_room() {
+    run(async {
+        let world = World::new().await;
+        let places = tempfile::tempdir().unwrap();
+        let folder = Secret::from(places.path().to_str().unwrap());
+        let settings = Fields::from([("folder".into(), Some(folder))]);
+        let team = world.team.id.clone();
+        let store = CreateStore::new(team, StoreKind::Local, "places".into(), settings);
+        let store = world.act(store).await.id;
+        let app = world.app("photos").await;
+        world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        inside(&one, "echo cat > picture");
+        world.act(CreateBackup::new(&app.id, &store).offline(true)).await;
+        world.finish().await;
+        let made = backups::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap();
+
+        world.act(CreateVolume::new(&app.id, "Films", "/srv/films")).await;
+        app.push_text("version two");
+        let two = app.deploy().await.id;
+        inside(&two, "echo dog > picture; fallocate -l 3000000000 /srv/films/film");
+        // 1.5 GB more than can be used, and the 3 GB of the film stay. Other tests use the disk too.
+        let free = world.engine.host(LOCAL_SERVER).await.unwrap().disk().await.unwrap().free_bytes;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let mut row = made.clone().into_active_model();
+        row.size_bytes = Set(Some(free as i64 - (2 << 30) + 1_500_000_000));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.act(RestoreData::new(&made.id, false)).await;
+        world.finish().await;
+        let job = jobs::Entity::find().filter(jobs::Column::Kind.eq(JobKind::Restore));
+        let error = job.one(world.cx.db.read()).await.unwrap().unwrap().error;
+        let error = error.expect("it began although it does not fit");
+        assert!(error.contains("The server has no room for these files"), "{error}");
+        assert_eq!(inside(&two, "cat picture"), "dog");
     });
 }
