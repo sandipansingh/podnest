@@ -10,9 +10,10 @@ use podnest_actions::{
     Ref, Target,
     areas::{
         domains::{
-            ACTIVE, ChangeDomain, Check, CreateDomain, CreateRecords, DeleteDomain, GetCertificate,
-            Records, RemoveRecords, StarAccount, StopCertificate, WAITING, Wildcard, checks,
-            read_name, records, star_accounts, star_covers, star_of, star_states,
+            ACTIVE, ChangeDomain, Check, CheckAgain, CreateDomain, CreateRecords, DeleteDomain,
+            GetCertificate, Records, RemoveRecords, StarAccount, StopCertificate, UseAnyway,
+            WAITING, Wildcard, checks, read_name, records, star_accounts, star_covers, star_of,
+            star_states, used_anyway,
         },
         services::Found,
         tunnel,
@@ -66,6 +67,8 @@ pub struct Domain {
     /// What a DNS account that the team connected can do for this domain. Empty if there is nothing
     /// to do
     pub dns_account: Option<DomainDns>,
+    /// An Owner of the first team uses it although its public DNS does not lead here
+    pub used_anyway: bool,
     /// For a star such as `*.shop.com`, and for a single name while it has no certificate or if
     /// somebody chose this way for it. Empty if it uses a certificate of your own
     pub star_certificate: Option<StarCertificate>,
@@ -191,6 +194,7 @@ impl Domain {
         found: Records,
         star: Option<StarCertificate>,
         through_tunnel: bool,
+        used_anyway: bool,
         now: i64,
     ) -> Self {
         let known = check.is_some();
@@ -217,6 +221,7 @@ impl Domain {
             proof_record: check.proof,
             dns_record: check.record.filter(|_| !through_tunnel),
             dns_account,
+            used_anyway,
             star_certificate: star,
         }
     }
@@ -238,6 +243,7 @@ async fn domains_of(
     let found = page.read(db, rows, domains::Column::Id, Order::OldestFirst, id_of, Some).await?;
     let mut checks = checks(db, found.items.iter().map(|row| &*row.id)).await?;
     let mut records = records(db, found.items.iter().map(|row| &*row.id)).await?;
+    let anyway = used_anyway(db).await?;
     let mut chosen = star_accounts(db).await?;
     let mut stars = star_states(db, found.items.iter().map(|row| &*row.id)).await?;
     let through_tunnel = tunnel::describe(db).await?["on"] == true;
@@ -254,7 +260,8 @@ async fn domains_of(
             let state = stars.remove(&row.id).unwrap_or_default();
             StarCertificate::new(&records, chosen.remove(&row.id), state)
         });
-        Domain::new(row, check, records, star, through_tunnel, now)
+        let used_anyway = anyway.contains(&row.id);
+        Domain::new(row, check, records, star, through_tunnel, used_anyway, now)
     };
     Ok(Page { items: found.items.into_iter().map(show).collect(), next: found.next })
 }
@@ -402,6 +409,37 @@ pub async fn stop_certificate(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, StopCertificate { id: item }).await
+}
+
+/// Use a domain although its public DNS does not lead here
+///
+/// For a name that only exists in the DNS of a home or a company. Only an Owner of the first team can
+/// do it. If several teams use this Podnest, the team's TXT record is still needed.
+#[utoipa::path(post, path = "/services/{id}/domains/{item}/anyway",
+    operation_id = "use_domain_anyway",
+    params(("id" = String, Path), ("item" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn use_anyway(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, UseAnyway { id: item }).await
+}
+
+/// Check the DNS of a domain again before visitors get in
+#[utoipa::path(delete, path = "/services/{id}/domains/{item}/anyway",
+    operation_id = "check_domain_again",
+    params(("id" = String, Path), ("item" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn check_again(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, CheckAgain { id: item }).await
 }
 
 /// The names of Podnest itself. Every app has one below the apps domain already, and a new app

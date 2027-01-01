@@ -16,8 +16,8 @@ use podnest_actions::{
         compose::{CreateCompose, Stack},
         deploys::CreateDeploy,
         domains::{
-            ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, PROOF_DAYS, WAITING, checks,
-            proof_value, save,
+            ACTIVE, ChangeDomain, Check, CheckAgain, CreateDomain, DeleteDomain, PROOF_DAYS,
+            UseAnyway, WAITING, checks, proof_value, save,
         },
         projects::CreateProject,
         site_rules::certificates::CreateCertificate,
@@ -441,6 +441,50 @@ fn a_name_with_twelve_addresses_that_all_lead_here_goes_live() {
         look(&world.engine, Some(&app.id)).await.unwrap();
         let (status, check) = row(&world, &id).await;
         assert_eq!((&*status, check.leads_here), (ACTIVE, true), "{:?}", check.problem);
+    });
+}
+
+/// A name that only exists in the DNS of a home or a company.
+#[test]
+fn an_owner_uses_a_name_that_the_public_dns_does_not_know() {
+    run(async {
+        let (world, _names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        let id = world.act(CreateDomain::new(&app.id, "shop.test")).await.id;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, WAITING);
+
+        world.act(UseAnyway { id: id.clone() }).await;
+        world.finish().await;
+        seen(&world, "shop.test").await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let (status, check) = row(&world, &id).await;
+        assert_eq!((&*status, check.ready, check.leads_here), (ACTIVE, true, false));
+        assert_eq!((check.problem, check.away_since), (None, None));
+        assert_eq!(world.visit("shop.test", "/").await.unwrap(), (200, "hello".into()));
+
+        world.act(CheckAgain { id: id.clone() }).await;
+        world.finish().await;
+        assert_eq!(row(&world, &id).await.0, WAITING);
+        assert_ne!(world.visit("shop.test", "/").await.map_or(404, |answer| answer.0), 200);
+
+        // With another team, somebody still has to show whose the name is.
+        world.act(UseAnyway { id: id.clone() }).await;
+        let id_2 = world.act(CreateDomain::new(&app.id, "blog.test")).await.id;
+        world.act(UseAnyway { id: id_2.clone() }).await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id_2).await.0, ACTIVE);
+        give_away(&world, &world.app("other").await).await;
+        let id_3 = world.act(CreateDomain::new(&app.id, "new.test")).await.id;
+        world.act(UseAnyway { id: id_3.clone() }).await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let (status, check) = row(&world, &id_3).await;
+        assert_eq!(status, WAITING);
+        let problem = check.problem.unwrap();
+        assert!(problem.contains("add a TXT record"), "{problem}");
+        assert!(!problem.contains("leads here"), "{problem}");
     });
 }
 

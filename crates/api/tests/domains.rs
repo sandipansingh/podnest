@@ -323,6 +323,20 @@ async fn the_certificate_of_a_star_is_offered_followed_and_stopped() {
             save_records(&tx, id, &records).await.unwrap();
         }
         tx.commit().await.unwrap();
+        // For a name that only the DNS at home knows.
+        let anyway = format!("{path}/{plain}/anyway");
+        let admin = web.session(&team.admin).await;
+        let force = format!("POST {anyway}");
+        web.call(&admin, &force, Value::Null).await.fails(403, "forbidden");
+        web.call(&owner, &force, Value::Null).await.is(200);
+        let used = async || {
+            let line = format!("GET {path}/{plain}");
+            web.call(&owner, &line, Value::Null).await.is(200)["used_anyway"].clone()
+        };
+        assert_eq!(used().await, true);
+        web.call(&admin, &format!("DELETE {anyway}"), Value::Null).await.is(200);
+        assert_eq!(used().await, false);
+
         // A single name gets one by itself too, so this is only another way.
         assert_eq!(shown(&plain).await["state"], "possible");
         let choose_plain = format!("POST {path}/{plain}/certificate");

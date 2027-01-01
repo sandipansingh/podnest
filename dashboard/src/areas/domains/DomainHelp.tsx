@@ -7,6 +7,7 @@ import { Status } from '../../ui/Status'
 import { Steps, Window } from '../../ui/Window'
 import { DnsAccount, RemoveRecords } from './DnsAccount'
 import { StarCertificate } from './StarCertificate'
+import { UseAnyway } from './UseAnyway'
 import {
   addressOf,
   type DnsRecord,
@@ -66,6 +67,9 @@ export function SetUpDomain({ app, domain, mayChange, close }: Props) {
       <StarCertificate app={app} domain={domain} mayChange={mayChange} />
       {steps.length > 0 && <Steps steps={steps} />}
       {!done && !tunnel && <StillNot domain={domain} step={step} />}
+      {(domain.used_anyway || (step === 'dns' && !tunnel)) && (
+        <UseAnyway app={app} domain={domain} mayChange={mayChange} />
+      )}
       <div className="flex justify-end gap-2 border-t border-line pt-4">
         <Button look="plain" onClick={close}>
           Close
