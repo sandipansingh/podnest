@@ -1,5 +1,6 @@
 //! Teams, their people, roles, invites and limits.
 
+mod app_defaults;
 mod invites;
 mod limits;
 mod members;
@@ -38,7 +39,8 @@ pub fn routes() -> Routes {
         .change::<CreateTeam>(routes!(create))
         .change::<ChangeTeam>(routes!(change))
         .change::<DeleteTeam>(routes!(delete));
-    two_factor::add(limits::add(invites::add(roles::add(members::add(teams)))))
+    let teams = two_factor::add(limits::add(invites::add(roles::add(members::add(teams)))));
+    app_defaults::add(teams)
 }
 
 #[derive(Debug, Serialize, ToSchema)]
