@@ -366,6 +366,9 @@ fn app_settings(
             notes.push(format!("It opened several ports. Here visitors reach only port {first}."));
         }
     }
+    if let Some(command) = row.text("post_deployment_command").filter(|_| !only_files) {
+        found.insert("after_live_command".to_owned(), json!(command));
+    }
     if row.yes("health_check_enabled") {
         if row.text("health_check_type") == Some("cmd") {
             notes.push("The command that checked its health is not brought over.".into());
@@ -396,8 +399,9 @@ fn around(row: &Row, settings: &Row, notes: &mut Vec<String>) {
         (there("ports_mappings"), "Ports it opened on the server itself are not brought over."),
         (there("custom_docker_run_options"), "Its own Docker options are not brought over."),
         (
-            there("pre_deployment_command") || there("post_deployment_command"),
-            "The commands that ran before or after its deploys are not brought over.",
+            there("pre_deployment_command"),
+            "The command that ran before its deploys is not brought over. It ran in the old version. \
+             Podnest's Command before going live runs in the new one.",
         ),
         (
             matches!(row.text("redirect"), Some("www" | "non-www")),

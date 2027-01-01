@@ -99,6 +99,13 @@ test('how long a deploy took counts from its start, not from waiting', () => {
   expect(lasted(deploy({ state: 'queued' }), 99_000)).toBeUndefined()
 })
 
+test('a command that failed after going live is no error for visitors', () => {
+  const reason = 'The command after going live failed with exit code 3. This version stays live.'
+  const words = 'The command after going live failed'
+  expect(troubleOf(deploy({ live: true, live_at: 5, reason }))).toBe(words)
+  expect(troubleOf(deploy({ live_at: 5, reason }))).toBe(words)
+})
+
 test('times are told in plain words', () => {
   const minute = 60_000
   expect(ago(0, 20_000)).toBe('just now')

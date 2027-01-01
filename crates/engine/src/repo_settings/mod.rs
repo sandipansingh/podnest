@@ -25,13 +25,14 @@ pub const FILE: &str = "podnest.toml";
 const LARGEST: u64 = 64 * 1024;
 
 /// A new setting is not allowed by itself. Before you add one, think of a stranger's pull request.
-const ALLOWED: [&str; 11] = [
+const ALLOWED: [&str; 12] = [
     "build",
     "install_command",
     "build_command",
     "output_dir",
     "start_command",
     "before_live_command",
+    "after_live_command",
     "port",
     "health_path",
     "health_timeout_seconds",
