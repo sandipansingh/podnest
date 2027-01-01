@@ -159,7 +159,9 @@ async fn change(
                 continue;
             }
             let service = version.project.services.get(&plan.name);
-            let from = service.filter(|service| service.build.is_none());
+            // Under the name of one that is built, a registry may have the image of a stranger.
+            let is_built = version.project.built_by(&plan.name).is_some();
+            let from = service.filter(|service| service.build.is_none() && !is_built);
             let Some(image) = from.and_then(|service| service.image.as_deref()) else {
                 return Err(Error::conflict(format!(
                     "The image of {} is not on the server any more. Please deploy it again.",

@@ -13,7 +13,6 @@ use sha2::{Digest, Sha256};
 use super::{
     COMPOSE,
     files::{FOLDER, LIVE, content},
-    prepare::own_image,
     version::Version,
 };
 use crate::{deploy::SERVICE, host::ContainerState};
@@ -81,13 +80,7 @@ fn planned(
 ) -> Result<Planned> {
     let settings = &version.settings;
     let service = version.project.services.get(name).ok_or_else(|| Error::not_found("service"))?;
-    let gone =
-        || Error::conflict("This version is not on the server any more. Please deploy it again.");
-    let image = match (&service.build, &service.image) {
-        (Some(_), _) => settings.images.get(name).cloned().ok_or_else(gone)?,
-        // `run::apply` downloads it again if it was removed.
-        (None, _) => own_image(&found.service.id, &version.id, name),
-    };
+    let image = version.image_of(&found.service.id, name)?;
     let volume = |name: &str| volumes.get(name).map(|row| row.id.clone()).unwrap_or_default();
     let mut mounts = Vec::new();
     let mut parts = Vec::new();

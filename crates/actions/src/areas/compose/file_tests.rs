@@ -596,3 +596,24 @@ fn a_long_message_is_not_searched_for_values() {
     assert!(said.len() < 200, "{} letters", said.len());
     assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
 }
+
+#[test]
+fn a_service_can_use_the_image_that_another_one_builds() {
+    let project = read(
+        r#"
+services:
+  web: { build: ., image: shop }
+  worker: { image: "docker.io/library/shop:latest", command: worker }
+  second: { build: ./second, image: shop }
+  older: { image: "shop:1" }
+  other: { image: "registry.example.com/shop" }
+  plain: { build: ./plain }
+  away: { build: ., image: "registry.example.com:5000/a/shop", profiles: [dev] }
+  prod: { image: "registry.example.com:5000/a/shop" }
+"#,
+    );
+    assert_eq!(project.built_by("worker"), Some("second"));
+    for own in ["web", "second", "older", "other", "plain", "prod", "nobody"] {
+        assert_eq!(project.built_by(own), None, "{own}");
+    }
+}
