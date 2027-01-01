@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { api } from '../../api/client'
 import { useCan } from '../../api/access'
 import { Button, Problem } from '../../ui'
@@ -54,6 +55,16 @@ export function ByAddress() {
           )}
         </Row>
       </List>
+      {domain && (
+        <p className="text-muted">
+          Switching it off closes only this address. The keys that AI apps got still work for the
+          API until you delete them under{' '}
+          <Link to="/api-keys" className="underline">
+            API keys
+          </Link>
+          .
+        </p>
+      )}
       <Problem error={save.error} />
     </Section>
   )

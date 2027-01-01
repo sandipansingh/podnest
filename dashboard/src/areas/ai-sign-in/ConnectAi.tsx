@@ -81,9 +81,11 @@ function Choose({ ask, app, teams }: ChooseProps) {
         }}
       >
         <div className="flex flex-col gap-2">
-          <p className="wrap-anywhere">
-            It calls itself <strong className="font-medium">{app.name}</strong>. The access goes to{' '}
-            <strong className="font-medium">{app.sends_to}</strong>.
+          <p>The access goes to</p>
+          {/* First and alone, because the app chooses its name freely. */}
+          <p className="text-lg font-medium wrap-anywhere">{app.sends_to}</p>
+          <p className="text-muted wrap-anywhere">
+            The app calls itself “<bdi>{app.name}</bdi>”. Podnest cannot check that name.
           </p>
           <p className="text-muted">
             {app.on_this_computer

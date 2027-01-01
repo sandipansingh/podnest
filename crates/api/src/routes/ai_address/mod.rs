@@ -200,7 +200,43 @@ async fn approve(
     })
 }
 
-/// A name that is fit to be shown, also if the app sent none.
+/// Long enough for a name and too short for a story, because the app chooses it freely.
+const LONGEST_NAME: usize = 60;
+
+/// A name that is fit to be shown beside the address that the access goes to, also if the app sent
+/// none.
 fn name_of(name: Option<String>) -> String {
-    name.and_then(|name| clean_name(&name).ok()).unwrap_or_else(|| "AI app".to_owned())
+    let name = name.unwrap_or_default();
+    let seen: String = name.chars().filter(|c| !is_unseen(*c)).collect();
+    let short: String = seen.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = short.chars().take(LONGEST_NAME).collect();
+    clean_name(&short).unwrap_or_else(|_| "AI app".to_owned())
+}
+
+/// Characters that nobody sees, or that turn the direction of the text around them.
+fn is_unseen(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_cannot_hide_where_the_access_goes() {
+        let name = |text: &str| name_of(Some(text.to_owned()));
+        assert_eq!(name(" Cloud\u{202e}\u{200b} \u{2066}AI\n two "), "Cloud AI two");
+        assert_eq!(name("Café 雲 🎉"), "Café 雲 🎉");
+        for nothing in ["", " \n", "\u{202e}\u{feff}", "\u{3164}"] {
+            assert_eq!(name(nothing), "AI app", "{nothing:?}");
+        }
+        let long = name(&"ChatGPT. The access goes to chatgpt.com. ".repeat(5));
+        assert!(long.chars().count() <= LONGEST_NAME, "{long}");
+        // The ID of an app holds the name, and reading it again changes nothing.
+        assert_eq!(name(&long), long);
+    }
 }

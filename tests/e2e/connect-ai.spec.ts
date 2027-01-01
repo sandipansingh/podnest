@@ -18,8 +18,10 @@ test('a person lets an AI app from elsewhere in, and refuses another time', asyn
   await openSettings(page, 'AI tools')
   await page.getByRole('button', { name: 'Switch the address for AI apps on' }).click()
   await expect(page.getByText('https://deploy.example.com/mcp')).toBeVisible()
+  await expect(page.getByText(/keys that AI apps got still work/)).toBeVisible()
 
-  const client = { client_name: 'Cloud AI', redirect_uris: [back] }
+  // It tries to look like another one, by turning the text after its name around.
+  const client = { client_name: 'Cloud\u202e AI', redirect_uris: [back] }
   const made = await page.request.post(`${podnest.url}/mcp/register`, { data: client })
   const { client_id } = await made.json()
   const question = new URLSearchParams({
@@ -37,8 +39,8 @@ test('a person lets an AI app from elsewhere in, and refuses another time', asyn
   await page.context().clearCookies()
   await page.goto(start)
   await signIn(page)
-  await expect(page.getByText('Cloud AI')).toBeVisible()
-  await expect(page.getByText('ai.example')).toBeVisible()
+  await expect(page.getByText('Cloud AI', { exact: true })).toBeVisible()
+  await expect(page.getByText('ai.example', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Refuse' }).click()
   await expect(page.getByText('Back in the AI app')).toBeVisible()
   expect(new URL(page.url()).searchParams.get('error')).toBe('access_denied')

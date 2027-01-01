@@ -26,6 +26,7 @@ It is off at first.
    do, and press **Let it in**.
 
 The app gets a key for an AI under **API keys**. Delete that key to end its access.
+Switching the address off does not end it, because the key still works for the API.
 
 - The AI app must reach your dashboard over the internet, with a certificate that everybody trusts.
 - What the app reads goes to the company behind it.
