@@ -77,7 +77,7 @@ function Others({ value, onChange }: Pick<PickerProps, 'value' | 'onChange'>) {
   return (
     <TextArea
       label="Other permissions"
-      hint="One in each line, such as servers.mount. Most people leave this empty."
+      hint="For those without a box, one in each line. Most people leave this empty."
       rows={2}
       value={text}
       onChange={(event) => {
