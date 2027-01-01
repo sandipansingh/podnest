@@ -34,6 +34,7 @@ Usage: install.sh [options]
   --version X          Install this version instead of the newest one
   --server-ip IP       Public address of this server, if it cannot be found
   --tls internal       Certificates that browsers do not trust. For tests only
+  --no-dashboard       Only the API, for the podnest program and scripts
   --image NAME         Use another image
   --restore FILE       Fill the new Podnest from the backups of a lost server. FILE is its recovery file
   --yes                Do not wait for DNS records
@@ -218,6 +219,8 @@ old_setting() { # reads an answer from an unfinished or removed install
 read_old_answers() {
   : "${domain:=$(old_setting PODNEST_DASHBOARD_DOMAIN)}" "${apps_domain:=$(old_setting PODNEST_APPS_DOMAIN)}"
   : "${image:=$(old_setting PODNEST_IMAGE)}" "${tls:=$(old_setting PODNEST_TLS)}"
+  : "${dashboard:=$(old_setting PODNEST_DASHBOARD)}"
+  : "${dashboard:=on}"
   local kept
   kept=$(old_setting PODNEST_DATABASE)
   [ -z "$kept" ] || [ -z "$database" ] || [ "$kept" = "$database" ] || fail "The data in $data uses $kept, so --database $database would not find it."
@@ -226,6 +229,7 @@ read_old_answers() {
   : "${image:=ghcr.io/sandipansingh/podnest}" "${tls:=public}"
   : "${password:=$(random_hex)}"
   case $database in sqlite | postgres) ;; *) fail "--database must be sqlite or postgres." ;; esac
+  case $dashboard in on | off) ;; *) fail "PODNEST_DASHBOARD in the kept settings must be on or off." ;; esac
   case $tls in public | internal) ;; *) fail "--tls must be public or internal." ;; esac
 }
 random_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
@@ -262,6 +266,7 @@ PODNEST_VERSION=$found
 PODNEST_DASHBOARD_DOMAIN=$domain
 PODNEST_APPS_DOMAIN=$apps_domain
 PODNEST_TLS=$tls
+PODNEST_DASHBOARD=$dashboard
 PODNEST_DATABASE=$database
 PODNEST_DATABASE_URL=$url
 PODNEST_POSTGRES_PASSWORD=$password
@@ -299,7 +304,11 @@ finish() {
       say "  podnest-admin change-domain --tls public"
     fi
   fi
-  if [ -s $data/data/setup-token ]; then
+  if [ -s $data/data/setup-token ] && [ "$dashboard" = off ]; then
+    step "Ready, without the dashboard: $site/api/v1"
+    say "Nobody has an account yet. This code makes the first one, once: $(cat $data/data/setup-token)"
+    say "How to use it: https://podnest.dev/docs/operate/without-dashboard/"
+  elif [ -s $data/data/setup-token ]; then
     step "Ready: $site/setup?token=$(cat $data/data/setup-token)"
     say "This link works once. Open it to create your account."
   else
@@ -325,10 +334,11 @@ finish() {
 }
 
 main() {
-  domain='' apps_domain='' database='' version=latest server_ip='' tls='' image='' restore='' yes=0
+  domain='' apps_domain='' database='' version=latest server_ip='' tls='' image='' restore='' dashboard='' yes=0
   while [ $# -gt 0 ]; do
     case $1 in
       --yes) yes=1 ;;
+      --no-dashboard) dashboard=off ;;
       -h | --help) usage; exit 0 ;;
       --domain | --apps-domain | --database | --version | --server-ip | --tls | --image | --restore)
         [ $# -ge 2 ] || fail "$1 needs a value."

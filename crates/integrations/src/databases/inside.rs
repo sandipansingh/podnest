@@ -91,7 +91,10 @@ impl Inside {
     fn command(self, what: &str, about: &str) -> ContainerCommand {
         let (shell, script) = match self {
             Self::Postgres => ("sh", include_str!("inside/postgres.sh")),
-            Self::Mysql | Self::Mariadb => ("bash", include_str!("inside/mysql.sh")),
+            Self::Mysql | Self::Mariadb => (
+                "bash",
+                concat!(include_str!("inside/mysql_fits.sh"), include_str!("inside/mysql.sh")),
+            ),
             Self::Mongodb => ("sh", include_str!("inside/mongodb.sh")),
         };
         ContainerCommand::new([shell, "-c", script, "podnest", what]).env("PODNEST_ABOUT", about)
@@ -208,6 +211,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::databases::UNCHANGED;
 
     #[test]
     fn only_images_that_work_like_the_official_ones_are_known() {
@@ -716,6 +720,7 @@ mod tests {
             let error = String::from_utf8_lossy(&out.stderr);
             assert!(!out.status.success());
             assert!(error.contains("Lock wait timeout exceeded"), "{error}");
+            assert!(!error.contains("DROP"), "only the reason: {error}");
         }
     }
 
@@ -723,6 +728,56 @@ mod tests {
     fn mysql_and_mariadb_do_not_wait_forever_for_a_locked_table() {
         a_locked_table_is_an_error(Inside::Mysql, "mysql:8.4");
         a_locked_table_is_an_error(Inside::Mariadb, "mariadb:11.8");
+    }
+
+    /// The copy has two letters for each byte of it, and that is more than these servers take in one
+    /// command.
+    fn a_large_row_comes_back(kind: Inside, image: &str, megabytes: u32) {
+        let root = [("MYSQL_ROOT_PASSWORD", "secret"), ("MYSQL_DATABASE", "shop")];
+        let app = [
+            ("MYSQL_RANDOM_ROOT_PASSWORD", "yes"),
+            ("MYSQL_DATABASE", "shop"),
+            ("MYSQL_USER", "app"),
+            ("MYSQL_PASSWORD", "secret"),
+        ];
+        for (user, env) in [("root", &root[..]), ("app", &app)] {
+            let real = Container::start(kind, image, env);
+            let sql = |text: &str| {
+                let client = "MYSQL_PWD=secret $(command -v mariadb || command -v mysql)";
+                real.sh(&format!("{client} -u{user} -N shop -e \"{text}\""))
+            };
+            sql(&format!(
+                "CREATE TABLE files (id INT PRIMARY KEY, raw LONGBLOB);
+                 INSERT INTO files VALUES (1, REPEAT(UNHEX(SHA2('a', 512)), {megabytes} * 16384)), (2, 'b')"
+            ));
+            let state = || sql("SELECT id, LENGTH(raw), MD5(raw) FROM files ORDER BY id");
+            let limit = || sql("SELECT @@global.max_allowed_packet");
+            let (before, old_limit, copy) = (state(), limit(), real.copy());
+            assert!(before.contains(&(megabytes << 20).to_string()), "{before}");
+            sql("DELETE FROM files WHERE id = 2");
+            if user == "root" {
+                real.load(&copy);
+                assert_eq!(state(), before);
+            } else {
+                // Only the administrator can raise the limit.
+                let out = real.run(&kind.load(&copy.about, 0, "all"), &copy.parts[0].1);
+                let error = String::from_utf8_lossy(&out.stderr);
+                assert!(!out.status.success() && error.contains("in one command"), "{error:.500}");
+                assert!(error.trim_end().ends_with(UNCHANGED), "{error:.500}");
+                assert_eq!(sql("SELECT id FROM files"), "1", "nothing was changed");
+            }
+            assert_eq!(limit(), old_limit, "the person's own limit is back");
+        }
+    }
+
+    #[test]
+    fn mysql_brings_back_a_large_row() {
+        a_large_row_comes_back(Inside::Mysql, "mysql:8.4", 40);
+    }
+
+    #[test]
+    fn mariadb_brings_back_a_large_row() {
+        a_large_row_comes_back(Inside::Mariadb, "mariadb:11.8", 12);
     }
 
     #[test]
