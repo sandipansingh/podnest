@@ -21,6 +21,13 @@ export const useStores = () =>
     queryFn: () => readAll(async (at) => sure(await client.GET('/backup-stores', pageOf(at)))),
   })
 
+/** The chosen place, or else the first one that works. */
+export const storeFor = <T extends Pick<BackupStore, 'id' | 'problem'>>(
+  stores: T[],
+  chosen: string | undefined,
+): T | undefined =>
+  stores.find(({ id }) => id === chosen) ?? stores.find(({ problem }) => !problem) ?? stores[0]
+
 export const usePlans = () =>
   useQuery<BackupPlan[]>({
     queryKey: ['get', '/backup-plans', 'all'],

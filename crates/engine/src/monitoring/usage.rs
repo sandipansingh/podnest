@@ -16,9 +16,9 @@ use podnest_db::{
 };
 use tokio::time::timeout;
 
-use super::{Watch, is_on, servers::answers};
+use super::{Watch, is_on, limits, servers::answers};
 use crate::{
-    deploy::SERVICE,
+    deploy::{DEPLOY, SERVICE},
     host::{ContainerUsage, DiskSpace, ServerUsage},
 };
 
@@ -34,6 +34,20 @@ const ROWS_AT_ONCE: usize = 1000;
 pub struct Meter {
     /// By server.
     last: HashMap<String, Last>,
+    /// What was used in the last minutes, by the service and the version. The database has only the
+    /// sum of everything that runs for a service, such as old versions and one-off commands.
+    recent: HashMap<Part, Vec<Used>>,
+}
+
+/// The ID of a service, and of the deploy if it is a version of an app.
+type Part = (String, Option<String>);
+
+/// What was used at one time.
+#[derive(Clone, Copy)]
+pub(super) struct Used {
+    pub at: i64,
+    pub cpu_milli: i64,
+    pub memory_bytes: i64,
 }
 
 #[derive(Default)]
@@ -50,15 +64,28 @@ struct Reading<T> {
 type Found = (Result<Vec<ContainerUsage>>, Result<(ServerUsage, DiskSpace)>);
 
 impl Meter {
-    /// Measures everything once. Engine calls it every minute.
+    /// Measures everything once, and tells the teams whose servers and apps run out of something.
+    /// Engine calls it every minute.
     pub async fn measure(&mut self, watch: &Watch<'_>) -> Result<()> {
         if !is_on(watch).await? {
             // `clear` would keep the memory.
-            self.last = HashMap::new();
-            return Ok(());
+            *self = Self::default();
+            return limits::forget(watch).await;
         }
         let mut servers = servers::Entity::find().all(watch.db.read()).await?;
         servers.retain(answers);
+        let saved = self.measure_all(watch, servers.clone()).await;
+        saved.and(limits::check(watch, &servers, self).await)
+    }
+
+    /// What this version of the service used since then, the oldest first.
+    pub(super) fn used(&self, service_id: &str, deploy_id: Option<&str>, since: i64) -> &[Used] {
+        let part = (service_id.to_owned(), deploy_id.map(str::to_owned));
+        let used = self.recent.get(&part).map_or(&[][..], Vec::as_slice);
+        &used[used.partition_point(|used| used.at < since)..]
+    }
+
+    async fn measure_all(&mut self, watch: &Watch<'_>, servers: Vec<servers::Model>) -> Result<()> {
         self.last.retain(|id, _| servers.iter().any(|server| server.id == *id));
         let readings: Vec<_> = stream::iter(servers)
             .map(|server| async {
@@ -73,7 +100,17 @@ impl Meter {
         for (server, at, (containers, whole)) in readings {
             let last = self.last.entry(server.id.clone()).or_default();
             match containers {
-                Ok(containers) => samples.extend(last.services(at, containers)),
+                Ok(containers) => {
+                    let parts = last.parts(at, containers);
+                    for (part, sum) in &parts.1 {
+                        self.recent.entry(part.clone()).or_default().push(Used {
+                            at,
+                            cpu_milli: milli(sum.cpu_total_ns, parts.0),
+                            memory_bytes: sum.memory_bytes as i64,
+                        });
+                    }
+                    samples.extend(services(at, parts));
+                }
                 Err(error) => {
                     tracing::warn!("the apps on {} could not be measured: {error}", server.name);
                 }
@@ -83,46 +120,69 @@ impl Meter {
                 Err(error) => tracing::warn!("{} could not be measured: {error}", server.name),
             }
         }
+        let oldest = watch.clock.now_ms() - limits::LONGEST_MS;
+        self.recent.retain(|_, used| {
+            used.retain(|used| used.at >= oldest);
+            // The answers of several servers come in any order.
+            used.sort_by_key(|used| used.at);
+            !used.is_empty()
+        });
         save(watch, samples).await
     }
 }
 
+/// Adds up everything that runs for a service.
+fn services(
+    at: i64,
+    (elapsed_ms, parts): (i64, BTreeMap<Part, ContainerUsage>),
+) -> impl Iterator<Item = usage_samples::ActiveModel> {
+    let mut sums: BTreeMap<String, ContainerUsage> = BTreeMap::new();
+    for ((service_id, _), part) in parts {
+        add(sums.entry(service_id).or_default(), part.cpu_total_ns, &part);
+    }
+    sums.into_iter().map(move |(service_id, sum)| usage_samples::ActiveModel {
+        id: Set(new_id("usg")),
+        service_id: Set(Some(service_id)),
+        server_id: Set(None),
+        at: Set(at),
+        cpu_milli: Set(milli(sum.cpu_total_ns, elapsed_ms)),
+        memory_bytes: Set(sum.memory_bytes as i64),
+        disk_bytes: Set(0),
+        net_in: Set(sum.net_in as i64),
+        net_out: Set(sum.net_out as i64),
+        cpu_total_milli: Set(None),
+        memory_total_bytes: Set(None),
+        disk_total_bytes: Set(None),
+    })
+}
+
+fn add(sum: &mut ContainerUsage, cpu_ns: u64, one: &ContainerUsage) {
+    sum.cpu_total_ns += cpu_ns;
+    sum.memory_bytes += one.memory_bytes;
+    sum.net_in += one.net_in;
+    sum.net_out += one.net_out;
+}
+
 impl Last {
-    fn services(
+    /// What each part used since the reading before, and how long that is.
+    fn parts(
         &mut self,
         at: i64,
         containers: Vec<ContainerUsage>,
-    ) -> Vec<usage_samples::ActiveModel> {
+    ) -> (i64, BTreeMap<Part, ContainerUsage>) {
         let cpu = containers.iter().map(|usage| (usage.id.clone(), usage.cpu_total_ns)).collect();
+        let mut parts = BTreeMap::new();
         let Some(last) = self.containers.replace(Reading { at, value: cpu }) else {
-            return Vec::new();
+            return (0, parts);
         };
-        let mut sums: BTreeMap<String, ContainerUsage> = BTreeMap::new();
         for mut usage in containers {
             let Some(service_id) = usage.labels.remove(SERVICE) else { continue };
             // One that was not there before was started since, so everything it used is new.
             let before = last.value.get(&usage.id).copied().unwrap_or_default();
-            let sum = sums.entry(service_id).or_default();
-            sum.cpu_total_ns += grown(before, usage.cpu_total_ns);
-            sum.memory_bytes += usage.memory_bytes;
-            sum.net_in += usage.net_in;
-            sum.net_out += usage.net_out;
+            let part = (service_id, usage.labels.remove(DEPLOY));
+            add(parts.entry(part).or_default(), grown(before, usage.cpu_total_ns), &usage);
         }
-        let sample = |(service_id, sum): (String, ContainerUsage)| usage_samples::ActiveModel {
-            id: Set(new_id("usg")),
-            service_id: Set(Some(service_id)),
-            server_id: Set(None),
-            at: Set(at),
-            cpu_milli: Set(milli(sum.cpu_total_ns, at - last.at)),
-            memory_bytes: Set(sum.memory_bytes as i64),
-            disk_bytes: Set(0),
-            net_in: Set(sum.net_in as i64),
-            net_out: Set(sum.net_out as i64),
-            cpu_total_milli: Set(None),
-            memory_total_bytes: Set(None),
-            disk_total_bytes: Set(None),
-        };
-        sums.into_iter().map(sample).collect()
+        (at - last.at, parts)
     }
 
     fn server(

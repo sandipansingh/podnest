@@ -49,8 +49,14 @@ export function stepsOf({ state, failed_step }: Deploy): Step[] | undefined {
   }))
 }
 
-/** The step of a deploy that still runs, such as `Step 2 of 5: Build`. */
+/** What a deploy waits for, if that is more than its turn in a moment. */
+export const waitOf = ({ state, waits_for }: Deploy): string | undefined =>
+  (state === 'queued' && waits_for) || undefined
+
+/** The step of a deploy that still runs, such as `Step 2 of 5: Build`, or what it waits for. */
 export function stepNow(deploy: Deploy): string | undefined {
+  const wait = waitOf(deploy)
+  if (wait) return wait
   const steps = stepsOf(deploy) ?? []
   const at = steps.findIndex(({ place }) => place === 'now')
   return at < 0 ? undefined : `Step ${at + 1} of ${steps.length}: ${steps[at]!.title}`

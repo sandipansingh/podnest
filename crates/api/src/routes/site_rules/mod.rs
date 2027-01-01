@@ -61,6 +61,8 @@ pub struct SiteRules {
     pub compress: bool,
     /// Which programs do not get in
     pub bots: SiteBots,
+    /// Search engines may list the free address of the service. A domain of your own is never kept out
+    pub searchable: bool,
     /// Empty if visitors need no password
     pub login: Option<SiteLogin>,
 }
@@ -136,6 +138,7 @@ pub struct EditSiteRules {
     pub compress: Option<bool>,
     /// Replaces all of it. What is left out is off or empty
     pub bots: Option<SiteBots>,
+    pub searchable: Option<bool>,
     /// `null` lets people in without a password
     #[serde(default, deserialize_with = "or_null")]
     #[schema(value_type = Option<NewSiteLogin>)]
@@ -174,6 +177,7 @@ async fn read(
         redirects: rules.redirects.into_iter().map(Into::into).collect(),
         compress: rules.compress,
         bots: rules.bots.into(),
+        searchable: rules.searchable,
         login: rules.login.map(|login| SiteLogin { username: login.username }),
     }))
 }
@@ -198,6 +202,7 @@ async fn change(
     action.redirects = edit.redirects.map(|all| all.into_iter().map(Into::into).collect());
     action.compress = edit.compress;
     action.bots = edit.bots.map(Into::into);
+    action.searchable = edit.searchable;
     action.login = match edit.login {
         None => None,
         Some(None) => Some(None),

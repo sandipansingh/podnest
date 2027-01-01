@@ -15,13 +15,19 @@ pub fn of_container(
 ) -> Option<ContainerUsage> {
     let memory = stats.memory_stats?;
     let details = memory.stats.unwrap_or_default();
-    // Under these names in version 2 and version 1 of Linux control groups.
-    let cached = details.get("inactive_file").or_else(|| details.get("total_inactive_file"));
+    // Files that Linux keeps in memory and gives back when an app needs the room. A container that
+    // reads much is full of them, and is not stopped for it.
+    let cached = |name: &str| {
+        // In version 1 of Linux control groups, the plain name leaves out groups inside this one.
+        let bytes = details.get(&format!("total_{name}")).or_else(|| details.get(name));
+        bytes.copied().unwrap_or_default()
+    };
+    let cached = cached("inactive_file") + cached("active_file");
     let networks = stats.networks.unwrap_or_default();
     let cpu = stats.cpu_stats.and_then(|cpu| cpu.cpu_usage).and_then(|cpu| cpu.total_usage);
     Some(ContainerUsage {
         cpu_total_ns: cpu.unwrap_or_default(),
-        memory_bytes: memory.usage?.saturating_sub(cached.copied().unwrap_or_default()),
+        memory_bytes: memory.usage?.saturating_sub(cached),
         net_in: networks.values().filter_map(|network| network.rx_bytes).sum(),
         net_out: networks.values().filter_map(|network| network.tx_bytes).sum(),
         ..container
@@ -73,10 +79,12 @@ mod tests {
     #[test]
     fn cached_files_do_not_count_as_memory() {
         // The name of the number differs between the two versions of Linux control groups.
-        for cache in ["inactive_file", "total_inactive_file"] {
+        for start in ["", "total_"] {
+            let cached = |name: &str, bytes| (format!("{start}{name}_file"), bytes);
             let memory = ContainerMemoryStats {
                 usage: Some(1000),
-                stats: Some(HashMap::from([(cache.to_owned(), 300)])),
+                // Files that are read again and again are "active".
+                stats: Some(HashMap::from([cached("inactive", 100), cached("active", 200)])),
                 ..Default::default()
             };
             let stats = ContainerStatsResponse { memory_stats: Some(memory), ..Default::default() };

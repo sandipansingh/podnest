@@ -7,7 +7,8 @@ use axum::{
 use podnest_actions::{
     Cx, Ref,
     areas::backups::{
-        ChangeStore, CheckStore, CreateStore, DeleteStore, Fields, provider, settings, team_target,
+        ChangeStore, CheckStore, CreateStore, DeleteStore, Fields, provider, settings,
+        store_problems, team_target,
     },
 };
 use podnest_core::{Error, Result, Secret};
@@ -44,6 +45,8 @@ pub struct BackupStore {
     pub name: String,
     /// The fields that are filled in
     pub settings: Vec<BackupStoreField>,
+    /// What went wrong when Podnest last tried this place. Empty if it works, or was never tried
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -56,7 +59,7 @@ pub struct BackupStoreField {
 }
 
 impl BackupStore {
-    fn show(cx: &Cx, row: backup_stores::Model) -> Result<Self> {
+    fn show(cx: &Cx, row: backup_stores::Model, problem: Option<String>) -> Result<Self> {
         let known = provider(row.kind)?.fields;
         let saved = settings(&cx.secrets, &row)?;
         let field = |(name, value): (String, Secret)| {
@@ -71,6 +74,7 @@ impl BackupStore {
             team_id: row.team_id,
             kind: row.kind,
             name: row.name,
+            problem,
         })
     }
 }
@@ -93,7 +97,11 @@ async fn list_stores(
     let show = |row: backup_stores::Model| may_read(&caller, &row).is_ok().then_some(row);
     let (db, id) = (state.cx.db.read(), backup_stores::Column::Id);
     let page = page.read(db, rows, id, Order::OldestFirst, id_of, show).await?;
-    let items = page.items.into_iter().map(|row| BackupStore::show(&state.cx, row));
+    let mut problems = store_problems(db, &page.items).await?;
+    let items = page.items.into_iter().map(|row| {
+        let problem = problems.remove(&row.id);
+        BackupStore::show(&state.cx, row, problem)
+    });
     Ok(Json(Page { items: items.collect::<Result<_>>()?, next: page.next }))
 }
 
@@ -108,7 +116,9 @@ async fn read_store(
     let row = backup_stores::Entity::find_by_id(id).one(state.cx.db.read()).await?;
     let row = row.ok_or_else(|| Error::not_found("place for backups"))?;
     may_read(&caller, &row)?;
-    Ok(Json(BackupStore::show(&state.cx, row)?))
+    let problem = store_problems(state.cx.db.read(), std::slice::from_ref(&row)).await?;
+    let problem = problem.into_values().next();
+    Ok(Json(BackupStore::show(&state.cx, row, problem)?))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

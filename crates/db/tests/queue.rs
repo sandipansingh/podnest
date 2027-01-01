@@ -5,7 +5,7 @@ use podnest_db::{
     Db,
     entities::jobs,
     kinds::{JobKind, JobState},
-    queue::{self, Job, NewJob},
+    queue::{self, Beside, Job, NewJob},
     sea_orm::{ConnectionTrait, EntityTrait},
     testing::{both, both_urls},
 };
@@ -107,6 +107,44 @@ async fn only_so_many_run_at_once() {
         assert!(claim(&db, &clock, "a", 1).await.is_none());
         queue::finish(&db, &clock, &first.id, "a", 1, None).await.unwrap();
         assert!(claim(&db, &clock, "a", 1).await.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_job_that_only_waits_gives_its_place_to_another() {
+    both(|db| async move {
+        add_server(&db).await;
+        let clock = TestClock::new(1_000);
+        let claim_beside = async |beside: &Beside| {
+            queue::claim_beside(&db, &clock, "a", SERVER, JobKind::Deploy, 1, beside).await.unwrap()
+        };
+        let first = add(&db, in_group("svc_1")).await;
+        let same = add(&db, in_group("svc_1")).await;
+        let held = add(&db, in_group("svc_2")).await;
+        let other = add(&db, in_group("svc_3")).await;
+        let no_group = add(&db, job(0)).await;
+        assert_eq!(claim(&db, &clock, "a", 1).await.unwrap().id, first);
+        assert!(claim_beside(&Beside::default()).await.is_none());
+
+        let beside =
+            Beside { not_counted: vec![first.clone()], held_groups: vec!["svc_2".to_owned()] };
+        // Not the next one of the same group, and not the one that is held back.
+        assert_eq!(claim_beside(&beside).await.unwrap().id, other);
+        // That one takes the place now.
+        assert!(claim_beside(&beside).await.is_none());
+        queue::finish(&db, &clock, &other, "a", 1, None).await.unwrap();
+        // Holding back a group does not touch jobs without one.
+        assert_eq!(claim_beside(&beside).await.unwrap().id, no_group);
+        queue::finish(&db, &clock, &no_group, "a", 1, None).await.unwrap();
+        assert!(claim_beside(&beside).await.is_none());
+
+        queue::finish(&db, &clock, &first, "a", 1, None).await.unwrap();
+        // One that has ended frees nothing any more.
+        let again = claim_beside(&Beside { held_groups: vec![], ..beside.clone() }).await.unwrap();
+        assert_eq!(again.id, same);
+        assert!(claim_beside(&Beside { held_groups: vec![], ..beside }).await.is_none());
+        assert_eq!(saved(&db, &held).await.state, JobState::Waiting);
     })
     .await;
 }

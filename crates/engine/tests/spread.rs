@@ -191,6 +191,46 @@ fn name_copies(servers: &[Server; 2], deploy: &str) {
 
 #[test]
 #[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn a_copy_that_does_not_answer_does_not_hold_up_other_apps() {
+    run(async {
+        let mut world = World::new().await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        world.act(Spread::new(&app.id, [&servers[0].id])).await;
+        world.finish().await;
+        let other = world.app("other").await;
+        other.push_text("hello");
+
+        let slow = SITE.replace("CMD ", "CMD sleep 5; ");
+        assert_ne!(slow, SITE);
+        app.push(&[("Dockerfile", &slow), ("www/index.html", "version two")]);
+        let two = app.queue().await;
+        let look = async || {
+            world.work.look().await.unwrap();
+            sleep(Duration::from_millis(100)).await;
+        };
+        while servers[0].runs(&two) != Some(true) {
+            look().await;
+        }
+        servers[0].elsewhere.docker(&["pause", &two]).unwrap();
+        let id = other.queue().await;
+        let start = Instant::now();
+        while world.deploy(&id).await.state != DeployState::Ready {
+            assert!(start.elapsed() < Duration::from_secs(40), "it waits for the copy");
+            look().await;
+        }
+        assert_eq!(world.deploy(&two).await.state, DeployState::Checking);
+        servers[0].elsewhere.docker(&["unpause", &two]).unwrap();
+        world.finish().await;
+        assert_eq!(world.deploy(&two).await.state, DeployState::Ready);
+    });
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
 fn an_app_runs_on_three_servers() {
     run(both(|db| async move {
         let mut world = World::on(db).await;

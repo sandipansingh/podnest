@@ -4,6 +4,7 @@ mod world;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::TcpListener,
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -15,15 +16,19 @@ use podnest_actions::areas::{
     copies::ChangeEnvironment,
     deploys::{RestartApp, StopApp},
     environments::CreateEnvironment,
+    servers::Credentials,
     services::ChangeService,
 };
 use podnest_db::{
-    entities::{environments, servers, service_servers},
+    entities::{environments, servers, service_servers, services},
     kinds::{DeployState, ServerKind},
-    sea_orm::{ActiveValue::Set, EntityTrait},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
 };
-use podnest_engine::{autoscale::look, repair::repair};
+use podnest_engine::{
+    autoscale::{look, start},
+    repair::repair,
+};
 use serde_json::json;
 use tokio::time::sleep;
 use world::{App, World, docker, run, runs};
@@ -284,6 +289,69 @@ fn an_app_that_a_person_stops_does_not_grow() {
         // The job that stops the app did not run yet.
         assert_eq!(all(&one), [YES, None, None, None]);
         assert_eq!(choice(world.cx.db.read(), &app.id).await.unwrap().unwrap().copies, 1);
+    });
+}
+
+#[test]
+fn a_server_that_never_answers_does_not_hold_up_the_others() {
+    run(async {
+        let world = World::new().await;
+        let far = world.app("far").await;
+        let mut change = ChangeService::new(&far.id);
+        change.settings.insert("most_copies".into(), json!(4));
+        world.act(change).await;
+        push(&far, "far");
+        assert_eq!(far.deploy().await.state, DeployState::Ready);
+        let (app, _) = grown_app(&world, 1).await;
+
+        // It takes the connection, and then says nothing.
+        let mut key = Credentials::generate().unwrap();
+        key.host_key = Some(key.public_key.clone());
+        let plain = serde_json::to_vec(&key).unwrap();
+        let sealed = world.cx.secrets.seal(&plain, "servers:a_far").unwrap();
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tx = world.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("a_far".into()),
+            name: Set("far".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("127.0.0.1".into())),
+            port: Set(Some(silent.local_addr().unwrap().port().into())),
+            username: Set(Some("root".into())),
+            key_sealed: Set(Some(sealed.into())),
+            status: Set("ready".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        services::Entity::update_many()
+            .col_expr(services::Column::ServerId, Expr::value("a_far"))
+            .filter(services::Column::Id.eq(&far.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let end = AtomicBool::new(false);
+        let visitor = async || {
+            while !end.load(Ordering::Relaxed) {
+                send(&world, "/cgi-bin/work", "").await.ok();
+            }
+        };
+        let looks = async {
+            let begin = Instant::now();
+            while choice(world.cx.db.read(), &app.id).await.unwrap().unwrap().copies == 1 {
+                let before = Instant::now();
+                start(&world.engine).await.unwrap();
+                let took = before.elapsed();
+                assert!(took < Duration::from_secs(5), "a look took {took:?}");
+                assert!(begin.elapsed() < Duration::from_secs(60), "it does not grow");
+                sleep(Duration::from_millis(2100)).await;
+            }
+            end.store(true, Ordering::Relaxed);
+        };
+        tokio::join!(join_all((0..4).map(|_| visitor())), looks);
     });
 }
 
