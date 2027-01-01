@@ -14,6 +14,7 @@ use crate::{
         connections::{CreateConnection, DeleteConnection},
         crons::{ChangeCron, CreateCron, CronSpec},
         deploys::{CreateDeploy, open_env},
+        domains::CreateDomain,
         projects::CreateProject,
         teams::limits::{Amounts, CreateLimit},
     },
@@ -275,16 +276,73 @@ async fn a_version_is_saved_for_a_ready_made_service() {
 
 #[test]
 fn every_page_has_its_own_address() {
-    let web = |service: &str| Web::new(service, 80);
-    let address = |web: &Web, n| address("shop", "apps.test", web, n);
-    assert_eq!(address(&web("app"), 0).as_deref(), Some("shop.apps.test"));
-    // No slug has two dashes, so no other service can have this address.
-    assert_eq!(address(&web("API_v2"), 1).as_deref(), Some("shop--api-v2.apps.test"));
-    let own = Web { host: Some("shop.com".into()), ..web("app") };
-    assert_eq!(address(&own, 0).as_deref(), Some("shop.com"));
+    let all = |own: &str, webs: &[(&str, u16)]| {
+        let webs: Vec<_> = webs.iter().map(|(service, port)| Web::new(*service, *port)).collect();
+        let short = |name: Option<String>| {
+            name.map(|name| name.strip_suffix(".apps.test").unwrap().to_owned())
+        };
+        page_addresses(own, "apps.test", &webs).into_iter().map(short).collect::<Vec<_>>()
+    };
+    let named = |names: &[&str]| names.iter().map(|n| Some((*n).to_owned())).collect::<Vec<_>>();
+    // No slug has two dashes, so no other service can have these addresses.
+    assert_eq!(all("shop", &[("app", 80), ("API_v2", 80)]), named(&["shop", "shop--api-v2"]));
+    // A service with two pages, and two names that look the same in an address.
+    assert_eq!(
+        all("shop", &[("web", 80), ("minio", 9000), ("minio", 9001), ("my_api", 1), ("my-api", 2)]),
+        named(&["shop", "shop--minio", "shop--minio-9001", "shop--my-api", "shop--my-api-2"])
+    );
+    // A clash takes no address from a page that has it already.
+    assert_eq!(
+        all("shop", &[("web", 80), ("a", 1), ("a", 2), ("a-2", 3)]),
+        named(&["shop", "shop--a", "shop--a-2-2", "shop--a-2"])
+    );
+    // The same page for two domains is still one page.
+    assert_eq!(
+        all("shop", &[("web", 80), ("a", 1), ("a", 1)]),
+        named(&["shop", "shop--a", "shop--a"])
+    );
     // Names with dashes in the third and fourth place are kept for other alphabets.
-    assert_eq!(super::address("ab", "apps.test", &web("api"), 1), None);
-    assert_eq!(super::address(&"a".repeat(52), "apps.test", &web("a-long-name"), 1), None);
+    assert_eq!(all("ab", &[("web", 80), ("api", 80)])[1], None);
+    assert_eq!(all(&"a".repeat(52), &[("web", 80), ("a-long-name", 80)])[1], None);
+    assert_eq!(all("shop", &[]), []);
+}
+
+#[tokio::test]
+async fn the_domain_of_a_page_is_saved_like_any_other() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let with = |host: &str| vec![Web { host: Some(host.into()), ..Web::new("web", 3000) }];
+        let saved = async |id: &str| {
+            let settings = shop.service(id).await.settings.0;
+            StackSettings::read(&settings).unwrap().web[0].host.clone().unwrap()
+        };
+        let mut stack = Stack::new(FILE);
+        stack.web = with(" API.shop.com. ");
+        let id = done(run(&shop.cx, &shop.team.admin, shop.create(stack)).await).0;
+        assert_eq!(saved(&id).await, "api.shop.com");
+
+        let change = |host: &str| {
+            let mut change = ChangeCompose::new(&id);
+            change.web = Some(with(host));
+            change
+        };
+        // Nobody added it yet, or it has a typing error.
+        let said = preview(&shop.cx, &shop.team.admin, change("WWW.shop.com")).await.unwrap();
+        let warnings = said.warnings.join(" ");
+        assert!(warnings.contains("www.shop.com"), "{warnings}");
+        let domain = CreateDomain::new(&id, "www.shop.com");
+        done(run(&shop.cx, &shop.team.admin, domain).await);
+        let said = preview(&shop.cx, &shop.team.admin, change("WWW.shop.com")).await.unwrap();
+        assert_eq!(said.warnings, [""; 0]);
+        done(run(&shop.cx, &shop.team.admin, change("WWW.shop.com")).await);
+        assert_eq!(saved(&id).await, "www.shop.com");
+
+        for wrong in ["shop", "https://shop.com", "b\u{fc}cher.de"] {
+            let error = preview(&shop.cx, &shop.team.admin, change(wrong)).await.map(drop);
+            assert_eq!(error.unwrap_err().code(), "invalid", "{wrong}");
+        }
+    })
+    .await;
 }
 
 #[test]

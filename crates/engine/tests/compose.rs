@@ -330,6 +330,41 @@ fn a_service_keeps_its_name_in_a_reason_although_a_secret_is_the_same() {
 }
 
 #[test]
+fn two_pages_of_one_service_have_an_address_each() {
+    run(async {
+        let world = World::new().await;
+        let mut stack = Stack::new(
+            "services:\n  web:\n    image: busybox:1.37\n    init: true\n    command: ['sh', '-c', \
+             'mkdir /a /b; echo a > /a/index.html; echo b > /b/index.html; httpd -p 81 -h /a; \
+             httpd -p 82 -h /b; httpd -f -h /etc']\n  front:\n    image: busybox:1.37\n    \
+             init: true\n    command: httpd -f -h /etc\n",
+        );
+        stack.web = vec![
+            Web { path: "/passwd".into(), ..Web::new("front", 80) },
+            Web::new("web", 81),
+            Web { host: Some("Own.Test".into()), ..Web::new("web", 82) },
+        ];
+        let shop = Shop::new(&world, "pages", stack).await;
+        domain(&world, &shop.id, "own.test").await;
+        shop.works().await;
+        assert_eq!(shop.visit("/passwd").await.0, 200);
+        let page = async |host: &str| {
+            // Caddy makes the certificate of a new site just after it has the site.
+            for _ in 0..50 {
+                if let Ok((200, text)) = world.visit(host, "/").await {
+                    return text.trim().to_owned();
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            panic!("{host} does not answer")
+        };
+        assert_eq!(page("pages--web.apps.test").await, "a");
+        assert_eq!(page("pages--web-82.apps.test").await, "b");
+        assert_eq!(page("own.test").await, "b");
+    });
+}
+
+#[test]
 fn projects_do_not_mix_up_their_names() {
     run(async {
         let world = World::new().await;

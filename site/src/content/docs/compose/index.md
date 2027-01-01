@@ -40,7 +40,11 @@ deploy goes live when it answers. Without any pages listed, Podnest takes the on
 open port, if there is just one.
 
 The first page is `name.` followed by your apps domain. Others are `name--service.` followed by it.
-You can add your own domain on the **Domains** tab.
+If a service has a second page, that one also gets its port, such as `name--service-9001.`.
+
+You can add your own domain on the **Domains** tab. It leads to the first page. To choose another one,
+write the domain at that page in **Settings**, under **Only for this domain**, and deploy again. Do
+this also if several services use the same port.
 
 `ports` in the file are **not** opened on the server. Turn on **Open its ports on the server** only
 for things that are not websites, such as a game server. Everyone on the internet can then reach

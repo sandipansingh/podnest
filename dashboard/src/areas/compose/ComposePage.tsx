@@ -225,16 +225,21 @@ const COLUMNS: Column<ComposeService>[] = [
   {
     title: 'Address',
     wideOnly: true,
-    cell: ({ url }) =>
+    cell: ({ url, more_urls = [] }) =>
       url ? (
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          className="font-mono wrap-anywhere hover:underline"
-        >
-          {url.replace(/^https?:\/\//, '')}
-        </a>
+        <span className="flex flex-col items-start gap-1">
+          {[url, ...more_urls].map((page) => (
+            <a
+              key={page}
+              href={page}
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono wrap-anywhere hover:underline"
+            >
+              {page.replace(/^https?:\/\//, '')}
+            </a>
+          ))}
+        </span>
       ) : (
         <span className="text-muted">Only inside the project</span>
       ),

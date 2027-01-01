@@ -2940,6 +2940,13 @@
               "null"
             ]
           },
+          "more_urls": {
+            "description": "The same for its other pages, if it has several",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
           },
@@ -10456,6 +10463,13 @@
                     "integer",
                     "null"
                   ]
+                },
+                "more_urls": {
+                  "description": "The same for its other pages, if it has several",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "name": {
                   "type": "string"
