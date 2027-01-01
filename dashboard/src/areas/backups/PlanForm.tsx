@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { api } from '../../api/client'
-import type { BackupPlan, BackupStore } from '../../api/schema'
+import { api, client } from '../../api/client'
+import type { BackupPlan, BackupStore, EditBackupPlan } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select } from '../../ui/fields'
 import { ownZone, zoneNames } from '../../ui/zones'
+import { useAskFirst } from '../projects/AskFirst'
 import { FormWindow } from '../teams/parts'
 import {
   only as onlyPart,
@@ -16,7 +17,7 @@ import {
   useRefresh,
 } from './data'
 import { Advice, PartSelect, PodnestHint, SourceSelect, StoreSelect } from './parts'
-import { limit, planChanges } from './plan-form'
+import { keepsOf, mayLose, type Numbers, planChanges, type Way, wayOf } from './plan-form'
 import { type Schedule, read, weekdays, write } from './schedule'
 
 const fields = [
@@ -27,6 +28,9 @@ const fields = [
   'time_zone',
   'keep_count',
   'keep_days',
+  'keep_daily',
+  'keep_weekly',
+  'keep_monthly',
 ]
 
 const ZONES = zoneNames()
@@ -51,8 +55,8 @@ export function PlanForm(props: {
     plan ? read(plan.schedule) : { every: 'day', time: '03:00' },
   )
   const [zone, setZone] = useState(plan?.time_zone ?? ownZone())
-  const [count, setCount] = useState(plan ? String(plan.keep_count ?? '') : '7')
-  const [days, setDays] = useState(String(plan?.keep_days ?? ''))
+  const [way, setWay] = useState<Way>(wayOf(plan))
+  const [numbers, setNumbers] = useState(() => startNumbers(plan))
 
   const all = only ? [only] : may
   const whole = sources.get(serviceId ?? '') ?? all.find(({ id }) => id === serviceId)
@@ -69,7 +73,16 @@ export function PlanForm(props: {
   }
   const create = api.useMutation('post', '/backup-plans', { onSuccess })
   const change = api.useMutation('patch', '/backup-plans/{id}', { onSuccess })
-  const error = create.error ?? change.error
+  const stricter = useAskFirst<EditBackupPlan>({
+    title: 'Delete older backups?',
+    action: 'Save and delete them',
+    send: async (body, look) => {
+      const params = { path: { id: plan?.id ?? '' }, query: { plan: look } }
+      return (await client.PATCH('/backup-plans/{id}', { params, body })).data
+    },
+    done: onSuccess,
+  })
+  const error = create.error ?? change.error ?? stricter.error
 
   const submit = () => {
     if (!store || !serviceId) return
@@ -77,23 +90,24 @@ export function PlanForm(props: {
       store_id: store.id,
       schedule: write(schedule),
       time_zone: zone.trim(),
-      keep_count: limit(count),
-      keep_days: limit(days),
+      ...keepsOf(way, numbers),
     }
     if (!plan)
       return create.mutate({ body: { service_id: serviceId, ...(part && { part }), ...form } })
     const body = planChanges(plan, form)
     if (Object.keys(body).length === 0) return close()
+    if (mayLose(body)) return stricter.ask(body)
     change.mutate({ params: { path: { id: plan.id } }, body })
   }
 
+  if (stricter.question) return stricter.question
   return (
     <FormWindow
       title={
         plan || only ? `Schedule of ${plan ? sourceName(plan, sources) : only?.name}` : 'New plan'
       }
       action={plan ? 'Save' : 'Create plan'}
-      pending={create.isPending || change.isPending || !store || advice.nothing}
+      pending={create.isPending || change.isPending || stricter.pending || !store || advice.nothing}
       error={error}
       fields={fields}
       send={submit}
@@ -124,31 +138,92 @@ export function PlanForm(props: {
         error={error}
         onChange={(event) => setZone(event.target.value)}
       />
-      <div className="grid items-start gap-4 sm:grid-cols-2">
-        <Field
-          label="How many to keep"
-          name="keep_count"
-          type="number"
-          min={1}
-          step={1}
-          value={count}
-          error={error}
-          hint="Older ones are deleted. Leave it empty for no limit."
-          onChange={(event) => setCount(event.target.value)}
-        />
-        <Field
-          label="How many days to keep them"
-          name="keep_days"
-          type="number"
-          min={1}
-          step={1}
-          value={days}
-          error={error}
-          hint="Leave it empty for no limit."
-          onChange={(event) => setDays(event.target.value)}
-        />
-      </div>
+      <KeepFields
+        way={way}
+        numbers={numbers}
+        error={error}
+        choose={setWay}
+        change={(part) => setNumbers({ ...numbers, ...part })}
+      />
     </FormWindow>
+  )
+}
+
+/** A plan that gets days, weeks and months for the first time starts with a common choice. */
+function startNumbers(plan: BackupPlan | undefined): Numbers {
+  const text = (value: number | null | undefined) => String(value ?? '')
+  const byTime = wayOf(plan) === 'time'
+  return {
+    count: plan ? text(plan.keep_count) : '7',
+    days: text(plan?.keep_days),
+    daily: byTime ? text(plan?.keep_daily) : '7',
+    weekly: byTime ? text(plan?.keep_weekly) : '4',
+    monthly: byTime ? text(plan?.keep_monthly) : '6',
+  }
+}
+
+function KeepFields(props: {
+  way: Way
+  numbers: Numbers
+  error: unknown
+  choose: (way: Way) => void
+  change: (part: Partial<Numbers>) => void
+}) {
+  const { way, numbers, error, choose, change } = props
+  const number = (key: keyof Numbers, name: string, label: string, hint?: string) => (
+    <Field
+      label={label}
+      name={name}
+      type="number"
+      min={1}
+      step={1}
+      value={numbers[key]}
+      error={error}
+      hint={hint}
+      onChange={(event) => change({ [key]: event.target.value })}
+    />
+  )
+  const total = Number(numbers.daily) + Number(numbers.weekly) + Number(numbers.monthly)
+  return (
+    <>
+      <Select
+        label="Which ones to keep"
+        value={way}
+        onChange={(event) => choose(event.target.value as Way)}
+      >
+        <option value="newest">The newest ones</option>
+        <option value="time">Some by day, week and month</option>
+      </Select>
+      {way === 'newest' ? (
+        <div className="grid items-start gap-4 sm:grid-cols-2">
+          {number(
+            'count',
+            'keep_count',
+            'How many to keep',
+            'Older ones are deleted. Leave it empty for no limit.',
+          )}
+          {number(
+            'days',
+            'keep_days',
+            'How many days to keep them',
+            'Leave it empty for no limit.',
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-3 items-start gap-4">
+            {number('daily', 'keep_daily', 'Days')}
+            {number('weekly', 'keep_weekly', 'Weeks')}
+            {number('monthly', 'keep_monthly', 'Months')}
+          </div>
+          <p className="text-muted">
+            {total > 0
+              ? `Keeps the last backup of each of them, so at most ${total}, and the newest one until it is checked. All others are deleted.`
+              : 'Without any number, every backup is kept.'}
+          </p>
+        </>
+      )}
+    </>
   )
 }
 

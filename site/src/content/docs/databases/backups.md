@@ -23,8 +23,23 @@ Choose **Make a plan** on the same tab, or on the **Backups** page. A plan sets:
 - **Where to keep it.**
 - **How often:** every hour, day, week or month, or your own schedule in five cron fields.
 - **The time zone.** The times of the plan are read in this zone.
-- **How many to keep**, and **how many days** to keep them. Older ones are deleted. Leave a field
-  empty for no limit.
+- **Which ones to keep.** Either the newest ones, or some by day, week and month.
+
+With **The newest ones** you set how many to keep, and how many days to keep them. Older ones are
+deleted. Leave a field empty for no limit.
+
+With **Some by day, week and month** you set three numbers, such as 7 days, 4 weeks and 6 months.
+Podnest keeps the last backup of each of the newest 7 days, 4 weeks and 6 months, and deletes the
+others. One backup can count for its day, its week and its month, so this is at most 17 backups.
+
+- Days, weeks and months are those of the plan's time zone. A week starts on Monday.
+- Only those with a good backup count. If backups stop for a month, the older ones stay.
+- A backup that failed, or that failed its check, never takes the place of a good one. Until the
+  newest backup is checked, the one before it stays too.
+- With a plan that runs every hour, only the last backup of each day stays.
+
+If a change to a plan would delete backups, you see which ones before you save it. Undo brings the
+plan back, but not the backups.
 
 The newest good backup is always kept, even when it is older than the plan allows. If backups have
 stopped working, it is the only one left.

@@ -78,6 +78,8 @@ async function standIn(
     backups?: Item[]
     services?: Item[]
     recovery?: string
+    /** What the server says about a change of a plan. */
+    lost?: string
   },
 ) {
   const changes: Change[] = []
@@ -124,7 +126,9 @@ async function standIn(
         ? [`All data in ${into} is replaced.`]
         : [blog.id, shop.id].includes(body?.service_id) && !body.part
           ? [offline]
-          : []
+          : name === 'backup-plans' && id && start.lost
+            ? [start.lost]
+            : []
       return route.fulfill({
         json: { plan_id: null, change: { before: null, after: {}, warnings } },
       })
@@ -304,12 +308,44 @@ test('a plan is made, changed, switched off and deleted', async ({ page, podnest
         time_zone: 'UTC',
         keep_count: 7,
         keep_days: null,
+        keep_daily: null,
+        keep_weekly: null,
+        keep_monthly: null,
       },
     },
-    { request: 'PATCH /backup-plans/pln_2', body: { keep_count: 0 } },
+    { request: 'PATCH /backup-plans/pln_2?plan=false', body: { keep_count: 0 } },
     { request: 'PATCH /backup-plans/pln_2', body: { enabled: false } },
     { request: 'DELETE /backup-plans/pln_2', body: null },
   ])
+})
+
+test('a plan keeps some by day, week and month, and shows first what goes', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const lost = '2 backups are deleted soon after this, and Undo does not bring them back.'
+  const changes = await standIn(page, { lost })
+  await page.goto(`${podnest.url}/backups/plans`)
+  const row = page.getByRole('row').filter({ hasText: 'shop-db (Shop)' })
+  await row.getByRole('button', { name: /^Change/ }).click()
+  await page.getByLabel('Which ones to keep').selectOption('Some by day, week and month')
+  await expect(page.getByText('at most 17')).toBeVisible()
+  await page.getByLabel('Months').fill('')
+  await expect(page.getByText('at most 11')).toBeVisible()
+  await page.getByRole('button', { name: 'Save' }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText(lost)
+  expect(changes).toEqual([])
+  // Nothing that was filled in is lost.
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByLabel('Weeks')).toHaveValue('4')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await question.getByRole('button', { name: 'Save and delete them' }).click()
+  await expect(question).toBeHidden()
+  await expect(row).toContainText('7 daily and 4 weekly')
+  const body = { keep_count: 0, keep_daily: 7, keep_weekly: 4 }
+  expect(changes).toEqual([{ request: 'PATCH /backup-plans/pln_1?plan=false', body }])
 })
 
 test('a place keeps its saved password secret, and asks for it after a move', async ({
