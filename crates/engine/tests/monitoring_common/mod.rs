@@ -357,13 +357,18 @@ impl Install {
 
     /// What engine does every minute.
     pub async fn minute(&self) {
+        self.minute_below(None).await;
+    }
+
+    /// The same, where apps have addresses below a domain.
+    pub async fn minute_below(&self, apps_domain: Option<&str>) {
         self.clock.advance(Duration::from_secs(60));
         let watch = Watch {
             db: &self.db,
             clock: &self.clock,
             hosts: self,
             tls: Tls::Off,
-            apps_domain: None,
+            apps_domain: apps_domain.map(str::to_owned),
             dashboard_domain: Some("deploy.test".into()),
         };
         monitoring::check(&watch).await.unwrap();

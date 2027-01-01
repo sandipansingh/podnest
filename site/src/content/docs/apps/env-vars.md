@@ -24,7 +24,7 @@ The app gets these when it runs, and so does its build:
 
 | Name | Value |
 |---|---|
-| `PODNEST_URL` | The app's address, such as `https://shop.com`. Its oldest own domain, or else the address that every app has |
+| `PODNEST_URL` | The app's address, such as `https://shop.com`. Its oldest own domain, or else its address from Podnest. An app on another server has it only with an own domain |
 | `PODNEST_COMMIT` | The full ID of the commit |
 | `PODNEST_BRANCH` | The branch or tag |
 

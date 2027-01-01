@@ -254,6 +254,35 @@ async fn the_address_that_podnest_gives_an_app_counts_too() {
     .await;
 }
 
+/// The `*` record leads to Podnest's own server, which knows nothing of an app somewhere else.
+#[tokio::test]
+async fn an_app_on_another_server_has_no_address_from_podnest() {
+    both(|db| async move {
+        let mut shop = Shop::new(db).await;
+        let mut config = common::config(shop.web.folder.path());
+        config.apps_domain = Some("apps.example.com".to_owned());
+        let engine = podnest_api::EngineClient::new(&config.engine_socket);
+        shop.web.router = podnest_api::app(shop.web.cx.clone(), engine, &config).0;
+        let app = shop.app(&shop.production, "Web").await;
+        let show = async |what: &str, field: &str| {
+            let line = format!("GET /services/{app}{what}");
+            shop.web.call(&shop.owner, &line, Value::Null).await.is(200)[field].clone()
+        };
+        assert_eq!(show("", "url").await, "https://web.apps.example.com");
+        assert_eq!(show("/sleep", "cannot").await, Value::Null);
+
+        let tx = shop.web.cx.db.begin_write().await.unwrap();
+        let row = servers::Entity::find().one(&*tx).await.unwrap().unwrap();
+        let row = servers::ActiveModel { id: Set("srv_second".to_owned()), ..row.into() };
+        servers::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.edit(&app, |row| row.server_id = Set("srv_second".to_owned())).await;
+        assert_eq!(show("", "url").await, Value::Null);
+        assert!(show("/sleep", "cannot").await.as_str().unwrap().contains("no address"));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn what_someone_may_not_see_is_left_out() {
     both(|db| async move {

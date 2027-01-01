@@ -192,6 +192,28 @@ impl Drop for Second {
     }
 }
 
+/// No visitor finds `shop.apps.test` there, so the app is not told that this is its address.
+#[test]
+fn an_app_on_a_second_server_knows_only_a_domain_of_its_own() {
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app_on(&second.id, "shop").await;
+        app.push_text("version one");
+        let url_of = |deploy: &podnest_db::entities::deploys::Model| {
+            assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+            let format = "{{range .Config.Env}}{{println .}}{{end}}";
+            let env = there(&["inspect", "-f", format, &deploy.id]).unwrap();
+            env.lines().find(|line| line.starts_with("PODNEST_URL=")).map(str::to_owned)
+        };
+        assert_eq!(url_of(&app.deploy().await), None);
+        app.domain("shop.example.com").await;
+        app.push_text("version two");
+        let url = url_of(&app.deploy().await);
+        assert_eq!(url.as_deref(), Some("PODNEST_URL=https://shop.example.com"));
+    });
+}
+
 #[test]
 fn an_app_deploys_to_a_second_server() {
     run(both(|db| async move {
