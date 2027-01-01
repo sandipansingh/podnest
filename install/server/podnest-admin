@@ -52,7 +52,7 @@ Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
 T
 }
 
-say() { printf '%s\n' "$*"; }
+say() { printf '%s\n' "$*" || true; } # the terminal may be gone, which must not end an update half way
 fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # Asks a yes or no question. Without a person to ask, the answer is no.
@@ -226,12 +226,14 @@ make_copy() { # name. web and engine must be stopped
   if uses_postgres; then
     docker exec podnest-postgres pg_dump -U podnest -Fc podnest >"$dir/podnest.dump"
   fi
-  find "$data/data" -maxdepth 1 -name '*.db*' -exec cp -a {} "$dir/data/" \;
+  # With "+", find fails when cp does. With ";" it would not, and there would be no copy to go back to.
+  find "$data/data" -maxdepth 1 -name '*.db*' -exec cp -a -t "$dir/data/" {} +
   sync
 }
 put_copy_back() { # name
   local dir=$copies/$1
-  [ -s "$dir/version" ] || fail "The copy $dir is not complete."
+  # Before the database of now is deleted.
+  [ -s "$dir/version" ] && { [ -s "$dir/podnest.dump" ] || [ -s "$dir/data/podnest.db" ]; } || fail "The copy $dir is not complete."
   rm -rf "$domains_request" # an older version may not know it
   compose stop -t 30 web engine >/dev/null 2>&1 || true
   if [ -e "$dir/podnest.dump" ]; then
@@ -272,7 +274,26 @@ clean_up_copies() { # keeps 3 updates, 1 undone and 1 from before PostgreSQL, an
       docker rmi "$image:$tag" >/dev/null 2>&1 || true
   done
 }
-mark() { echo "$*" >"$marker.new"; mv "$marker.new" "$marker"; sync; }
+# Notes how far a change got. From then on, a step that fails puts everything back at once.
+mark() {
+  trap put_back_at_exit EXIT
+  echo "$*" >"$marker.new"
+  mv "$marker.new" "$marker"
+  sync
+}
+put_back_at_exit() {
+  local output
+  trap - EXIT
+  [ -e "$marker" ] || return 0 # all went well, or it was put back already
+  trap '' PIPE # nobody may be reading any more
+  say "A step failed. Putting back what was there before..."
+  # A program of its own, because "set -e" does not work inside "if".
+  if output=$("$app/podnest-admin" recover 2>&1); then
+    fail "A step failed half way, so nothing was changed. Podnest is back on version $(setting PODNEST_VERSION) with its data."
+  fi
+  say "$output"
+  fail "A step failed half way, and Podnest could not be put back. To try that again, run: podnest-admin recover"
+}
 
 # --- Commands --------------------------------------------------------------------------------
 
@@ -847,13 +868,13 @@ put_back_cut_off() {
   read -r step name <"$marker"
   [[ $name =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || fail "$marker is damaged. The copies are in $copies"
   case $step in
-    copying) ;; # nothing was changed yet, and the copy may be half
+    copying) rm -rf "${copies:?}/$name" ;; # nothing was changed yet, and half a copy only fills the disk
     switching) put_copy_back "$name" ;;
     *) fail "$marker is damaged. The copies are in $copies" ;;
   esac
 }
 
-# After a power cut or a killed update: back to the version and database from before it.
+# After a power cut, a killed update or a step that failed: back to the version and database from before it.
 recover() {
   local name
   if [ ! -e "$marker" ]; then

@@ -37,11 +37,12 @@ fi
 
 [ "${1:-}" != boot ] && [ -e "$note" ] && [ "$free" -ge 100 ] || exit 0
 if ! running; then
-  [ ! -e "$data/updates/in-progress" ] || exit 0 # podnest-recover knows what to do
   # Somebody is using podnest-admin, which may have stopped a part on purpose.
   flock -n "$app/.lock" true || exit 0
   echo "There is room again, but a part of Podnest does not run. Starting it."
-  "$app/podnest-admin" start || { echo "It did not start. If this stays so, restart Docker: systemctl restart docker"; exit 1; }
+  how=start
+  [ ! -e "$data/updates/in-progress" ] || how=recover # the full disk broke an update
+  "$app/podnest-admin" $how || { echo "It did not start. If this stays so, restart Docker: systemctl restart docker"; exit 1; }
 fi
 if [ "$free" -ge 1024 ]; then
   rm -f "$note"

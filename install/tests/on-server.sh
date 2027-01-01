@@ -9,6 +9,7 @@
 #   install/tests/on-server.sh damaged-database    # puts a copy of the database back
 #   install/tests/on-server.sh lost-server         # fills a new install from a recovery file
 #   install/tests/on-server.sh change-domain       # gives Podnest other domains, and goes back
+#   install/tests/on-server.sh broken-updates      # breaks a step in the middle of updates. "sqlite" or "postgres" after it: only there
 #   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
@@ -664,6 +665,76 @@ stopped_sites() {
   remove_all
 }
 
+breaks() { # breaks "a command line that fails" command... Only the first time, or each time with ALWAYS=1
+  local pattern=$1 program; shift
+  mkdir -p "$work/breaks"; rm -f "$work/broke"
+  for program in docker cp; do
+    printf '#!/bin/bash\nif [[ "%s $*" == %s ]] && { [ -n "${ALWAYS:-}" ] || [ ! -e %q ]; }; then : >%q; echo "%s: broken on purpose" >&2; exit 1; fi\nexec %q "$@"\n' \
+      $program "$pattern" "$work/broke" "$work/broke" $program "$(command -v $program)" >"$work/breaks/$program"
+  done
+  chmod +x "$work"/breaks/*
+  PATH="$work/breaks:$PATH" "$@"
+}
+really_broke() { [ -e "$work/broke" ]; }
+all_is_well() { # version, notes. Podnest answers, and nothing of the update is left
+  is "$(version) $(notes)" "$1 $2" && is "$(ls /var/lib/podnest/updates/in-progress /opt/podnest/files.new 2>/dev/null)" ""
+}
+broken_updates() {
+  local db=$1 copy="cp\\ -a\\ -t\\ *updates/*/data/*"
+  [ "$db" = sqlite ] || copy="docker\\ *pg_dump*"
+  echo; echo "== $db: updates that break half way"
+  newest 0.1.0; forget
+  check "installs" install_podnest --database "$db"
+  site $domain "/test/add?note=first" >/dev/null
+  hosted_app; check "a hosted app answers" app_answers
+  newest 0.2.0
+
+  visit & visitor=$!
+  check "a copy of the database that fails is reported" no breaks "$copy" admin update
+  check "it did fail there" really_broke
+  check "says that Podnest is back" said "^Error: .*Podnest is back on version 0.1.0"
+  check "and it is" all_is_well 0.1.0 '["first"]'
+  check "no half copy is left" is "$(ls /var/lib/podnest/updates)" ""
+  check "new files that cannot be put in place are reported" no breaks "cp\\ -a\\ *files.next*" admin update
+  check "it did fail there" really_broke
+  check "and the old version is back" all_is_well 0.1.0 '["first"]'
+  check "hosted sites miss no visit" all_visits_good
+
+  rm -f $run_dir/update-status.json
+  echo 0.2.0 >$run_dir/update-request
+  check "the same, asked for in the dashboard" no breaks "$copy" podnest-admin requested-update
+  check "the dashboard hears that it failed" grep '"state":"failed","version":"0.1.0".*Podnest is back on version 0.1.0' $run_dir/update-status.json
+  check "and can show it" all_is_well 0.1.0 '["first"]'
+
+  newest 0.3.0
+  check "a version that does not start, and a first try to go back that fails" no breaks "cp\\ -a\\ */updates/*/data/.*" admin update
+  check "it did fail there" really_broke
+  check "goes back with the second try" all_is_well 0.1.0 '["first"]'
+
+  check "a step that fails each time" no env ALWAYS=1 bash -c "$(declare -f breaks); work='$work' breaks 'docker\\ compose\\ *up\\ -d\\ --no-deps\\ web\\ engine' podnest-admin update"
+  check "keeps the note" test -s /var/lib/podnest/updates/in-progress
+  check "so that this repairs it later" admin recover
+  check "really" all_is_well 0.1.0 '["first"]'
+
+  newest 0.2.0
+  podnest-admin update 2>&1 </dev/null | head -n 1 >/dev/null
+  check "a terminal that is gone leaves nothing half done" is "$(notes)$(ls /var/lib/podnest/updates/in-progress 2>/dev/null)" '["first"]'
+  admin update
+  check "updates when nothing breaks" is "$(version)" 0.2.0
+  site $domain "/test/add?note=second" >/dev/null
+  check "going back that breaks is reported" no breaks "$copy" admin back --yes
+  check "it did fail there" really_broke
+  check "and changes nothing" all_is_well 0.2.0 '["first", "second"]'
+  check "goes back when nothing breaks" admin back --yes
+  check "really" all_is_well 0.1.0 '["first"]'
+  if [ "$db" = sqlite ]; then
+    check "a move to PostgreSQL that breaks is reported" no breaks "$copy" admin use-postgres --yes
+    check "it did fail there" really_broke
+    check "and stays on SQLite" all_is_well 0.1.0 '["first"]'
+  fi
+  remove_all
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -737,6 +808,11 @@ case ${1:-all} in
     prepare
     change_domain
     ;;
+  broken-updates)
+    trap cleanup EXIT
+    prepare
+    for db in ${2:-sqlite postgres}; do broken_updates "$db"; done
+    ;;
   stopped-sites)
     trap cleanup EXIT
     prepare
@@ -747,7 +823,7 @@ case ${1:-all} in
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; stopped_sites; broken_updates sqlite; broken_updates postgres; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

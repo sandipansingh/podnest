@@ -51,8 +51,10 @@ rm "$work/disk/other-files"; fill 0; rm "$work/up/podnest-caddy" "$work/started"
 run; check "starts nothing while there is no room at all" no test -e "$work/started"
 run; check "does not repeat itself each minute" is "$(cat "$work/said")" ""
 rm "$work/disk/other-files"; mkdir "$work/disk/updates"; touch "$work/disk/updates/in-progress"
-run; check "leaves an update that was cut off alone" no test -e "$work/started"
-rm "$work/disk/updates/in-progress"
+flock "$work/app/.lock" "$room" >"$work/said" 2>&1; check "leaves an update alone that still runs" no test -e "$work/started"
+run; check "puts back an update that the full disk broke" is "$(cat "$work/started")" recover
+rm "$work/disk/updates/in-progress" "$work/up/podnest-caddy" "$work/started"
+touch "$work/note"
 flock "$work/app/.lock" "$room" >"$work/said" 2>&1; check "waits while another podnest-admin command works" is "$(cat "$work/said" "$work/started" 2>/dev/null)" ""
 touch "$work/broken"
 check "fails if Podnest does not start" no run
