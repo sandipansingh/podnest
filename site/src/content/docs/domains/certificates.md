@@ -49,7 +49,9 @@ From version 0.1.5-preview.6, Podnest [tells your team](/docs/integrations/notif
 - it cannot renew a certificate that it got itself, 14 days before the end. Often port 80 or 443 is
   closed.
 
-The certificates of the dashboard and of the apps domain are not covered.
+After version 0.1.5-preview.6, the first team also hears when Podnest's own certificates get no new
+one: for the dashboard, for the apps domain, or for apps on its addresses. Before that, these are not
+covered.
 
 ## A certificate of your own
 

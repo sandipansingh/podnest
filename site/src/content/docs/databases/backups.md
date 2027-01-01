@@ -23,7 +23,8 @@ Choose **Make a plan** on the same tab, or on the **Backups** page. A plan sets:
 - **Where to keep it.**
 - **How often:** every hour, day, week or month, or your own schedule in five cron fields.
 - **The time zone.** The times of the plan are read in this zone.
-- **Which ones to keep.** Either the newest ones, or some by day, week and month.
+- **Which ones to keep.** Either the newest ones, or, after version 0.1.5-preview.6, some by day,
+  week and month.
 
 With **The newest ones** you set how many to keep, and how many days to keep them. Older ones are
 deleted. Leave a field empty for no limit.
