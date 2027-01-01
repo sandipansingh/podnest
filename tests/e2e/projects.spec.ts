@@ -408,3 +408,23 @@ test('every tab of an app is within reach, also on a small screen', async ({ pag
     await expect(tab(page, 'Overview')).toHaveAttribute('aria-current', 'page')
   }
 })
+
+test('the order of the projects and a pin stay after a reload', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  for (const name of ['Shop', 'Blog', 'Docs']) {
+    await newProject(page, name)
+    await page.goto(new URL('/projects', page.url()).href)
+  }
+  const list = page.getByRole('list', { name: 'Projects' })
+  const names = () => list.getByRole('link').allTextContents()
+  await expect.poll(names).toEqual(['Shop', 'Blog', 'Docs'])
+  await page.getByLabel('Order').selectOption('By name')
+  await expect.poll(names).toEqual(['Blog', 'Docs', 'Shop'])
+  await list.getByRole('button', { name: 'Pin Shop' }).click()
+  await expect.poll(names).toEqual(['Shop', 'Blog', 'Docs'])
+  await page.reload()
+  await expect.poll(names).toEqual(['Shop', 'Blog', 'Docs'])
+  await expect(page.getByLabel('Order')).toHaveValue('name')
+  await list.getByRole('button', { name: 'Pin Shop' }).click()
+  await expect.poll(names).toEqual(['Blog', 'Docs', 'Shop'])
+})
