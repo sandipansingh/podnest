@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "6.2.0",
-  "checked_at": "2026-12-30T23:51:20.520Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T07:44:15.278Z",
+  "seconds": 44,
+  "memory_mb": {
+    "joomla": 72,
+    "mariadb": 93
+  }
 }

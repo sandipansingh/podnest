@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.3.2",
-  "checked_at": "2026-12-31T09:09:42.713Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:43:31.544Z",
+  "seconds": 42,
+  "memory_mb": {
+    "ai-relay": 61
+  }
 }

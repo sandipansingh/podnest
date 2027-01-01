@@ -7,8 +7,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
-use super::file::{From as Source, Project, project_path, read_env_file, server_folder};
-use crate::{Cx, areas::services::BaseImage};
+use super::{
+    env_file::{read_env_file, read_old_env_file},
+    file::{From as Source, PROFILES, Project, project_path, server_folder, shown_path},
+};
+use crate::{
+    Cx,
+    areas::{
+        domains::{check_path, read_name},
+        services::{BaseImage, BuildPlace},
+    },
+};
 
 const MOST_FILES: usize = 200;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
@@ -28,6 +37,28 @@ pub struct Web {
     /// The page that must answer before a new version counts as working
     #[serde(default = "start_page")]
     pub path: String,
+    /// Only for one-click services: it also answers at the address of another page, but only
+    /// `path` and everything below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(ignore)]
+    pub shares: Option<Shares>,
+}
+
+/// The page whose address another page shares.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shares {
+    pub service: String,
+    pub port: u16,
+    /// Whether the service gets `/users` for a visitor's `/api/users`.
+    #[serde(default)]
+    pub strip: bool,
+}
+
+impl Shares {
+    pub fn with(&self, web: &Web) -> bool {
+        self.service == web.service && self.port == web.port
+    }
 }
 
 fn start_page() -> String {
@@ -36,22 +67,56 @@ fn start_page() -> String {
 
 impl Web {
     pub fn new(service: impl Into<String>, port: u16) -> Self {
-        Self { service: service.into(), port, host: None, path: start_page() }
+        Self { service: service.into(), port, host: None, path: start_page(), shares: None }
     }
 }
 
-/// The address of a page, if it can have one. `number` is its place in the list of pages.
-pub fn address(own_slug: &str, apps_domain: &str, web: &Web, number: usize) -> Option<String> {
-    if let Some(host) = &web.host {
-        return Some(host.clone());
-    }
-    if number == 0 {
-        return Some(format!("{own_slug}.{apps_domain}"));
-    }
+/// The address of each page below the apps domain, if it can have one. They are worked out together,
+/// because a service with two pages needs the port in one of them.
+pub fn page_addresses(own_slug: &str, apps_domain: &str, webs: &[Web]) -> Vec<Option<String>> {
     // A slug never holds two dashes, so this cannot be the address of another service.
-    let name = format!("{own_slug}--{}", slug(&web.service, |_| false));
+    let plain = |web: &Web| format!("{own_slug}--{}", slug(&web.service, |_| false));
+    let id = |web: &Web| (web.service.clone(), web.port);
+    let mut names = vec![None; webs.len()];
+    let mut taken = BTreeMap::new();
+    if let (Some(first), Some(web)) = (names.first_mut(), webs.first()) {
+        *first = Some(own_slug.to_owned());
+        taken.insert(own_slug.to_owned(), id(web));
+    }
+    // First whoever can have the plain name, so that a later clash takes no address away.
+    for (name, web) in names.iter_mut().zip(webs).skip(1) {
+        if *taken.entry(plain(web)).or_insert_with(|| id(web)) == id(web) {
+            *name = Some(plain(web));
+        }
+    }
+    for (name, web) in names.iter_mut().zip(webs).filter(|(name, _)| name.is_none()) {
+        let mut wanted = plain(web);
+        // A name that is too long is left out below, so this ends.
+        while wanted.len() <= 63 && taken.get(&wanted).is_some_and(|there| *there != id(web)) {
+            wanted = format!("{wanted}-{}", web.port);
+        }
+        taken.insert(wanted.clone(), id(web));
+        *name = Some(wanted);
+    }
     // `ab--…` is kept for names in other alphabets, and certificates for it are refused.
-    (own_slug.len() != 2 && name.len() <= 63).then(|| format!("{name}.{apps_domain}"))
+    let fits = |(number, name): (usize, Option<String>)| {
+        name.filter(|name| number == 0 || (own_slug.len() != 2 && name.len() <= 63))
+            .map(|name| format!("{name}.{apps_domain}"))
+    };
+    names.into_iter().enumerate().map(fits).collect()
+}
+
+/// Pages as a person wrote them. Their domains are saved like those under Domains, which they have
+/// to match.
+pub(super) fn read_pages(webs: &[Web]) -> Result<Vec<Web>> {
+    let read = |web: &Web| {
+        if web.shares.is_some() {
+            return Err(Error::invalid("web", "Only one-click services can share an address."));
+        }
+        let host = web.host.as_deref().map(|host| read_name("web", host)).transpose()?;
+        Ok(Web { host, ..web.clone() })
+    };
+    webs.iter().map(read).collect()
 }
 
 /// Everything a person, a ready-made service or an import gives us for a project.
@@ -115,6 +180,7 @@ impl Stack {
             &self.web,
             &self.server_folders,
             self.open_ports,
+            0,
             &env,
         )?;
         // A file that comes with it is no data, also where nobody wrote `:ro`.
@@ -123,10 +189,13 @@ impl Stack {
         };
         checked.data.retain(|path| !comes_with(path));
         // Like in Docker Compose, the file .env next to it has values too.
-        let beside = self.files.get(".env").map(|text| read_env_file(text.expose()));
+        let beside = self.files.get(".env");
+        let beside = beside.map(|text| read_env_file(text.expose(), &self.env)).transpose()?;
         for name in beside.unwrap_or_default().keys() {
             checked.missing.remove(name);
         }
+        // Each deploy gets it from Podnest.
+        checked.missing.remove("PODNEST_URL");
         Ok(checked)
     }
 
@@ -184,12 +253,14 @@ pub fn missing_warning(missing: &BTreeSet<String>) -> Option<String> {
     })
 }
 
-/// Missing values are no mistake yet, because they can still be added.
+/// Missing values are no mistake yet, because they can still be added. `levels` is how many folders
+/// of the repository are above the file.
 pub fn check_file(
     text: &str,
     web: &[Web],
     server_folders: &[String],
     open_ports: bool,
+    levels: usize,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Checked> {
     let mut warnings = Vec::new();
@@ -199,6 +270,7 @@ pub fn check_file(
         warnings.push(error.public_message());
         project.map_err(|_| error)
     })?;
+    project.check_inside(levels)?;
     // With values that are still missing, an address may be a wrong guess. The deploy knows it.
     if open_ports && warnings.is_empty() {
         project.check_ports()?;
@@ -229,14 +301,14 @@ pub fn check_file(
         .services
         .iter()
         .map(|(name, service)| {
-            let build = service.build.as_ref().map(|build| format!("./{}", build.context));
+            let build = service.build.as_ref().map(|build| shown_path(&build.context));
             (name.clone(), build.or_else(|| service.image.clone()).unwrap_or_default())
         })
         .collect();
     let mounts = project.services.values().flat_map(|service| &service.mounts);
     let data = mounts.filter(|mount| !mount.read_only).filter_map(|mount| match &mount.from {
         Source::Volume(name) => Some(name.clone()),
-        Source::Project(path) => Some(format!("./{path}")),
+        Source::Project(path) => Some(shown_path(path)),
         Source::Server(_) => None,
     });
     Ok(Checked { images, data: data.collect(), warnings, missing: project.missing })
@@ -306,7 +378,7 @@ pub struct Content {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StackSettings {
-    /// `Content`. Empty in a service whose file comes from Git.
+    /// `Content`. In a service whose file comes from Git, only the files that it has next to those.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sealed: Option<String>,
     pub path: Option<String>,
@@ -321,6 +393,9 @@ pub struct StackSettings {
     /// registries, except Docker's official ones, because whoever can push writes the Dockerfile.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub base_images: Vec<BaseImage>,
+    /// Where its services with a `build` are built.
+    #[serde(skip_serializing_if = "is_usual_place")]
+    pub build_on: BuildPlace,
     pub memory_mb: u64,
     pub timeout_seconds: u32,
     /// What the whole file may use, for the limits of a team. Empty until it is known: a file from
@@ -338,6 +413,9 @@ pub struct StackSettings {
     /// Only in a service. A newer time makes all containers again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restarted_at: Option<i64>,
+    /// The same for one service of it alone.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts_restarted_at: BTreeMap<String, i64>,
     /// Only in a deploy: the images made for it, by service.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub images: BTreeMap<String, String>,
@@ -345,10 +423,44 @@ pub struct StackSettings {
     /// still the same keeps running.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub image_ids: BTreeMap<String, String>,
+    /// Only in a deploy: what Podnest tells about it, such as `PODNEST_COMMIT`. Only for places that
+    /// name it, or every deploy would restart everything.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub facts: BTreeMap<String, String>,
+    /// Only in a deploy: the values in its env files are filled in. Versions from before this was
+    /// so keep what they started with.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fills_env_files: bool,
+    /// Only in a deploy: it opens UDP ports, and all ports of the server for the same port of a
+    /// service. Versions from before open what they always did, so that no update restarts them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub opens_all_ports: bool,
+    /// Only in a deploy: a volume without a name is never one that has a name too. Where it was so
+    /// before, it stays, because the data is there.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_volumes: bool,
+    /// Only in a deploy, until it has worked once: nobody named its page. It may be no website.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guessed_page: bool,
+    /// Only in a deploy: its only open port, which does not speak HTTP, such as that of a game.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_a_website: Option<Web>,
+    /// Only in a deploy: services that were seen to end well, in a file that does not say whether
+    /// they start again.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub run_once: BTreeSet<String>,
+    /// Only in a deploy: `COMPOSE_PROFILES` chooses services. Versions from before run without them,
+    /// and have no images for them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reads_profiles: bool,
     /// The network name by which visitors reach a service that replaced another without a stop.
     /// The others have the name of their container.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub doors: BTreeMap<String, String>,
+}
+
+fn is_usual_place(place: &BuildPlace) -> bool {
+    *place == BuildPlace::Server
 }
 
 impl Default for StackSettings {
@@ -361,6 +473,7 @@ impl Default for StackSettings {
             server_folders: Vec::new(),
             registries: Vec::new(),
             base_images: Vec::new(),
+            build_on: BuildPlace::Server,
             memory_mb: 1024,
             // Many ready-made services prepare their database at the first start.
             timeout_seconds: 300,
@@ -369,8 +482,17 @@ impl Default for StackSettings {
             swarm: false,
             stopped: false,
             restarted_at: None,
+            parts_restarted_at: BTreeMap::new(),
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
+            facts: BTreeMap::new(),
+            fills_env_files: false,
+            opens_all_ports: false,
+            own_volumes: false,
+            guessed_page: false,
+            not_a_website: None,
+            run_once: BTreeSet::new(),
+            reads_profiles: false,
             doors: BTreeMap::new(),
         }
     }
@@ -394,6 +516,7 @@ impl StackSettings {
         self.swarm = false;
         self.stopped = false;
         self.restarted_at = None;
+        self.parts_restarted_at = BTreeMap::new();
         // Its pages get addresses of their own, each once.
         let mut pages: Vec<Web> = Vec::new();
         for web in std::mem::take(&mut self.web) {
@@ -412,7 +535,10 @@ impl StackSettings {
 
     /// What a person can change, without whether it runs and what a deploy found out.
     pub fn chosen(&self) -> Value {
-        let mut chosen = Self { stopped: false, restarted_at: None, ..self.clone() };
+        let mut chosen = self.clone();
+        chosen.stopped = false;
+        chosen.restarted_at = None;
+        chosen.parts_restarted_at = BTreeMap::new();
         chosen.count(None);
         chosen.shown()
     }
@@ -467,6 +593,9 @@ impl StackSettings {
             return Err(Error::invalid("path", "The file must be inside the repo."));
         }
         check_server_folders(&self.server_folders)?;
+        if self.build_on == BuildPlace::Github {
+            return Err(Error::invalid("build_on", "GitHub builds only apps, not projects."));
+        }
         BaseImage::check(&self.base_images)?;
         for (n, web) in self.web.iter().enumerate() {
             if web.port == 0 {
@@ -479,6 +608,19 @@ impl StackSettings {
             let fine = |c: char| c.is_ascii_alphanumeric() || ".-*".contains(c);
             if web.host.as_ref().is_some_and(|host| host.is_empty() || !host.chars().all(fine)) {
                 return Err(Error::invalid("web", "A domain looks like shop.example.com."));
+            }
+            if let Some(shares) = &web.shares {
+                let main = self.web.iter().find(|web| shares.with(web));
+                if main.is_none_or(|main| main.shares.is_some()) {
+                    let message = "A page can only share the address of a page that has its own.";
+                    return Err(Error::invalid("web", message));
+                }
+                // One that Caddy refuses would hold up every change of every app.
+                check_path(&web.path).map_err(|e| Error::invalid("web", e.public_message()))?;
+                if web.path == "/" {
+                    let message = "A page that shares an address needs a path of its own.";
+                    return Err(Error::invalid("web", message));
+                }
             }
             let same = |other: &Web| (&other.service, other.port) == (&web.service, web.port);
             if web.host.is_none() && self.web[..n].iter().any(|w| w.host.is_none() && same(w)) {
@@ -493,6 +635,41 @@ impl StackSettings {
         let bytes = serde_json::to_vec(content).internal()?;
         self.sealed = Some(cx.secrets.seal(&bytes, &place(service_id))?);
         Ok(())
+    }
+
+    /// Saves the files that a project from Git has next to those from there.
+    pub fn seal_own_files(
+        &mut self,
+        cx: &Cx,
+        service_id: &str,
+        files: &BTreeMap<String, Secret>,
+    ) -> Result<()> {
+        self.sealed = None;
+        if files.is_empty() {
+            return Ok(());
+        }
+        self.seal(cx, service_id, &Content { files: files.clone(), ..Default::default() })
+    }
+
+    /// Only for a service whose file comes from Git. One that was pasted in before may have left its
+    /// files behind, which are not meant.
+    pub fn own_files(&self, cx: &Cx, service_id: &str) -> Result<BTreeMap<String, Secret>> {
+        let content = self.open(cx, service_id)?;
+        Ok(if content.compose.expose().is_empty() { content.files } else { BTreeMap::new() })
+    }
+
+    /// The values in an env file of this version. Those in `own` are the project's env vars.
+    pub fn read_env_file(
+        &self,
+        text: &str,
+        own: &BTreeMap<String, Secret>,
+    ) -> Result<BTreeMap<String, Secret>> {
+        if self.fills_env_files { read_env_file(text, own) } else { Ok(read_old_env_file(text)) }
+    }
+
+    /// Whether this version fills in the variable.
+    pub fn reads(&self, name: &str) -> bool {
+        self.reads_profiles || name != PROFILES
     }
 
     /// Empty if the file comes from Git and was not fetched yet.

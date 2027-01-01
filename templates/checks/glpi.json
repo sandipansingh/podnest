@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "12",
-  "checked_at": "2026-12-31T07:17:43.151Z",
-  "seconds": 76
+  "checked_at": "2027-01-01T07:46:59.942Z",
+  "seconds": 97,
+  "memory_mb": {
+    "glpi": 86,
+    "glpi-db": 563
+  }
 }

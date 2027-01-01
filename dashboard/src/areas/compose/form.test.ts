@@ -35,6 +35,16 @@ test('empty rows are left out', () => {
   expect(linesOf(' /a \n\n/b:ro\n')).toEqual(['/a', '/b:ro'])
 })
 
+test('the domain of a page is written like those under Domains', () => {
+  const hostOf = (host: string) =>
+    pagesOf([{ service: 'web', port: '80', host, path: '/' }])[0]!.host
+  expect(hostOf(' API.shop.com ')).toBe('api.shop.com')
+  expect(hostOf('https://Shop.com/')).toBe('shop.com')
+  expect(hostOf('bücher.de')).toBe('xn--bcher-kva.de')
+  // The server says what is wrong with it.
+  expect(hostOf('shop')).toBe('shop')
+})
+
 test('a file keeps its spaces, and a path is given only once', () => {
   const text = '  a: 1\n'
   expect(filesOf([{ path: ' conf/a ', text }])).toEqual({ files: { 'conf/a': text } })
@@ -64,6 +74,16 @@ test('only what changed is sent', () => {
     memory_mb: 512,
     web: [],
   })
+})
+
+test('the place to build is sent only when another one is chosen', () => {
+  expect(editOf(service, { ...form, build_on: 'server' }, pages, [])).toBeUndefined()
+  expect(editOf(service, { ...form, build_on: 'build_server' }, pages, [])).toEqual({
+    build_on: 'build_server',
+  })
+  const there = { ...service, settings: { ...settings, build_on: 'build_server' } } as never
+  expect(editOf(there, form, pages, [])).toBeUndefined()
+  expect(editOf(there, { ...form, build_on: 'server' }, pages, [])).toEqual({ build_on: 'server' })
 })
 
 test('registries are sent only when others are chosen', () => {
@@ -122,6 +142,28 @@ test('a file from Git has a place and a repository', () => {
     path: 'deploy/compose.yml',
     source: { kind: 'github', repo: 'acme/shop', branch: 'next', root_dir: '' },
   })
+})
+
+test('what of the repository deploys it is sent when it changed, and kept otherwise', () => {
+  const source = {
+    kind: 'github',
+    repo: 'acme/shop',
+    branch: 'main',
+    root_dir: '',
+    watch_paths: ['shop/**'],
+  }
+  const git = { ...service, source } as Service
+  const code = { ...form, repo: 'acme/shop', branch: 'main', root_dir: '', path: '' }
+  const shown = { ...code, deploy_on: 'push', watch_paths: 'shop/**' }
+  expect(editOf(git, shown, pages, [])).toBeUndefined()
+  expect(editOf(git, { ...shown, branch: 'next' }, pages, [])?.source).toMatchObject({
+    branch: 'next',
+    watch_paths: ['shop/**'],
+  })
+  const changed = { ...shown, watch_paths: 'shop/**\r\n!shop/docs\r\n' }
+  expect(editOf(git, changed, pages, [])?.source?.watch_paths).toEqual(['shop/**', '!shop/docs'])
+  const tags = { ...code, deploy_on: 'tag', tag_pattern: 'v*' }
+  expect(editOf(git, tags, pages, [])?.source?.tag_pattern).toBe('v*')
 })
 
 test('a pasted project moves to Git and back', () => {

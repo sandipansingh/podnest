@@ -1,4 +1,11 @@
-import type { EditServer, NewServer, OtherKey, Server, Service } from '../../api/schema'
+import type {
+  EditServer,
+  NewServer,
+  OtherKey,
+  Server,
+  Service,
+  ServiceUsageNow,
+} from '../../api/schema'
 import type { Look } from '../../ui/Status'
 
 /** The word for the state of a server, and its color. */
@@ -63,6 +70,11 @@ export function editOf(server: Server, form: Form): EditServer | undefined {
   if (form.via_id !== undefined && form.via_id !== (server.via_id ?? '')) edit.via_id = form.via_id
   const builds = Number(form.builds_at_once)
   if (builds && builds !== server.builds_at_once) edit.builds_at_once = builds
+  for (const name of ['build_memory_mb', 'build_minutes'] as const) {
+    if (form[name] === undefined) continue
+    const limit = form[name] ? Number(form[name]) : null
+    if (limit !== (server[name] ?? null)) edit[name] = limit
+  }
   // A box without a tick is not in the form. So a form that has the boxes says so.
   if (form.has_roles) {
     const roles = ['run', 'build'].filter((role) => form[`role_${role}`])
@@ -98,9 +110,19 @@ export function finds(server: Server, text: string): boolean {
   return [server.name, addressOf(server)].some((one) => one?.toLowerCase().includes(wanted))
 }
 
-/** What runs on a server: the services that belong to it, and copies of apps of other servers. */
-export const runsOn = (server_id: string, services: Service[]) =>
-  services.flatMap((service) => {
+/**
+ * What runs on a server: the services that belong to it, and copies of apps of other servers. Those
+ * that use the most come first, and those that are not measured last.
+ */
+export function runsOn(server_id: string, services: Service[], heaviest: ServiceUsageNow[] = []) {
+  const here = services.flatMap((service) => {
     const copy = service.server_id !== server_id
-    return !copy || service.copies_on?.includes(server_id) ? [{ service, copy }] : []
+    if (copy && !service.copies_on?.includes(server_id)) return []
+    return [{ service, copy, usage: heaviest.find((one) => one.service_id === service.id) }]
   })
+  const place = ({ service }: (typeof here)[number]) => {
+    const at = heaviest.findIndex((one) => one.service_id === service.id)
+    return at < 0 ? heaviest.length : at
+  }
+  return here.sort((one, other) => place(one) - place(other))
+}

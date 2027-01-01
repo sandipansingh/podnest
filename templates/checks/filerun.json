@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:28:24.878Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T08:17:23.245Z",
+  "seconds": 48,
+  "memory_mb": {
+    "db": 93,
+    "filerun": 53,
+    "filerun-init": 0
+  }
 }

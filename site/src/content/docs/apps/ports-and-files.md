@@ -52,6 +52,46 @@ folder must exist already. Tick **The app can change the files** only if it has 
 **Everyone who can deploy the app, go back, push to its repository or change its env vars can use the
 folder.** An app with a server folder cannot move to another server.
 
+### A network disk (NFS or SMB)
+
+Files on a NAS or another server reach an app the same way: connect the disk to the server, then give
+the folder to the app. Sign in to the server that runs the app, as root.
+
+1. Install what the server needs: `apt install nfs-common` for NFS, or `apt install cifs-utils` for
+   SMB (a Windows or Samba share).
+2. Make an empty folder, and protect it. Then nothing can be written into it while the disk is away:
+
+   ```sh
+   mkdir -p /mnt/films
+   chattr +i /mnt/films
+   ```
+
+3. Add one line to `/etc/fstab`. For NFS:
+
+   ```
+   10.0.0.5:/films /mnt/films nfs _netdev,nofail,x-systemd.before=docker.service,x-systemd.mount-timeout=30 0 0
+   ```
+
+   For SMB, write `username=…` and `password=…` on two lines in `/root/films.login`, run
+   `chmod 600 /root/films.login`, and add:
+
+   ```
+   //10.0.0.5/films /mnt/films cifs credentials=/root/films.login,uid=1000,gid=1000,_netdev,nofail,x-systemd.before=docker.service,x-systemd.mount-timeout=30 0 0
+   ```
+
+   `uid` and `gid` are the user of your app. For NFS, the other server decides who may write.
+4. Run `systemctl daemon-reload`, then `mount /mnt/films`, and look with `ls /mnt/films`.
+5. In Podnest, choose **Add folder of the server**, write `/mnt/films`, and restart the app.
+
+`x-systemd.before=docker.service` connects the disk before the apps start, also after a restart of the
+server. With `nofail`, the server still starts if the disk is away.
+
+- If the disk was away when the app started, connect it and **restart the app**. Until then the app
+  sees an empty folder.
+- If the disk goes away later, an app that reads from it can hang until it is back.
+- Keep the files of databases, also SQLite, off a network disk. They can be damaged.
+- Podnest does not back up these files.
+
 ## Docker options
 
 In the app's **Settings**, choose **Show options** under **Docker options**. There you can set the

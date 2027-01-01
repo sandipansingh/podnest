@@ -36,6 +36,7 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+    mem_limit: 3g
   worker-service:
     image: budibase.docker.scarf.sh/budibase/worker:v4.0.1
     environment:

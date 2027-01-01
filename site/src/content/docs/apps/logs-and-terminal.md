@@ -10,6 +10,9 @@ sidebar:
 **Logs** shows what the app writes, as it comes. You can search it, show only error output or a time
 range, pause, and download. The build log of each version is under **Deploys**.
 
+A line is red if it says itself that it is an error, such as `ERROR: no route` or
+`{"level":"error"}`.
+
 ## Older logs
 
 The live log holds only what the running version still has. To keep lines longer, open **Logs**,
@@ -39,6 +42,8 @@ what earlier versions wrote, and can search by text, time and output, and downlo
 - From version 0.1.5-preview.5, an app's terminal goes on for 2 minutes after you open another page, reload
   or lose the internet, and is there when you come back in the same browser tab. **Close terminal** or
   signing out ends it at once. Closing the browser tab leaves no way back.
-- File changes have no undo, and a file can be 5 MB at most.
+- In **Files** you can upload several files at once, make folders and rename. A file can have up to 1 GB.
+  A large one comes in full or not at all.
+- Only a new name can be undone. Podnest keeps no copy of a file that you replace or delete.
 
 To run commands on the server itself, see [Server terminal](/docs/servers/terminal/).

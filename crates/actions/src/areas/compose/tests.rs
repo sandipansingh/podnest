@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::{self, *},
@@ -14,6 +16,7 @@ use crate::{
         connections::{CreateConnection, DeleteConnection},
         crons::{ChangeCron, CreateCron, CronSpec},
         deploys::{CreateDeploy, open_env},
+        domains::CreateDomain,
         projects::CreateProject,
         teams::limits::{Amounts, CreateLimit},
     },
@@ -275,16 +278,73 @@ async fn a_version_is_saved_for_a_ready_made_service() {
 
 #[test]
 fn every_page_has_its_own_address() {
-    let web = |service: &str| Web::new(service, 80);
-    let address = |web: &Web, n| address("shop", "apps.test", web, n);
-    assert_eq!(address(&web("app"), 0).as_deref(), Some("shop.apps.test"));
-    // No slug has two dashes, so no other service can have this address.
-    assert_eq!(address(&web("API_v2"), 1).as_deref(), Some("shop--api-v2.apps.test"));
-    let own = Web { host: Some("shop.com".into()), ..web("app") };
-    assert_eq!(address(&own, 0).as_deref(), Some("shop.com"));
+    let all = |own: &str, webs: &[(&str, u16)]| {
+        let webs: Vec<_> = webs.iter().map(|(service, port)| Web::new(*service, *port)).collect();
+        let short = |name: Option<String>| {
+            name.map(|name| name.strip_suffix(".apps.test").unwrap().to_owned())
+        };
+        page_addresses(own, "apps.test", &webs).into_iter().map(short).collect::<Vec<_>>()
+    };
+    let named = |names: &[&str]| names.iter().map(|n| Some((*n).to_owned())).collect::<Vec<_>>();
+    // No slug has two dashes, so no other service can have these addresses.
+    assert_eq!(all("shop", &[("app", 80), ("API_v2", 80)]), named(&["shop", "shop--api-v2"]));
+    // A service with two pages, and two names that look the same in an address.
+    assert_eq!(
+        all("shop", &[("web", 80), ("minio", 9000), ("minio", 9001), ("my_api", 1), ("my-api", 2)]),
+        named(&["shop", "shop--minio", "shop--minio-9001", "shop--my-api", "shop--my-api-2"])
+    );
+    // A clash takes no address from a page that has it already.
+    assert_eq!(
+        all("shop", &[("web", 80), ("a", 1), ("a", 2), ("a-2", 3)]),
+        named(&["shop", "shop--a", "shop--a-2-2", "shop--a-2"])
+    );
+    // The same page for two domains is still one page.
+    assert_eq!(
+        all("shop", &[("web", 80), ("a", 1), ("a", 1)]),
+        named(&["shop", "shop--a", "shop--a"])
+    );
     // Names with dashes in the third and fourth place are kept for other alphabets.
-    assert_eq!(super::address("ab", "apps.test", &web("api"), 1), None);
-    assert_eq!(super::address(&"a".repeat(52), "apps.test", &web("a-long-name"), 1), None);
+    assert_eq!(all("ab", &[("web", 80), ("api", 80)])[1], None);
+    assert_eq!(all(&"a".repeat(52), &[("web", 80), ("a-long-name", 80)])[1], None);
+    assert_eq!(all("shop", &[]), []);
+}
+
+#[tokio::test]
+async fn the_domain_of_a_page_is_saved_like_any_other() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let with = |host: &str| vec![Web { host: Some(host.into()), ..Web::new("web", 3000) }];
+        let saved = async |id: &str| {
+            let settings = shop.service(id).await.settings.0;
+            StackSettings::read(&settings).unwrap().web[0].host.clone().unwrap()
+        };
+        let mut stack = Stack::new(FILE);
+        stack.web = with(" API.shop.com. ");
+        let id = done(run(&shop.cx, &shop.team.admin, shop.create(stack)).await).0;
+        assert_eq!(saved(&id).await, "api.shop.com");
+
+        let change = |host: &str| {
+            let mut change = ChangeCompose::new(&id);
+            change.web = Some(with(host));
+            change
+        };
+        // Nobody added it yet, or it has a typing error.
+        let said = preview(&shop.cx, &shop.team.admin, change("WWW.shop.com")).await.unwrap();
+        let warnings = said.warnings.join(" ");
+        assert!(warnings.contains("www.shop.com"), "{warnings}");
+        let domain = CreateDomain::new(&id, "www.shop.com");
+        done(run(&shop.cx, &shop.team.admin, domain).await);
+        let said = preview(&shop.cx, &shop.team.admin, change("WWW.shop.com")).await.unwrap();
+        assert_eq!(said.warnings, [""; 0]);
+        done(run(&shop.cx, &shop.team.admin, change("WWW.shop.com")).await);
+        assert_eq!(saved(&id).await, "www.shop.com");
+
+        for wrong in ["shop", "https://shop.com", "b\u{fc}cher.de"] {
+            let error = preview(&shop.cx, &shop.team.admin, change(wrong)).await.map(drop);
+            assert_eq!(error.unwrap_err().code(), "invalid", "{wrong}");
+        }
+    })
+    .await;
 }
 
 #[test]
@@ -308,7 +368,7 @@ async fn a_project_is_stopped_started_and_restarted() {
         let (_, event) = done(run(cx, &team.owner, StopCompose { id: id.clone() }).await);
         assert!(state().await.stopped);
         assert!(run(cx, &team.owner, StopCompose { id: id.clone() }).await.is_err());
-        assert!(run(cx, &team.owner, RestartCompose { id: id.clone() }).await.is_err());
+        assert!(run(cx, &team.owner, RestartCompose::new(&id)).await.is_err());
 
         // Taking back an older change does not start it.
         let mut change = ChangeCompose::new(&id);
@@ -321,8 +381,13 @@ async fn a_project_is_stopped_started_and_restarted() {
         assert!(undo(cx, &team.owner, &event).await.is_err());
 
         // A member may restart, but not stop.
-        done(run(cx, &team.member, RestartCompose { id: id.clone() }).await);
+        done(run(cx, &team.member, RestartCompose::new(&id)).await);
         assert!(state().await.restarted_at.is_some());
+        // Nothing runs yet, so there is no service to restart alone.
+        let part = Some("web".to_owned());
+        let alone = RestartCompose { id: id.clone(), part };
+        let error = run(cx, &team.member, alone).await.unwrap_err();
+        assert_eq!(error.code(), "not_found");
         assert!(run(cx, &team.member, StopCompose { id: id.clone() }).await.is_err());
         let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
         let asked = run(cx, &ai, StopCompose { id: id.clone() }).await.unwrap();
@@ -600,6 +665,28 @@ async fn private_images_need_the_right_to_use_their_connection() {
 
 /// They are named one by one, so only a new one needs the right.
 #[tokio::test]
+async fn a_build_server_is_chosen_and_taken_back() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.made().await;
+        let place =
+            async || StackSettings::read(&shop.service(&id).await.settings.0).unwrap().build_on;
+        let change = |place| {
+            let mut change = ChangeCompose::new(&id);
+            change.build_on = Some(place);
+            run(&shop.cx, &shop.team.owner, change)
+        };
+        assert_eq!(place().await, BuildPlace::Server);
+        let (_, event) = done(change(BuildPlace::BuildServer).await);
+        assert_eq!(place().await, BuildPlace::BuildServer);
+        assert_eq!(change(BuildPlace::Github).await.unwrap_err().code(), "invalid");
+        undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
+        assert_eq!(place().await, BuildPlace::Server);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn private_base_images_need_the_right_to_use_their_connection() {
     both(|db| async move {
         let shop = Shop::new(db).await;
@@ -701,6 +788,33 @@ async fn a_project_moves_from_a_pasted_file_to_git_and_back() {
         assert!(shop.stack(&id).await.files.is_empty());
         undo(cx, admin, &event).await.unwrap();
         assert_eq!(from().await.0, SourceKind::Github);
+
+        // Files of its own, next to those from Git. None came over from the pasted one.
+        let shown = async || {
+            let show = ShowCompose { id: id.clone() };
+            let Outcome::Done { value: Shown { compose, files }, .. } =
+                run(cx, admin, show).await.unwrap()
+            else {
+                panic!("it was not shown")
+            };
+            assert_eq!(compose, "");
+            files
+        };
+        assert_eq!(shown().await, BTreeMap::new());
+        let mut change = ChangeCompose::new(&id);
+        change.files = Some([("conf/a".to_owned(), "swordfish".into())].into());
+        done(run(cx, admin, change).await);
+        let own = BTreeMap::from([("conf/a".to_owned(), "swordfish".to_owned())]);
+        assert_eq!(shown().await, own);
+        let mut source = SourceSpec::of(SourceKind::Github);
+        source.repo = Some("acme/other".into());
+        let mut change = ChangeCompose::new(&id);
+        change.source = Some(source);
+        done(run(cx, admin, change).await);
+        assert_eq!(shown().await, own, "another repository keeps them");
+        let mut change = ChangeCompose::new(&id);
+        change.files = Some([("../a".to_owned(), "x".into())].into());
+        assert!(run(cx, admin, change).await.is_err());
     })
     .await;
 }

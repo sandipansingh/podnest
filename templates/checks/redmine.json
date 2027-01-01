@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "7-alpine",
-  "checked_at": "2026-12-31T08:18:43.992Z",
-  "seconds": 49
+  "checked_at": "2027-01-01T08:25:17.825Z",
+  "seconds": 51,
+  "memory_mb": {
+    "postgresql": 33,
+    "redmine": 182
+  }
 }

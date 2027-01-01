@@ -31,6 +31,7 @@ inventory::submit! {
                 "Password or token",
                 "Best a token that may only read, if the registry has them.",
             ),
+            ONLY_FOR,
         ],
         open: |settings| {
             let address = address(&settings, "address")?;
@@ -39,8 +40,20 @@ inventory::submit! {
     }
 }
 
+/// With it, a team can have two logins for one registry.
+pub(super) const ONLY_FOR: Field = Field::text(
+    "only_for",
+    "Only for images that start with",
+    "Such as acme/team. This login is then used for no other image. If two connections are for one \
+     image, the one with the longer beginning is used.",
+)
+.optional();
+
 /// A registry that takes what a person filled in, as it is.
-pub(super) struct Plain(Login);
+pub(super) struct Plain {
+    login: Login,
+    only_for: Option<String>,
+}
 
 impl Plain {
     pub(super) fn new(registry: String, settings: &Settings) -> Result<Self> {
@@ -51,19 +64,49 @@ impl Plain {
             return Err(Error::invalid("username", message));
         }
         let password = settings.need("password")?.expose().trim().into();
-        Ok(Self(Login { registry, username, password }))
+        let only_for = only_for(settings, &registry)?;
+        Ok(Self { login: Login { registry, username, password }, only_for })
     }
 }
 
 #[async_trait]
 impl ImageRegistry for Plain {
     fn address(&self) -> &str {
-        &self.0.registry
+        &self.login.registry
+    }
+
+    fn only_for(&self) -> Option<&str> {
+        self.only_for.as_deref()
     }
 
     async fn login(&self, _: Checked) -> Result<Login> {
-        Ok(self.0.clone())
+        Ok(self.login.clone())
     }
+}
+
+/// Reads the beginning of names of images. People also write the registry in front.
+fn only_for(settings: &Settings, registry: &str) -> Result<Option<String>> {
+    let typed = settings.optional("only_for").unwrap_or_default();
+    let typed = typed.expose().trim().to_ascii_lowercase();
+    let text = typed.strip_prefix("https://").unwrap_or(&typed).trim_end_matches('/');
+    let (first, rest) = text.split_once('/').unwrap_or((text, ""));
+    let names_one = first.contains(['.', ':']);
+    let is_other = names_one && registry_of(&format!("{first}/")) != registry;
+    let text = if names_one { rest } else { text };
+    if text.is_empty() && !is_other {
+        return Ok(None);
+    }
+    let part = |part: &str| {
+        part.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    if is_other || !text.split('/').all(part) {
+        let message = format!(
+            "Enter how the names of the images start, such as {registry}/acme, without a version."
+        );
+        return Err(Error::invalid("only_for", message));
+    }
+    Ok(Some(text.to_owned()))
 }
 
 /// Reads the address of a registry. People also paste a web address or the name of an image.

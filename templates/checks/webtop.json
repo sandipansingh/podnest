@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "ubuntu-xfce",
-  "checked_at": "2026-12-31T08:58:20.816Z",
-  "seconds": 45
+  "checked_at": "2027-01-01T08:12:32.920Z",
+  "seconds": 65,
+  "memory_mb": {
+    "webtop": 135
+  }
 }

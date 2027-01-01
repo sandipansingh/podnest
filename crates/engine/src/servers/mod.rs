@@ -72,6 +72,8 @@ pub struct Servers {
     misses: Mutex<HashMap<String, Missing>>,
     /// When a server gets its next check by itself: `NEVER` once a check has worked.
     next_check: Mutex<HashMap<String, i64>>,
+    /// The image of Podnest's own Caddy when a check last worked, by the server's ID.
+    fronts: Mutex<HashMap<String, String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -98,6 +100,7 @@ impl Servers {
             open: Mutex::default(),
             misses: Mutex::default(),
             next_check: Mutex::default(),
+            fronts: Mutex::default(),
         }
     }
 
@@ -144,10 +147,16 @@ impl Servers {
     /// After an update of Podnest, a server gets what is new for it, such as firewall rules. So does
     /// one that did not answer for a moment: it may have restarted, and without systemd its rules
     /// are gone then. If the job fails, the server shows why, and the next one comes in an hour.
-    async fn refresh(&self, row: &servers::Model) -> Result<()> {
+    ///
+    /// `front` is the image of Podnest's own Caddy. That one is replaced only after a person's yes,
+    /// because it interrupts visitors, and the other servers follow it.
+    async fn refresh(&self, row: &servers::Model, front: Option<&str>) -> Result<()> {
         let now = self.cx.clock.now_ms();
         let next = lock(&self.next_check)?.get(&row.id).copied();
-        if row.kind == ServerKind::Local || next.is_some_and(|next| now < next) {
+        let has = lock(&self.fronts)?.get(&row.id).cloned();
+        let new_front =
+            next == Some(NEVER) && front.is_some_and(|front| has.as_deref() != Some(front));
+        if row.kind == ServerKind::Local || !new_front && next.is_some_and(|next| now < next) {
             return Ok(());
         }
         let tx = self.cx.db.begin_write().await?;
@@ -159,6 +168,14 @@ impl Servers {
             return Err(error);
         }
         Ok(())
+    }
+
+    /// What Podnest's own Caddy was made from. `None` if nobody can tell right now.
+    async fn front_image(&self) -> Option<String> {
+        self.local_caddy.image().await.unwrap_or_else(|error| {
+            tracing::warn!("the image of Podnest's own Caddy is not known: {error}");
+            None
+        })
     }
 
     async fn row(&self, server_id: &str) -> Result<servers::Model> {
@@ -238,7 +255,11 @@ impl Servers {
         }
         row = self.change_key(row).await?;
         let host = self.remote(&row).await?.context("an SSH server")?;
-        host.set_up().await?;
+        let front = self.front_image().await;
+        host.set_up(front.as_deref()).await?;
+        if let Some(front) = front {
+            lock(&self.fronts)?.insert(row.id.clone(), front);
+        }
         lock(&self.next_check)?.insert(row.id.clone(), NEVER);
         host.disk().await?;
         lock(&self.misses)?.remove(server_id);
@@ -255,6 +276,9 @@ impl Servers {
         lock(&self.open)?.retain(|id, _| exists(id));
         lock(&self.misses)?.retain(|id, _| exists(id));
         lock(&self.next_check)?.retain(|id, _| exists(id));
+        lock(&self.fronts)?.retain(|id, _| exists(id));
+        let others = rows.iter().any(|row| row.kind != ServerKind::Local);
+        let front = if others { self.front_image().await } else { None };
 
         // Until a person had it checked, nobody expects an answer.
         let known = rows.iter().filter(|row| row.status != WAITING);
@@ -272,7 +296,7 @@ impl Servers {
             let status = match answer {
                 Ok(_) => {
                     lock(&self.misses)?.remove(&row.id);
-                    if let Err(error) = self.refresh(row).await {
+                    if let Err(error) = self.refresh(row, front.as_deref()).await {
                         tracing::error!("the server {} waits for its check: {error}", row.name);
                     }
                     ONLINE

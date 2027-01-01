@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:02:53.023Z",
-  "seconds": 56
+  "checked_at": "2027-01-01T08:10:18.641Z",
+  "seconds": 57,
+  "memory_mb": {
+    "yt-dlp-webui": 4
+  }
 }

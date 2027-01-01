@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "3.12.0",
-  "checked_at": "2026-12-31T08:21:20.047Z",
-  "seconds": 77
+  "checked_at": "2027-01-01T11:57:14.000Z",
+  "seconds": 108,
+  "memory_mb": {
+    "relaticle": 117,
+    "relaticle-horizon": 3332,
+    "relaticle-postgres": 81,
+    "relaticle-redis": 6,
+    "relaticle-reverb": 139,
+    "relaticle-scheduler": 250
+  }
 }

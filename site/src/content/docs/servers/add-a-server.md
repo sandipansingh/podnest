@@ -22,7 +22,7 @@ Only an owner of the first team can add a server that every team may use.
 
 ## A server that only another server reaches
 
-From version 0.1.5-preview.8. Some servers have only a private address, and you sign in to them from
+From version 0.1.5-preview.10. Some servers have only a private address, and you sign in to them from
 another one. Podnest can do the same:
 
 1. Add the server in between first, and check it.
@@ -41,7 +41,7 @@ For a server that you already have, change it under **Settings**, then check the
 
 ## Change the key of Podnest
 
-From version 0.1.5-preview.8. Do this if somebody else may have the key that Podnest signs in with, such
+From version 0.1.5-preview.10. Do this if somebody else may have the key that Podnest signs in with, such
 as one that you pasted. Your apps stay where they are, and keep running.
 
 Open the server, then **Settings**, and choose **Change key**. Podnest makes a new key, or takes one of
@@ -75,8 +75,11 @@ With more than one server, you choose the **Server** when you make a new app, da
 project or one-click service. Podnest's own server is chosen at first. A server that is offline or
 not checked cannot be chosen. This choice is there from version 0.1.5-preview.3.
 
-Apps and databases reach each other by name only on the same server. Point the domains of a website
-to the server it runs on.
+Apps and databases reach each other by name only on the same server.
+
+A website on another server needs [a domain of its own](/docs/domains/own-domain/). Point it to the
+server the website runs on. The address below your apps domain works only on Podnest's own server.
+If you led that one name to the other server with a DNS record of its own, add it under **Domains**.
 
 ## Rent a server
 

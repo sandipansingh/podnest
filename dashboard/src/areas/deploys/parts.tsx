@@ -8,6 +8,7 @@ import { useNow } from '../../ui/now'
 import { StateLine } from '../../ui/State'
 import { Status } from '../../ui/Status'
 import { useRefresh } from '../projects/data'
+import { CommitId } from './CommitId'
 import { useDeploys } from './data'
 import { ago, isRunning, lasted, statusOf, stepNow, summaryOf, troubleOf } from './words'
 
@@ -52,7 +53,7 @@ export function Took({ deploy, or = null }: { deploy: Deploy; or?: ReactNode }) 
 export function Commit({ deploy }: { deploy: Deploy }) {
   return (
     <>
-      {deploy.commit_sha && <code className="font-mono">{deploy.commit_sha.slice(0, 7)}</code>}
+      <CommitId of={deploy} />
       {deploy.branch && ` on ${deploy.branch}`}
     </>
   )

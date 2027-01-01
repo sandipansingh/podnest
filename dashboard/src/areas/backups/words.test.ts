@@ -8,6 +8,7 @@ import {
   failures,
   hasOpenWork,
   keepText,
+  leftOutText,
   mainStatus,
   nextPlan,
   nextText,
@@ -47,6 +48,14 @@ test('limits read as a sentence', () => {
   expect(keepText({ keep_weekly: 4 })).toBe('Keeps 4 weekly')
   expect(keepText({ keep_days: 30 })).toBe('Keeps 30 days')
   expect(keepText({ keep_count: 7, keep_days: 1 })).toBe('Keeps the newest 7, for up to 1 day')
+})
+
+test('a backup names what it leaves out', () => {
+  expect(leftOutText(undefined)).toBeUndefined()
+  expect(leftOutText([])).toBeUndefined()
+  expect(leftOutText(['the database reports', 'the user reader'])).toBe(
+    'Not in it: the database reports and the user reader. Podnest copies only the database that it made.',
+  )
 })
 
 test('a failed backup says why', () => {

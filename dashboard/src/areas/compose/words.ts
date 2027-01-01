@@ -1,5 +1,6 @@
 import type { ComposeService, Deploy, PartState, Service } from '../../api/schema'
 import { isRunning, type Look } from '../deploys/words'
+import { troubleOf } from '../projects/words'
 import { settingsOf } from './form'
 
 const STATES: Record<PartState, { word: string; look: Look }> = {
@@ -35,16 +36,19 @@ export function stateOf(
   newest: Deploy | undefined,
   parts: ComposeService[],
 ): { word: string; look: Look } {
+  const { stopped } = settingsOf(service)
+  const trouble = troubleOf(Boolean(service.live_deploy_id) && !stopped, service)
+  if (service.server_lost && trouble) return trouble
   if (newest && isRunning(newest)) return { word: 'Deploying', look: 'building' }
   if (!service.live_deploy_id) {
     return newest?.state === 'failed'
       ? { word: 'Failed', look: 'failed' }
       : { word: 'Not live', look: 'asleep' }
   }
-  if (settingsOf(service).stopped) return { word: 'Stopped', look: 'asleep' }
+  if (stopped) return { word: 'Stopped', look: 'asleep' }
   const looks = parts.map((part) => partOf(part).look)
   const failed = looks.filter((look) => look === 'failed').length
   if (failed > 0) return { word: `${failed} of ${parts.length} failed`, look: 'failed' }
   if (looks.includes('building')) return { word: 'Starting', look: 'building' }
-  return { word: 'Live', look: 'live' }
+  return trouble ?? { word: 'Live', look: 'live' }
 }

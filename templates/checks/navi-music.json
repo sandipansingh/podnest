@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "4.3.0",
-  "checked_at": "2026-12-31T07:43:03.145Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:51:58.997Z",
+  "seconds": 32,
+  "memory_mb": {
+    "navi-music": 0,
+    "yt-cipher": 50
+  }
 }

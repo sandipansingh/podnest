@@ -67,8 +67,9 @@ pub enum Of {
     Server,
 }
 
-/// Docker's network counters only go up, and start again with a new container. A minute in which
-/// one went down counts as nothing, because what is left of it is not known.
+/// The network counter of a service is one for all its servers. It only goes up, and starts again
+/// with `engine`. A minute in which it went down counts as nothing, because what is left of it is
+/// not known.
 fn sql(of: Of) -> String {
     let column = match of {
         Of::Service => "service_id",

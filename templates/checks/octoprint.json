@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.11.8",
-  "checked_at": "2026-12-31T07:51:49.186Z",
-  "seconds": 45
+  "checked_at": "2027-01-01T06:58:55.709Z",
+  "seconds": 42,
+  "memory_mb": {
+    "octoprint": 123
+  }
 }

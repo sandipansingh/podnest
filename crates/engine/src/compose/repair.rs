@@ -167,7 +167,7 @@ pub(crate) async fn follow(engine: &Engine, service_id: &str, asked: bool) -> Re
     let row = find(engine, id).await?;
     let row = if asked { version::renew(engine, &found, &row).await? } else { row };
     let version = Version::open(engine, &found, &row)?;
-    run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await?;
+    run::apply(engine, &found, &version, Mode::Repair, &mut version.end(), None).await?;
     Ok(())
 }
 

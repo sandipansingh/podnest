@@ -22,12 +22,14 @@ import { Trail } from '../../ui/Trail'
 import { Registries } from '../compose/StackFields'
 import { ago } from '../deploys/words'
 import { useEnvironments, useProjects, useRefresh } from '../projects/data'
+import { choicesFor } from '../projects/server-choice'
 import { ServerChoice } from '../projects/ServerChoice'
-import { useTemplate } from './data'
+import { useServers } from '../servers/data'
+import { useMemoryCheck, useTemplate } from './data'
 import { InstallBackups, usual, useInstallBackups } from './InstallBackups'
 import { markFor } from './marks'
 import { Parts } from './Parts'
-import { needText, valuesOf, webAddress, WHO_USES_THEM } from './words'
+import { memoryText, needText, valuesOf, webAddress, WHO_USES_THEM } from './words'
 
 export default function OneTemplate() {
   const { slug = '' } = useParams({ strict: false }) as { slug?: string }
@@ -129,6 +131,9 @@ function Details({ template }: { template: TemplateDetails }) {
       <Facts
         facts={[
           { title: 'Version', value: template.version },
+          ...(template.uses_mb
+            ? [{ title: 'Memory', value: `About ${memoryText(template.uses_mb)} at the start` }]
+            : []),
           ...(template.team_id
             ? [{ title: 'Where it comes from', value: 'Your team wrote it' }]
             : [
@@ -273,6 +278,10 @@ function InstallForm(props: InstallProps & { teamId: string; environments: Envir
     },
     backups,
   )
+  const servers = choicesFor(useServers().data ?? [], teamId)
+  const [serverId, setServerId] = useState<string>()
+  // The same one that `ServerChoice` shows before anybody chooses.
+  const runsOn = servers.find(({ id }) => id === serverId) ?? servers.find(({ off }) => !off)
   const navigate = useNavigate()
   const refresh = useRefresh()
   // A second click can come before the button is off, and would install it twice.
@@ -299,6 +308,10 @@ function InstallForm(props: InstallProps & { teamId: string; environments: Envir
   return (
     <form
       className="flex flex-col gap-4"
+      onChange={(event) => {
+        const chosen = new FormData(event.currentTarget).get('server_id')
+        if (chosen) setServerId(String(chosen))
+      }}
       onSubmit={(event) => {
         event.preventDefault()
         if (sent.current) return
@@ -339,6 +352,7 @@ function InstallForm(props: InstallProps & { teamId: string; environments: Envir
         error={install.error}
       />
       <ServerChoice teamId={teamId} error={install.error} />
+      <TooLittleMemory template={template} serverId={runsOn?.id} />
       {template.variables.map((variable) => (
         <Asked key={variable.name} variable={variable} />
       ))}
@@ -356,6 +370,21 @@ function InstallForm(props: InstallProps & { teamId: string; environments: Envir
         Install
       </Button>
     </form>
+  )
+}
+
+/** Only a warning: what is free can change, and some services can do with less. */
+function TooLittleMemory(props: { template: TemplateDetails; serverId: string | undefined }) {
+  const { data } = useMemoryCheck(props.template, props.serverId)
+  if (!data?.too_little || !data.uses_mb) return null
+  return (
+    <output className="flex gap-3">
+      <TriangleAlert size={16} className="mt-0.5 shrink-0 text-muted" />
+      <span>
+        It uses about {memoryText(data.uses_mb)} of memory right after its start, and this server
+        has less than that free. It and other apps there may stop.
+      </span>
+    </output>
   )
 }
 

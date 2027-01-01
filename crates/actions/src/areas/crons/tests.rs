@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::{
     ChangeCron, ChangeServerCron, CreateCron, CreateServerCron, CronSpec, DeleteCron,
-    DeleteServerCron, RUN, RunCron, RunServerCron,
+    DeleteServerCron, RUN, RunCron, RunServerCron, STOPPED, StopCron, StopServerCron,
 };
 use crate::{
     Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome, Risk,
@@ -104,6 +104,7 @@ async fn wrong_input_is_refused() {
             (CronSpec { limit_minutes: 0, ..base.clone() }, "limit_minutes"),
             (CronSpec { limit_minutes: 1441, ..base.clone() }, "limit_minutes"),
             (CronSpec { part: Some("web".into()), ..base.clone() }, "part"),
+            (CronSpec { user: Some("-u root".into()), ..base.clone() }, "user"),
         ] {
             let result = run(&cx, &team.owner, CreateCron::new(&service, spec)).await;
             assert_eq!(field(result), wrong);
@@ -155,6 +156,39 @@ async fn a_change_can_be_undone_and_moves_the_next_run() {
 }
 
 #[tokio::test]
+async fn another_user_can_be_chosen_and_undone_but_not_while_it_runs() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let (made, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
+        let change = async |user: &str| {
+            let mut change = ChangeCron::new(&made.id);
+            change.user = Some(user.to_owned());
+            run(&cx, &team.owner, change).await
+        };
+        let user = async || find(&cx, &made.id).await.unwrap().run_as;
+        let (_, event) = done(change(" www-data ").await);
+        assert_eq!(user().await.as_deref(), Some("www-data"));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(user().await, None);
+
+        // Nobody else could find the processes of a run, so it could not be stopped.
+        done(change("33").await);
+        let (started, _) = done(run(&cx, &team.owner, RunCron::new(&made.id)).await);
+        let refused = change("").await;
+        assert!(matches!(refused, Err(Error::Conflict { .. })), "{refused:?}");
+        done(change("33").await);
+        done(run(&cx, &team.owner, StopCron::new(started.id)).await);
+        done(change("").await);
+        assert_eq!(user().await, None);
+
+        let on_server = CronSpec { user: Some("33".into()), ..hourly() };
+        let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
+        assert_eq!(field(run(&cx, &team.owner, on_server).await), "user");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_person_can_start_it_but_not_twice_at_once() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
@@ -201,6 +235,53 @@ async fn deleting_it_stops_its_runs_and_can_be_undone() {
 
         undo(&cx, &team.owner, &event).await.unwrap();
         assert_eq!(find(&cx, &made.id).await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_run_can_be_stopped() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let (made, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
+        let start = async || done(run(&cx, &team.owner, RunCron::new(&made.id)).await).0.id;
+        let read = async |id: &str| {
+            cron_runs::Entity::find_by_id(id).one(cx.db.read()).await.unwrap().unwrap()
+        };
+        let stop = async |who, id: &str| run(&cx, who, StopCron::new(id)).await.map(drop);
+
+        // It has not begun, so it never does.
+        let waits = start().await;
+        assert_eq!(stop(&team.member, &waits).await.unwrap_err().code(), "forbidden");
+        stop(&team.admin, &waits).await.unwrap();
+        let row = read(&waits).await;
+        assert_eq!((row.state, row.message.as_deref()), (CronState::Stopped, Some(STOPPED)));
+        assert!(row.finished_at.is_some());
+        let jobs = jobs::Entity::find().all(cx.db.read()).await.unwrap();
+        assert!(jobs.iter().all(|job| job.state == JobState::Canceled), "{jobs:?}");
+        assert!(stop(&team.admin, &waits).await.unwrap_err().to_string().contains("over already"));
+
+        // The history says which one, because several can go on at once.
+        let runs = start().await;
+        let change = preview(&cx, &team.admin, StopCron::new(&runs)).await.unwrap();
+        assert_eq!([&change.before["run"], &change.after["run"]], [&*runs, &*runs]);
+
+        // `engine` ends the command of one that runs. Until then no other may start beside it.
+        let tx = cx.db.begin_write().await.unwrap();
+        let mut row = read(&runs).await.into_active_model();
+        row.state = Set(CronState::Running);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        stop(&team.admin, &runs).await.unwrap();
+        let row = read(&runs).await;
+        assert_eq!((row.state, row.finished_at), (CronState::Stopping, None));
+        assert_eq!(stop(&team.admin, &runs).await.unwrap_err().code(), "conflict");
+        let again = run(&cx, &team.owner, RunCron::new(&made.id)).await;
+        assert!(matches!(again, Err(Error::Conflict { .. })), "{again:?}");
+
+        // The weaker permission does not reach a run on a server, nor the other way round.
+        let wrong = run(&cx, &team.owner, StopServerCron::new(&runs)).await;
+        assert!(matches!(wrong, Err(Error::NotFound { .. })), "{wrong:?}");
     })
     .await;
 }
@@ -270,7 +351,14 @@ async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
         assert!(runs(&cx).await.is_empty());
 
         done(run(&cx, &team.owner, RunServerCron::new(id)).await);
-        assert_eq!(runs(&cx).await.len(), 1);
+        let all = runs(&cx).await;
+        let [started] = &*all else { panic!("{all:?}") };
+        let refused = run(&cx, &team.admin, StopCron::new(&started.id)).await;
+        assert!(matches!(refused, Err(Error::NotFound { .. })), "{refused:?}");
+        let refused = run(&cx, &team.admin, StopServerCron::new(&started.id)).await;
+        assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
+        // Who may switch it off may also stop it.
+        done(run(&cx, &team.member, StopServerCron::new(&started.id)).await);
         done(run(&cx, &team.owner, DeleteServerCron::new(id)).await);
         assert_eq!(find(&cx, id).await, None);
     })
@@ -344,8 +432,8 @@ async fn a_command_in_a_database_needs_the_right_to_change_databases() {
 #[tokio::test]
 async fn an_ai_needs_approval_for_everything_here() {
     assert_eq!(
-        [CreateCron::RISK, ChangeCron::RISK, RunCron::RISK, DeleteCron::RISK],
-        [Risk::Risky; 4]
+        [CreateCron::RISK, ChangeCron::RISK, RunCron::RISK, StopCron::RISK, DeleteCron::RISK],
+        [Risk::Risky; 5]
     );
     both(|db| async move {
         let (cx, team, service) = shop(db).await;

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v2.2",
-  "checked_at": "2026-12-30T23:21:18.545Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T07:48:51.993Z",
+  "seconds": 37,
+  "memory_mb": {
+    "codex": 70,
+    "mongo": 61
+  }
 }

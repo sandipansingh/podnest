@@ -53,6 +53,9 @@ const MOST_HELPERS: usize = 8;
 /// A download keeps its container for as long as the other side takes.
 const MOST_DOWNLOADS: usize = 16;
 const MOST_DOWNLOADS_PER_ENVIRONMENT: usize = 3;
+/// The same for a file on its way into a volume.
+const MOST_UPLOADS: usize = 8;
+const MOST_UPLOADS_PER_ENVIRONMENT: usize = 2;
 /// Each one is a shell in the container of an app and takes its memory.
 const MOST_TERMINALS: usize = 100;
 const MOST_TERMINALS_PER_SERVICE: usize = 10;
@@ -88,6 +91,7 @@ struct Inspect {
     servers: Arc<dyn Hosts>,
     helpers: Arc<Semaphore>,
     downloads: Room,
+    uploads: Room,
     terminals: Room,
     /// Empty until the database opens.
     database: Arc<OnceLock<Db>>,
@@ -107,13 +111,14 @@ pub fn routes(
         .route("/inspect/{server}/containers", get(containers::containers))
         .route("/inspect/{server}/images", get(containers::images))
         .route("/inspect/{server}/files", get(files::list))
-        .route("/inspect/{server}/files/content", get(files::read))
+        .route("/inspect/{server}/files/content", get(files::read).put(files::upload))
         .route("/inspect/{server}/terminal", get(terminal::open))
         .route("/inspect/{server}/server-terminal", get(on_server::open))
         .with_state(Inspect {
             servers,
             helpers: Arc::new(Semaphore::new(MOST_HELPERS)),
             downloads: Room::new(MOST_DOWNLOADS, MOST_DOWNLOADS_PER_ENVIRONMENT),
+            uploads: Room::new(MOST_UPLOADS, MOST_UPLOADS_PER_ENVIRONMENT),
             terminals: Room::new(MOST_TERMINALS, MOST_TERMINALS_PER_SERVICE),
             database,
             open,

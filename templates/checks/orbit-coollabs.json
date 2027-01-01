@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.3.0",
-  "checked_at": "2026-12-31T08:01:59.501Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T07:30:32.841Z",
+  "seconds": 27,
+  "memory_mb": {
+    "orbit": 13
+  }
 }

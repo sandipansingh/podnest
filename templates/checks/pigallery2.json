@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.8.0",
-  "checked_at": "2026-12-31T00:04:22.947Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T06:59:46.035Z",
+  "seconds": 40,
+  "memory_mb": {
+    "pigallery2": 96
+  }
 }

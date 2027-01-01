@@ -1,6 +1,7 @@
 import type { MapDomain, MapService, ProjectMap } from '../../api/schema'
 import type { Look } from '../../ui/Status'
 import { stateOf } from '../domains/domain'
+import { troubleOf } from '../projects/words'
 
 /** A service that another one is connected to. */
 export type Other = {
@@ -52,17 +53,27 @@ function whatOf({ kind, engine }: MapService) {
   return engine ? `${ENGINES[engine] ?? engine} database` : 'Database'
 }
 
-/** Only what has deploys has a state. About the others, the map knows nothing. */
-export function statusOf({ kind, live, last_deploy: last }: MapService): Status | undefined {
-  if (!last && !live) {
-    return kind === 'database' ? undefined : { word: 'Not deployed', look: 'asleep' }
+/** Only what has deploys has a state. About a database, the map only knows when it is in trouble. */
+export function statusOf(service: MapService): Status | undefined {
+  const { kind, stopped, last_deploy: last } = service
+  const live = service.live && !stopped
+  if (!last && !service.live) {
+    // A database has no deploys, but it can be gone with its server.
+    if (kind === 'database') return troubleOf(!stopped, service)
+    return { word: 'Not deployed', look: 'asleep' }
   }
+  const trouble = troubleOf(live, service)
+  if (service.server_lost && trouble) return trouble
   switch (last?.state) {
     case 'queued':
     case 'building':
     case 'starting':
     case 'checking':
       return { word: live ? 'Live, building' : 'Building', look: 'building' }
+  }
+  if (stopped) return { word: 'Stopped', look: 'asleep' }
+  if (trouble) return trouble
+  switch (last?.state) {
     case 'failed':
       return { word: live ? 'Live, deploy failed' : 'Failed', look: 'failed' }
     default:

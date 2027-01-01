@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:34:39.472Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T08:15:35.612Z",
+  "seconds": 22,
+  "memory_mb": {
+    "mazanoke": 5
+  }
 }

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:28:48.531Z",
-  "seconds": 69
+  "checked_at": "2027-01-01T06:56:43.936Z",
+  "seconds": 69,
+  "memory_mb": {
+    "linkstack": 44,
+    "mysql": 457
+  }
 }

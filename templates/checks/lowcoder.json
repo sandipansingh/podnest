@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.0.0",
-  "checked_at": "2026-12-31T07:31:34.133Z",
-  "seconds": 56
+  "checked_at": "2027-01-01T11:37:56.936Z",
+  "seconds": 75,
+  "memory_mb": {
+    "lowcoder": 1161
+  }
 }

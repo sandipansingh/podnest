@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.20.0",
-  "checked_at": "2026-12-30T23:01:58.719Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T07:42:07.338Z",
+  "seconds": 24,
+  "memory_mb": {
+    "bludit": 17
+  }
 }

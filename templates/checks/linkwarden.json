@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v2.17.0",
-  "checked_at": "2026-12-31T07:28:56.803Z",
-  "seconds": 67
+  "checked_at": "2027-01-01T07:21:52.959Z",
+  "seconds": 66,
+  "memory_mb": {
+    "linkwarden": 416,
+    "meilisearch": 8,
+    "postgresql": 33
+  }
 }

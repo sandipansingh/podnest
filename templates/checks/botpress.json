@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:05:16.104Z",
-  "seconds": 47
+  "checked_at": "2027-01-01T11:33:41.983Z",
+  "seconds": 65,
+  "memory_mb": {
+    "botpress": 743,
+    "botpress-db": 30
+  }
 }

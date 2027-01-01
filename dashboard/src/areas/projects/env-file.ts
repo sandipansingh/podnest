@@ -12,8 +12,8 @@ export function readEnvFile(text: string): { vars: Var[]; problem?: string } {
     if (!parts) return { vars: [], problem: `${where} is not NAME=value.` }
     const name = parts[1]!
     let rest = parts[2]!.trimStart()
-    if (!/^[A-Za-z_]\w*$/.test(name)) {
-      const why = 'a name has only letters, digits and _, and does not start with a digit.'
+    if (!/^[A-Za-z_][\w.-]*$/.test(name)) {
+      const why = 'a name has only letters, digits, _, . and -, and starts with a letter or _.'
       return { vars: [], problem: `${where}: ${why}` }
     }
     const quote = rest[0]

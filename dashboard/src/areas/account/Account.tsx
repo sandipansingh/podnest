@@ -4,6 +4,7 @@ import type { Me } from '../../api/schema'
 import { Load, Screen } from '../../ui'
 import { Face, List, Section } from '../teams/parts'
 import { AskAgain } from './again'
+import { DeleteAccount } from './DeleteAccount'
 import { LinkedAccounts } from './LinkedAccounts'
 import { Email, Name } from './NameAndEmail'
 import { Passkeys } from './Passkeys'
@@ -46,6 +47,11 @@ function Parts({ me }: { me: Me }) {
         <LinkedAccounts email={me.email} />
       </div>
       <Sessions />
+      <Section title="Leave Podnest">
+        <List>
+          <DeleteAccount me={me} />
+        </List>
+      </Section>
     </AskAgain>
   )
 }

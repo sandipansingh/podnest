@@ -81,7 +81,14 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
           label="Start command"
           name="start_command"
           defaultValue={settings.start_command ?? ''}
-          hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}.`}
+          hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}. With several commands joined by ; write exec before the last one. Then the app can finish its work when it is stopped.`}
+          error={error}
+        />
+        <Field
+          label="Arguments for the image’s own program"
+          name="start_arguments"
+          defaultValue={settings.start_arguments ?? ''}
+          hint="Instead of a start command, such as tunnel run. Also works for images without a shell. Names of env vars such as $PORT are not replaced here."
           error={error}
         />
         <Field
@@ -139,6 +146,14 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
         />
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
+        </div>
+        <div className="@xl:col-span-2">
+          <Check
+            label="Stop the old version first"
+            name="stop_first"
+            defaultChecked={settings.stop_first ?? false}
+            hint="For an app that locks its data folder, or that may run only once, such as a chat bot. It is offline until the new version works. If that one fails, the old version starts again."
+          />
         </div>
         {reach === 'public' ? (
           <div className="@xl:col-span-2">
@@ -375,7 +390,7 @@ export function DeployWhen({ source, error }: { source: SourceSpec; error: unkno
         name="deploy_on"
         value={on}
         onChange={(event) => setOn(event.target.value)}
-        hint={`Needs a connection to the Git host, with its messages switched on, or the choice under “Without a webhook”.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`}
+        hint={`Needs a connection to the Git host, with its messages switched on, or the choice under “Without a webhook”.${on === 'push' ? ' A commit with [skip ci], [no ci] or [skip deploy] in its message is not deployed.' : ''}`}
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v2.4.1.0_stable_2026-10-29-ls318",
-  "checked_at": "2026-12-30T23:53:45.229Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T06:48:29.982Z",
+  "seconds": 40,
+  "memory_mb": {
+    "duplicati": 87
+  }
 }

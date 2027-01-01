@@ -14,7 +14,7 @@ use axum::{body::Body, http::Request};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use common::{Reply, Web};
 use hmac::{Hmac, KeyInit, Mac};
-use podnest_actions::testing::Team;
+use podnest_actions::{Actor, areas::git::renames, testing::Team};
 use podnest_core::new_id;
 use podnest_db::{
     entities::{audit_events, connections, environments, jobs, sources},
@@ -69,6 +69,10 @@ async fn github(web: &Web, team: &Team, app: &str, secret: &str) -> String {
 
 /// An app that follows `main` of `acme/shop`.
 async fn follow(web: &Web, team: &Team, connection: Option<&str>) -> String {
+    follow_as(web, team, "github", connection).await
+}
+
+async fn follow_as(web: &Web, team: &Team, kind: &str, connection: Option<&str>) -> String {
     let owner = web.session(&team.owner).await;
     let project = web.new_project(&owner, team, "Shop").await;
     let environment = environments::Entity::find()
@@ -79,7 +83,7 @@ async fn follow(web: &Web, team: &Team, connection: Option<&str>) -> String {
         .unwrap()
         .id;
     let source = json!({
-        "kind": "github", "connection_id": connection, "repo": "acme/shop", "branch": "main",
+        "kind": kind, "connection_id": connection, "repo": "acme/shop", "branch": "main",
     });
     let new = json!({
         "environment_id": environment, "kind": "app", "name": "Shop", "source": source,
@@ -150,6 +154,113 @@ async fn a_signed_push_waits_for_engine_once() {
             let answer = deliver(&web, "4711", "s3cret", push(repo, branch)).await;
             assert_eq!(answer.is(200), json!({ "accepted": false }), "{repo} {branch}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_renamed_repository_goes_on_deploying() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let settings = json!({ "url": host.uri(), "token": "x", "hook_secret": "s3cret" });
+        let connection = connect(&web, &team, "gitea", settings).await;
+        let app = follow_as(&web, &team, "git", Some(&connection)).await;
+        let named = async |id: u64, name: &str| {
+            let answer = ResponseTemplate::new(200).set_body_json(json!({ "full_name": name }));
+            let at = path(format!("/api/v1/repositories/{id}"));
+            Mock::given(at).respond_with(answer).mount(&host).await;
+        };
+        let send = async |id: u64, name: &str| {
+            let mut body: Value = serde_json::from_str(&push(name, "main")).unwrap();
+            body["repository"]["id"] = json!(id);
+            let body = body.to_string();
+            let request = Request::post(format!("/api/v1/hooks/git/{connection}"))
+                .header("x-gitea-event", "push")
+                .header("x-gitea-signature", &sign("s3cret", body.as_bytes())[7..]);
+            let answer = web.send(request.body(Body::from(body)).unwrap()).await.is(200);
+            answer["accepted"] == true
+        };
+        let repo = async || {
+            let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(&app));
+            source.one(web.cx.db.read()).await.unwrap().unwrap().repo.unwrap()
+        };
+        named(42, "acme/shop").await;
+        assert!(send(42, "acme/shop").await);
+        // The host does not say so.
+        assert!(!send(42, "evil/shop").await);
+        host.reset().await;
+        assert!(!send(42, "evil/shop").await);
+        assert_eq!(repo().await, "acme/shop");
+
+        named(42, "acme/store").await;
+        assert!(!send(42, "evil/shop").await);
+        assert_eq!(repo().await, "acme/shop");
+        assert!(send(42, "acme/store").await);
+        assert_eq!(repo().await, "acme/store");
+
+        // Neither can a message prepare a later one for a repository of somebody else.
+        named(7, "evil/shop").await;
+        assert!(send(7, "acme/store").await);
+        assert!(!send(7, "evil/shop").await);
+        assert_eq!(repo().await, "acme/store");
+        // And no name that would be refused in the settings of an app.
+        host.reset().await;
+        named(42, "-x/shop").await;
+        assert!(!send(42, "-x/shop").await);
+        assert_eq!(repo().await, "acme/store");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_name_reaches_every_app_of_the_team_and_can_be_undone() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let connection = github(&web, &team, "4711", "s3cret").await;
+        let private = follow(&web, &team, Some(&connection)).await;
+        // A public one, which needs no connection, and one of another team.
+        let public = follow(&web, &team, None).await;
+        let others = Team::add(&web.cx, "Others").await;
+        let foreign = follow(&web, &others, None).await;
+        let row = connections::Entity::find_by_id(&connection).one(web.cx.db.read()).await;
+        let row = row.unwrap().unwrap();
+        let seen = async |number: &str, name: &str| {
+            let ask = async || Some(name.to_owned());
+            renames::seen(&web.cx, &Actor::system("git"), &row, number, name, ask).await.unwrap();
+        };
+        let repo = async |service: &str| {
+            let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(service));
+            source.one(web.cx.db.read()).await.unwrap().unwrap().repo.unwrap()
+        };
+        // Nothing is known about it yet, so this could be any other repository.
+        seen("42", "acme/store").await;
+        seen("42", "acme/shop").await;
+        assert_eq!(repo(&private).await, "acme/shop");
+
+        seen("42", "acme/store").await;
+        for service in [&private, &public] {
+            assert_eq!(repo(service).await, "acme/store");
+        }
+        assert_eq!(repo(&foreign).await, "acme/shop");
+        let event = audit_events::Entity::find()
+            .filter(audit_events::Column::Action.eq("git.follow_rename"))
+            .one(web.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.team_id.as_deref(), Some(&*team.id));
+
+        // Another repository that now has the old name is none of theirs, and neither is a stranger.
+        seen("43", "acme/shop").await;
+        seen("44", "acme/other").await;
+        assert_eq!(repo(&private).await, "acme/store");
+
+        let owner = web.session(&team.owner).await;
+        let path = format!("POST /audit-events/{}/undo", event.id);
+        web.call(&owner, &path, json!({})).await.is(200);
+        assert_eq!(repo(&private).await, "acme/shop");
     })
     .await;
 }
@@ -478,7 +589,11 @@ async fn connecting_github_starts_with_a_form() {
         assert_eq!(manifest["public"], false);
         assert_eq!(manifest["default_permissions"]["contents"], "read");
         assert_eq!(manifest["default_permissions"]["pull_requests"], "write");
-        assert!(manifest["name"].as_str().unwrap().len() <= 34);
+        let name = manifest["name"].as_str().unwrap();
+        assert!(name.starts_with("Podnest acme-inc ") && name.len() <= 34, "{name}");
+        // GitHub takes each name only once, also after the first app is gone.
+        let (_, again) = start(&web, &owner, &team).await;
+        assert_ne!(again["name"], manifest["name"]);
 
         let member = web.session(&team.member).await;
         let line = format!("GET /git/github/new?team_id={}", team.id);
@@ -581,7 +696,8 @@ async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
 
         let list = web.call(&owner, &format!("GET {hooks}"), Value::Null).await;
         assert!(!list.text.contains(token));
-        let hook = json!({ "id": made["id"], "name": "Our CMS", "last_used_at": null });
+        let hook = json!({ "id": made["id"], "name": "Our CMS", "last_used_at": null,
+            "may_choose": false });
         assert_eq!(list.is(200)["items"], json!([hook]));
 
         // Of two calls only the last one deploys, because it has the newest settings.
@@ -611,6 +727,132 @@ async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
         web.call("", &call, Value::Null).await.is(200);
         let history = web.call(&owner, "GET /audit-events", Value::Null).await;
         assert!(!history.text.contains(token));
+    })
+    .await;
+}
+
+/// A service that runs an image, and a deploy hook of it.
+async fn image_with_hook(web: &Web, team: &Team, image: &str) -> (String, String, String) {
+    let service = follow(web, team, None).await;
+    let owner = web.session(&team.owner).await;
+    let source = json!({ "source": { "kind": "image", "repo": image } });
+    web.call(&owner, &format!("PATCH /services/{service}"), source).await.is(200);
+    let (hook, call) = new_hook(web, team, &service).await;
+    (service, hook, call)
+}
+
+async fn new_hook(web: &Web, team: &Team, service: &str) -> (String, String) {
+    let owner = web.session(&team.owner).await;
+    let hooks = format!("POST /services/{service}/deploy-hooks");
+    let made = web.call(&owner, &hooks, json!({ "name": "CI" })).await.is(200);
+    let path = made["url"].as_str().unwrap().split_once("/api/v1").unwrap().1.to_owned();
+    (made["id"].as_str().unwrap().to_owned(), format!("POST {path}"))
+}
+
+#[tokio::test]
+async fn a_deploy_hook_chooses_the_version_only_if_a_person_allows_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (service, hook, call) = image_with_hook(&web, &team, "ghcr.io/acme/shop:v1").await;
+        let owner = web.session(&team.owner).await;
+        let one = format!("/services/{service}");
+        let image = async || {
+            let service = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
+            service["source"]["repo"].as_str().unwrap().to_owned()
+        };
+        let newest = async || {
+            let list = format!("GET /deploys?service_id={service}");
+            web.call(&owner, &list, Value::Null).await.is(200)["items"][0].clone()
+        };
+
+        // Everyone may say what it is.
+        let message = json!({ "message": "Release 1 " });
+        web.call("", &call, message).await.is(200);
+        assert_eq!(newest().await["commit_message"], "Release 1");
+        // What another program sends means nothing.
+        web.call("", &call, json!({ "tag": "v9", "event": "post" })).await.is(200);
+        assert_eq!(newest().await["number"], 2);
+
+        let v2 = json!({ "tag": "v2", "message": "Release 2" });
+        let refused = web.call("", &call, v2.clone()).await;
+        assert!(refused.fails(409, "conflict").contains("may not choose"));
+        assert_eq!(
+            (newest().await["number"].clone(), image().await),
+            (json!(2), "ghcr.io/acme/shop:v1".into())
+        );
+
+        let edit = format!("PUT {one}/deploy-hooks/{hook}");
+        let member = web.session(&team.member).await;
+        let on = json!({ "may_choose": true });
+        web.call(&member, &edit, on.clone()).await.fails(403, "forbidden");
+        let done = web.call(&owner, &edit, on).await.is(200);
+        let list = format!("GET {one}/deploy-hooks");
+        let list = async || web.call(&owner, &list, Value::Null).await.is(200)["items"].clone();
+        assert_eq!(list().await[0]["may_choose"], true);
+
+        web.call("", &call, v2.clone()).await.is(200);
+        assert_eq!(newest().await["commit_message"], "Release 2");
+        // It stays, so the next deploy does not go back to the old one.
+        assert_eq!(image().await, "ghcr.io/acme/shop:v2");
+        for tag in ["evil/shop", "v3@sha256:abcd", "a b"] {
+            web.call("", &call, json!({ "tag": tag })).await.fails(400, "invalid");
+        }
+        let both = json!({ "tag": "v3", "commit": COMMIT });
+        web.call("", &call, both).await.fails(400, "invalid");
+        assert_eq!(image().await, "ghcr.io/acme/shop:v2");
+
+        // A hook that comes back may do what it could before.
+        let delete = format!("DELETE {one}/deploy-hooks/{hook}");
+        let gone = web.call(&owner, &delete, Value::Null).await.is(200);
+        let undo = async |event: &Value| {
+            let line =
+                format!("POST /audit-events/{}/undo", event["audit_event_id"].as_str().unwrap());
+            web.call(&owner, &line, Value::Null).await.is(200);
+        };
+        undo(&gone).await;
+        assert_eq!(list().await[0]["may_choose"], true);
+        undo(&done).await;
+        assert_eq!(list().await[0]["may_choose"], false);
+        web.call("", &call, v2).await.fails(409, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deploy_hook_can_name_a_commit() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = follow(&web, &team, None).await;
+        let owner = web.session(&team.owner).await;
+        let (hook, call) = new_hook(&web, &team, &service).await;
+        let edit = format!("PUT /services/{service}/deploy-hooks/{hook}");
+        web.call(&owner, &edit, json!({ "may_choose": true })).await.is(200);
+        web.call("", &call, json!({ "commit": COMMIT })).await.is(200);
+        let list = format!("GET /deploys?service_id={service}");
+        let list = web.call(&owner, &list, Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["commit_sha"], COMMIT);
+        web.call("", &call, json!({ "commit": "main" })).await.fails(400, "invalid");
+        // Code from Git has no tag of an image.
+        web.call("", &call, json!({ "tag": "v2" })).await.fails(400, "invalid");
+
+        // The hook of one service under the address of another.
+        let other = follow(&web, &Team::add(&web.cx, "other").await, None).await;
+        let wrong = format!("PUT /services/{other}/deploy-hooks/{hook}");
+        web.call(&owner, &wrong, json!({ "may_choose": true })).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn docker_hub_deploys_only_for_the_tag_of_the_app() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (_, _, call) = image_with_hook(&web, &team, "acme/shop:v1").await;
+        for (tag, accepted) in [("latest", false), ("v1", true), ("v1.2", false)] {
+            let body = json!({ "push_data": { "tag": tag }, "repository": { "name": "shop" } });
+            let answer = web.call("", &call, body).await.is(200);
+            assert_eq!(answer, json!({ "accepted": accepted }), "{tag}");
+        }
     })
     .await;
 }

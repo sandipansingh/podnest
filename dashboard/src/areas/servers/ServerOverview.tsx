@@ -14,13 +14,14 @@ import { useServices } from '../projects/data'
 import { Chart, Span } from '../usage/Chart'
 import { useServerHistory } from '../usage/data'
 import { Measuring, Pick, PickTime } from '../usage/parts'
-import type { Hours } from '../usage/usage'
-import { useUsage } from './data'
+import { bytes, cores, type Hours } from '../usage/usage'
+import { useHeaviest, useUsage } from './data'
+import { MoveServices } from './MoveServices'
 import { orderWord, priceOf } from './order'
 import { Box, Details } from './parts'
 import { commandFor, runsOn, workOf } from './server'
 import { mayChange, mayMeasure } from './tabs'
-import { amountOf, isFresh, isFull, type Kind, KINDS, percent, sizeOf } from './usage'
+import { amountOf, isFresh, isFull, type Kind, KINDS, percent, sizeOf, swapOf } from './usage'
 
 /** The first tab: what the server is, what it does right now, and what runs on it. */
 export function ServerOverview({ server }: { server: ServerDetails }) {
@@ -168,6 +169,9 @@ function Ring({ sample, kind, live }: { sample: ServerUsage; kind: Kind; live: b
           {kind === 'cpu' ? `${Number.parseFloat(used)} of ${total}` : `of ${total}`}
         </p>
       )}
+      {live && kind === 'memory' && swapOf(sample) && (
+        <p className="text-[13px] text-muted">{swapOf(sample)}</p>
+      )}
     </div>
   )
 }
@@ -254,19 +258,25 @@ const pageOf = ({ id, kind, project_id }: Service) =>
 
 function Apps({ server }: { server: ServerDetails }) {
   const services = useServices()
+  const { data: heaviest } = useHeaviest(server.id)
   return (
     <Load query={services}>
       {(all) => {
-        const here = runsOn(server.id, all)
+        const here = runsOn(server.id, all, heaviest?.items)
         return (
-          <Box title="Runs here" icon={Boxes} about={here.length || undefined}>
+          <Box
+            title="Runs here"
+            icon={Boxes}
+            about={here.length || undefined}
+            actions={<MoveServices server={server} services={all} />}
+          >
             {here.length === 0 ? (
               <p className="text-muted">
                 Nothing yet. Choose this server when you make an app or a database.
               </p>
             ) : (
               <ul className="-m-2 flex max-h-128 flex-col overflow-y-auto">
-                {here.map(({ service, copy }) => (
+                {here.map(({ service, copy, usage }) => (
                   <li
                     key={service.id}
                     className="relative flex items-center gap-3 rounded-md p-2 transition-colors hover:bg-selected"
@@ -275,7 +285,7 @@ function Apps({ server }: { server: ServerDetails }) {
                       of={[service.database?.engine, service.source?.kind, service.kind]}
                       size="small"
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <Link
                         to={pageOf(service)}
                         className="block truncate font-medium after:absolute after:inset-0"
@@ -286,6 +296,19 @@ function Apps({ server }: { server: ServerDetails }) {
                         {copy ? 'Copy' : (kinds[service.kind] ?? service.kind)}
                       </p>
                     </div>
+                    {usage ? (
+                      <p
+                        className="shrink-0 text-right text-[13px] tabular-nums"
+                        title={
+                          service.copies_on?.length ? 'On all its servers together' : undefined
+                        }
+                      >
+                        {bytes(usage.memory_bytes)}
+                        <span className="block text-muted">{cores(usage.cpu_milli)}</span>
+                      </p>
+                    ) : (
+                      heaviest && <p className="shrink-0 text-[13px] text-muted">Not measured</p>
+                    )}
                   </li>
                 ))}
               </ul>

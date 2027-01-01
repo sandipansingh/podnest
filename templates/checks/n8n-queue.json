@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "2.30.4",
-  "checked_at": "2026-12-31T07:42:30.322Z",
-  "seconds": 114
+  "checked_at": "2027-01-01T07:24:15.442Z",
+  "seconds": 95,
+  "memory_mb": {
+    "n8n": 527,
+    "n8n-worker": 379,
+    "postgres": 49,
+    "redis": 5
+  }
 }

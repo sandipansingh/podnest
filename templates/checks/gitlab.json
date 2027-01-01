@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "19.5.5-ce.0",
-  "checked_at": "2026-12-31T07:17:54.102Z",
-  "seconds": 216
+  "checked_at": "2027-01-01T07:25:25.453Z",
+  "seconds": 186,
+  "memory_mb": {
+    "gitlab": 3442
+  }
 }

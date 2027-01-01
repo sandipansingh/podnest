@@ -20,6 +20,8 @@ use tokio::{net::UnixStream, time::timeout};
 
 /// `engine` gives up on Docker after a minute.
 const WAIT: Duration = Duration::from_secs(90);
+/// A little more than `engine` gives a file.
+const LONGEST_UPLOAD: Duration = Duration::from_secs(60 * 60);
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
 
 /// An address in `engine`, for one server.
@@ -47,6 +49,12 @@ pub async fn open(socket: &Path, address: &str) -> Result<Response<Incoming>> {
     if answer.status().is_success() { Ok(answer) } else { Err(refusal(answer).await) }
 }
 
+/// Passes a file on as it comes. `engine` ends it if the sender is silent for too long.
+pub async fn send_file(socket: &Path, address: &str, body: Body) -> Result<()> {
+    let answer = send_body(socket, Request::put(address), body, LONGEST_UPLOAD).await?;
+    if answer.status().is_success() { Ok(()) } else { Err(refusal(answer).await) }
+}
+
 /// For a terminal, which goes both ways.
 pub async fn connect(socket: &Path, address: &str) -> Result<Upgraded> {
     let ask = Request::get(address).header(CONNECTION, "upgrade").header(UPGRADE, "tcp");
@@ -59,15 +67,24 @@ pub async fn connect(socket: &Path, address: &str) -> Result<Upgraded> {
 }
 
 async fn send(socket: &Path, request: hyper::http::request::Builder) -> Result<Response<Incoming>> {
+    send_body(socket, request, Body::empty(), WAIT).await
+}
+
+async fn send_body(
+    socket: &Path,
+    request: hyper::http::request::Builder,
+    body: Body,
+    longest: Duration,
+) -> Result<Response<Incoming>> {
     let gone = |_| Error::conflict("The part of Podnest that runs apps does not answer.");
     let work = async {
         let stream = UnixStream::connect(socket).await.map_err(gone)?;
         let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await.internal()?;
         tokio::spawn(connection.with_upgrades());
-        let request = request.header(HOST, "engine").body(Body::empty()).internal()?;
+        let request = request.header(HOST, "engine").body(body).internal()?;
         sender.send_request(request).await.internal()
     };
-    timeout(WAIT, work).await.internal()?
+    timeout(longest, work).await.internal()?
 }
 
 /// The same error that `engine` had. Its messages are written for people.

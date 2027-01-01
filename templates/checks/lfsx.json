@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.14.1",
-  "checked_at": "2026-12-31T07:24:47.761Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T07:49:34.635Z",
+  "seconds": 29,
+  "memory_mb": {
+    "lfsx": 2
+  }
 }

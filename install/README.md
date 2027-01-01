@@ -32,7 +32,7 @@
 A note in `updates/in-progress` says how far it got. If a step fails, such as the copy of the database, the
 script reads the note and goes back at once. If the server loses power, the service `podnest-recover` does so
 after the restart. If the script was killed, or going back failed, `podnest-room` does it within a minute, or as
-soon as the disk has space. Once the copy is back, the note only asks for a start, so that nothing puts the copy
+soon as the disk has space. If the new version already ran by then, what people did in between is undone. Once the copy is back, the note only asks for a start, so that nothing puts the copy
 over newer work.
 
 `back` also returns Podnest's database, so deploys and settings made since the update are undone. It
@@ -56,6 +56,19 @@ answer at its new address in the end. If the server loses power before that, not
 `change-domain --back`. After a move, everybody has to sign in again, and no app can ever get the dashboard's old
 name, because browsers and programs may still send their sign-ins there.
 
+`PODNEST_CERTIFICATE_EMAIL=you@example.com` in `/opt/podnest/.env`, and then `podnest-admin start`, lets Caddy ask
+ZeroSSL when Let's Encrypt fails. It is off by default because both companies then get that address.
+
+`PODNEST_PROXIES=203.0.113.7,198.51.100.0/24` in `/opt/podnest/.env`, and then `podnest-admin start`, names the web
+servers or the CDN in front of this server. Only they are believed about who a visitor is and whether that one
+came with HTTPS.
+
+`install.sh --bind 203.0.113.7` uses the ports 80 and 443 only on that IPv4 address of the server, so another web
+server can use the others. It is `PODNEST_BIND` in `/opt/podnest/.env`. Empty means all addresses, as before.
+
+`podnest-admin trust FILE` lets `web` and `engine` trust a company's own certificate authority too. At each start the
+list of the image and the own one become `/var/lib/podnest/certificates/all.pem`, which both can only read.
+
 `PODNEST_HTTP3=on` in `/opt/podnest/.env`, and then `podnest-admin start`, offers HTTP/3 to visitors. It is off
 because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
 
@@ -64,8 +77,10 @@ and the API and the `podnest` program work as before. `install.sh --no-dashboard
 dashboard back. Updates keep the choice.
 
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
-its socket. A second line, `automatic`, means that nobody asked. The server then leaves out the last version that
-did not start, whose name is in `updates/did-not-start`, and waits for the next one. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
+its socket. A second line, `automatic`, means that nobody asked. The server then leaves out a version that did
+not start, or that somebody went back from, and waits for the next one. Its name is in `updates/left-out`.
+A version from before this file is told that the update failed, which ends its automatic updates until the next
+update by hand. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
 `update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
 `message` and `at`. `version` is the installed one. `tried` is the one to install, and empty until it is
 known. `web` sees that folder read-only, but it shares the database with
@@ -87,12 +102,20 @@ listens to its router. So `podnest-admin` keeps it listening, in `/etc/sysctl.d/
 `ipv6 off` removes that file, but the server passes on IPv6 packets until its next restart. A switch that was cut
 off is finished by `recover`, which `podnest-room` also runs each minute.
 
+`ipv6-visitors on` adds `ipv6-visitors.yml` in the same way. It gives the network `podnest`, which Caddy and `web`
+are in, IPv6. Docker then passes on who comes over IPv6, instead of its own address. Caddy is made again for that,
+so all sites pause for a few seconds, and it joins the networks of the apps again.
+
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 
 ## What apps can reach
 
 `podnest-firewall` sets rules in the iptables table `mangle`, in chains of its own named `PODNEST-*`. They only
 look at packets from the networks of apps and builds, so they cannot get in the way of SSH.
+
+One more rule, `podnest-size`, counts for all containers. Where the server's network card takes packets of less
+than 1500 bytes, as in some clouds and behind a VPN, it makes the packets of new connections fit. Without it,
+large downloads in a container can hang. It changes nothing on other servers.
 
 | From an app to | First team | Other teams, previews and builds |
 |---|---|---|
@@ -160,15 +183,17 @@ The scripts depend on this. Change both sides together.
 ## Tests
 
 ```
-install/tests/clean-system.sh                           # three systems side by side, in containers
+install/tests/clean-system.sh                           # five systems side by side, in containers
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
-# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain,
-# broken-updates, automatic-updates, ipv6 (needs a machine with IPv6, or it tries only the refusal)
+# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain, own-authority,
+# broken-updates, automatic-updates, one-address, ipv6 (needs a machine with IPv6, or it tries only the refusal)
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
-PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
+PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on five played servers with systemd
 PODNEST_THROWAWAY=yes install/tests/real-server.sh start # on a rented, empty server: the public line, a restart and four power cuts. It says what else it needs
+PODNEST_THROWAWAY=yes install/tests/second-server.sh start # after that one with KEEP=1: a real second server. It says what else it needs
+PODNEST_THROWAWAY=yes install/tests/second-server-play/play.sh up IMAGE # plays both of these servers on this machine, then: play.sh start, play.sh remove
 ```
 
 `on-server.sh` uses a stand-in for the Podnest image (`tests/stand-in`), and refuses to run where Podnest is

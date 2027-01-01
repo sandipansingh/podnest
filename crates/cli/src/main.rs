@@ -3,6 +3,7 @@
 mod api;
 mod config;
 mod daily;
+mod db;
 mod dev;
 mod doctor;
 mod env_file;
@@ -45,6 +46,8 @@ enum Command {
     Up(up::Up),
     /// Run the app on this computer, with its settings and a private tunnel to its databases
     Dev(dev::Dev),
+    /// Open a database on this computer through a private tunnel, for programs such as TablePlus
+    Db(db::Db),
     /// Find problems with the server, and fix them
     Doctor(doctor::Doctor),
     /// Sign in to a server with an API key
@@ -86,7 +89,7 @@ enum Command {
         #[command(flatten)]
         json: Json,
     },
-    /// Deploy the newest commit of an app that comes from Git
+    /// Deploy again: the newest commit from Git, the image, or the files of the last podnest up
     Deploy {
         #[command(flatten)]
         app: AppArg,
@@ -167,6 +170,7 @@ async fn run(command: Command) -> Result<u8> {
     match command {
         Command::Up(args) => up::up(args).await?,
         Command::Dev(args) => return dev::dev(args).await,
+        Command::Db(args) => db::db(args).await?,
         Command::Doctor(args) => return doctor::doctor(args).await,
         Command::Login(args) => daily::login(args).await?,
         Command::Logout { address } => daily::logout(address)?,

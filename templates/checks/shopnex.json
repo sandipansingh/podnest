@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v0.13.1",
-  "checked_at": "2026-12-31T08:30:59.137Z",
-  "seconds": 80
+  "checked_at": "2027-01-01T08:37:10.077Z",
+  "seconds": 84,
+  "memory_mb": {
+    "db": 33,
+    "shopnex": 194,
+    "stripe": 18
+  }
 }

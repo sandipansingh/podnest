@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:24:48.276Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T08:06:23.503Z",
+  "seconds": 31,
+  "memory_mb": {
+    "rustrak-server": 24,
+    "rustrak-ui": 7
+  }
 }

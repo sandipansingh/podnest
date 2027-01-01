@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:21:27.012Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T07:32:10.988Z",
+  "seconds": 20,
+  "memory_mb": {
+    "rss-bridge": 40
+  }
 }

@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "open-webui": {
+        "mem_limit": "2g"
+      }
+    }
+  }
+}

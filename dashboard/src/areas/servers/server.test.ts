@@ -91,6 +91,13 @@ test('only what changed is sent', () => {
   expect(editOf(server, { ...same, via_id: 'srv_2' })).toEqual({ via_id: 'srv_2' })
   const behind = { ...server, via_id: 'srv_2' }
   expect(editOf(behind, { ...same, via_id: '' })).toEqual({ via_id: '' })
+  const limits = { ...server, build_memory_mb: 3000 }
+  expect(editOf(limits, { ...same, build_memory_mb: '3000', build_minutes: '' })).toBeUndefined()
+  // An empty field goes back to what Podnest chooses.
+  expect(editOf(limits, { ...same, build_memory_mb: '', build_minutes: '90' })).toEqual({
+    build_memory_mb: null,
+    build_minutes: 90,
+  })
   // Podnest's own server has only a name in the form.
   expect(editOf({ ...server, host: null }, { name: 'Home' })).toEqual({ name: 'Home' })
 })
@@ -141,4 +148,20 @@ test('a key is only sent if the person has one', () => {
     remove_old: true,
   })
   expect(otherKeyOf({ own: 'on', private_key: 'KEY' }).private_key).toBe('KEY\n')
+})
+
+test('what uses the most comes first, and what is not measured last', () => {
+  const all = ['quiet', 'light', 'heavy'].map((id) => ({ id, server_id: 'srv_1' }) as Service)
+  const usage = (service_id: string, memory_bytes: number) => ({
+    service_id,
+    at: 1,
+    cpu_milli: 1,
+    memory_bytes,
+  })
+  const found = runsOn('srv_1', all, [usage('heavy', 9), usage('light', 2)])
+  expect(found.map((one) => [one.service.id, one.usage?.memory_bytes])).toEqual([
+    ['heavy', 9],
+    ['light', 2],
+    ['quiet', undefined],
+  ])
 })

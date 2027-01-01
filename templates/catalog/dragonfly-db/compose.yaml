@@ -10,6 +10,8 @@ services:
       - dragonflydata:/data
     environment:
       - DFLY_requirepass
+      - DFLY_proactor_threads=4
     restart: unless-stopped
+    mem_limit: 2g
 volumes:
   dragonflydata: null

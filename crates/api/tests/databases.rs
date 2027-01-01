@@ -587,9 +587,15 @@ async fn a_tunnel_closes_when_its_owner_loses_access() {
 
         // Also when the database goes to the bin.
         web.call(&owner, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
-        after_the_next_check().await;
-        let closed = async { while let Some(Ok(_)) = stays.next().await {} };
-        timeout(Duration::from_secs(10), closed).await.expect("it is still open");
+        // Its first check may still be running. Then it starts to wait for the next one only after that.
+        for tries in 1.. {
+            after_the_next_check().await;
+            let closed = async { while let Some(Ok(_)) = stays.next().await {} };
+            match timeout(Duration::from_secs(1), closed).await {
+                Ok(()) => break,
+                Err(_) => assert!(tries < 10, "it is still open"),
+            }
+        }
     })
     .await;
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "7.3.6",
-  "checked_at": "2026-12-30T23:34:27.430Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T07:20:10.297Z",
+  "seconds": 30,
+  "memory_mb": {
+    "dbgate": 53
+  }
 }

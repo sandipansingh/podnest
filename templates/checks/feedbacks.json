@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "0.2.1",
-  "checked_at": "2026-12-31T09:27:56.538Z",
-  "seconds": 51
+  "checked_at": "2027-01-01T07:51:13.701Z",
+  "seconds": 63,
+  "memory_mb": {
+    "feedbacks": 72,
+    "postgres": 32,
+    "s3": 62,
+    "s3-bucket": 0,
+    "s3-init": 0
+  }
 }

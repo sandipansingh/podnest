@@ -1,5 +1,3 @@
-/** The server takes no larger file. */
-export const LARGEST_FILE = 5 * 1024 * 1024
 /** More makes the text field slow. */
 export const LARGEST_TEXT = 512 * 1024
 

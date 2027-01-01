@@ -44,7 +44,7 @@ pub use import::{
 };
 pub use keep::{ByTime, Kept};
 pub use make::{CreateBackup, DeleteBackup};
-pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
+pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, changed_at, expiry};
 pub use recovery::{
     Held, Recovery, RecoveryFileMade, all_held_data, held_data, hold_data, recovery,
 };
@@ -489,7 +489,7 @@ pub async fn service_removed(cx: &Cx, tx: &WriteTx, service_ids: &[String]) -> R
         .filter(backup_plans::Column::ServiceId.is_in(service_ids))
         .all(&**tx)
         .await?;
-    ByTime::forget(tx, plans.iter().map(|plan| &*plan.id)).await?;
+    plans::forget(tx, plans.iter().map(|plan| &*plan.id)).await?;
     for plan in plans {
         let made_now = expiry(&plan, cx.clock.now_ms());
         let end = made_now.unwrap_or(cx.clock.now_ms() + KEEP_AFTER_SERVICE_MS);

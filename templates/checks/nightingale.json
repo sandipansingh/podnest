@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "9.4.0",
-  "checked_at": "2026-12-31T07:47:54.465Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T07:29:21.165Z",
+  "seconds": 27,
+  "memory_mb": {
+    "nightingale": 249
+  }
 }

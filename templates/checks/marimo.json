@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.25.2-sql",
-  "checked_at": "2026-12-31T07:33:12.243Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T07:22:35.366Z",
+  "seconds": 64,
+  "memory_mb": {
+    "marimo": 78
+  }
 }

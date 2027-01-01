@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.0.0",
-  "checked_at": "2026-12-30T23:35:34.695Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:45:58.720Z",
+  "seconds": 35,
+  "memory_mb": {
+    "dexio": 69
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:23:02.738Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T08:05:14.130Z",
+  "seconds": 29,
+  "memory_mb": {
+    "rustrak": 24
+  }
 }

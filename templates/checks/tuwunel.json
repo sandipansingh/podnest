@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.5.0",
-  "checked_at": "2026-12-31T08:50:37.794Z",
-  "seconds": 20
+  "checked_at": "2027-01-01T08:19:44.819Z",
+  "seconds": 24,
+  "memory_mb": {
+    "tuwunel": 35
+  }
 }

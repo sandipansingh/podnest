@@ -13,6 +13,9 @@
 #   install/tests/on-server.sh automatic-updates   # updates that nobody asked for
 #   install/tests/on-server.sh stopped-sites       # keeps visitors out on purpose, and lets them in again
 #   install/tests/on-server.sh ipv6                # reaches a server that has only IPv6, if this machine has IPv6
+#   install/tests/on-server.sh ipv6-visitors       # shows apps who comes over IPv6, if this machine has IPv6
+#   install/tests/on-server.sh one-address         # leaves the server's other addresses to another web server
+#   install/tests/on-server.sh own-authority       # trusts a company's own certificate authority
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -26,6 +29,7 @@ image=$registry/podnest
 domain=deploy.podnest.test
 work=$(mktemp -d)
 passed=0 failed=0
+front=127.0.0.1 # where Podnest answers
 export PODNEST_HEALTH_SECONDS=30
 
 check() { # check "what should be true" command...
@@ -37,8 +41,8 @@ no() { ! "$@"; }
 is() { [ "$1" = "$2" ] || { echo "got: $1"; echo "expected: $2"; return 1; }; }
 admin() { podnest-admin "$@" >"$work/out" 2>&1 </dev/null; }
 said() { grep -qE -- "$1" "$work/out" || { cat "$work/out"; return 1; }; }
-site() { curl -ksS -m 5 --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1$2"; }
-status() { site "$1" "$2" -o /dev/null >/dev/null; curl -ksS -m 5 -o /dev/null -w '%{http_code}' --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1$2"; }
+site() { curl -ksS -m 5 --noproxy "$1" --resolve "$1:443:$front" "https://$1$2"; }
+status() { site "$1" "$2" -o /dev/null >/dev/null; curl -ksS -m 5 -o /dev/null -w '%{http_code}' --noproxy "$1" --resolve "$1:443:$front" "https://$1$2"; }
 version() { site $domain /api/v1/system/health | sed 's/.*"version": "\(.*\)".*/\1/'; }
 notes() { site $domain /test/notes; }
 mode() { stat -c %a "$1"; }
@@ -866,7 +870,7 @@ broken_updates() {
 }
 
 automatic_updates() { # what the server does when engine asks by itself, once a day
-  local before copies
+  local before copies undone
   echo; echo "== automatic updates"
   newest 0.1.0; forget
   check "installs" install_podnest
@@ -875,7 +879,7 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   newest 0.3.0; mkdir -p "$work/full"
   printf '#!/bin/bash\n[ -e /var/lib/podnest/updates/in-progress ] || exec %q "$@"\nprintf "disk\\nx 9 9 50 99%%%% /\\n"\n' "$(command -v df)" >"$work/full/df"; chmod +x "$work/full/df"
   check "a version that does not start on a full disk" no env PATH="$work/full:$PATH" podnest-admin update
-  check "is not left out later" test ! -e /var/lib/podnest/updates/did-not-start
+  check "is not left out later" test ! -e /var/lib/podnest/updates/left-out
   ask_for_update latest 120 automatic
   check "say when it does not start" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*update to 0\.3\.0 failed'
   before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine) copies=$(ls /var/lib/podnest/updates)
@@ -894,7 +898,210 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   check "a person may try that version again" said '"state":"failed","version":"0\.2\.0".*update to 0\.3\.0 failed'
   newest 0.5.0; ask_for_update latest 120 automatic
   check "go on with the version after it" said '"state":"done","version":"0\.5\.0","tried":"0\.5\.0"'
-  check "and forget the one before" test ! -e /var/lib/podnest/updates/did-not-start
+  check "and forget the one before" test ! -e /var/lib/podnest/updates/left-out
+
+  check "going back from it" admin back --yes
+  undone=$(basename /var/lib/podnest/updates/*_undone)
+  before=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine)
+  ask_for_update latest 120 automatic
+  check "automatic updates do not install it again" said '"state":"done","version":"0\.2\.0".*went back from 0\.5\.0'
+  check "without stopping anything" is "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' podnest-web podnest-engine)" "$before"
+  check "going back once more" admin back --yes
+  ask_for_update latest 120 automatic
+  check "does not bring it back either" said '"state":"done","version":"0\.1\.0".*went back from 0\.5\.0'
+  newest 0.2.0; ask_for_update latest 120 automatic
+  check "another version is installed" said '"state":"done","version":"0\.2\.0","tried":"0\.2\.0"'
+  newest 0.5.0
+  check "a person may install it again" admin update
+  check "really" is "$(version)" 0.5.0
+  check "then it is not left out any more" test ! -e /var/lib/podnest/updates/left-out
+  admin back --yes; undone=$(basename /var/lib/podnest/updates/*_undone)
+  check "nor after going back was undone" admin back --yes --to "$undone"
+  check "really" is "$(version) $(ls /var/lib/podnest/updates/left-out 2>/dev/null)" "0.5.0 "
+
+  # Going back to a version that does not know all this. Its engine stops at a failed update.
+  sed -i 's/left-out/left-0ut/g' /var/lib/podnest/updates/*_update/files/podnest-admin
+  check "going back to a version from before this" admin back --yes
+  check "keeps its engine from updating again too" grep '"state":"failed","version":"0.1.0","tried":"0.5.0","message":"Somebody went back' $run_dir/update-status.json
+  remove_all
+}
+
+# Who Caddy says came: from the other server over IPv6, or from here over IPv4.
+who_route() {
+  curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X PUT -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes/0 \
+    -d '{"match":[{"host":["who.apps.podnest.test"]}],"handle":[{"handler":"static_response","body":"{http.request.remote.host}"}]}'
+}
+comes_as() { ip netns exec podnest-far curl -ksS -m 5 --noproxy '*' --resolve 'who.apps.podnest.test:443:[2001:db8:7::1]' https://who.apps.podnest.test/; }
+front_has_network6() { docker network inspect -f '{{.EnableIPv6}}' podnest; }
+helper_in_front() { docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' podnest-test-port | grep -qw podnest; }
+ipv6_visitors() {
+  local old
+  echo; echo "== visitors who come over IPv6"
+  newest 0.1.0; forget
+  check "installs" install_podnest
+  check "without IPv6" is "$(front_has_network6)" false
+  check "needs on or off" no admin ipv6-visitors
+  check "nothing to switch off" admin ipv6-visitors off
+  check "really" said "already off"
+  if ! awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; then
+    check "not on a server without IPv6" no admin ipv6-visitors on --yes
+    check "says why" said "has no IPv6 address"
+    check "and changes nothing" is "$(version) $(grep -c IPV6 /opt/podnest/.env)" "0.1.0 0"
+  fi
+  hosted_app; who_route
+  docker run -d --name podnest-test-port --network podnest caddy:2.11.9-alpine sleep 9999 >/dev/null # stands for a helper
+  # Without IPv6, this tries at least that the network can be made again.
+  echo PODNEST_IPV6_VISITORS=on >>/opt/podnest/.env
+  check "a switch that is killed half way" no breaks "docker\\ network\\ rm\\ podnest" env KILL=1 podnest-admin ipv6-visitors off --yes
+  check "it did stop there" really_broke
+  check "leaves Caddy away" no docker inspect podnest-caddy
+  check "the same command goes on with it" admin ipv6-visitors off --yes
+  check "and Podnest runs again" all_is_well 0.1.0 '[]'
+  check "a hosted app answers" app_answers
+  check "a helper is back in the network" helper_in_front
+  sed -i /PODNEST_IPV6/d /opt/podnest/.env
+  if [ ! -e /proc/net/if_inet6 ]; then
+    echo "  SKIP  this machine has no IPv6 at all, so the rest was not tried"
+    docker rm -f podnest-test-port >/dev/null
+    remove_all
+    return
+  fi
+
+  check "there is a visitor with IPv6" far_server
+  ip addr add 2001:db8:7::1/64 dev far-test0 nodad
+  old=$(comes_as); echo "  before: $old"
+  check "who seems to be somebody else at first" no is "$old" 2001:db8:7::2
+  check "asks first" no admin ipv6-visitors on
+  check "and changes nothing without an answer" is "$(front_has_network6)" false
+  check "switches it on" admin ipv6-visitors on --yes
+  check "now the address is the visitor's own" is "$(comes_as)" 2001:db8:7::2
+  check "a hosted app answers" app_answers
+  check "a helper is back in the network" helper_in_front
+  check "the server still listens to its router" is "$(cat /proc/sys/net/ipv6/conf/far-test0/accept_ra)" 2
+  check "nothing to do the second time" admin ipv6-visitors on
+  newest 0.2.0
+  check "updates" admin update
+  check "and still sees who it is" is "$(comes_as)" 2001:db8:7::2
+  check "the update does not ask to replace Caddy" no said "with-caddy"
+  check "goes back" admin back --yes
+  check "and still sees who it is" is "$(comes_as)" 2001:db8:7::2
+  check "switches it off" admin ipv6-visitors off --yes
+  check "the network has no IPv6 any more" is "$(front_has_network6)" false
+  check "a hosted app answers" app_answers
+  check "nothing is left for the next start" test ! -e /etc/sysctl.d/90-podnest-ipv6.conf
+  docker rm -f podnest-test-port >/dev/null
+  remove_all
+  no_far_server
+}
+
+other_web_server() { # address
+  docker rm -f podnest-test-port >/dev/null 2>&1
+  docker run -d --name podnest-test-port --network host caddy:2.11.9-alpine caddy respond --listen "$1:80" other >/dev/null
+  for _ in $(seq 20); do grep -q ':0050 0*:0000 0A' /proc/net/tcp && return; sleep 0.5; done
+}
+other_answers() { is "$(curl -sS -m 5 --noproxy '*' http://127.0.0.3/)" other; }
+one_address() { # the whole of 127.0.0.0/8 is on this server, so these stand for two addresses
+  export PODNEST_CERTIFICATE_SECONDS=1
+  echo "== on one address only"
+  newest 0.1.0
+  check "refuses what is no address" no install_podnest --bind example.com
+  check "and says why" said "must be one IPv4 address"
+  check "refuses an address of another server" no install_podnest --bind 192.0.2.77
+  check "and says why" said "does not have the address 192.0.2.77"
+  other_web_server ""
+  check "stops if another web server uses all addresses" no install_podnest --bind 127.0.0.2
+  check "and says so" said "Port 80 is already used"
+  other_web_server 127.0.0.3
+  check "without the option, one other address is enough to stop" no install_podnest
+  check "and it says so" said "Port 80 is already used"
+  check "installs next to it" install_podnest --bind 127.0.0.2
+  front=127.0.0.2
+  check "the dashboard answers there" wait_for_dashboard
+  check "the other web server still answers" other_answers
+  check "and nobody on a third address" no curl -ksS -m 5 --noproxy '*' https://127.0.0.1/
+  # The stand-in of engine does not tell Caddy, so only the old names answer here.
+  admin change-domain --domain new.test --apps-domain apps.new.test --without-certificates --yes
+  check "podnest-admin finds the dashboard there too" admin change-domain --back --yes
+  newest 0.2.0
+  check "updates" admin update --with-caddy --yes
+  check "to the new version" is "$(docker inspect -f '{{.Config.Image}}' podnest-web)" "$image:0.2.0"
+  check "and stays on its address" is "$(docker port podnest-caddy | sed 's/.* //' | sort -u | tr '\n' ' ')" "127.0.0.2:443 127.0.0.2:80 "
+  check "the other web server still answers" other_answers
+  check "uninstalls, and keeps the data" admin uninstall --yes
+  check "installs again on the same address" install_podnest
+  check "the dashboard answers there" wait_for_dashboard
+  remove_all
+  front=127.0.0.1
+}
+
+own_authority() {
+  local list
+  echo "== a company's own certificate authority"
+  newest 0.1.0
+  check "installs" install_podnest
+  site $domain "/test/add?note=first" >/dev/null
+  # Both are made here, and only the authority's certificate is given to Podnest.
+  (cd "$work" && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Company" -addext keyUsage=critical,keyCertSign -keyout ca.key -out ca.pem &&
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=company.test" -keyout site.key -out site.csr &&
+    openssl x509 -req -in site.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile <(echo subjectAltName=DNS:company.test) -out site.pem &&
+    cat site.pem site.key >both.pem && chmod 644 both.pem) >/dev/null 2>&1
+  company() { # a server of theirs, in Podnest's network
+    docker rm -f podnest-test-port >/dev/null 2>&1
+    docker run -d --name podnest-test-port --network podnest -v "$work/both.pem:/both.pem:ro" --entrypoint python "$image:0.1.0" -c '
+import http.server, ssl
+server = http.server.HTTPServer(("", 8444), http.server.SimpleHTTPRequestHandler)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain("/both.pem")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()' >/dev/null
+    sleep 1
+  }
+  check "nothing is set without it" no docker exec podnest-web printenv SSL_CERT_FILE
+  list=$(docker exec podnest-web cat /etc/ssl/certs/ca-certificates.crt | grep -c BEGIN)
+  check "needs a file" no admin trust
+  check "refuses one that is missing" no admin trust "$work/nothing.pem"
+  check "refuses one without a certificate" no admin trust "$work/ca.key"
+  check "and says why" said "holds no certificate"
+  sed '3s/.*/!!!!/' "$work/ca.pem" >"$work/bad.pem"
+  check "refuses a damaged one" no admin trust "$work/bad.pem"
+  check "and says so" said "number 1 in .* is damaged"
+  check "nothing was changed by all that" no docker exec podnest-web printenv SSL_CERT_FILE
+  cat "$work/ca.key" "$work/ca.pem" >"$work/mixed.pem"
+  check "trusts it" admin trust "$work/mixed.pem"
+  check "without taking the private key" no grep -rl "PRIVATE KEY" /var/lib/podnest/certificates
+  both_trust() {
+    local one file
+    for one in podnest-web podnest-engine; do
+      file=$(docker exec $one printenv SSL_CERT_FILE) || return 1
+      is "$(docker exec $one printenv GIT_SSL_CAINFO)" "$file" || return 1
+      docker exec $one cat "$file" >"$work/list" || return 1
+      is "$(grep -c BEGIN "$work/list")" "$1" || return 1
+      no docker exec $one sh -c "echo x >>$file" || return 1
+    done
+    [ "$1" = "$list" ] || openssl verify -CAfile "$work/list" "$work/site.pem"
+  }
+  check "web and engine have it next to the public ones, and cannot change it" both_trust $((list + 1))
+  company
+  answers_company() { docker exec podnest-web python -c '
+import socket, ssl, sys
+raw = socket.create_connection(("podnest-test-port", 8444), 5)
+ssl.create_default_context().wrap_socket(raw, server_hostname="company.test")'; }
+  check "a program in there reaches the company's server" answers_company
+  check "the data is still there" is "$(notes)" '["first"]'
+  newest 0.2.0
+  check "updates" admin update
+  check "it stays through an update" both_trust $((list + 1))
+  check "goes back" admin back --yes
+  check "and through going back" both_trust $((list + 1))
+  cat "$work/ca.pem" "$work/site.pem" >"$work/two.pem"
+  check "takes two at once" admin trust "$work/two.pem"
+  check "instead of the one before" both_trust $((list + 2))
+  check "uninstalls, and keeps the data" admin uninstall --yes
+  check "installs again" install_podnest
+  check "and still trusts them" both_trust $((list + 2))
+  check "forgets them" admin trust --remove
+  check "as it was at first" no docker exec podnest-web printenv SSL_CERT_FILE
+  check "and no longer reaches the company's server" no answers_company
   remove_all
 }
 
@@ -981,6 +1188,11 @@ case ${1:-all} in
     prepare
     automatic_updates
     ;;
+  ipv6-visitors)
+    trap cleanup EXIT
+    prepare
+    ipv6_visitors
+    ;;
   ipv6)
     trap cleanup EXIT
     prepare
@@ -991,12 +1203,22 @@ case ${1:-all} in
     prepare
     stopped_sites
     ;;
+  one-address)
+    trap cleanup EXIT
+    prepare
+    one_address
+    ;;
+  own-authority)
+    trap cleanup EXIT
+    prepare
+    own_authority
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6 postgres; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; change_domain; only_ipv6 postgres; ipv6_visitors; stopped_sites; broken_updates sqlite; broken_updates postgres; automatic_updates; one_address; own_authority; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

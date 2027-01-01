@@ -248,6 +248,8 @@ pub struct Link {
     /// The server in between.
     via: Option<Box<Link>>,
     shared: Mutex<Option<Shared>>,
+    /// How often the shared connection could not be made, and why it was the last time.
+    failed: SyncMutex<(u64, String)>,
     sign_ins: Semaphore,
 }
 
@@ -311,6 +313,7 @@ impl Link {
             host_key,
             via,
             shared: Mutex::new(None),
+            failed: SyncMutex::default(),
             sign_ins: Semaphore::new(SIGN_INS_AT_ONCE),
         })
     }
@@ -325,6 +328,8 @@ impl Link {
     }
 
     async fn shared(&self) -> Result<Arc<Connection>> {
+        let failed = || self.failed.lock().map_err(|_| anyhow!("a lock is broken"));
+        let before = failed()?.0;
         let mut shared = self.shared.lock().await;
         if let Some(now) = &mut *shared
             && !now.connection.is_closed()
@@ -339,7 +344,20 @@ impl Link {
             }
         }
         *shared = None;
-        let connection = Arc::new(self.connect(None).await?);
+        // A try failed while this one waited for its turn. Another would take as long again, and with
+        // many in line nobody would hear in time that the server is lost.
+        {
+            let failed = failed()?;
+            if failed.0 > before {
+                return Err(Error::conflict(failed.1.clone()));
+            }
+        }
+        let connection = self.connect(None).await.inspect_err(|error| {
+            if let (Error::Conflict { message }, Ok(mut failed)) = (error, failed()) {
+                *failed = (failed.0 + 1, message.clone());
+            }
+        })?;
+        let connection = Arc::new(connection);
         *shared = Some(Shared { connection: connection.clone(), used: Instant::now() });
         Ok(connection)
     }
@@ -379,7 +397,14 @@ impl Link {
             Ok(said) => Ok(said.exit_code == 0 && said.out == b"podnest-42\n"),
             // Such as no right to use sudo.
             Err(Error::Conflict { .. }) => Ok(false),
-            Err(error) => Err(error),
+            // A command that never ends, and not a broken connection.
+            Err(error) => {
+                if self.signs_in().await? {
+                    Ok(false)
+                } else {
+                    Err(error)
+                }
+            }
         }
     }
 
@@ -707,5 +732,37 @@ mod tests {
     fn a_quoted_text_has_no_meaning() {
         assert_eq!(quote("a b"), "'a b'");
         assert_eq!(quote("it's $(x)"), r"'it'\''s $(x)'");
+    }
+
+    /// Otherwise each waits for all before it, and a server without power counts as online for
+    /// many minutes.
+    #[tokio::test(start_paused = true)]
+    async fn those_who_wait_for_a_silent_server_share_one_try() {
+        // It takes connections and says nothing.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let key =
+            PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[7; 32]));
+        let link = Link::new(Login {
+            host: "127.0.0.1".into(),
+            port: silent.local_addr().unwrap().port(),
+            user: "root".into(),
+            private_key: Secret::from(key.to_openssh(Default::default()).unwrap().to_string()),
+            host_key: key.public_key().to_openssh().unwrap(),
+            via: None,
+        })
+        .unwrap();
+
+        let start = tokio::time::Instant::now();
+        let all = futures_util::future::join_all((0..6).map(|_| link.reach())).await;
+        for one in all {
+            assert!(matches!(one, Err(Error::Conflict { .. })), "{one:?}");
+        }
+        let took = start.elapsed();
+        assert!(took < CONNECT_TIMEOUT * 2, "{took:?}");
+
+        // Whoever comes later gets a try of their own.
+        let start = tokio::time::Instant::now();
+        assert!(link.reach().await.is_err());
+        assert!(start.elapsed() >= CONNECT_TIMEOUT);
     }
 }

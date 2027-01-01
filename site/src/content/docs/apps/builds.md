@@ -25,8 +25,11 @@ Railpack and Nixpacks find the commands by themselves. To use others, fill in:
 | **Build command** | `npm run build` | Replaces the command that builds the app |
 | **Output folder** | `dist` | For a website: after the build, only this folder is served. Pages without a file of their own, such as `/about`, open `index.html` |
 
-- With a Dockerfile, these three do nothing. The Dockerfile holds its own commands.
+- With a Dockerfile, these three do nothing. The Dockerfile holds its own commands, and
+  [asks for the env vars](/docs/apps/env-vars/#in-a-dockerfile) that its build needs.
 - With Railpack, the output folder is for apps with a `package.json`, or with only files.
+- With Nixpacks, a website that has a `404.html` in its output folder shows that page instead, with the
+  status 404. Railpack always opens `index.html`.
 - The commands are shown in the build log, so do not write secrets in them. They can use env vars.
 - An env var such as `RAILPACK_BUILD_CMD` or `NIXPACKS_BUILD_CMD` goes before the field.
 
@@ -37,9 +40,17 @@ stage (after `AS`) in **Stage**.
 (such as React or Vue with a router), switch on **Single-page app**: such pages then open
 `index.html`.
 
+After a deploy, visitors see the new pages at once: for files that have a date but no `Cache-Control`
+or `Expires`, Podnest tells browsers to ask each time whether they changed. To let browsers keep some
+for longer, send your own `Cache-Control` from the app.
+
 For a repository with several apps, set **Folder of the app**, such as `apps/web`.
 
 ## Where to build
+
+A server builds one app at a time, and the others wait. So a build is stopped after one hour, and it
+gets half of the server's memory (at least 1 GB, at most 8 GB). To change this, open the server, choose
+**Settings**, and set **Longest build** or **Memory for a build**.
 
 Apps are built on Podnest's own server. In the app's **Settings**, under **Where to build**, you can
 choose another place:
@@ -53,14 +64,13 @@ choose another place:
 
 1. Add the server, open it, choose **Settings**, and tick **Builds apps**. For a server that only
    builds, take away the tick on **Runs apps, databases and other services**.
-2. In the app's settings, choose **On a build server**, and deploy.
+2. In the settings of the app or the Compose project, choose **On a build server**, and deploy.
 
 - It needs the same kind of processor as the server of the app, or the deploy fails and says so.
 - **Use only a server that you trust.** Its administrators can read the code, the env vars of the
   build and the logins for private base images.
 - The code still passes through Podnest's own server first.
-- If the build server is lost, the deploy fails and the live version stays. A build there ends after
-  one hour.
+- If the build server is lost, the deploy fails and the live version stays.
 - If Podnest's own server has **Builds apps** switched off, a build server builds every app and
   Compose project.
 

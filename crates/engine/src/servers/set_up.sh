@@ -19,8 +19,8 @@ install_docker() {
   version=$(. /etc/os-release && echo "${VERSION_ID:-}")
   codename=$(. /etc/os-release && echo "${VERSION_CODENAME:-}")
   case "$id $version" in
-    "ubuntu 22.04" | "ubuntu 24.04" | "debian 12") ;;
-    *) fail "Docker is missing on this server, and Podnest can install it only on Ubuntu 22.04, Ubuntu 24.04 and Debian 12. Install Docker 28 or newer yourself, then check the server again." ;;
+    "ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04" | "debian 12" | "debian 13") ;;
+    *) fail "Docker is missing on this server, and Podnest can install it only on Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13. Install Docker 28 or newer yourself, then check the server again." ;;
   esac
   # Never restarts other programs of the server, such as a database. The installer does the same.
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
@@ -68,17 +68,14 @@ version=$(docker version -f '{{.Server.Version}}' 2>/dev/null) || fail "Docker i
 
 said=$(set_firewall 2>&1) || fail "The firewall that protects your private network from apps could not start on this server: $(echo "$said" | tail -1)"
 
-if ! docker inspect "$CADDY" >/dev/null 2>&1; then
-  for port in $CHECK_PORTS; do
-    ! port_in_use "$port" || fail "Port $port on this server is already used by another program, such as nginx or Apache. Stop it, then check the server again."
-  done
+need_image() {
   docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q "$IMAGE" >/dev/null || fail "This server could not download $IMAGE. Does it have access to the internet?"
-  docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create --label dev.podnest.part=caddy "$NETWORK" >/dev/null
-  mkdir -p "$RUN" "$GATE" "$DATA/data" "$DATA/config"
-  chmod 700 "$RUN" "$DATA"
-  # The same as the Caddy that the installer starts on the main server. PORTS is a list of options.
+}
+
+# The same as the Caddy that the installer starts on the main server. PORTS is a list of options.
+make_caddy() { # name
   # shellcheck disable=SC2086
-  docker create --name "$CADDY" --label dev.podnest.part=caddy --restart unless-stopped \
+  docker create --name "$1" --label dev.podnest.part=caddy --restart unless-stopped \
     --stop-timeout 35 --network "name=$NETWORK,gw-priority=100" $PORTS \
     -v "$DATA/data:/data" -v "$DATA/config:/config" -v "$RUN:/run/caddy" \
     -v "$GATE:$GATE_INSIDE:ro" \
@@ -92,16 +89,88 @@ if ! docker inspect "$CADDY" >/dev/null 2>&1; then
         mv $saved $saved.damaged
       fi
       exec caddy run --config /tmp/start.json --resume' >/dev/null
+}
+
+caddy_runs() {
+  tries=0
+  until docker exec "$CADDY" test -S /run/caddy/admin.sock 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -le 30 ] && [ "$(docker inspect -f '{{.RestartCount}}' "$CADDY")" -lt 3 ] || return 1
+    sleep 1
+  done
+}
+
+stopped_on_purpose() { # Whoever took its restart rule away wants it to stay stopped, see front_watch in engine.
+  [ "$(docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' "$CADDY")" = "false no" ]
+}
+
+SAVED=$DATA/config/caddy/autosave.json
+# Visitors wait for a few seconds. The old one is kept until the new one answers.
+replace_caddy() {
+  docker rm -f "$CADDY-new" >/dev/null 2>&1 || true
+  make_caddy "$CADDY-new" || fail "The new Caddy could not be made on this server. The old one still runs."
+  for network in $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$CADDY"); do
+    [ "$network" != "$NETWORK" ] || continue
+    # The network may have gone meanwhile.
+    docker network connect --gw-priority -1 "$network" "$CADDY-new" >/dev/null 2>&1 ||
+      ! docker network inspect "$network" >/dev/null 2>&1 || {
+      docker rm -f "$CADDY-new" >/dev/null
+      fail "The new Caddy could not join the network $network. The old one still runs."
+    }
+  done
+  # From here on, a lost connection must not stop us half way.
+  trap '' HUP INT TERM PIPE
+  # The new one puts it aside if it cannot read it, and the old one needs it to have its sites again.
+  [ ! -e "$SAVED" ] || cp -p "$SAVED" "$SAVED.before" || fail "The disk of this server is full, so Caddy was not replaced."
+  docker stop "$CADDY" >/dev/null || fail "Caddy could not be stopped on this server, so it was not replaced."
+  docker rename "$CADDY" "$CADDY-old" && docker rename "$CADDY-new" "$CADDY" || true
+  rm -f "$RUN/admin.sock" # or the old one's would pass for the new one's
+  if docker start "$CADDY" >/dev/null 2>&1 && caddy_runs; then
+    docker rm -f "$CADDY-old" >/dev/null
+    rm -f "$DATA/refused-image" "$SAVED.before"
+  else
+    # So that the sites do not pause again for it every hour.
+    echo "$IMAGE" >"$DATA/refused-image"
+    put_old_back
+    docker start "$CADDY" >/dev/null 2>&1 && caddy_runs || fail "Caddy does not run on this server. See: docker logs $CADDY"
+    fail "The new Caddy, $IMAGE, did not start on this server. The old one is back."
+  fi
+  trap - HUP INT TERM PIPE
+}
+put_old_back() {
+  docker inspect "$CADDY-old" >/dev/null 2>&1 || return 0
+  docker rm -f "$CADDY" >/dev/null 2>&1 || true
+  [ ! -e "$SAVED.before" ] || mv "$SAVED.before" "$SAVED"
+  docker rename "$CADDY-old" "$CADDY"
+}
+
+# The server may have stopped while Caddy was replaced. If the new one already answers, it stays.
+if docker inspect "$CADDY-old" >/dev/null 2>&1 && docker exec "$CADDY" test -S /run/caddy/admin.sock 2>/dev/null; then
+  docker rm -f "$CADDY-old" >/dev/null
+  rm -f "$SAVED.before"
 fi
-# Whoever took its restart rule away wants it to stay stopped, see front_watch in engine.
-[ "$(docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' "$CADDY")" != "false no" ] || exit 0
+put_old_back
+docker rm -f "$CADDY-new" >/dev/null 2>&1 || true
+
+if ! docker inspect "$CADDY" >/dev/null 2>&1; then
+  for port in $CHECK_PORTS; do
+    ! port_in_use "$port" || fail "Port $port on this server is already used by another program, such as nginx or Apache. Stop it, then check the server again."
+  done
+  need_image
+  docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create --label dev.podnest.part=caddy "$NETWORK" >/dev/null
+  mkdir -p "$RUN" "$GATE" "$DATA/data" "$DATA/config"
+  chmod 700 "$RUN" "$DATA"
+  make_caddy "$CADDY"
+fi
+! stopped_on_purpose || exit 0
+if [ -n "$REPLACE" ] && [ "$(docker inspect -f '{{.Config.Image}}' "$CADDY")" != "$IMAGE" ] &&
+  [ "$(cat "$DATA/refused-image" 2>/dev/null)" != "$IMAGE" ]; then
+  need_image
+  replace_caddy
+  exit 0
+fi
 said=$(docker start "$CADDY" 2>&1 >/dev/null) || {
   docker rm -f "$CADDY" >/dev/null 2>&1 || true
   fail "The part that receives visitors could not start on this server: $(echo "$said" | head -1)"
 }
-tries=0
-until docker exec "$CADDY" test -S /run/caddy/admin.sock 2>/dev/null; do
-  tries=$((tries + 1))
-  [ "$tries" -le 30 ] || fail "The part that receives visitors does not run on this server. See: docker logs $CADDY"
-  sleep 1
-done
+caddy_runs || fail "The part that receives visitors does not run on this server. See: docker logs $CADDY"

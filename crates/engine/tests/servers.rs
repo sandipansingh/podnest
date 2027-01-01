@@ -4,7 +4,7 @@ mod machine;
 
 use std::{
     collections::BTreeMap,
-    process::Stdio,
+    process::{Command, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -351,6 +351,137 @@ async fn a_new_server_is_set_up_and_serves_an_app() {
     both(|db| async move { serves_an_app(Install::new(db, "root").await).await }).await;
 }
 
+/// The container that stands for Caddy on Podnest's own server. It never runs.
+struct Front(String);
+
+impl Front {
+    fn of(image: &str) -> Self {
+        let front = Self(format!("podnest-test-{}", new_id("front")));
+        front.change(image);
+        front
+    }
+
+    fn change(&self, image: &str) {
+        Command::new("docker").args(["rm", "-f", &self.0]).output().ok();
+        docker(&["create", "--name", &self.0, image]);
+    }
+}
+
+impl Drop for Front {
+    fn drop(&mut self) {
+        Command::new("docker").args(["rm", "-f", &self.0]).output().ok();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_server_gets_the_caddy_of_podnests_own_server() {
+    both(|db| async move {
+        // The same Caddy under another name, and something that is none.
+        let name = new_id("front").to_lowercase();
+        let (next, broken) =
+            (format!("podnest-test-{name}:two"), format!("podnest-test-{name}:no"));
+        for (image, name) in [(CADDY, &next), (IMAGE, &broken)] {
+            docker(&["tag", image, name]);
+            there(&["tag", image, name]).unwrap();
+        }
+        let front = Front::of(CADDY);
+        let mut install = Install::new(db, "root").await;
+        let local = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &config()));
+        let caddy = Caddy::new("/nowhere".into()).with_container(&front.0);
+        install.servers = Servers::new(install.cx.clone(), config(), local, caddy)
+            .with_places(install.places.clone());
+        let checks = async || {
+            let checks = jobs::Entity::find().filter(jobs::Column::ServerId.eq(&install.id));
+            checks.all(install.cx.db.read()).await.unwrap().len()
+        };
+        let caddy = &install.places.caddy;
+        let state = |format: &str| there(&["inspect", "-f", format, caddy]).unwrap();
+        let (image, id) = ("{{.Config.Image}}", "{{.Id}}");
+
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!(state(image), CADDY);
+        let first = state(id);
+        let host = install.servers.host(&install.id).await.unwrap();
+        let env = Env::new(&*host).await;
+        let web =
+            env.spec("web", "mkdir /www; echo hi > /www/index.html; exec httpd -f -p 8080 -h /www");
+        let container = web.name.clone();
+        host.start(&web).await.unwrap();
+        let other = install.servers.caddy(&install.id).await.unwrap();
+        other.join(&env.0).await.unwrap();
+        let site = Site {
+            host: "shop.test".into(),
+            path: None,
+            to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
+            below: Vec::new(),
+            headers: BTreeMap::new(),
+            gate: None,
+            log: None,
+            sleep: None,
+            rules: Default::default(),
+        };
+        other.apply(&[site], &Tls::Off).await.unwrap();
+        let visit = || {
+            let ask = ["exec", caddy, "wget", "-qO-", "--header", "Host: shop.test"];
+            there(&[&ask[..], &["http://127.0.0.1/"]].concat())
+        };
+        assert_eq!(visit().unwrap(), "hi");
+
+        // Nothing is new, so nothing is replaced.
+        install.look().await;
+        let before = checks().await;
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!(state(id), first);
+
+        // A person said yes to the next one on Podnest's own server.
+        front.change(&next);
+        install.look().await;
+        assert_eq!(checks().await, before + 1);
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!(state(image), next);
+        assert_eq!(visit().unwrap(), "hi");
+        let second = state(id);
+        install.look().await;
+        assert_eq!(checks().await, before + 1);
+
+        // One that does not start. The sites stay, and it is not tried again.
+        front.change(&broken);
+        let error = install.servers.check(&install.id).await.unwrap_err();
+        assert!(error.public_message().contains("The old one is back"), "{error}");
+        assert_eq!((state(id), visit().unwrap()), (second.clone(), "hi".into()));
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!(state(id), second);
+
+        // The engine or the server stopped in the middle.
+        let old = format!("{caddy}-old");
+        there(&["stop", caddy]).unwrap();
+        there(&["rename", caddy, &old]).unwrap();
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!((state(id), visit().unwrap()), (second.clone(), "hi".into()));
+
+        // Or just before the old one was removed.
+        there(&["create", "--name", &old, CADDY]).unwrap();
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!((state(id), visit().unwrap()), (second, "hi".into()));
+        assert!(there(&["inspect", &old]).is_err());
+
+        // Whoever stopped it on purpose keeps it stopped.
+        there(&["update", "--restart", "no", caddy]).unwrap();
+        there(&["stop", caddy]).unwrap();
+        front.change(CADDY);
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!((state(image), state("{{.State.Running}}")), (next.clone(), "false".into()));
+
+        let names = there(&["ps", "-a", "--format", "{{.Names}}"]).unwrap();
+        assert!(!names.contains(&format!("{caddy}-")), "{names}");
+        there(&["rm", "-fv", caddy]).unwrap();
+        for name in [&next, &broken] {
+            there(&["rmi", name]).ok();
+        }
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_server_is_set_up_without_the_root_user() {
     both(|db| async move { serves_an_app(Install::new(db, "deploy").await).await }).await;
@@ -385,6 +516,7 @@ async fn serves_an_app(install: Install) {
     let site = Site {
         host: "shop.test".into(),
         path: None,
+        below: Vec::new(),
         to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
         headers: BTreeMap::new(),
         gate: None,
@@ -477,7 +609,7 @@ async fn a_server_without_its_firewall_gets_no_apps() {
     let places =
         Places { caddy: new_id("never"), check_ports: String::new(), ..Default::default() };
     let host = SshHost::with_places(machine.login("root").await, &config(), places).unwrap();
-    let error = host.set_up().await.unwrap_err();
+    let error = host.set_up(None).await.unwrap_err();
     let message = error.public_message();
     assert!(message.contains("firewall") && message.contains("not found"), "{message}");
 }
@@ -503,6 +635,7 @@ async fn the_usage_is_that_of_the_other_server() {
             cpu_idle_ns: 4_000_000_000,
             memory_total_bytes: 1000 * 1024,
             memory_used_bytes: 400 * 1024,
+            ..Default::default()
         }
     );
 }
@@ -761,18 +894,20 @@ async fn a_key_that_may_not_run_commands_is_not_used() {
         let install = Install::new(db, "root").await;
         install.servers.check(&install.id).await.unwrap();
         let first = install.credentials().await;
-        // It signs in, but the server then does something else. Others need that line.
-        let own = Credentials::generate().unwrap();
-        let line = format!("command=\"true\" {}", own.public_key);
-        install.shell(&format!("printf '\\n%s\\n' '{line}' >>/root/.ssh/authorized_keys"));
-        let change = ChangeServerKey::new(&install.id, Some(own.private_key), true).unwrap();
-        done(run(&install.cx, &install.team.owner, change).await);
-        let error = install.servers.check(&install.id).await.unwrap_err().public_message();
-        assert!(error.contains("the old one still works"), "{error}");
-        let now = install.credentials().await;
-        assert!(now.public_key == first.public_key && now.next.is_none());
-        assert!(install.shell("cat /root/.ssh/authorized_keys").lines().any(|one| one == line));
-        install.servers.check(&install.id).await.unwrap();
+        for instead in ["true", "sleep 600"] {
+            // It signs in, but the server then does something else. Others need that line.
+            let own = Credentials::generate().unwrap();
+            let line = format!("command=\"{instead}\" {}", own.public_key);
+            install.shell(&format!("printf '\\n%s\\n' '{line}' >>/root/.ssh/authorized_keys"));
+            let change = ChangeServerKey::new(&install.id, Some(own.private_key), true).unwrap();
+            done(run(&install.cx, &install.team.owner, change).await);
+            let error = install.servers.check(&install.id).await.unwrap_err().public_message();
+            assert!(error.contains("the old one still works"), "{error}");
+            let now = install.credentials().await;
+            assert!(now.public_key == first.public_key && now.next.is_none());
+            assert!(install.shell("cat /root/.ssh/authorized_keys").lines().any(|one| one == line));
+            install.servers.check(&install.id).await.unwrap();
+        }
     })
     .await;
 }
@@ -815,7 +950,7 @@ async fn limits_in_the_second_file_count_too() {
         install.servers.check(&install.id).await.unwrap();
         install.shell(
             "cd /root/.ssh; sed 's/^ssh-/from=\"*.*.*.*\" ssh-/' authorized_keys >authorized_keys2; \
-             rm authorized_keys",
+             chmod 600 authorized_keys2; rm authorized_keys",
         );
         assert_eq!(install.change_key(true).await, None);
         let now = install.credentials().await.public_key;
@@ -976,7 +1111,7 @@ async fn a_busy_port_is_named() {
     // Its SSH server listens on 22.
     places.check_ports = "22".into();
     let host = SshHost::with_places(machine.login("root").await, &config(), places).unwrap();
-    let error = host.set_up().await.unwrap_err();
+    let error = host.set_up(None).await.unwrap_err();
     assert!(error.public_message().contains("Port 22"), "{error}");
 }
 

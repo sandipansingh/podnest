@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.1.1",
-  "checked_at": "2026-12-31T07:37:12.033Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T06:55:37.907Z",
+  "seconds": 25,
+  "memory_mb": {
+    "mediafetch": 13
+  }
 }
