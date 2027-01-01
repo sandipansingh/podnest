@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Ended,
     output::Output,
-    run::{AT_FIRST, SAVE_EVERY, SAVE_LATER, is_stopping, limit_of, save, too_long},
+    run::{AT_FIRST, SAVE_EVERY, SAVE_LATER, is_stopping, limit_of, save, state_of, too_long},
 };
 use crate::{
     Engine,
@@ -79,8 +79,7 @@ fn version_of(state: &ContainerState) -> Option<&str> {
 
 /// `None` if nobody knows this run.
 pub(crate) async fn is_open(engine: &Engine, run_id: &str) -> Result<Option<bool>> {
-    let run = cron_runs::Entity::find_by_id(run_id).one(engine.cx.db.read()).await?;
-    Ok(run.map(|run| OPEN.contains(&run.state)))
+    Ok(state_of(engine, run_id).await?.map(|state| OPEN.contains(&state)))
 }
 
 /// Whether a job of this app runs now.
