@@ -141,10 +141,19 @@ async fn follows_its_pull_request(provider: &'static str) {
     let shop = shop(&world, provider).await;
     let own = shop.repo.clone();
 
+    world.wants(json!(["deploy.live"])).await;
     let one = change(&shop, "blue one");
     tell(&shop, &one, &own, true).await;
     shop.shows_at(ADDRESS, "/", "blue one").await;
     shop.shows("/", "main").await;
+    // Tests of a fresh preview can take its address from the message.
+    let told = world.told_of("deploy.live").await;
+    let facts = told.last().unwrap()["facts"].as_array().unwrap();
+    for (name, value) in
+        [("Commit", &one[..7]), ("Pull request", "#7"), ("Address", &format!("https://{ADDRESS}"))]
+    {
+        assert!(facts.contains(&json!({ "name": name, "value": value })), "{name}: {facts:?}");
+    }
     let answer = world.ask("GET", ADDRESS, "/").send().await.unwrap();
     assert_eq!(answer.headers()["x-robots-tag"], "noindex", "a search could find it");
     // The code is as trusted as the app itself, so it gets the same.
