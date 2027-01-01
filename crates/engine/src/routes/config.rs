@@ -1,6 +1,9 @@
 //! Turns sites into Caddy's own config, described at <https://caddyserver.com/docs/json/>.
 
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use std::{
+    collections::{BTreeMap, HashSet},
+    net::Ipv4Addr,
+};
 
 use hyper::{
     StatusCode,
@@ -38,6 +41,8 @@ pub(super) struct Places<'a> {
     pub cloudflare: Option<&'a Cloudflare>,
     /// The apps that run on several servers.
     pub shares: &'a Shares,
+    /// The containers that speak HTTP/2 without TLS.
+    pub grpc: &'a HashSet<String>,
     /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
     /// Offers HTTP/3 next to the others.
@@ -318,7 +323,10 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             if *port == 0 {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
-            let app = proxy(&placeholder(&site.host), tls);
+            let mut app = proxy(&placeholder(&site.host), tls);
+            if places.grpc.contains(container) {
+                app["transport"] = json!({ "protocol": "http", "versions": ["h2c"] });
+            }
             let share = |app| places.shares.share(container, app);
             maintenance.unwrap_or_else(|| site_rules::with_pages(&site.rules, app, share))
         }
@@ -583,7 +591,7 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        let shares = Shares::default();
+        let (shares, grpc) = Default::default();
         let places = Places {
             web: WEB,
             here: HERE_WORD,
@@ -591,6 +599,7 @@ mod tests {
             cloudflare: None,
             certificates: &[],
             shares: &shares,
+            grpc: &grpc,
             http3: false,
         };
         super::config(sites, tls, &places)

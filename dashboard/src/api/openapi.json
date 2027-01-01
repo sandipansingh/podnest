@@ -341,6 +341,11 @@
             "$ref": "#/components/schemas/DockerOptions",
             "default": {}
           },
+          "grpc": {
+            "default": false,
+            "description": "The app speaks HTTP/2 without TLS on its port, as gRPC servers do, and nothing else there.\nVisitors reach it over HTTPS. A deploy goes live when the app says hello in HTTP/2. Not with\nseveral copies.",
+            "type": "boolean"
+          },
           "health_path": {
             "default": "/",
             "description": "A deploy goes live when this address answers with anything below 500.",

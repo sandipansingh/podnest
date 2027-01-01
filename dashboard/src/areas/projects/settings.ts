@@ -76,6 +76,7 @@ export function settingsOf(form: Form) {
     memory_mb: number(form.memory_mb),
     save_database: form.save_database ? true : null,
     undo_on_errors: form.undo_on_errors ? true : null,
+    grpc: form.grpc ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
   } satisfies {

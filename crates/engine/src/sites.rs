@@ -178,6 +178,14 @@ pub async fn live(
     Ok(live)
 }
 
+/// The containers of the apps that speak gRPC. What a version was made with counts, because an older
+/// one may still speak HTTP/1.
+pub(crate) async fn speaks_grpc(engine: &Engine, server_id: &str) -> Result<HashSet<String>> {
+    let live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    let grpc = live.into_iter().filter(|(_, deploy)| deploy.settings.0["grpc"] == true);
+    Ok(grpc.map(|(_, deploy)| deploy.id).collect())
+}
+
 fn stopped_page() -> SiteTarget {
     SiteTarget::Page(StaticPage {
         status: 503,

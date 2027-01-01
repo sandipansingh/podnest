@@ -418,6 +418,26 @@ async fn the_highest_number_of_copies_counts() {
     .await;
 }
 
+#[tokio::test]
+async fn an_app_with_grpc_stays_on_one_server() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let grpc = |on: bool| {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings.insert("grpc".to_owned(), if on { json!(true) } else { json!(null) });
+            change
+        };
+        let owner = &shop.team.owner;
+        done(run(&shop.cx, owner, grpc(true)).await);
+        assert!(shop.refused(&["srv_b"]).await.contains("gRPC"));
+        done(run(&shop.cx, owner, grpc(false)).await);
+        done(shop.to(&["srv_b"]).await);
+        let refused = run(&shop.cx, owner, grpc(true)).await.map(|_| ()).expect_err("refused");
+        assert!(refused.public_message().contains("several servers"), "{refused}");
+    })
+    .await;
+}
+
 #[test]
 fn the_number_of_copies_has_an_end() {
     for (copies, fits) in [(0, false), (1, true), (10, true), (11, false)] {

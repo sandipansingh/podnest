@@ -377,6 +377,11 @@ async fn answers(engine: &Engine, server_id: &str, row: &deploys::Model) -> bool
             return Ok(true);
         }
         let port = deploy::port(row).to_string();
+        if settings.grpc {
+            let command = ["sh", "-c", deploy::check::GRPC_SCRIPT, "sh", &port, "0"];
+            let said = host.run_beside(&row.id, &command.map(str::to_owned)).await?;
+            return Ok(said.out.starts_with(b"status 200"));
+        }
         let open = if settings.reach == Reach::Private { "open" } else { "" };
         let command =
             ["sh", "-c", ASK, "sh", &port, &settings.health_path, open].map(str::to_owned);

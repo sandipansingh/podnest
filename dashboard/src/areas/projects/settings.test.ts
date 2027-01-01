@@ -91,6 +91,7 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, undo_on_errors: 'on' })).toEqual({
     settings: { undo_on_errors: true },
   })
+  expect(editOf(app, { ...form, grpc: 'on' })).toEqual({ settings: { grpc: true } })
   const undoing = { ...app, settings: { ...(app.settings as object), undo_on_errors: true } }
   expect(editOf(undoing, { ...form, undo_on_errors: 'on' })).toBeUndefined()
   expect(editOf(undoing, form)).toEqual({ settings: { undo_on_errors: null } })

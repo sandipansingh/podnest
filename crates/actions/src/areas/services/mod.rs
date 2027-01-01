@@ -33,7 +33,7 @@ use crate::{
         previews::open_copies,
         projects::move_services,
         servers::check_place,
-        spread::{copies_of, refuse_servers, refuse_several},
+        spread::{copies_of, refuse_grpc, refuse_servers, refuse_several},
         teams::limits,
         volumes::beside_folders,
     },
@@ -354,6 +354,9 @@ impl Action for ChangeService {
             }
             if settings.most_copies.is_some() {
                 refuse_servers(tx, &self.id).await?;
+            }
+            if settings.grpc {
+                refuse_grpc(tx, &self.id).await?;
             }
             after["settings"] = json!(self.settings);
             warnings.extend(self.check_reach(tx, &found, settings.reach).await?);

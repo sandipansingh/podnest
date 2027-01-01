@@ -984,6 +984,28 @@ async fn only_the_fixed_files_of_the_dashboard_are_compressed() {
     assert_eq!(&buffer[..size], b"ls");
 }
 
+/// Another Caddy, which says how it was asked.
+const SAYS_HOW: &str = r#"{"admin":{"disabled":true},"apps":{"http":{"servers":{"app":{"listen":[":8080"],"protocols":["h1","h2c"],"automatic_https":{"disable":true},"routes":[{"handle":[{"handler":"static_response","body":"{http.request.proto}"}]}]}}}}}"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_app_with_grpc_is_asked_in_http2() {
+    let world = World::new().await;
+    world.add_environment("prod");
+    let network = format!("podnest-{}", world.environment("prod"));
+    for name in ["normal", "grpc"] {
+        let container = format!("{}-{name}", world.id);
+        let start = format!("echo '{SAYS_HOW}' > /app.json && exec caddy run --config /app.json");
+        let args = ["run", "-d", "--name", &container, "--network", &network, "--label", &world.id];
+        docker(&[&args[..], &[CADDY, "sh", "-c", &start]].concat());
+    }
+    world.caddy.join(&world.environment("prod")).await.unwrap();
+    let sites = [world.app("site.test", "prod", "normal"), world.app("grpc.test", "prod", "grpc")];
+    let grpc = [format!("{}-grpc", world.id)].into();
+    world.caddy.clone().with_grpc(grpc).apply(&sites, &Tls::Off).await.unwrap();
+    world.wait_for(StatusCode::OK, "HTTP/1.1").await;
+    assert_eq!(world.get("grpc.test", "/").await.unwrap(), (StatusCode::OK, "HTTP/2.0".into()));
+}
+
 /// Many providers let only TCP through to port 443. A browser that was told about HTTP/3 would try
 /// it there for 30 days, and wait.
 #[tokio::test(flavor = "multi_thread")]

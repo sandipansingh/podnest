@@ -41,6 +41,27 @@ echo "status $status"
 cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
 "#;
 
+/// Says hello in HTTP/2 without TLS, again and again until the app does the same or the time is over.
+/// Prints what `SCRIPT` prints, with the status 200 for a yes. The app's first words are always a
+/// frame of the kind 4, after three bytes with its length. Nobody asks for a page, because a gRPC
+/// server has none.
+pub(crate) const GRPC_SCRIPT: &str = r#"
+port=$1 end=$(($(date +%s) + $2)) status=
+ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
+hello() {
+  printf 'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\000\000\000\004\000\000\000\000\000'
+  sleep 1
+}
+while :; do
+  kind=$(hello | timeout 5 nc "$ip" "$port" 2>/dev/null | head -c 4 | od -An -tx1)
+  case $kind in *' 04') status=200; break;; esac
+  [ "$(date +%s)" -lt "$end" ] || break
+  sleep 0.3
+done
+echo "status $status"
+cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
+"#;
+
 /// Looks at the first copy. Fails with the reason a person should read.
 pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
     check_one(host, row, &row.id).await
@@ -97,12 +118,15 @@ async fn check_one(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<
             continue;
         }
         let left = (end - Instant::now()).as_secs().max(1);
-        let command = ["sh", "-c", SCRIPT, "sh", &port.to_string(), &settings.health_path];
-        let mut command = command.map(str::to_owned).to_vec();
-        command.push(left.to_string());
-        if settings.reach == Reach::Private {
-            command.push("open".to_owned());
+        let (port_text, left) = (port.to_string(), left.to_string());
+        let mut command = match settings.grpc {
+            true => vec!["sh", "-c", GRPC_SCRIPT, "sh", &port_text, &left],
+            false => vec!["sh", "-c", SCRIPT, "sh", &port_text, &settings.health_path, &left],
+        };
+        if settings.reach == Reach::Private && !settings.grpc {
+            command.push("open");
         }
+        let command: Vec<String> = command.into_iter().map(str::to_owned).collect();
         // The app may crash at any time, and then its network is gone.
         let crashes = async {
             loop {
@@ -254,6 +278,12 @@ impl Seen {
     fn problem(&self, port: u16, settings: &AppSettings) -> Option<String> {
         let path = &settings.health_path;
         let seconds = settings.health_timeout_seconds;
+        if settings.grpc && self.status.is_none() && self.open.contains(&port) {
+            return Some(format!(
+                "The app opened port {port}, but does not speak HTTP/2 without TLS there, as gRPC \
+                 needs it. Switch gRPC off in its settings if it is a normal website."
+            ));
+        }
         if settings.reach == Reach::Private && self.status.is_none() && self.open.contains(&port) {
             return None;
         }
@@ -314,6 +344,14 @@ mod tests {
         assert!(problem(open(8080)).unwrap().contains("did not answer"));
         assert!(problem(open(9999)).unwrap().contains("9999, but PORT was 8080"));
         assert!(problem(Seen::default()).unwrap().contains("did not open"));
+    }
+
+    #[test]
+    fn an_app_with_grpc_has_to_speak_it() {
+        let settings = AppSettings { grpc: true, reach: Reach::Private, ..AppSettings::default() };
+        let open = Seen { open: vec![8080], ..Default::default() };
+        assert!(open.problem(8080, &settings).unwrap().contains("HTTP/2"));
+        assert_eq!(Seen { status: Some(200), ..open }.problem(8080, &settings), None);
     }
 
     #[test]

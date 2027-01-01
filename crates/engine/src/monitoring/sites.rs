@@ -69,6 +69,7 @@ struct Inside {
     container: String,
     port: u16,
     path: String,
+    grpc: bool,
 }
 
 struct Answer {
@@ -227,6 +228,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         let deploy = service.live_deploy_id.as_ref().and_then(|id| deploys.remove(id));
         let behind_guard = deploy.filter(|_| is_app).map(|deploy| Inside {
             port: port.and_then(|port| port.try_into().ok()).unwrap_or(deploy::port(&deploy)),
+            grpc: deploy.settings.0["grpc"] == true,
             container: deploy.id,
             path,
         });
@@ -354,7 +356,14 @@ async fn answer_inside(watch: &Watch<'_>, server_id: &str, app: &Inside) -> Resu
     if !host.state(&app.container).await?.is_some_and(|state| state.running) {
         return Ok(Some("does not run".to_owned()));
     }
-    let command = ["sh", "-c", SCRIPT, "sh", &app.port.to_string(), &app.path];
+    let port = app.port.to_string();
+    if app.grpc {
+        let command = ["sh", "-c", deploy::check::GRPC_SCRIPT, "sh", &port, "0"];
+        let said = host.run_beside(&app.container, &command.map(str::to_owned)).await?;
+        return Ok((!said.out.starts_with(b"status 200"))
+            .then(|| "does not speak gRPC behind its login or IP rules".to_owned()));
+    }
+    let command = ["sh", "-c", SCRIPT, "sh", &port, &app.path];
     let output = host.run_beside(&app.container, &command.map(str::to_owned)).await?;
     Ok(match String::from_utf8_lossy(&output.out).trim().parse::<u16>() {
         Ok(status) if status >= 500 => Some(format!("answers with the error {status}")),

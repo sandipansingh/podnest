@@ -3,6 +3,7 @@ import { api } from '../../api/client'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
+import { Grpc } from './Grpc'
 import { FieldGroup } from './parts'
 import { PastedBuild } from './PastedDockerfile'
 import { PrivateSubmodules } from './PrivateSubmodules'
@@ -96,6 +97,7 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
             {/* They mean nothing now, and stay for a later change of mind. */}
             <input type="hidden" name="port" value={settings.port ?? ''} />
             <input type="hidden" name="health_path" value={settings.health_path ?? '/'} />
+            {settings.grpc && <input type="hidden" name="grpc" value="on" />}
           </>
         ) : (
           <>
@@ -121,6 +123,9 @@ export function AppFields({ settings = {}, error, builds, pasted, teamId, app }:
               }
               error={error}
             />
+            <div className="@xl:col-span-2">
+              <Grpc settings={settings} />
+            </div>
           </>
         )}
         <Field

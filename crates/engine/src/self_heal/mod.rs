@@ -50,7 +50,7 @@ use tokio::{
 
 use crate::{
     Engine, backups, compose,
-    deploy::{self, copies::wanted},
+    deploy::{self, check::GRPC_SCRIPT, copies::wanted},
     host::{ContainerState, Host},
     repair::{away, may_build, tell},
     sites::live,
@@ -405,7 +405,11 @@ async fn ask(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<(Strin
     };
     let Some(before) = runs().await? else { return Ok((String::new(), Answer::Unknown)) };
     let port = deploy::port(row).to_string();
-    let command = ["sh", "-c", SCRIPT, "sh", &port, &settings.health_path].map(str::to_owned);
+    let command = match settings.grpc {
+        true => ["sh", "-c", GRPC_SCRIPT, "sh", &port, "0"],
+        false => ["sh", "-c", SCRIPT, "sh", &port, &settings.health_path],
+    };
+    let command = command.map(str::to_owned);
     let said = match timeout(ASK_TIMEOUT, host.run_beside(name, &command)).await {
         Ok(Ok(output)) => String::from_utf8_lossy(&output.out).into_owned(),
         Ok(Err(error)) => {
@@ -414,9 +418,9 @@ async fn ask(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<(Strin
         }
         Err(_) => return Ok((before.id, Answer::Unknown)),
     };
-    let answer = if said.contains("HTTP/") {
+    let answer = if said.contains("HTTP/") || said.starts_with("status 200") {
         Answer::Answers
-    } else if !said.contains("asked") {
+    } else if !said.contains("asked") && !said.starts_with("status") {
         Answer::Unknown
     } else {
         // It may have crashed or been stopped meanwhile.
