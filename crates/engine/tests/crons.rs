@@ -470,7 +470,8 @@ fn what_a_command_writes_is_there_while_it_runs() {
         world.team.clock.advance(Duration::from_secs(3601));
         queue::recover(&world.cx.db, &*world.cx.clock, LOCAL_SERVER).await.unwrap();
         world.finish().await;
-        let run = world.last(&cron).await;
+        // The next one is due by now.
+        let run = world.runs(&cron).await.remove(0);
         assert_eq!((run.state, run.output.as_deref()), (CronState::Failed, Some("key ***")));
     }));
 }
