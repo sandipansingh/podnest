@@ -22,6 +22,12 @@ services. This is experimental.
 **The app is offline while its files are copied**, so plan it for a quiet hour. A copy that takes more
 than an hour is stopped.
 
+If the backup goes to a place elsewhere, and the server's disk clearly has room, the encrypted copy
+first waits on the server. The app runs again once the copy is made, and the upload goes on without it.
+This is new in version 0.1.5-preview.13. Without that room, the app is offline until all of it is sent.
+The disk has clear room if it stays less than 75% full with the copy. If you set a limit below 80% for
+[making room](/docs/servers/full-disks/), it must stay 5% below that limit.
+
 Podnest checks first whether the files fit, and leaves the app running if they don't. This works for a
 place on the same server, and for a restore. Files with holes, such as images of virtual machines, take
 their full length in a backup and after a restore.

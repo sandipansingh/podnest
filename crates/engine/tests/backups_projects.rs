@@ -290,7 +290,8 @@ fn a_project_never_stays_down_because_of_a_backup() {
         world.act(CreateBackup::new(&shop.id, &slow).offline(true)).await;
         shop.forget_jobs(JobKind::Backup).await;
         let late = shop.rows().await.pop().unwrap();
-        let backups = Backups::new(&world.engine).resting_at_most(Duration::from_secs(3));
+        let backups =
+            Backups::new(&world.engine).nothing_aside().resting_at_most(Duration::from_secs(3));
         let stop = CancellationToken::new();
         let error = backups.make(&late.id, &stop).await.unwrap_err().public_message();
         assert!(error.contains("too slow"), "{error}");
@@ -387,11 +388,41 @@ fn an_app_runs_again_soon_after_its_backup_was_stopped() {
         let tx = world.cx.db.begin_write().await.unwrap();
         jobs::Entity::delete_many().exec(&*tx).await.unwrap();
         tx.commit().await.unwrap();
-        let backups = Backups::new(&world.engine).resting_at_most(Duration::from_secs(3));
+        let backups =
+            Backups::new(&world.engine).nothing_aside().resting_at_most(Duration::from_secs(3));
         let stop = CancellationToken::new();
         let making = timeout(Duration::from_secs(15), backups.make(&late, &stop));
         let error = making.await.expect("it ends soon").unwrap_err().public_message();
         assert!(error.contains("too slow"), "{error}");
+        while runs(&one) != Some(true) {
+            world.work.look().await.unwrap();
+            sleep(Duration::from_millis(200)).await;
+        }
+
+        // With room on this server, the app waits only for its disk, and the place gets the rest later.
+        let before = docker(&["inspect", "-f", "{{.State.StartedAt}}", &one]);
+        let stop = CancellationToken::new();
+        world.act(CreateBackup::new(&app.id, &slow).offline(true)).await;
+        let waits = newest().await.id;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        // However full the disk of this machine is.
+        let backups = Backups::new(&world.engine).aside_below(101);
+        let back = async {
+            while docker(&["inspect", "-f", "{{.State.StartedAt}}", &one]) == before {
+                world.work.look().await.unwrap();
+                sleep(Duration::from_millis(200)).await;
+            }
+            let state = newest().await.state;
+            stop.cancel();
+            state
+        };
+        let both = async { tokio::join!(backups.make(&waits, &stop), back) };
+        let (made, state) = timeout(Duration::from_secs(60), both).await.expect("it runs again");
+        assert_eq!(state, BackupState::Running);
+        assert!(made.is_err(), "the place never took it");
+        assert_eq!((runs(&one), runs(&helper)), (Some(true), None));
     }));
 }
 
