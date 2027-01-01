@@ -36,6 +36,7 @@ use crate::{
         deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
         environments::Place,
+        git_polls,
         servers::check_place,
         services::{BaseImage, Found, SourceSpec, free_slug, move_to},
         teams::limits,
@@ -441,6 +442,7 @@ impl Action for ChangeCompose {
         if let Some(source) = &self.source {
             let now = SourceSpec::find(&**tx, &self.id).await?;
             needs.extend(source.needs(now.as_ref(), &found.place.project.team_id));
+            needs.extend(git_polls::needs_for_code(&**tx, &found).await?);
         }
         // Whoever changes what runs with the server's folders has these folders too.
         if !self.only_name() && !self.settings(&found.service)?.server_folders.is_empty() {

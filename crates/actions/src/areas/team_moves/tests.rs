@@ -1600,13 +1600,16 @@ async fn what_podnest_saw_is_forgotten_and_what_a_person_chose_goes_along() {
         let sleep = json!({ "after_minutes": 30, "since_ms": 5 });
         all.setting(format!("app_sleep:{}", all.app), sleep).await;
         all.setting(format!("app_asleep:{}", all.app), json!(true)).await;
-        for key in ["self_heal", "self_heal_seen", "autoscale", "image_seen"] {
+        for key in ["self_heal", "self_heal_seen", "autoscale", "image_seen", "git_polls_looked"] {
             all.setting(format!("{key}:{}", all.app), json!({})).await;
         }
+        all.setting(format!("git_polls:{}", all.app), json!(15)).await;
         all.go(all.away()).await;
         for (key, stays) in [
             ("hole_watch_app", false),
             ("image_seen", false),
+            ("git_polls_looked", false),
+            ("git_polls", true),
             ("self_heal", true),
             ("self_heal_seen", true),
             ("autoscale", true),
@@ -1631,7 +1634,9 @@ async fn choices_for_an_app_take_their_right_in_the_new_team() {
                 .any(|(name, place)| name == "services.update" && place.team_id == all.client.id)
         };
         assert!(!takes().await);
-        for name in ["site_rules", "app_sleep", "self_heal", "deploy_times", "note", "icon"] {
+        for name in
+            ["site_rules", "app_sleep", "self_heal", "deploy_times", "git_polls", "note", "icon"]
+        {
             let key = format!("{name}:{}", all.app);
             all.setting(key.clone(), json!({})).await;
             assert!(takes().await, "{name}");
