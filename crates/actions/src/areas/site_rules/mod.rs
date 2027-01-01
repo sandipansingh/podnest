@@ -9,7 +9,7 @@ pub mod certificates;
 mod check;
 mod redirects;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Context;
 use async_trait::async_trait;
@@ -35,6 +35,7 @@ use crate::{
         domains::{ACTIVE, check_headers, star_covers},
         gate::APPLY,
         services::Found,
+        visitor_access::{self, Shared},
     },
     register_action,
 };
@@ -103,6 +104,16 @@ impl Login {
         // Caddy knows it too. A higher cost would also be paid for every wrong try.
         let hash = bcrypt::hash(password.expose(), 10).internal()?;
         Ok(Self { username, hash: hash.into() })
+    }
+
+    /// For one that was made elsewhere, such as in the request of an API.
+    pub(super) fn check(&self) -> Result<()> {
+        check::username(&self.username)?;
+        check::hash(&self.hash)
+    }
+
+    pub(super) fn shown(&self) -> ShownLogin {
+        ShownLogin { username: self.username.clone(), version: self.version() }
     }
 
     /// Changes with the password and tells nothing about it, because the hash has a random part.
@@ -237,8 +248,47 @@ fn whole(cx: &Cx, service_id: &str, row: &settings::Model) -> Result<Rules> {
     Ok(shown.with(login))
 }
 
-/// The rules of all services that have any, by the ID of the service. `engine` asks this when it
-/// builds the routes.
+/// The name that visitors need with a password, which can be that of the environment or project.
+pub async fn login_of(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<ShownLogin>> {
+    if let Some(own) = read(db, service_id).await?.login {
+        return Ok(Some(own));
+    }
+    Ok(match visitor_access::of_service(db, service_id).await? {
+        Some((_, Shared::Password { login })) => Some(login),
+        _ => None,
+    })
+}
+
+/// The services whose visitors need a password, like `login_of`.
+pub async fn with_password(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
+    let rows = rows.all(db).await?;
+    let own = rows.iter().filter(|row| shown(row).login.is_some());
+    let own = own.filter_map(|row| Some(row.key.strip_prefix(KEY)?.to_owned()));
+    let shared = visitor_access::All::load(db, None).await?;
+    Ok(own.chain(shared.with_password().map(|(id, _)| id.clone())).collect())
+}
+
+/// Gives a service a password of its own, unless it has one.
+pub(super) async fn give_login(
+    cx: &Cx,
+    tx: &WriteTx,
+    service_id: &str,
+    login: Login,
+) -> Result<()> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(key(service_id)));
+    let rules = match row.one(&**tx).await? {
+        None => Rules::default(),
+        Some(row) => whole(cx, service_id, &row)?,
+    };
+    if rules.login.is_some() {
+        return Ok(());
+    }
+    save(cx, tx, service_id, Rules { login: Some(login), ..rules }).await
+}
+
+/// The rules of all services that have any, by the ID of the service, with the passwords of their
+/// environments and projects. `engine` asks this when it builds the routes.
 pub async fn all(cx: &Cx) -> Result<HashMap<String, Rules>> {
     let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
     let rows = rows.all(cx.db.read()).await?;
@@ -251,7 +301,22 @@ pub async fn all(cx: &Cx) -> Result<HashMap<String, Rules>> {
         });
         Some((id.to_owned(), rules))
     };
-    Ok(rows.iter().filter_map(read).collect())
+    let mut all: HashMap<String, Rules> = rows.iter().filter_map(read).collect();
+    let shared = visitor_access::All::load(cx.db.read(), None).await?;
+    for (id, scope) in shared.with_password() {
+        let rules = all.entry(id.clone()).or_default();
+        if rules.login.is_some() {
+            continue;
+        }
+        match shared.login(cx, scope) {
+            Ok(login) => rules.login = Some(login),
+            Err(error) => {
+                tracing::error!("the shared password for {id} cannot be read: {error}");
+                *rules = Rules::closed();
+            }
+        }
+    }
+    Ok(all)
 }
 
 /// For every action that makes a copy of a service, or brings one up to date. Without it, everyone
@@ -318,8 +383,7 @@ fn show(rules: Rules) -> Shown {
         searchable,
         login,
     } = rules;
-    let login =
-        login.map(|login| ShownLogin { version: login.version(), username: login.username });
+    let login = login.map(|login| login.shown());
     Shown {
         maintenance,
         pages,
@@ -396,8 +460,7 @@ impl ChangeSiteRules {
             None => Ok(now),
         };
         if let Some(Some(login)) = &self.login {
-            check::username(&login.username)?;
-            check::hash(&login.hash)?;
+            login.check()?;
         }
         Ok(Rules {
             maintenance: self.maintenance.unwrap_or(now.maintenance),
@@ -502,7 +565,11 @@ impl Action for ChangeSiteRules {
             warnings.push("Visitors see the maintenance page instead of the app.");
         }
         match (&before.login, &after.login) {
-            (Some(_), None) => warnings.push("Visitors get in without a password."),
+            (Some(_), None) => match visitor_access::of_service(&**tx, &service.id).await? {
+                Some((_, Shared::Password { .. })) => warnings
+                    .push("Visitors need the password of its environment or project from then on."),
+                _ => warnings.push("Visitors get in without a password."),
+            },
             (None, Some(_)) => {
                 warnings.push("Visitors need the password, and so do other programs.");
             }

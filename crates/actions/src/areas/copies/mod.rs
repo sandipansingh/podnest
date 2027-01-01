@@ -29,6 +29,7 @@ use crate::{
         projects::{self as projects_area, DeleteProject},
         services::{DeleteService, Found, PrivateSubmodule},
         teams::limits,
+        visitor_access,
     },
     register_action,
 };
@@ -177,6 +178,7 @@ impl Action for DuplicateProject {
         .await?;
         let mut copy = Copy::default();
         copy.scope(tx, ScopeType::Project, &original.id, &self.id).await?;
+        visitor_access::copy(cx, tx, &original.id, &self.id).await?;
         let mut made = Vec::new();
         for old in environments_of(tx, &original.id).await? {
             let id = new_id("env");
@@ -191,6 +193,7 @@ impl Action for DuplicateProject {
             .exec_without_returning(&**tx)
             .await?;
             copy.scope(tx, ScopeType::Environment, &old.id, &id).await?;
+            visitor_access::copy(cx, tx, &old.id, &id).await?;
             copy.environment(cx, tx, &old.id, &id).await?;
             made.push(id);
         }
@@ -285,6 +288,7 @@ impl Action for DuplicateEnvironment {
         .await?;
         let mut copy = Copy::default();
         copy.scope(tx, ScopeType::Environment, &self.environment_id, &self.id).await?;
+        visitor_access::copy(cx, tx, &self.environment_id, &self.id).await?;
         copy.environment(cx, tx, &self.environment_id, &self.id).await?;
         copy.finish(cx, tx).await?;
         limits::hold(tx, &self.id, None).await?;

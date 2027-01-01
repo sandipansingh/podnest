@@ -292,7 +292,8 @@ pub(crate) fn waking_up(why: &str) -> Response {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct LoginGate {
-    /// Only signed-in people who may see the service can open it.
+    /// Only signed-in people who may see the service can open it. This is its own choice. What its
+    /// environment or project asks for is at `/services/{id}/visitor-access`
     pub on: bool,
 }
 
@@ -306,7 +307,7 @@ async fn read(
 ) -> Answer<LoginGate> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    Ok(Json(LoginGate { on: gate::is_on(db, &id).await? }))
+    Ok(Json(LoginGate { on: gate::is_own_on(db, &id).await? }))
 }
 
 /// Make visitors of a service sign in, or stop it

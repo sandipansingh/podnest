@@ -196,6 +196,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .collect();
     let owner = instance_team(db).await?;
     let mut guarded: HashSet<String> = gate::all_on(db).await?.into_iter().collect();
+    let with_password = site_rules::with_password(db).await?;
     let mut open = Vec::new();
     for service in services {
         let rules = site_rules::read(db, &service.id).await?;
@@ -205,7 +206,7 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         }
         let ips = !rules.allow_ips.is_empty() || !rules.block_ips.is_empty();
         // A closed path may be the one that the check asks for.
-        if ips || rules.login.is_some() || !rules.bots.paths.is_empty() {
+        if ips || with_password.contains(&service.id) || !rules.bots.paths.is_empty() {
             guarded.insert(service.id.clone());
         }
         open.push(service);

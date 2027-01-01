@@ -8,7 +8,10 @@ use std::{
 };
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use podnest_actions::areas::site_rules::{Bots, ChangeSiteRules, Login, MAINTENANCE, Redirect};
+use podnest_actions::areas::{
+    site_rules::{Bots, ChangeSiteRules, Login, MAINTENANCE, Redirect},
+    visitor_access::{Access, Scope, SetVisitorAccess},
+};
 use podnest_core::Secret;
 use podnest_db::{
     entities::domains,
@@ -159,6 +162,7 @@ fn rules_hold_at_every_address() {
         let shop = Shop { world: &world, app };
         assert_eq!(shop.everywhere().await, [200, 200, 308]);
 
+        the_environment_closes_every_address(&shop).await;
         free_addresses_stay_out_of_search_engines(&shop).await;
         a_password_is_needed(&shop).await;
         only_some_addresses_get_in(&shop).await;
@@ -248,6 +252,23 @@ async fn paths_lead_elsewhere(shop: &Shop<'_>) {
     })
     .await;
     assert_eq!(shop.get(OPEN[0], "/old").await.status(), 200);
+}
+
+async fn the_environment_closes_every_address(shop: &Shop<'_>) {
+    let choose = async |access: Option<Access>| {
+        let scope = Scope::Environment(shop.world.environment.clone());
+        shop.world.act(SetVisitorAccess { scope, access }).await;
+        shop.world.finish().await;
+    };
+    let login = Login::new("team", &Secret::from(PASSWORD)).unwrap();
+    choose(Some(Access::Password { login })).await;
+    for host in OPEN {
+        assert_eq!(shop.get(host, "/").await.status(), 401, "{host}");
+    }
+    let inside = shop.world.ask("GET", OPEN[0], "/").basic_auth("team", Some(PASSWORD));
+    assert_eq!(inside.send().await.unwrap().status(), 200);
+    choose(None).await;
+    assert_eq!(shop.get(OPEN[0], "/").await.status(), 200);
 }
 
 async fn free_addresses_stay_out_of_search_engines(shop: &Shop<'_>) {

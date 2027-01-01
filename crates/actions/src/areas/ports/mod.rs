@@ -413,7 +413,9 @@ impl Action for SetPorts {
         if let Some(open) = &open {
             let id = &app.service.id;
             let rules = site_rules::read(&**tx, id).await?;
-            let guarded = gate::is_on(&**tx, id).await? || rules != site_rules::Shown::default();
+            let guarded = gate::is_on(&**tx, id).await?
+                || rules != site_rules::Shown::default()
+                || site_rules::login_of(&**tx, id).await?.is_some();
             if Reach::of(&app.service) != Reach::Public {
                 warnings.push(format!(
                     "This app is set so that visitors cannot open it. Everyone can still reach \
