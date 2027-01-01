@@ -367,3 +367,29 @@ async fn an_exported_project_can_run_without_podnest() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_exported_project_leaves_its_deploy_keys_out_and_says_so() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let list = web.call(&owner, &line, Value::Null).await.is(200);
+        let new = json!({ "environment_id": list["items"][0]["id"], "kind": "app", "name": "web",
+            "source": { "kind": "git", "repo": "git@git.example:acme/shop.git" } });
+        let app = web.call(&owner, "POST /services", new).await.is(200);
+        let line = format!("POST /services/{}/deploy-key", app["id"].as_str().unwrap());
+        web.call(&owner, &line, Value::Null).await.is(200);
+
+        let line = format!("GET /projects/{project}/export");
+        let file = web.call(&owner, &line, Value::Null).await.is(200);
+        let text = file.to_string();
+        assert!(!text.contains("ssh-ed25519") && !text.contains("sealed"), "{text}");
+        let import = json!({ "team_id": team.id, "export": file });
+        let look =
+            web.call(&owner, "POST /projects/import?plan=true", import).await.is(200).to_string();
+        assert!(look.contains("make a deploy key"), "{look}");
+    })
+    .await;
+}

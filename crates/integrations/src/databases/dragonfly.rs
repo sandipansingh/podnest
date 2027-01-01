@@ -86,6 +86,15 @@ copy "$name"
 whole "/data/$name.rdb"
 "#;
 
+/// After `redis::READY`: Dragonfly says how many keys it has while it still loads them, but lets
+/// nobody read one.
+const READABLE: &str = r#"
+case "$(redis-cli -h 127.0.0.1 exists podnest 2>/dev/null)" in
+    0 | 1) ;;
+    *) exit 1 ;;
+esac
+"#;
+
 /// As in `redis.rs`: the start script puts the copy in place, after the server stopped without
 /// saving over it.
 const RESTORE: &str = r#"
@@ -199,7 +208,7 @@ impl DatabaseEngine for Dragonfly {
     }
 
     fn ready(&self, db: &DbSpec) -> ContainerCommand {
-        signed_in(redis::READY, db, &[])
+        signed_in(&[redis::READY, READABLE].concat(), db, &[])
     }
 
     fn dump(&self, db: &DbSpec) -> ContainerCommand {
@@ -277,6 +286,21 @@ mod tests {
         container.wait(&db);
         assert_eq!(ask(&["dbsize"]), "5001");
         assert_eq!(ask(&["hget", "cart", "item"]), "book");
+    }
+
+    #[test]
+    #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
+    fn it_is_not_ready_while_it_loads() {
+        let db = DbSpec { memory_mb: 1500, ..sample("v2.2.1") };
+        let password = db.password.expose();
+        let container = Container::start(&Dragonfly, &db);
+        container.ask(password, &["set", "k", "kept"]);
+        // It needs a second or more to load these.
+        assert_eq!(container.ask(password, &["debug", "populate", "2000000", "key", "100"]), "OK");
+        tests::docker(&["restart", "-t", "60", &container.name]);
+        container.wait(&db);
+        assert_eq!(container.ask(password, &["get", "k"]), "kept");
+        assert_eq!(container.ask(password, &["dbsize"]), "2000001");
     }
 
     #[test]

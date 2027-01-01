@@ -120,10 +120,14 @@ async fn collect(engine: &Engine, polls: BTreeMap<String, Poll>) -> Result<Vec<Q
 /// The code that a service follows. It holds the team, because not every team may reach the same
 /// addresses, and none may learn what another one can reach.
 fn place_of(follower: &Follower) -> Result<String> {
-    let Follower { team_id, source, .. } = follower;
+    let Follower { team_id, source, deploy_key, .. } = follower;
     let SourceSpec { connection_id, repo, branch, tag_pattern, .. } = source;
-    serde_json::to_string(&(team_id, source.kind, connection_id, repo, branch, tag_pattern))
-        .internal()
+    let place = (team_id, source.kind, connection_id, repo, branch, tag_pattern);
+    let place = serde_json::to_string(&place).internal()?;
+    Ok(match deploy_key {
+        Some(key) => format!("{place} {key}"),
+        None => place,
+    })
 }
 
 /// A name for the host, so that it does not get too many questions at once.

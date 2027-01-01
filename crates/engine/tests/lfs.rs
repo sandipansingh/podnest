@@ -610,7 +610,7 @@ async fn a_real_repository() {
     let parts: Vec<_> = given.split(' ').collect();
     let [url, commit, file, hash] = parts[..] else { panic!("four parts") };
     let into = tempfile::tempdir().unwrap();
-    let got = fetch(&url.into(), commit, into.path(), Reach::new(true), &[]).await.unwrap();
+    let got = fetch(&Secret::from(url), commit, into.path(), Reach::new(true), &[]).await.unwrap();
     println!("{:?}", got.notes);
     let content = fs::read(into.path().join(file)).unwrap();
     assert_eq!(hex::encode(Sha256::digest(content)), hash);

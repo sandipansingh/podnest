@@ -150,6 +150,16 @@ fn list<T: AsRef<str>>(names: &[T]) -> String {
     format!("{} and {end}", first.join(", "))
 }
 
+/// How `explain` ends before the reason.
+const INSTEAD: &str =
+    " missing in the project, so there may be an empty folder instead of the file. ";
+
+/// What `explain` put in front of a reason, and the reason.
+pub(crate) fn split(reason: &str) -> (&str, &str) {
+    let end = reason.find(INSTEAD).filter(|_| reason.starts_with("\"./"));
+    reason.split_at(end.map_or(0, |at| at + INSTEAD.len()))
+}
+
 /// Puts missing files in front of the reason why a service did not start, because they are the
 /// likely cause.
 pub(super) fn explain(version: &Version, error: Error) -> Error {
@@ -168,10 +178,7 @@ pub(super) fn explain(version: &Version, error: Error) -> Error {
         return error;
     }
     let (paths, are) = (list(&paths), if paths.len() > 1 { "are" } else { "is" });
-    Error::conflict(format!(
-        "{paths} {are} missing in the project, so there may be an empty folder instead of the file. \
-         {message}"
-    ))
+    Error::conflict(format!("{paths} {are}{INSTEAD}{message}"))
 }
 
 #[cfg(test)]

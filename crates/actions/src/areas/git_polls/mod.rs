@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, Risk, Target, Undo,
     areas::{
+        deploy_keys,
         environments::Place,
         services::{Found, SourceSpec},
     },
@@ -155,6 +156,8 @@ pub struct Follower {
     pub server_id: String,
     pub team_id: String,
     pub source: SourceSpec,
+    /// The public half. With another key, the host may answer something else.
+    pub deploy_key: Option<String>,
 }
 
 impl Follower {
@@ -173,7 +176,8 @@ impl Follower {
             return Ok(None);
         }
         let team_id = place.project.team_id;
-        Ok(source.map(|source| Self { server_id, team_id, source }))
+        let deploy_key = deploy_keys::of(db, service_id).await?.map(|key| key.public_key);
+        Ok(source.map(|source| Self { server_id, team_id, source, deploy_key }))
     }
 }
 

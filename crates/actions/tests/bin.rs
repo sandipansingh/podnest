@@ -354,7 +354,7 @@ async fn settings_with_its_id_in_the_name_go_too() {
         project(&cx, &team, "kept").await;
         // The areas save these: `<what>:<ID>`. In SQL, `_` would fit any letter.
         let names = |id: &str| {
-            ["login_gate:svc_", "log_export:svc_", "domain_check:dom_"].map(|k| format!("{k}{id}"))
+            ["login_gate:svc_", "log_export:svc_", "deploy_keys:svc_", "domain_check:dom_"].map(|k| format!("{k}{id}"))
         };
         for id in ["gone", "kept"] {
             sql(
@@ -377,7 +377,7 @@ async fn settings_with_its_id_in_the_name_go_too() {
         assert_eq!(empty_now(&cx).await.unwrap().removed.len(), 1);
         let left = settings::Entity::find().all(db.read()).await.unwrap();
         let left: Vec<_> = left.into_iter().map(|row| row.key).collect();
-        assert_eq!(left.len() as u64, before - 3, "{left:?}");
+        assert_eq!(left.len() as u64, before - 4, "{left:?}");
         assert!(kept.iter().all(|key| left.contains(key)), "{left:?}");
     })
     .await;

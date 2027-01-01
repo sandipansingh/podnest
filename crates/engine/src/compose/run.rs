@@ -75,6 +75,12 @@ pub(crate) async fn say(log: Option<&log::Writer>, text: impl AsRef<str>) {
     }
 }
 
+pub(crate) async fn say_of(log: Option<&log::Writer>, what: &str, part: &str) {
+    if let Some(log) = log {
+        log.say_of(what, part).await;
+    }
+}
+
 /// The services whose next container runs next to the one that visitors see.
 pub(super) type Beside = BTreeSet<String>;
 
@@ -95,6 +101,9 @@ pub(super) async fn apply(
     end: Instant,
     log: Option<&log::Writer>,
 ) -> Result<Beside> {
+    if let Some(log) = log {
+        log.is_about(version.project.services.keys().cloned());
+    }
     let applied = change(engine, found, version, mode, end, log).await;
     applied.map_err(|error| explain(version, error))
 }
@@ -188,7 +197,7 @@ async fn change(
         for (name, after) in &plan.after {
             wait_for(&*host, (found, &beside), version, name, *after, end).await?;
         }
-        say(log, format!("Starting {}", plan.name)).await;
+        say_of(log, "Starting", &plan.name).await;
         host.start(&plan.spec).await.map_err(|error| about(&plan.name, error))?;
     }
     Ok(beside)
@@ -271,7 +280,7 @@ pub(crate) async fn remove(
             std::mem::swap(&mut now, &mut later);
         }
         for (name, _) in &now {
-            say(log, format!("Stopping {}", name.split_once('-').map_or(&**name, |n| n.1))).await;
+            say_of(log, "Stopping", name.split_once('-').map_or(&**name, |n| n.1)).await;
         }
         let gone = now.iter().map(async |(name, _)| {
             match host.stop(name, Duration::from_secs(STOP_SECONDS.into())).await {
@@ -475,7 +484,14 @@ async fn page(
             sleep(LOOK_EVERY).await;
             continue;
         }
-        return Err(Error::conflict(problem(web, &seen?, seconds)));
+        return Err(match (seen, host.state(&container).await?) {
+            (Ok(seen), _) => Error::conflict(problem(web, &seen, seconds)),
+            // Nobody can be asked beside a container that is down between two crashes.
+            (Err(_), Some(state)) if !state.running => {
+                about(name, explain_crash(host, &state, version.settings.memory_mb).await)
+            }
+            (Err(error), _) => about(name, error),
+        });
     }
 }
 

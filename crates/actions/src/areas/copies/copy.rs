@@ -26,7 +26,7 @@ use crate::{
     areas::{
         compose::{Content, Project, StackSettings},
         databases::{APPLY, password_place},
-        deploy_waits,
+        deploy_keys, deploy_waits,
         env_vars::{open, place},
         gate, notes, ports,
         services::{free_slug, open_dockerfile, seal_dockerfile},
@@ -252,6 +252,7 @@ impl Copy {
         gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
         site_rules::copy(cx, tx, &old.id, id).await?;
         deploy_waits::copy(tx, &old.id, id).await?;
+        deploy_keys::copy(cx, tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
         if let Some(scope) = self.scopes.last_mut() {
             scope.own = own;

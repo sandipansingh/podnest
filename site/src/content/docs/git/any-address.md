@@ -3,10 +3,11 @@ title: Any Git address
 description: Deploy from a Git server that has no page of its own here.
 ---
 
-Public repositories work with just the address. It starts with `https://`, `http://`, `ssh://` or
-`git@`. You cannot add your own SSH key yet, so use an HTTPS address for a private repository.
+Public repositories work with just the address that starts with `https://` or `http://`. A private
+one needs a [deploy key](/docs/git/deploy-keys/) or a connection. An address that starts with `ssh://`
+or `git@` always needs a deploy key.
 
-## Private repository
+## Private repository with a password or token
 
 Open **Connections**, choose **New connection**, pick **Any Git address**.
 

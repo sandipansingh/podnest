@@ -18,7 +18,7 @@ use podnest_actions::{
     },
     run,
 };
-use podnest_core::{OrInternal, Result, Secret};
+use podnest_core::{OrInternal, Result};
 use podnest_db::{
     entities::{connections, deploys, sources},
     kinds::DeployTrigger,
@@ -29,7 +29,7 @@ use podnest_integrations::{git::GitHost, network::Reach};
 
 use crate::{
     Engine,
-    build::{Commit, differ, history as commits_until, newest, says_skip},
+    build::{Commit, Repository, differ, history as commits_until, newest, says_skip},
     deploy::source::{address, fitting_tags, followed, no_tag, reach},
     work::{Every, Handler},
 };
@@ -150,7 +150,7 @@ async fn to_deploy(
     engine: &Engine,
     found: &Found,
     source: &SourceSpec,
-    url: &Secret,
+    url: &Repository,
     (newest, push, history): (Commit, &PushJob, &History),
     reach: Reach,
 ) -> Result<Option<Commit>> {
