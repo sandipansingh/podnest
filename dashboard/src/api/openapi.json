@@ -7404,6 +7404,21 @@
         ],
         "type": "object"
       },
+      "ImageTags": {
+        "properties": {
+          "tags": {
+            "description": "`latest` first, then by the numbers in the names, at most 5,000",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags"
+        ],
+        "type": "object"
+      },
       "ImageUpdateMode": {
         "enum": [
           "off",
@@ -19443,6 +19458,24 @@
         ],
         "type": "object"
       },
+      "Tested": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why it does not work",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "Timeline": {
         "properties": {
           "alerts": {
@@ -24814,6 +24847,42 @@
         "summary": "Branches of a repository, asked from the host itself"
       }
     },
+    "/connections/{id}/image-tags": {
+      "get": {
+        "operationId": "list_image_tags",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With or without a version, such as `ghcr.io/acme/shop`.",
+            "in": "query",
+            "name": "image",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageTags"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Versions of an image, asked from the registry of a connection"
+      }
+    },
     "/connections/{id}/repos": {
       "get": {
         "operationId": "list_repos",
@@ -24867,6 +24936,34 @@
           }
         },
         "summary": "What a cloud rents out, and the prices"
+      }
+    },
+    "/connections/{id}/test": {
+      "get": {
+        "description": "It asks the provider something harmless, such as for the list of repositories. Secret stores and\nlog services cannot be tried this way.",
+        "operationId": "test_connection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tested"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Try a connection now"
       }
     },
     "/crons": {

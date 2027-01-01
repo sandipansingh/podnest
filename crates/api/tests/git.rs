@@ -47,6 +47,16 @@ static KEY: LazyLock<String> = LazyLock::new(|| {
 
 /// Saves a connection without the action, because that refuses the address of this machine.
 async fn connect(web: &Web, team: &Team, provider: &str, settings: Value) -> String {
+    connect_as(web, team, ConnectionKind::Git, provider, settings).await
+}
+
+async fn connect_as(
+    web: &Web,
+    team: &Team,
+    kind: ConnectionKind,
+    provider: &str,
+    settings: Value,
+) -> String {
     podnest_integrations::network::allow_this_machine();
     let id = new_id("con");
     let place = format!("connections:{id}");
@@ -54,7 +64,7 @@ async fn connect(web: &Web, team: &Team, provider: &str, settings: Value) -> Str
     let row = connections::ActiveModel {
         id: Set(id.clone()),
         team_id: Set(team.id.clone()),
-        kind: Set(ConnectionKind::Git),
+        kind: Set(kind),
         provider: Set(provider.into()),
         name: Set(provider.into()),
         settings_sealed: Set(sealed.into()),
@@ -450,6 +460,70 @@ async fn a_connection_says_whether_its_host_accepts_it() {
                 "{code}"
             );
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_connection_can_be_tried() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let owner = web.session(&team.owner).await;
+        let settings = json!({ "url": host.uri(), "token": "hunter2" });
+        let id = connect(&web, &team, "gitlab", settings).await;
+        let test = format!("GET /connections/{id}/test");
+        for (code, ok, status) in [(200, true, "ok"), (401, false, "failing")] {
+            host.reset().await;
+            let answer = ResponseTemplate::new(code).set_body_json(json!([]));
+            Mock::given(method("GET")).respond_with(answer).mount(&host).await;
+            let tested = web.call(&owner, &test, Value::Null).await.is(200);
+            assert_eq!(tested["ok"], ok);
+            assert_eq!(tested["problem"].as_str().is_some(), !ok, "{tested}");
+            assert!(!tested.to_string().contains("hunter2"), "{tested}");
+            assert_eq!(state_of_connection(&web, &owner, &id).await.0, json!(status));
+        }
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &test, Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_registry_lists_the_versions_of_an_image() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let owner = web.session(&team.owner).await;
+        let (address, name) = (host.address().to_string(), "dana");
+        let settings = json!({ "address": address, "username": name, "password": "hunter2" });
+        let id = connect_as(&web, &team, ConnectionKind::Registry, "plain", settings).await;
+        let ask = ResponseTemplate::new(401).insert_header("www-authenticate", "Basic realm=x");
+        let good = || header("authorization", "Basic ZGFuYTpodW50ZXIy");
+        Mock::given(path("/v2/acme/shop/tags/list"))
+            .and(good())
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "tags": ["1.9", "1.10"] })),
+            )
+            .mount(&host)
+            .await;
+        Mock::given(path("/v2/"))
+            .and(good())
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&host)
+            .await;
+        Mock::given(method("GET")).respond_with(ask).mount(&host).await;
+        let tags = format!("GET /connections/{id}/image-tags?image={address}/acme/shop:1.9");
+        let found = web.call(&owner, &tags, Value::Null).await.is(200);
+        assert_eq!(found, json!({ "tags": ["1.10", "1.9"] }));
+        let tags = format!("GET /connections/{id}/image-tags?image=ghcr.io/acme/shop");
+        web.call(&owner, &tags, Value::Null).await.fails(400, "invalid");
+        let tested =
+            web.call(&owner, &format!("GET /connections/{id}/test"), Value::Null).await.is(200);
+        assert_eq!(tested["ok"], true, "{tested}");
     })
     .await;
 }

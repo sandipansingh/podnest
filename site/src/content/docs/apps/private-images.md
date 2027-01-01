@@ -16,11 +16,13 @@ choose Docker Hub, GitHub, GitLab, Amazon ECR, Google Cloud, Azure or **Other re
 fields and save.
 
 Give the registry a token that can only read images. Podnest does not try the login when you save it.
+Choose **Test** next to the connection to see whether the registry accepts it.
 
 ## For an app that runs a ready image
 
 When you create the app, or in its **Settings**, choose the connection under **Download it with**,
-below the field **Image**. Then deploy.
+below the field **Image**. **Choose a version** lists the versions that the registry has of the image you
+typed. Then deploy.
 
 Podnest sends the login only to the registry of the connection. An image from another registry is
 refused.

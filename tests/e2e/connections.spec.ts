@@ -36,6 +36,17 @@ test('an account is saved, changed, deleted and brought back, and its token stay
   await expect(page.getByText('Our Gitea', { exact: true })).toBeVisible()
   await expect(page.getByText('Not used yet')).toBeVisible()
 
+  // The provider is not asked for real here.
+  const problem = 'Gitea does not accept the token.'
+  await page.route(/\/connections\/[^/]+\/test$/, (route) =>
+    route.fulfill({ json: { ok: false, problem } }),
+  )
+  await page.getByRole('button', { name: 'Test Our Gitea' }).click()
+  const tested = page.getByRole('dialog', { name: 'Test Our Gitea' })
+  await expect(tested.getByText('Does not work')).toBeVisible()
+  await expect(tested.getByText(problem)).toBeVisible()
+  await tested.getByRole('button', { name: 'Close' }).last().click()
+
   // A saved token must not be sent to a new address.
   await page.getByRole('button', { name: 'Change Our Gitea' }).click()
   await expect(webhook).toHaveText(shown!)
