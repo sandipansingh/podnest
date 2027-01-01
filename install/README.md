@@ -79,6 +79,10 @@ A new Caddy version is only installed with `update --with-caddy`, because it pau
 `podnest-firewall` sets rules in the iptables table `mangle`, in chains of its own named `PODNEST-*`. They only
 look at packets from the networks of apps and builds, so they cannot get in the way of SSH.
 
+One more rule, `podnest-size`, counts for all containers. Where the server's network card takes packets of less
+than 1500 bytes, as in some clouds and behind a VPN, it makes the packets of new connections fit. Without it,
+large downloads in a container can hang. It changes nothing on other servers.
+
 | From an app to | First team | Other teams, previews and builds |
 |---|---|---|
 | The internet, and sites on this server | yes | yes |

@@ -10,7 +10,7 @@
 #   podnest-firewall remove           removes them, and the units that put them back. Only when no
 #                                     hosted apps are left
 #
-# It only looks at packets that come in from the networks of apps. engine names their bridges:
+# What it blocks are only packets that come in from the networks of apps. engine names their bridges:
 # podnest-x*: may reach the internet. podnest-l*: also the private network (see network.rs in engine).
 # So the rules cannot get in the way of SSH, or of any other program or container. Only after "swarm"
 # they count for every stack on a Docker Swarm, because Docker has one bridge for all of them.
@@ -93,6 +93,15 @@ set_hooks() {
     hook INPUT "$bridge" PODNEST-HOST
   done
 }
+# Containers think that every packet may have 1500 bytes. In many clouds and behind a VPN the server's
+# network card takes less, and then large answers from the internet are lost without a word. With this,
+# a new connection of any container says what really fits. It changes nothing where 1500 bytes fit.
+size="FORWARD -p tcp -m tcp --tcp-flags SYN,RST SYN -m comment --comment podnest-size -j TCPMSS --clamp-mss-to-pmtu"
+set_size() {
+  # shellcheck disable=SC2086
+  tables -C $size >/dev/null 2>&1 || tables -A $size ||
+    echo "This server cannot make packets smaller where its network needs it. All other rules are set." >&2
+}
 has_ip6() { ip6tables -w 10 -t mangle -S >/dev/null 2>&1; }
 hooks() { tables -S | sed -n "s/^-A \(\(FORWARD\|INPUT\) -i .* -j PODNEST-\(OUT\|HOST\)\)\$/\1/p"; }
 
@@ -134,6 +143,8 @@ case ${1:-set} in
     # All at once, and only our own chains, so there is no moment without rules.
     rules | iptables-restore -w 10 --noflush
     ip=iptables; set_hooks
+    # By itself, so that a kernel without it still gets all that protects the server.
+    set_size
     if has_ip6; then
       rules6 | ip6tables-restore -w 10 --noflush
       ip=ip6tables; set_hooks
@@ -148,6 +159,9 @@ case ${1:-set} in
       rm -f "$units"/podnest-firewall.path "$units"/podnest-firewall.timer "$units"/podnest-firewall.service
       systemctl daemon-reload
     fi
+    ip=iptables
+    # shellcheck disable=SC2086
+    tables -D $size 2>/dev/null || true
     for ip in iptables ip6tables; do
       [ $ip = iptables ] || has_ip6 || continue
       hooks | while read -r line; do

@@ -166,6 +166,20 @@ check "but nothing else on it" no from pn-app-other 10.50.0.2:9000
 check "nonsense in the file does no harm" is "$(iptables -t mangle -S | grep -c -e 127.0.0.53 -e 1.2.3.4)" 0
 "$firewall"
 
+echo "== a network card that takes smaller packets"
+# As in many clouds and behind a VPN. Larger packets from outside are lost, and nobody is told.
+head -c 300000 /dev/zero >"$work/big"
+ip link set pn-lan0 mtu 1400; ip -n pn-lan link set e0 gso_max_segs 1
+big() { docker exec pn-app-first wget -q -T 4 -O /dev/null http://10.50.0.2:9000/big; }
+size() { iptables -t mangle -S FORWARD | grep -- '-j TCPMSS' | sed 's/^-A //'; }
+# shellcheck disable=SC2046
+iptables -t mangle -D FORWARD $(size | cut -d' ' -f2-)
+check "without the rule a large answer never arrives" no big
+"$firewall"
+check "with it, it does" big
+check "the rule is there once" is "$(size | wc -l)" 1
+ip link set pn-lan0 mtu 1500; ip -n pn-lan link set e0 gso_max_segs 65535
+
 echo "== IPv6"
 # Only the rules: many test machines have no IPv6 at all.
 rules6=$(ip6tables -t mangle -S)
@@ -180,7 +194,7 @@ mkdir "$work/bin" "$work/units"; cp "$(dirname "$firewall")"/podnest-firewall.* 
 printf '#!/bin/sh\necho "$*" >>%s\n' "$work/systemctl" >"$work/bin/systemctl"; chmod +x "$work/bin/systemctl"
 check "removes the rules" env PATH="$work/bin:$PATH" "$firewall" remove
 check "and what would put them back" is "$(ls "$work/units"; grep -c "disable --now.* podnest-firewall.timer" "$work/systemctl")" 1
-check "nothing is left" is "$(for ip in iptables ip6tables; do $ip -t mangle -S; done | grep -c PODNEST)" 0
+check "nothing is left" is "$(for ip in iptables ip6tables; do $ip -t mangle -S; done | grep -ci PODNEST)" 0
 check "rules of others stay" iptables -t mangle -D INPUT -s 203.0.113.9 -j ACCEPT
 check "removing nothing is fine" "$firewall" remove
 
