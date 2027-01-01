@@ -8,6 +8,7 @@ import { Tile } from '../../ui/Tile'
 import { useRefresh } from './data'
 import { Time } from './parts'
 import { Trail } from './tabs'
+import { waitsFor } from './words'
 
 export default function Bin() {
   const bin = api.useQuery('get', '/bin', { params: { query: { limit: 100 } } })
@@ -49,11 +50,12 @@ function Mark({ kind, name }: { kind: string; name: string }) {
 const COLUMNS: Column<BinItem>[] = [
   {
     title: 'Name',
-    cell: ({ kind, name, purged_at }) => (
+    cell: ({ kind, name, purged_at, first }) => (
       <span className="flex items-center gap-3">
         <Mark kind={kind} name={name} />
         <span className="min-w-0">
           {name}
+          {first && <span className="block font-normal text-muted">{waitsFor(first)}</span>}
           <span className="block font-normal text-muted md:hidden">
             Gone <Time at={purged_at} />
           </span>
@@ -74,17 +76,23 @@ function Items({ items }: { items: BinItem[] }) {
       await refresh()
     },
   })
-  const buttons = (item: BinItem) => (
-    <Button
-      look="plain"
-      aria-label={`Restore ${item.name}`}
-      disabled={restore.isPending}
-      onClick={() => restore.mutate({ params: { path: { id: item.id } } })}
-    >
-      <RotateCcw size={16} />
-      Restore
-    </Button>
-  )
+  const buttons = (item: BinItem) => {
+    const { first } = item
+    // Without a name, this person may not restore it.
+    if (first && !first.name) return null
+    const { id, name } = first ?? item
+    return (
+      <Button
+        look="plain"
+        aria-label={first ? `Restore ${name} first, for ${item.name}` : `Restore ${name}`}
+        disabled={restore.isPending}
+        onClick={() => restore.mutate({ params: { path: { id } } })}
+      >
+        <RotateCcw size={16} />
+        {first ? `Restore ${name} first` : 'Restore'}
+      </Button>
+    )
+  }
   return (
     <>
       <Problem error={restore.error} />
