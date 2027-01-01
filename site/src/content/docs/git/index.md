@@ -20,7 +20,10 @@ In **New app**, enter the address, or `owner/name` for GitHub.
 
 ## Private repository
 
-Connect the host once, then pick the repository:
+For a single repository, a [deploy key](/docs/git/deploy-keys/) is enough. It works with every Git host
+that offers SSH.
+
+For more, connect the host once, then pick the repository:
 
 | Host | Page |
 |---|---|
@@ -89,7 +92,7 @@ projects from Git. There is nothing to switch on. It was tried with Gitea, not w
 - If a file is missing, the deploy fails and the site stays. To deploy without some files, name them
   under `lfs.fetchexclude` in `.lfsconfig`.
 - Each deploy loads the files again, which counts for your Git host's limits.
-- Over SSH, only public LFS files come. Use the `https://` address with a token.
+- With a deploy key, only public LFS files come. Use the `https://` address with a token.
 - An app with such files is built on your server, not with **Build on GitHub**.
 
 ## Things to know

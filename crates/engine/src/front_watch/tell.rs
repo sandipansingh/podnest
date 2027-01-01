@@ -1,6 +1,6 @@
 //! What a team reads about the Caddy of its server.
 
-use podnest_actions::{LOCAL_SERVER, areas::notifications, instance_team};
+use podnest_actions::{LOCAL_SERVER, instance_team};
 use podnest_core::{Result, new_id};
 use podnest_db::{
     WriteTx,
@@ -10,7 +10,7 @@ use podnest_db::{
 };
 use podnest_integrations::notifications::{Level, Notice};
 
-use crate::{Engine, repair::tell as repair};
+use crate::{Engine, monitoring::trouble::tell, repair::tell as repair};
 
 /// Also the rule of its alert.
 pub const DOWN: &str = "server.front_down";
@@ -103,14 +103,27 @@ pub async fn open(engine: &Engine, server: &servers::Model, notice: &Notice) -> 
     })
     .exec_without_returning(&*tx)
     .await?;
-    notifications::send(&tx, &*cx.clock, &team_id, notice).await?;
+    say(engine, &tx, &team_id, server, notice).await?;
     tx.commit().await
+}
+
+/// With a link to the server.
+async fn say(
+    engine: &Engine,
+    tx: &WriteTx,
+    team_id: &str,
+    server: &servers::Model,
+    notice: &Notice,
+) -> Result<()> {
+    let dashboard = engine.config.dashboard_domain.as_deref();
+    let about = (None, Some(&*server.id));
+    tell(tx, &*engine.cx.clock, dashboard, team_id, about, notice).await
 }
 
 pub async fn send(engine: &Engine, server: &servers::Model, notice: &Notice) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     let team_id = team_of(&tx, server).await?;
-    notifications::send(&tx, &*engine.cx.clock, &team_id, notice).await?;
+    say(engine, &tx, &team_id, server, notice).await?;
     tx.commit().await
 }
 

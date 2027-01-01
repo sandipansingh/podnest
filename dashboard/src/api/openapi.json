@@ -2053,6 +2053,35 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_NewDeployKey": {
+        "allOf": [
+          {
+            "properties": {
+              "public_key": {
+                "description": "The line to add at the Git host",
+                "type": "string"
+              }
+            },
+            "required": [
+              "public_key"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_OldLogsState": {
         "allOf": [
           {
@@ -3843,6 +3872,29 @@
           "id",
           "name"
         ],
+        "type": "object"
+      },
+      "DeployKeyState": {
+        "properties": {
+          "cannot": {
+            "description": "Why this service cannot have a deploy key. Empty if it can",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ShownDeployKey",
+                "description": "Empty if there is none yet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "DeployState": {
@@ -8425,6 +8477,18 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "NewDeployKey": {
+        "properties": {
+          "public_key": {
+            "description": "The line to add at the Git host",
+            "type": "string"
+          }
+        },
+        "required": [
+          "public_key"
         ],
         "type": "object"
       },
@@ -16236,6 +16300,45 @@
         "required": [
           "compose",
           "files"
+        ],
+        "type": "object"
+      },
+      "ShownDeployKey": {
+        "properties": {
+          "fingerprint": {
+            "description": "Such as `SHA256:…`, as many Git hosts show it",
+            "type": "string"
+          },
+          "fits": {
+            "description": "Whether the service has this address now. If not, it needs a new key",
+            "type": "boolean"
+          },
+          "made_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "public_key": {
+            "description": "The line to add at the Git host. The private half is never shown",
+            "type": "string"
+          },
+          "repo": {
+            "description": "The only address it is used for",
+            "type": "string"
+          },
+          "server_fingerprint": {
+            "description": "The fingerprint of the Git server's own key, remembered at the first connection. Empty\nbefore that",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "public_key",
+          "fingerprint",
+          "repo",
+          "fits",
+          "made_at"
         ],
         "type": "object"
       },
@@ -34970,6 +35073,278 @@
         },
         "summary": "Delete a deploy hook. Its address stops working at once",
         "x-podnest-action": "deploy_hooks.delete",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/deploy-key": {
+      "delete": {
+        "description": "Remove it at the Git host too. Only then it opens nothing any more.",
+        "operationId": "delete_deploy_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Remove the deploy key of a service",
+        "x-podnest-action": "deploy_keys.delete",
+        "x-podnest-permission": "services.update"
+      },
+      "get": {
+        "operationId": "read_deploy_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployKeyState"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The public half of the deploy key of a service, and which server it is for"
+      },
+      "post": {
+        "description": "Add the public key at the Git host, for this one repository and only for reading. Podnest keeps\nthe private half sealed.",
+        "operationId": "create_deploy_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_NewDeployKey"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make a deploy key for the SSH address that a service has now",
+        "x-podnest-action": "deploy_keys.create",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/deploy-key/forget-server": {
+      "post": {
+        "description": "For a server that was set up again. Ask whoever runs it first: somebody between it and Podnest\ncould show another key too.",
+        "operationId": "forget_git_server_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Accept the key that the Git server shows next",
+        "x-podnest-action": "deploy_keys.forget_host",
         "x-podnest-permission": "services.update"
       }
     },

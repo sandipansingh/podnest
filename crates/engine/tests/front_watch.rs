@@ -28,7 +28,8 @@ const BACK: &str = "server.front_back";
 
 /// A small install whose Caddy has the restart rule of a real one.
 async fn world() -> World {
-    let world = World::new().await;
+    let mut world = World::new().await;
+    world.has_dashboard();
     docker(&["update", "--restart", "unless-stopped", &world.caddy()]);
     world.wants(serde_json::json!(["server.*"])).await;
     world
@@ -134,8 +135,10 @@ fn a_taken_port_is_named_and_caddy_starts_when_it_is_free() {
             look_after(&world, 30).await;
         }
         assert_eq!((told(&world).await, open_alerts(&world).await), ([0, 1, 0], 1));
-        let text = world.told_of(DOWN).await[0]["text"].to_string();
+        let told_down = world.told_of(DOWN).await.remove(0);
+        let text = told_down["text"].to_string();
         assert!(text.contains(&format!("port {port}")), "{text}");
+        assert_eq!(told_down["url"], "https://podnest.test/servers/srv_local");
 
         drop(other);
         // It waits longer after each try, and at most an hour.

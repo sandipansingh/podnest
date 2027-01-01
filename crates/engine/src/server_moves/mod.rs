@@ -114,8 +114,8 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
             Ok(())
         }
         Err(error) => {
-            let reason = log.hide(&error.public_message());
-            log.say(&format!("It stays on {old}: {reason}")).await;
+            let reason = log.hide_in_reason(&error.public_message());
+            log.say_hidden(&format!("It stays on {}: {reason}", log.hide(&old))).await;
             if let Err(error) = clean_up(engine, &row, &to).await {
                 tracing::warn!("{live} was not cleaned up on {to}: {error}");
             }

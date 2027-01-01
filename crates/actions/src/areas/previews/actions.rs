@@ -26,6 +26,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         compose::StackSettings,
+        deploy_keys,
         deploys::{CreateDeploy, RUNNING, deploy_group, switch_group},
         env_vars, gate,
         git::{PushJob, enqueue},
@@ -813,6 +814,10 @@ async fn follow(
     source.branch = Set(Some(branch.to_owned()));
     source.tag_pattern = Set(None);
     sources::Entity::insert(source).exec_without_returning(&**tx).await?;
+    // The code of a fork is somebody else's repository.
+    if !details.from_fork {
+        deploy_keys::copy(cx, tx, &from.id, &copy.service.id).await?;
+    }
 
     copy_vars(cx, tx, original, details).await?;
     Ok(grows)

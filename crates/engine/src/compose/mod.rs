@@ -8,7 +8,7 @@
 
 mod database;
 pub(crate) mod files;
-mod missing;
+pub(crate) mod missing;
 mod plan;
 mod prepare;
 mod repair;
@@ -60,7 +60,7 @@ pub(crate) use plan::{MADE_FROM, Planned, container_name, is_beside, plan};
 pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
-pub(crate) use run::{Mode, about, containers, problem, remove, say};
+pub(crate) use run::{Mode, about, containers, problem, remove, say, say_of};
 pub(crate) use sites::{addresses, own_domains, wrong_page};
 pub use state::routes;
 pub(crate) use state::state as part_state;
@@ -323,8 +323,8 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_
             Ok(())
         }
         Err(error) => {
-            let reason = log.hide(&error.public_message());
-            log.say(&format!("It could not go live again: {reason}")).await;
+            let reason = log.hide_in_reason(&error.public_message());
+            log.say_hidden(&format!("It could not go live again: {reason}")).await;
             bring_back(engine, &row.service_id).await;
             Err(if matches!(error, Error::Internal(_)) { error } else { Error::conflict(reason) })
         }
@@ -362,8 +362,8 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
     .await;
     let result = match result {
         Err(error) if !matches!(error, Error::Internal(_)) => {
-            let reason = log.hide(&error.public_message());
-            log.say(&reason).await;
+            let reason = log.hide_in_reason(&error.public_message());
+            log.say_hidden(&reason).await;
             Err(Error::conflict(reason))
         }
         result => result,

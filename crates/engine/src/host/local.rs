@@ -1048,7 +1048,17 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
         serveraddress: Some(login.registry.clone()),
         ..Default::default()
     });
-    let progress = docker.create_image(Some(options), None, login).try_for_each(async |_| Ok(()));
+    let progress = async {
+        let mut tries = registry::Tries::default();
+        loop {
+            let steps = docker.create_image(Some(options.clone()), None, login.clone());
+            let result = steps.try_for_each(async |_| Ok(())).await;
+            match &result {
+                Err(error) if tries.again(Some(image), &message(error)).await => {}
+                _ => break result,
+            }
+        }
+    };
     let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
         return Err(refused(image, "could not be downloaded within 30 minutes."));
     };

@@ -319,7 +319,8 @@ fn a_changed_address_is_compared_with_dns() {
 #[test]
 fn an_app_that_keeps_crashing_is_reported_once() {
     run(async {
-        let world = World::new().await;
+        let mut world = World::new().await;
+        world.has_dashboard();
         target(&world).await;
         let app = world.app("shop").await;
         world.hears_only_about(&app.id).await;
@@ -357,6 +358,11 @@ fn an_app_that_keeps_crashing_is_reported_once() {
         let told = told(&world).await;
         assert_eq!(told.len(), 2, "{told:?}");
         assert_eq!(told[1]["event"], "app.recovered");
+        for told in &told {
+            let facts = told["facts"].as_array().unwrap();
+            assert_eq!(json!(facts[..2]), World::place());
+            assert_eq!(told["url"], app.page().await);
+        }
     });
 }
 
