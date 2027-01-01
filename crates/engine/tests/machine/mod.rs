@@ -8,6 +8,10 @@ use std::{net::TcpListener, path::Path, process::Command, sync::OnceLock, time::
 
 use podnest_core::{Config, Secret, new_id};
 use podnest_engine::servers::{Login, Places, SshHost, first_contact};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+};
 
 pub const IMAGE: &str = "busybox:1.37";
 pub const CADDY: &str = "caddy:2.11.9-alpine";
@@ -58,6 +62,45 @@ impl Elsewhere {
 /// The Docker of the stand-in machine.
 pub fn there(args: &[&str]) -> Result<String, String> {
     try_run(Command::new("docker").arg("-H").arg(format!("unix://{}", second_docker())).args(args))
+}
+
+/// Makes a socket that leads to the Docker of the stand-in machine, and changes only what that says
+/// about the processor.
+fn lie_about_the_processor(socket: &Path) {
+    let names = [&b"\"Arch\":\"amd64\""[..], b"\"Arch\":\"arm64\""];
+    let listener = UnixListener::bind(socket).unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut from, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut to = UnixStream::connect(second_docker()).await?;
+                let (mut asks, mut answers) = from.split();
+                let (mut says, mut hears) = to.split();
+                let back = async {
+                    let mut part = vec![0; 64 * 1024];
+                    loop {
+                        let size = says.read(&mut part).await?;
+                        if size == 0 {
+                            return answers.shutdown().await;
+                        }
+                        let part = &mut part[..size];
+                        for at in 0..size {
+                            let is = |name: &&&[u8]| part[at..].starts_with(name);
+                            if let Some(name) = names.iter().position(|name| is(&name)) {
+                                part[at..at + names[0].len()].copy_from_slice(names[1 - name]);
+                                break;
+                            }
+                        }
+                        answers.write_all(part).await?;
+                    }
+                };
+                let there = async {
+                    tokio::io::copy(&mut asks, &mut hears).await?;
+                    hears.shutdown().await
+                };
+                tokio::try_join!(back, there)
+            });
+        }
+    });
 }
 
 pub fn config() -> Config {
@@ -121,12 +164,24 @@ impl Machine {
         Self::with_places_and(folder, &[]).await
     }
 
+    /// The same, but its Docker says that the machine has another kind of processor.
+    pub async fn with_another_processor(folder: &Path) -> (Self, Places) {
+        let socket = folder.join("other.sock");
+        lie_about_the_processor(&socket);
+        Self::make(folder, socket.to_str().unwrap(), &[]).await
+    }
+
     /// The same with more volumes, such as the disk of its Docker.
     pub async fn with_places_and(folder: &Path, more: &[String]) -> (Self, Places) {
+        Self::make(folder, &second_docker(), more).await
+    }
+
+    async fn make(folder: &Path, socket: &str, more: &[String]) -> (Self, Places) {
         // The folder has the same path there. Its Docker runs on this computer, so a socket that a
         // container makes appears here.
         let shared = format!("{0}:{0}", folder.display());
-        let machine = Machine::start_with(&[], &[&[shared], more].concat()).await;
+        let volumes = [&[shared], more].concat();
+        let machine = Machine::start_at("127.0.0.1", socket, &[], &volumes).await;
         // Its Docker may be shared with other tests, so the names and ports are its own.
         let place = |name: &str| folder.join(name).to_str().unwrap().to_owned();
         let places = Places {

@@ -109,7 +109,23 @@ impl Second {
     /// Adds it and has it checked, all through the queue like a person does.
     async fn join(world: &mut World, user: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let (machine, mut places) = Machine::with_places(folder.path()).await;
+        let machine = Machine::with_places(folder.path()).await;
+        Self::join_as(world, user, folder, machine).await
+    }
+
+    /// The same with a server that has another kind of processor.
+    async fn join_another_kind(world: &mut World) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let machine = Machine::with_another_processor(folder.path()).await;
+        Self::join_as(world, "root", folder, machine).await
+    }
+
+    async fn join_as(
+        world: &mut World,
+        user: &str,
+        folder: tempfile::TempDir,
+        (machine, mut places): (Machine, Places),
+    ) -> Self {
         let web = Web::start().await;
         places.web.clone_from(&web.address);
         world.restart_with(places.clone());
@@ -360,6 +376,59 @@ chmod +x /usr/bin/buildctl"#;
         assert!(log.iter().any(|line| line.contains("Second builds this version")), "{log:?}");
         assert_eq!(runs(&format!("{id}-web")), Some(true));
     }));
+}
+
+#[test]
+fn an_app_is_built_for_the_processor_of_its_server() {
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join_another_kind(&mut world).await;
+        let app = world.app("shop").await;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&app.id).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.server_id = Set(second.id.clone());
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        // What Podnest's own server builds would not start there, so it builds its apps itself.
+        app.push_text("version one");
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        let log = world.log(&one.id).await;
+        assert!(log.iter().any(|line| line.contains("Second builds this version")), "{log:?}");
+
+        may(&world, &second.id, &["run"]).await;
+        app.push_text("version two");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Failed);
+        let reason = two.reason.unwrap();
+        assert!(reason.contains("so what is built here would not start there"), "{reason}");
+        assert!(reason.contains("ARM (arm64)") && reason.contains("Intel or AMD"), "{reason}");
+        assert!(runs_there(&one.id));
+    });
+}
+
+#[test]
+fn nothing_moves_to_another_kind_of_processor() {
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join_another_kind(&mut world).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        let (database, name) = postgres(&world).await;
+        let started = |name: &str| docker(&["inspect", "-f", "{{.State.StartedAt}}", name]);
+        let before = (started(&one.id), started(&name));
+        for (id, hint) in [(&app.id, "would not start there"), (&database, "restore a backup")] {
+            let error = moved(&world, id, &second.id).await.unwrap_err();
+            assert!(error.contains("different kinds of processors"), "{error}");
+            assert!(error.contains(hint), "{error}");
+        }
+        assert_eq!(server_of(&world, &app).await, LOCAL_SERVER);
+        assert_eq!((started(&one.id), started(&name)), before, "nothing was stopped");
+        docker(&["rm", "-fv", &name]);
+    });
 }
 
 #[test]
