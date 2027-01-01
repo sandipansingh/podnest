@@ -16,7 +16,11 @@ use super::{
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{compose::page_addresses, domains::ACTIVE, services::{Found, free_domain}},
+    areas::{
+        compose::page_addresses,
+        domains::ACTIVE,
+        services::{Found, free_domain},
+    },
     register_action,
 };
 
