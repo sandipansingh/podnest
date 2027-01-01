@@ -7,6 +7,7 @@ import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
+import { DeployKey } from '../deploy-keys/DeployKey'
 import { GitPoll } from '../git-polls/GitPoll'
 import { GitFields } from '../projects/AppFields'
 import { BaseImages } from '../projects/RegistryChoice'
@@ -52,6 +53,7 @@ export default function Settings({ service, project }: Props) {
   const saved = JSON.stringify([service.name, service.source, chosen])
   return (
     <>
+      <DeployKey service={service} project={project} />
       <SettingsForm
         key={saved}
         service={service}

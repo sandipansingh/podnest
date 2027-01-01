@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useMutation, type UseQueryResult } from '@tanstack/react-query'
-import { Check, ChevronRight, GitBranch, Rocket } from 'lucide-react'
+import { Check, ChevronRight, GitBranch, KeyRound, Rocket } from 'lucide-react'
 import { type SubmitEvent, useState } from 'react'
 import { useCan } from '../../api/access'
 import { ApiError, api, client } from '../../api/client'
@@ -9,6 +9,7 @@ import { Button, buttonLook, Empty, Field, Load, Panel, Problem, Screen } from '
 import { Select, TextArea } from '../../ui/fields'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
+import { KeyComesNext } from '../deploy-keys/DeployKey'
 import { DropFiles, type Ready } from '../deploys/DropFiles'
 import type { Picked } from '../deploys/pack'
 import { sendFiles } from '../deploys/send'
@@ -22,7 +23,7 @@ import { DockerfileField } from './PastedDockerfile'
 import { RegistryChoice } from './RegistryChoice'
 import { ServerChoice } from './ServerChoice'
 import { type Form, formOf, settingsOf } from './settings'
-import { connectedSource, gitSource } from './source'
+import { connectedSource, gitSource, isOverSsh } from './source'
 import { Trail } from './tabs'
 
 export default function NewApp() {
@@ -81,6 +82,7 @@ const steps = (files: Picked[] | undefined, onPart: (part: number) => void): Ste
   },
   setVar: (id: string, body: Plan['vars'][number]) =>
     client.POST('/services/{id}/env-vars', { params: { path: { id } }, body }),
+  makeKey: (id: string) => client.POST('/services/{id}/deploy-key', { params: { path: { id } } }),
   deploy: (id: string) =>
     files
       ? sendFiles(id, files, onPart)
@@ -179,12 +181,13 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
     }
     create.mutate(plan, {
       // Here, so that nobody who has left this page is taken away from another one.
-      onSuccess: ({ id, failed }) => {
-        if (!failed) void navigate({ to: appPage(id) })
+      onSuccess: ({ id, failed, needsKey }) => {
+        if (!failed) void navigate({ to: appPage(id) + (needsKey ? '/settings' : '') })
       },
     })
   }
 
+  const overSsh = kind === 'git' && !connection && isOverSsh(gitSource(repo))
   const made = create.data
   if (made?.failed) {
     return (
@@ -316,6 +319,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
                   }
                   error={create.error}
                 />
+                {overSsh && <KeyComesNext />}
                 {connection && <Repos query={repos} written={repo} choose={setRepo} />}
                 <BuildPlace
                   key={connection?.provider}
@@ -400,13 +404,20 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
             </p>
             <Problem error={create.error} fields={fields} />
             <div className="flex flex-col gap-2 border-t border-line pt-5">
-              {mayDeploy && (
+              {overSsh ? (
                 <Button look="go" type="submit" disabled={create.isPending}>
-                  <Rocket size={16} />
-                  Create and deploy
+                  <KeyRound size={16} />
+                  Create and show the key
                 </Button>
+              ) : (
+                mayDeploy && (
+                  <Button look="go" type="submit" disabled={create.isPending}>
+                    <Rocket size={16} />
+                    Create and deploy
+                  </Button>
+                )
               )}
-              {kind !== 'upload' && (
+              {kind !== 'upload' && !overSsh && (
                 <Button type="submit" look="plain" data-deploy="no" disabled={create.isPending}>
                   Create without deploying
                 </Button>
