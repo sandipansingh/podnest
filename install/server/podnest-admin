@@ -113,7 +113,13 @@ compose() {
 # Without IPv6 in Linux, Docker could not make the network, and Podnest would not start. The file is missing
 # while an older version is put back.
 uses_ipv6() { [ "$(setting PODNEST_IPV6)" = on ] && [ -e "$app/files/ipv6.yml" ] && has_ipv6; }
-shows_ipv6_visitors() { [ "$(setting PODNEST_IPV6_VISITORS)" = on ] && [ -e "$app/files/ipv6-visitors.yml" ] && has_ipv6; }
+# The network that is there decides. To change it, Compose would stop Caddy and web first, and they would stay
+# stopped while anything else is in the network. So only a new network asks for the setting.
+shows_ipv6_visitors() {
+  [ -e "$app/files/ipv6-visitors.yml" ] || return 1
+  case $(front_has_ipv6) in true) ;; false) return 1 ;; *) [ "$(setting PODNEST_IPV6_VISITORS)" = on ] && has_ipv6 ;; esac
+}
+front_has_ipv6() { docker network inspect -f '{{.EnableIPv6}}' podnest 2>/dev/null || true; } # says nothing without the network
 has_ipv6() { awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; } # an address that is not only for the local cable
 uses_postgres() { [ "$(setting PODNEST_DATABASE)" = postgres ]; }
 use_database() { # sqlite or postgres
@@ -180,6 +186,9 @@ start() {
   sites_stay_stopped || compose --progress quiet up -d --no-recreate caddy
   compose --progress quiet up -d --no-deps web engine
   wait_until_healthy || return 1
+  if [ "$(setting PODNEST_IPV6_VISITORS)" = on ] && ! shows_ipv6_visitors; then
+    say "Apps see Docker's address for visitors who come over IPv6, because the network was made again without it. To change that, run: podnest-admin ipv6-visitors on"
+  fi
   # Its database may be older than the last change of the domains. No app may get the dashboard's old name.
   if [ -s "$saved" ]; then
     pass_on remember-address "$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved")" </dev/null >/dev/null ||
@@ -288,6 +297,9 @@ put_copy_back() { # name
   find "$data/data" -maxdepth 1 -name '*.db*' -delete
   cp -a "$dir/data/." "$data/data/"
   save_setting PODNEST_VERSION "$(cat "$dir/version")"
+  # A version from before "ipv6-visitors" would run into what shows_ipv6_visitors explains. Whoever starts it
+  # joins the networks again after that.
+  [ -e "$app/files/ipv6-visitors.yml" ] || [ "$(front_has_ipv6)" != true ] || remove_front_network
 }
 # From here on people may work with Podnest again, even if it starts too slowly for us. So nothing may put
 # the copy back a second time. "copying" says that, and versions from before this know it too.
@@ -422,6 +434,7 @@ update() {
       say "Version $found did not start. Going back to $now..."
       put_back "$name"
       "$app/podnest-admin" start || fail "Version $now did not start either. Its copy is in $copies/$name. See: docker logs podnest-web"
+      join_networks_again
       rm -rf "$marker" "${copies:?}/$name"
       clean_up_copies
       fail "The update to $found failed. Podnest is back on $now with its data. The reason is in $why"
@@ -795,6 +808,10 @@ back() {
   docker image inspect "$(setting PODNEST_IMAGE):$old" >/dev/null 2>&1 ||
     docker pull -q "$(setting PODNEST_IMAGE):$old" >/dev/null || fail "Could not download version $old. Nothing was changed."
 
+  if [ ! -e "$dir/files/ipv6-visitors.yml" ] && [ "$(front_has_ipv6)" = true ]; then
+    ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
+    say "Version $old cannot show apps who comes over IPv6, so all sites pause for a few seconds."
+  fi
   say "This goes back from $now to $old, with Podnest's database as it was at ${name%%_*} (UTC)."
   say "Deploys and settings made in Podnest since then are undone, and apps made since then go offline. Files and databases of your apps are not touched."
   confirm "Continue?"
@@ -809,9 +826,11 @@ back() {
     show_why
     put_back "$undone"
     "$app/podnest-admin" start || fail "Version $now did not start either. Its copy is in $copies/$undone"
+    join_networks_again
     rm -rf "$marker" "${copies:?}/$undone"
     fail "Version $old did not start. Podnest is still on $now."
   fi
+  join_networks_again
   rm -rf "$marker" "$dir"
   clean_up_copies
   say "Podnest is on version $old. To undo this: podnest-admin back --to $undone"
@@ -1018,11 +1037,13 @@ remove_engine_network() {
 }
 
 ipv6_visitors() { # on or off
-  local before
+  local before wanted=false
   case "$#${1:-}" in 1on | 1off) ;; *) fail "Use: podnest-admin ipv6-visitors on, or: podnest-admin ipv6-visitors off" ;; esac
   recover quiet
   before=$(setting PODNEST_IPV6_VISITORS)
-  if [ "${before:-off}" = "$1" ]; then
+  [ "$1" = off ] || wanted=true
+  # After going back to a version that did not know this, only the setting still says "on".
+  if [ "${before:-off}" = "$1" ] && [ "$(front_has_ipv6)" = $wanted ]; then
     say "Nothing to do: it is already $1."
     return 0
   fi
@@ -1034,7 +1055,7 @@ ipv6_visitors() { # on or off
   mark copying ipv6-visitors
   save_setting PODNEST_IPV6_VISITORS "$1"
   remove_front_network
-  if ! "$app/podnest-admin" start; then
+  if ! "$app/podnest-admin" start || [ "$(front_has_ipv6)" != $wanted ]; then
     show_why
     save_setting PODNEST_IPV6_VISITORS "${before:-off}"
     remove_front_network

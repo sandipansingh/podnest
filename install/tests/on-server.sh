@@ -958,6 +958,33 @@ ipv6_visitors() {
   check "the update does not ask to replace Caddy" no said "with-caddy"
   check "goes back" admin back --yes
   check "and still sees who it is" is "$(comes_as)" 2001:db8:7::2
+
+  sed -i 's/^has_ipv6() {.*/has_ipv6() { false; }/' /opt/podnest/podnest-admin
+  check "starts while the server has no IPv6 address for a moment" admin start
+  check "a hosted app answers" app_answers
+  check "the network stays as it is" is "$(front_has_network6)" true
+  check "and still sees who it is" is "$(comes_as)" 2001:db8:7::2
+  check "a helper is still in the network" helper_in_front
+
+  check "updates again" admin update
+  # As a version from before this command.
+  rm /var/lib/podnest/updates/*_update/files/ipv6-visitors.yml
+  check "a stop on purpose is not undone" admin stop-sites --yes
+  check "going back waits for the sites" no admin back --yes
+  check "says what to do" said "podnest-admin start-sites"
+  check "sites run again" admin start-sites
+  check "goes back to a version that does not know this" admin back --yes
+  check "says what it means" said "cannot show apps who comes over IPv6"
+  check "and Podnest runs" all_is_well 0.1.0 '[]'
+  check "a hosted app answers" app_answers
+  check "a helper is back in the network" helper_in_front
+  check "the network has no IPv6 there" is "$(front_has_network6)" false
+  check "updates from there" admin update
+  check "says how to have it again" said "podnest-admin ipv6-visitors on"
+  check "a hosted app answers" app_answers
+  check "switches it on again" admin ipv6-visitors on --yes
+  check "and sees who it is" is "$(comes_as)" 2001:db8:7::2
+  check "a helper is back in the network" helper_in_front
   check "switches it off" admin ipv6-visitors off --yes
   check "the network has no IPv6 any more" is "$(front_has_network6)" false
   check "a hosted app answers" app_answers
