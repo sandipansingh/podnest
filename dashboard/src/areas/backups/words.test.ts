@@ -41,6 +41,10 @@ test('limits read as a sentence', () => {
   expect(keepText({})).toBe('Keeps every backup')
   expect(keepText({ keep_count: 1 })).toBe('Keeps the newest backup')
   expect(keepText({ keep_count: 7 })).toBe('Keeps the newest 7')
+  expect(keepText({ keep_daily: 7, keep_weekly: 4, keep_monthly: 1 })).toBe(
+    'Keeps 7 daily, 4 weekly and 1 monthly',
+  )
+  expect(keepText({ keep_weekly: 4 })).toBe('Keeps 4 weekly')
   expect(keepText({ keep_days: 30 })).toBe('Keeps 30 days')
   expect(keepText({ keep_count: 7, keep_days: 1 })).toBe('Keeps the newest 7, for up to 1 day')
 })

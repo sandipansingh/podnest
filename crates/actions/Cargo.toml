@@ -38,3 +38,4 @@ x509-parser = "0.18"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+ulid = "3"

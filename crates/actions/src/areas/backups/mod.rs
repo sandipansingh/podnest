@@ -6,6 +6,7 @@
 mod check_store;
 mod download;
 mod import;
+mod keep;
 mod make;
 mod plans;
 mod recovery;
@@ -41,6 +42,7 @@ pub use download::{DownloadBackup, file_name};
 pub use import::{
     BackupFromFile, FILES_GROUP, FROM_FILE, FROM_FILE_FOLDER, LARGEST_FILE, dump_file, dumps,
 };
+pub use keep::{ByTime, Kept};
 pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
 pub use recovery::{
@@ -484,6 +486,7 @@ pub async fn service_removed(cx: &Cx, tx: &WriteTx, service_ids: &[String]) -> R
         .filter(backup_plans::Column::ServiceId.is_in(service_ids))
         .all(&**tx)
         .await?;
+    ByTime::forget(tx, plans.iter().map(|plan| &*plan.id)).await?;
     for plan in plans {
         let made_now = expiry(&plan, cx.clock.now_ms());
         let end = made_now.unwrap_or(cx.clock.now_ms() + KEEP_AFTER_SERVICE_MS);
