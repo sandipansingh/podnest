@@ -70,8 +70,9 @@ fi
 drop "$new"
 # One that was cut off can have left its database under another name.
 mark='An unfinished restore of Podnest. It can be deleted.'
-sql -At -v mark="$mark" > "$folder/old" <<'SQL'
-SELECT datname FROM pg_database WHERE shobj_description(oid, 'pg_database') = :'mark';
+sql -At -v mark="$mark" -v database="$database" > "$folder/old" <<'SQL'
+SELECT datname FROM pg_database
+    WHERE shobj_description(oid, 'pg_database') = :'mark' AND datname <> :'database';
 SQL
 while IFS= read -r name; do drop "$name"; done < "$folder/old"
 createdb -U "$user" --maintenance-db=template1 --template=template0 "$new"
@@ -186,7 +187,17 @@ SQL
     rename "$new" "$from" || fail
     name_now=$from
     set_own "$folder/before"
-    rename "$from" "$new" || fail
+    # An app that still has the old name may have connected, and would keep it from changing back.
+    tries=0
+    until sql -v from="$from" -v to="$new" > /dev/null 2> "$log" <<'SQL'
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'from';
+ALTER DATABASE :"from" RENAME TO :"to";
+SQL
+    do
+        tries=$((tries + 1))
+        if [ "$tries" = 20 ]; then cat "$log" >&2; fail; fi
+        sleep 0.2
+    done
     name_now=$new
 fi
 # Without this, nobody would take it for a leftover.
@@ -903,6 +914,42 @@ ALTER DATABASE "old ""shop" is a word here; ';
                 assert_eq!(query(SETTINGS), "|-1|f|", "{name}");
             }
         }
+    }
+
+    #[test]
+    fn an_app_with_the_old_name_does_not_stop_a_restore() {
+        let old = DbSpec { database: "old".into(), ..sample("18") };
+        let password = old.password.expose();
+        let one = Container::start(&old);
+        one.query(
+            &old,
+            password,
+            "CREATE TABLE orders (id int); ALTER DATABASE old SET work_mem = '7MB'",
+        )
+        .unwrap();
+        let copy = one.ok(&Postgres.dump(&old), b"");
+        let new = DbSpec { database: "new".into(), ..old.clone() };
+        let two = Container::start(&new);
+        // Each stays connected once it gets in.
+        let app = r#"for _ in 1 2 3 4 5 6; do
+            while [ ! -e /tmp/end ]; do
+                psql -qU "$1" -d old -c "\! touch /tmp/was_in" -c "SELECT pg_sleep(60)" || true
+            done &
+        done; wait"#;
+        let app = ContainerCommand::new(["sh", "-c", app, "app", &old.username]);
+        std::thread::scope(|scope| {
+            scope.spawn(|| two.run(&app, b""));
+            let end = ContainerCommand::new(["touch", "/tmp/end"]);
+            let restored: Vec<_> =
+                (0..3).map(|_| two.run(&Postgres.restore(&new), &copy)).collect();
+            two.ok(&end, b"");
+            for out in restored {
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            }
+        });
+        two.ok(&ContainerCommand::new(["test", "-e", "/tmp/was_in"]), b"");
+        assert_eq!(two.query(&new, password, "SHOW work_mem").unwrap(), "7MB");
+        assert_eq!(two.query(&new, password, SETTINGS).unwrap(), r#"[["", "work_mem=7MB"]]|-1|f|"#);
     }
 
     #[test]
