@@ -8,7 +8,10 @@ use bytes::Bytes;
 use futures_util::{TryStreamExt, stream};
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::backups::{self as area, OWN_FOLDER},
+    areas::{
+        backups::{self as area, OWN_FOLDER},
+        make_room,
+    },
 };
 use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
@@ -26,7 +29,7 @@ use tokio_util::{
 
 use super::{
     Backups, BoxRead, Source,
-    aside::Aside,
+    aside::{self, Aside},
     feed::{Overdue, counted_to_end, held},
     inside::InProject,
     own,
@@ -309,9 +312,15 @@ impl Backups<'_> {
                     let aside = match copying.bytes() {
                         // A place on a disk of this server is as fast.
                         Some(bytes)
-                            if self.aside && runs_again && store.free_bytes().await.is_none() =>
+                            if runs_again && store.free_bytes().await.is_none() =>
                         {
-                            Aside::new(&self.engine.config.data_dir, bytes)
+                            let below = match self.aside_below {
+                                Some(percent) => percent,
+                                None => aside::below(
+                                    make_room::rules(self.engine.cx.db.read()).await?.percent,
+                                ),
+                            };
+                            Aside::new(&self.engine.config.data_dir, bytes, below)
                         }
                         _ => None,
                     };

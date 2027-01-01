@@ -31,7 +31,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 
-pub(crate) use disks::used_percent;
+pub(crate) use disks::{ROOM_PERCENT, used_percent};
 pub use usage::Meter;
 
 use crate::{Engine, domains::own::OwnName, host::Host, routes::Tls};

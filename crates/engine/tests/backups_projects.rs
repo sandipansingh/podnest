@@ -407,7 +407,8 @@ fn an_app_runs_again_soon_after_its_backup_was_stopped() {
         let tx = world.cx.db.begin_write().await.unwrap();
         jobs::Entity::delete_many().exec(&*tx).await.unwrap();
         tx.commit().await.unwrap();
-        let backups = Backups::new(&world.engine);
+        // However full the disk of this machine is.
+        let backups = Backups::new(&world.engine).aside_below(101);
         let back = async {
             while docker(&["inspect", "-f", "{{.State.StartedAt}}", &one]) == before {
                 world.work.look().await.unwrap();

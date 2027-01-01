@@ -2,7 +2,8 @@
 //!
 //! What should happen is decided in `podnest_actions::areas::backups`. It saves a job, and the
 //! handlers here do the work. The data goes straight from the database's own program, through
-//! encryption, into the store: it is never written to this server's disk on the way.
+//! encryption, into the store. Only the encrypted copy of files may wait on this server's disk on the
+//! way, see `aside`.
 
 mod alert;
 mod aside;
@@ -138,8 +139,9 @@ pub struct Backups<'a> {
     engine: &'a Engine,
     longest_rest: Duration,
     limits: Limits,
-    /// Whether a copy may wait on the disk of this server for its way to a place elsewhere.
-    aside: bool,
+    /// A copy may wait on the disk of this server for its way to a place elsewhere if the disk stays
+    /// below this percent with it. Without a number, the rules for making room decide.
+    aside_below: Option<u64>,
     longest_count: Duration,
     /// How long a database may take until it answers.
     patience: Duration,
@@ -157,7 +159,7 @@ impl<'a> Backups<'a> {
             engine,
             longest_rest: LONGEST_REST,
             limits: LIMITS,
-            aside: true,
+            aside_below: None,
             longest_count: LONGEST_COUNT,
             patience: PATIENCE,
         }
@@ -170,7 +172,12 @@ impl<'a> Backups<'a> {
 
     /// As if the disk of this server had no room for a copy that waits.
     pub fn nothing_aside(self) -> Self {
-        Self { aside: false, ..self }
+        self.aside_below(0)
+    }
+
+    /// A copy may wait on this server while its disk is less full than this.
+    pub fn aside_below(self, percent: u64) -> Self {
+        Self { aside_below: Some(percent), ..self }
     }
 
     /// For a place elsewhere, nobody waits longer than this to learn how large the files are.
