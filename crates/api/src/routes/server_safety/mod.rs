@@ -4,8 +4,12 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::areas::server_safety::{
-    self, ChangeServerSafety, ImageReport, LookAtServer, PERMISSION, Report, ScanImages, Step,
+use podnest_actions::{
+    Ref,
+    areas::server_safety::{
+        self, ChangeServerSafety, ImageReport, LookAtServer, PERMISSION, Report, ScanImages,
+        SetDailyLook, Step,
+    },
 };
 use podnest_db::{
     entities::jobs,
@@ -17,13 +21,17 @@ use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 use super::settings::SettingsChanged;
-use crate::{Answer, ApiError, AppState, Body, Caller, ChangeAnswer, PlanOnly, Query, Routes};
+use crate::{
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes,
+    later::Id,
+};
 
 pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(read))
         .change::<LookAtServer>(routes!(look))
         .change::<ChangeServerSafety>(routes!(change))
+        .change::<SetDailyLook>(routes!(set_daily_look))
         .read(routes!(read_images))
         .change::<ScanImages>(routes!(scan_images))
 }
@@ -36,6 +44,8 @@ pub struct ServerSafety {
     pub working: bool,
     /// Why the last look or change failed, for people.
     pub problem: Option<String>,
+    /// Whether Podnest looks every day, and tells when security updates or a restart wait.
+    pub daily_look: bool,
 }
 
 /// Whether a job of a group is due or runs, and if not, why the last one failed.
@@ -71,7 +81,9 @@ async fn read(
     let db = state.cx.db.read();
     caller.require(PERMISSION, &server_safety::target(db, &id).await?)?;
     let (working, problem) = jobs_of(&state, server_safety::group(&id)).await?;
-    Ok(Json(ServerSafety { report: server_safety::read(db, &id).await?, working, problem }))
+    let daily_look = server_safety::daily(db, &id).await?.is_some();
+    let report = server_safety::read(db, &id).await?;
+    Ok(Json(ServerSafety { report, working, problem, daily_look }))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -108,6 +120,26 @@ async fn change(
     Body(step): Body<Step>,
 ) -> Result<ChangeAnswer<()>, ApiError> {
     caller.change(&state, plan, ChangeServerSafety { server_id, step }).await
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct DailyLook {
+    pub on: bool,
+}
+
+/// Look at a server every day, and send a message when security updates have waited for 3 days or
+/// when it needs a restart. It installs nothing
+#[utoipa::path(put, path = "/servers/{id}/safety/daily-look",
+    operation_id = "set_daily_server_look", params(("id" = String, Path)),
+    request_body = DailyLook, responses((status = 200, body = Changed<Id>)))]
+async fn set_daily_look(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(server_id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(DailyLook { on }): Body<DailyLook>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, SetDailyLook { server_id, on }).await
 }
 
 #[derive(Debug, Serialize, ToSchema)]

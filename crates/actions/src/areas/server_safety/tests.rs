@@ -362,3 +362,90 @@ async fn automatic_updates_leave_docker_out_and_say_so() {
     })
     .await;
 }
+
+fn daily_look(server_id: &str, on: bool) -> SetDailyLook {
+    SetDailyLook { server_id: server_id.into(), on }
+}
+
+#[tokio::test]
+async fn a_daily_look_is_a_persons_choice_and_can_be_undone() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        let orders = async || jobs::Entity::find().count(cx.db.read()).await.unwrap();
+        let why = refused(run(&cx, &team.owner, daily_look(SECOND, true)).await);
+        assert!(why.contains("Look at the safety"), "{why}");
+        found(&cx, &Report { can_update: false, ..report() }).await;
+        let why = refused(run(&cx, &team.owner, daily_look(SECOND, true)).await);
+        assert!(why.contains("Ubuntu and Debian"), "{why}");
+        found(&cx, &report()).await;
+        for other in [&team.admin, &team.member] {
+            assert!(run(&cx, other, daily_look(SECOND, true)).await.is_err());
+        }
+        assert_eq!((daily(cx.db.read(), SECOND).await.unwrap(), orders().await), (None, 0));
+
+        let Outcome::Done { audit_event_id, .. } =
+            run(&cx, &team.owner, daily_look(SECOND, true)).await.unwrap()
+        else {
+            panic!("it waits for approval")
+        };
+        assert!(daily(cx.db.read(), SECOND).await.unwrap().is_some());
+        let job = jobs::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        assert_eq!(job.payload.0, json!({ "handler": LookAtServer::NAME, "refresh": true }));
+        // A second click orders nothing more.
+        run(&cx, &team.owner, daily_look(SECOND, true)).await.unwrap();
+        assert_eq!(orders().await, 1);
+        undo(&cx, &team.owner, &audit_event_id).await.unwrap();
+        assert_eq!(daily(cx.db.read(), SECOND).await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ai_asks_before_it_looks_daily_at_podnests_own_server_or_stops_looking() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        found(&cx, &report()).await;
+        let tx = cx.db.begin_write().await.unwrap();
+        save(&tx, LOCAL_SERVER, &report()).await.unwrap();
+        tx.commit().await.unwrap();
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let Outcome::Waiting { change, .. } =
+            run(&cx, &ai, daily_look(LOCAL_SERVER, true)).await.unwrap()
+        else {
+            panic!("an AI switched it on alone")
+        };
+        assert!(change.warnings.iter().any(|one| one.contains("full rights")), "{change:?}");
+        let on = run(&cx, &ai, daily_look(SECOND, true)).await.unwrap();
+        assert!(matches!(on, Outcome::Done { .. }));
+        let off = run(&cx, &ai, daily_look(SECOND, false)).await.unwrap();
+        assert!(matches!(off, Outcome::Waiting { .. }));
+    })
+    .await;
+}
+
+#[test]
+fn only_an_update_that_stays_gets_old() {
+    let waits = |name: &str, from: &str, security| Update {
+        name: name.into(),
+        from: from.into(),
+        to: "9".into(),
+        security,
+        docker: false,
+    };
+    let at = |at, waiting: Vec<Update>| {
+        let updates = Updates { known: true, waiting, ..Default::default() };
+        Report { at, updates, ..report() }
+    };
+    let mut daily = Daily::default();
+    daily.take(&at(1, vec![waits("libc6", "1", true), waits("vim", "1", false)]));
+    daily.take(&at(5, vec![waits("libc6", "1", true), waits("openssl", "3", true)]));
+    assert_eq!((daily.since(1), daily.since(5)), (vec!["libc6"], vec!["libc6", "openssl"]));
+    // The server could not say it.
+    daily.take(&Report { at: 6, ..report() });
+    assert_eq!(daily.since(1), ["libc6"]);
+    // It was updated, and the next version waits already.
+    daily.take(&at(7, vec![waits("libc6", "2", true)]));
+    assert!(daily.since(6).is_empty() && daily.since(7) == ["libc6"]);
+    daily.take(&at(8, vec![]));
+    assert_eq!(daily, Daily::default());
+}
