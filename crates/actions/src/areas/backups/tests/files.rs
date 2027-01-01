@@ -125,6 +125,41 @@ async fn a_database_inside_a_project_is_downloaded_too() {
     .await;
 }
 
+#[tokio::test]
+async fn a_file_for_a_project_needs_one_of_its_databases() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.finish_jobs().await;
+        let new = |part: Option<&str>, database: Option<&str>| {
+            let action = BackupFromFile::new(&shop.service, &shop.store);
+            action.only(part.map(Into::into), database.map(Into::into))
+        };
+        // A database of its own has nothing inside.
+        assert_eq!(shop.fails(new(Some("db"), None)).await.code(), "invalid");
+        assert_eq!(shop.fails(new(None, Some("blog"))).await.code(), "invalid");
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.kind = Set(ServiceKind::Compose);
+        row.settings = Set(Json(json!({})));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let error = shop.fails(new(None, None)).await.public_message();
+        assert!(error.contains("Say which one"), "{error}");
+        for name in ["", "mysql", "admin", "a/b", "a\nb", &"a".repeat(65)] {
+            assert_eq!(shop.fails(new(Some("db"), Some(name))).await.code(), "invalid", "{name}");
+        }
+        // It is asked what it holds, so it must run.
+        let error = shop.fails(new(Some("db"), Some("blog"))).await.public_message();
+        assert!(error.contains("does not run yet"), "{error}");
+        let project = shop.project(&shop.service).await;
+        let member = &shop.team.member;
+        shop.may(member, &[(&project, &["backups.create", "databases.update"])]).await;
+        shop.refuses(member, new(Some("db"), None), "services.update").await;
+    })
+    .await;
+}
+
 /// A file that looks broken in an editor makes people think that their backup is lost.
 #[test]
 fn every_kind_of_database_says_how_its_file_is_read() {

@@ -22,6 +22,10 @@ const kinds: Record<string, string> = {
   clickhouse: 'A backup that you downloaded from Podnest, of a database with the same name.',
 }
 
+/** The kind of a database inside a project, from its name for people. */
+export const kindOf = (engine: string) =>
+  engine === 'PostgreSQL' ? 'postgres' : engine.toLowerCase()
+
 /** Which files a kind of database reads. The server tries each one before anything changes. */
 export const fileHint = (engine: string | undefined) =>
   `${kinds[engine ?? ''] ?? OWN} It may be gzipped (.gz). At most 5 GB.`
@@ -94,6 +98,9 @@ export function saveFile(url: string) {
 type Sending = {
   serviceId: string
   storeId: string
+  /** One database inside a project, and the name of the one in its server, if there are several. */
+  part?: string | undefined
+  database?: string | undefined
   file: File
   /** From 0 to 1. */
   progress: (part: number) => void
@@ -101,10 +108,15 @@ type Sending = {
 }
 
 /** `fetch` cannot say how far it is, and a large file takes long. */
-export function sendFile({ serviceId, storeId, file, progress, signal }: Sending): Promise<void> {
+export function sendFile(sending: Sending): Promise<void> {
+  const { serviceId, storeId, part, database, file, progress, signal } = sending
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
-    const query = new URLSearchParams({ store_id: storeId })
+    const query = new URLSearchParams({
+      store_id: storeId,
+      ...(part && { part }),
+      ...(database && { database }),
+    })
     request.open(
       'POST',
       `/api/v1/databases/${encodeURIComponent(serviceId)}/backup-from-file?${query}`,

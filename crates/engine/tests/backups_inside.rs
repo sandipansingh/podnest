@@ -6,7 +6,10 @@ use std::{fs, process::Command};
 
 use podnest_actions::{
     areas::{
-        backups::{CreateBackup, CreatePlan, CreateStore, Fields, RestoreData, VerifyBackup},
+        backups::{
+            BackupFromFile, CreateBackup, CreatePlan, CreateStore, Fields, RestoreData,
+            VerifyBackup, dump_file,
+        },
         compose::{CreateCompose, Stack},
         deploys::CreateDeploy,
     },
@@ -218,6 +221,25 @@ impl<'a> Shop<'a> {
         (ending.unwrap(), all)
     }
 
+    /// Sends a file as `web` does. Returns its backup, and why it could not be read.
+    async fn load(&self, file: &[u8], database: Option<&str>) -> (backups::Model, Option<String>) {
+        let action = BackupFromFile::new(&self.id, &self.store)
+            .only(Some("db".into()), database.map(str::to_owned));
+        let id = action.id().to_owned();
+        let path = dump_file(&self.world.engine.config.data_dir, &self.id, &id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, file).unwrap();
+        self.world.act(action).await;
+        self.world.finish().await;
+        assert!(!path.exists(), "the file is removed");
+        assert_eq!(runs(&format!("check-{id}-file")), None);
+        let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id);
+        let jobs = jobs.all(self.world.cx.db.read()).await.unwrap();
+        let job = jobs.into_iter().find(|job| job.payload.0["backup_id"] == *id).unwrap();
+        let row = backups::Entity::find_by_id(&id).one(self.world.cx.db.read()).await;
+        (row.unwrap().unwrap(), job.error)
+    }
+
     /// Returns what is wrong with a backup.
     async fn check(&self, id: &str) -> Option<String> {
         // Podnest checks new backups by itself too, and may be a moment faster.
@@ -273,6 +295,17 @@ async fn comes_back(world: &World, sample: &'static Sample) {
     assert!(file.starts_with(start));
 
     shop.write(id, "second");
+    // It can go back from there.
+    let (loaded, error) = shop.load(&file, None).await;
+    assert_eq!((loaded.state, error), (BackupState::Done, None));
+    assert_eq!((loaded.reason, loaded.part.as_deref()), (BackupReason::Upload, Some("db")));
+    assert!(loaded.location.as_ref().unwrap().starts_with("shop.files.db.db/"));
+    assert!(loaded.verified_at.is_some() && loaded.verify_result.is_none(), "it was also checked");
+    shop.holds(id, "second");
+    assert_eq!(shop.restore(&loaded.id, None).await, None);
+    shop.holds(id, "first");
+    shop.write(id, "second");
+
     assert_eq!(shop.restore(&made.id, None).await, None);
     shop.holds(id, "first");
 
@@ -346,6 +379,21 @@ fn nothing_changes_if_a_backup_does_not_fit_or_is_not_complete() {
             let holds = shop.sh(id, &format!("pg_restore --list /tmp/{name}.dump"));
             assert!(holds.contains(&format!("TABLE public {table} ")), "{holds}");
         }
+        // Such a file goes only where a person says.
+        let blog = fs::read(folder.path().join("my-blog.dump")).unwrap();
+        let (row, error) = shop.load(&blog, None).await;
+        assert_eq!(row.state, BackupState::Failed);
+        let error = error.unwrap();
+        assert!(error.contains("several databases: my blog, postgres."), "{error}");
+        shop.sh(id, "psql -U postgres -d 'my blog' -c 'DROP TABLE posts'");
+        let (loaded, error) = shop.load(&blog, Some("my blog")).await;
+        assert_eq!((loaded.state, error), (BackupState::Done, None));
+        assert_eq!(shop.restore(&loaded.id, None).await, None);
+        shop.sh(id, "psql -U postgres -v ON_ERROR_STOP=1 -d 'my blog' -c 'SELECT * FROM posts'");
+        shop.holds(id, "first");
+        let (row, error) = shop.load(b"SELECT 1;", Some("my blog")).await;
+        assert_eq!(row.state, BackupState::Failed);
+        assert!(error.unwrap().contains("no tables"));
         shop.sh(id, "psql -U postgres -c 'DROP DATABASE \"my blog\"'");
 
         // Another project with the same kind of database, and one with another kind.

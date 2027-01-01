@@ -32,6 +32,21 @@ pub const FILES_GROUP: &str = "files:";
 pub const LARGEST_FILE: u64 = 5 * 1024 * 1024 * 1024;
 /// Files of a team that `engine` did not read yet. Each one is on the disk until then.
 const UNREAD_OF_A_TEAM: usize = 3;
+/// What MySQL and MariaDB allow. The others allow as many bytes, or one less.
+const LONGEST_NAME: usize = 64;
+/// The servers keep their own things in these.
+const OF_THE_SERVER: &[&str] = &[
+    "admin",
+    "config",
+    "information_schema",
+    "local",
+    "mysql",
+    "performance_schema",
+    "podnest_restore",
+    "sys",
+    "template0",
+    "template1",
+];
 /// How long the backup is kept. The person still has the file.
 const KEEP_MS: i64 = 7 * DAY_MS;
 
@@ -51,6 +66,13 @@ pub struct BackupFromFile {
     id: String,
     pub service_id: String,
     pub store_id: String,
+    /// Only this database inside a project, by its name in the Compose file.
+    #[serde(default)]
+    pub part: Option<String>,
+    /// Where the data goes, if the server of this part holds several databases. Empty means the only
+    /// one there is.
+    #[serde(default)]
+    pub database: Option<String>,
     /// Of the file. For the record.
     pub size_bytes: u64,
     pub sha256: String,
@@ -62,9 +84,15 @@ impl BackupFromFile {
             id: new_id("bak"),
             service_id: service_id.into(),
             store_id: store_id.into(),
+            part: None,
+            database: None,
             size_bytes: 0,
             sha256: String::new(),
         }
+    }
+
+    pub fn only(self, part: Option<String>, database: Option<String>) -> Self {
+        Self { part, database, ..self }
     }
 
     /// The ID that the backup gets.
@@ -74,10 +102,22 @@ impl BackupFromFile {
 
     async fn subject(&self, tx: &WriteTx) -> Result<Subject> {
         let subject = Subject::find(&**tx, &self.service_id).await?;
-        if subject.service.kind != ServiceKind::Database {
-            return Err(Error::conflict("Only a database can read such a file."));
+        let is_database = subject.service.kind == ServiceKind::Database;
+        if !is_database && self.part.is_none() {
+            return Err(Error::conflict(
+                "Only a database can read such a file. Say which one of the project.",
+            ));
         }
-        Ok(subject)
+        if let Some(database) = &self.database {
+            let odd = |c: char| c.is_control() || c == '/';
+            if self.part.is_none() || database.is_empty() || database.len() > LONGEST_NAME {
+                return Err(Error::invalid("database", "This needs the name of one database."));
+            }
+            if database.chars().any(odd) || OF_THE_SERVER.contains(&&**database) {
+                return Err(Error::invalid("database", "A database cannot have this name."));
+            }
+        }
+        subject.only(self.part.clone())
     }
 }
 
@@ -98,7 +138,9 @@ impl Action for BackupFromFile {
     /// What is in the file runs with the rights of the database.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let subject = self.subject(tx).await?;
-        Ok(vec![("databases.update".to_owned(), subject.target("service", &self.service_id))])
+        // The same as for its restore.
+        let right = if self.part.is_some() { "services.update" } else { "databases.update" };
+        Ok(vec![(right.to_owned(), subject.target("service", &self.service_id))])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -129,13 +171,29 @@ impl Action for BackupFromFile {
                 "Your team has sent 3 files that are not read yet. Wait until one is done.",
             ));
         }
-        let name = &subject.service.name;
+        if self.part.is_some() {
+            // It is asked what it holds.
+            subject.check_ready(&**tx).await?;
+        }
+        let name = subject.name();
         let warnings = vec![
             format!(
                 "The data in {name} does not change yet. Podnest reads the file in a separate \
                  container first and makes a backup of it, which is kept for 7 days."
             ),
-            format!("Restoring that backup then replaces everything in {name}."),
+            match (&self.part, &self.database) {
+                (None, _) => {
+                    format!("Restoring that backup then replaces everything in {name}.")
+                }
+                (Some(_), Some(database)) => format!(
+                    "Restoring that backup then replaces everything in the database {database} of \
+                     {name}. Its other databases stay as they are."
+                ),
+                (Some(_), None) => format!(
+                    "Restoring that backup then replaces everything in {name}. If that server holds \
+                     several databases, say which one the file is for."
+                ),
+            },
         ];
         let mut after = json!({ "of": name, "saved_in": store.name });
         if self.size_bytes > 0 {
@@ -147,10 +205,11 @@ impl Action for BackupFromFile {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let subject = self.subject(tx).await?;
+        subject.check_part(cx, tx).await?;
         let now = cx.clock.now_ms();
         let new = NewBackup {
             service_id: self.service_id.clone(),
-            part: None,
+            part: self.part.clone(),
             store_id: self.store_id.clone(),
             plan_id: None,
             reason: BackupReason::Upload,
@@ -162,6 +221,7 @@ impl Action for BackupFromFile {
             kind: JobKind::Backup,
             payload: json!({
                 "handler": FROM_FILE, "backup_id": self.id, "trial": format!("{}-file", self.id),
+                "database": self.database,
             }),
             // One at a time on a server, so that files never take all places of the real backups.
             group_key: Some(format!("{FILES_GROUP}{server_id}")),

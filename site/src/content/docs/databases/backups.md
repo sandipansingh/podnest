@@ -111,6 +111,10 @@ the project builds from a Dockerfile.
 - Accounts and their passwords stay as they are now. PostgreSQL gets a missing account back without a
   password. The others do not get it back.
 - MySQL, MariaDB and MongoDB are empty for a moment during a restore.
+- You can load a file of `pg_dump`, `mysqldump` or `mongodump` into it with **Load a file**, from version
+  0.1.5-preview.9. Podnest reads it in a separate container and makes a backup of it. Restore that backup
+  to use it. If the server holds several databases, say which one. Everything in the file then belongs to
+  the account that the database belongs to now.
 - You can [download](/docs/databases/restore/#download-a-backup) them, from version 0.1.5-preview.9.
 - A plan for only the database does not back up the project's other files.
 - After a [lost server](/docs/operate/lost-server/), restore them yourself once the project runs.

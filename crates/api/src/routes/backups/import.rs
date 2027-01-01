@@ -40,6 +40,11 @@ pub fn add(routes: Routes) -> Routes {
 struct ImportOptions {
     /// The place that keeps the backup
     store_id: String,
+    /// Only this database inside a Compose project, by its name in the Compose file. Then the ID is
+    /// that of the project
+    part: Option<String>,
+    /// The name of the database inside that server, if it holds several
+    database: Option<String>,
 }
 
 /// Make a backup from a file
@@ -48,7 +53,7 @@ struct ImportOptions {
 /// `mysqldump` or `mongodump --archive`. It may be gzipped. **The database does not change.** The file
 /// is read in a separate container, and becomes a backup with the reason `upload`. Its `state` says how
 /// far that is, and its `error` what was wrong with the file. Restore that backup to put the data into
-/// the database. An AI cannot use this.
+/// the database. For a database inside a Compose project, give the ID of the project and the `part`. An AI cannot use this.
 #[utoipa::path(post, path = "/databases/{id}/backup-from-file",
     operation_id = "create_backup_from_file",
     params(("id" = String, Path), ImportOptions),
@@ -63,7 +68,8 @@ async fn import(
     headers: HeaderMap,
     body: Body,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    let mut action = BackupFromFile::new(&service_id, options.store_id);
+    let mut action =
+        BackupFromFile::new(&service_id, options.store_id).only(options.part, options.database);
     // Nothing is received from someone who may not do this.
     match podnest_actions::preview(&state.cx, &caller.actor, action.clone()).await {
         // Tried for real, so that the refusal is recorded.
