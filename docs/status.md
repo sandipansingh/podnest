@@ -139,8 +139,10 @@ Keeping backups by day, week and month was planned for after the beta, but is al
   125 MB, the limit is 150 MiB. It holds everything up to engine batch 33 and core batch 53. The one-line
   install worked on six fresh servers.
 - On the real server the update to it lost no visit to an app. Files from Git LFS with the real GitHub, and
-  deploying all apps at once, passed there. Looking for new commits runs without errors, but no deploy came
-  from it yet. The disk was never full enough to be cleaned. Going back to the version before was not tried.
+  deploying all apps at once, passed there. Looking for new commits without a webhook was tried with the
+  real GitHub on 1 January: a merge was found by the next look, was live 11 seconds after that look, and was
+  deployed only once. The disk was never full enough to be cleaned. Going back to the version before was not
+  tried.
 - Previews of pull requests were tried with the real GitHub on 1 January, for an app and a Compose
   project: in under 40 seconds, and gone 3 seconds after closing. Only the comment on the pull request was
   not tried.
