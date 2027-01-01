@@ -100,6 +100,7 @@ function asked() {
 const WITHOUT_BOX = [
   // Everyone may change their own account, and no role is asked.
   'me.api_keys',
+  'me.delete',
   'me.update',
   // Only for somebody at the server's own terminal.
   'system.recover',
