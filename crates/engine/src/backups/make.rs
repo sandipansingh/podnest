@@ -26,6 +26,7 @@ use tokio_util::{
 
 use super::{
     Backups, BoxRead, Source,
+    aside::Aside,
     feed::{Overdue, counted_to_end, held},
     inside::InProject,
     own,
@@ -84,6 +85,16 @@ fn watch(data: BoxRead, seen: Arc<Mutex<Seen>>) -> BoxRead {
             lock(&failed, &|seen| seen.error = Some(error.to_string()));
         });
     Box::pin(StreamReader::new(data))
+}
+
+/// Why a copy does not wait on this server: the data broke off, or the disk did not take it.
+fn broke_off(read: &Mutex<Seen>, error: io::Error) -> NotSaved {
+    let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
+    let on_disk = || {
+        let text = format!("The copy could not be kept on the server until it is sent: {error}");
+        NotSaved::Store(Error::conflict(text))
+    };
+    failed.map_or_else(on_disk, NotSaved::Data)
 }
 
 /// Tells when all of the data was read without an error.
@@ -295,7 +306,17 @@ impl Backups<'_> {
                 let saved = async {
                     let (copying, data) = self.copy_project(&service.id, &*store).await?;
                     let (data, read) = tell_end(data);
-                    let mut saving = Box::pin(self.save_file(&row.id, &*store, &name, data));
+                    let aside = match copying.bytes() {
+                        // A place on a disk of this server is as fast.
+                        Some(bytes)
+                            if self.aside && runs_again && store.free_bytes().await.is_none() =>
+                        {
+                            Aside::new(&self.engine.config.data_dir, bytes)
+                        }
+                        _ => None,
+                    };
+                    let saving = self.save_file_by(&row.id, &*store, &name, data, aside);
+                    let mut saving = Box::pin(saving);
                     let reading = async {
                         tokio::select! {
                             biased;
@@ -352,10 +373,29 @@ impl Backups<'_> {
         name: &str,
         data: BoxRead,
     ) -> Result<(u64, String), NotSaved> {
+        self.save_file_by(backup_id, store, name, data, None).await
+    }
+
+    /// With `aside`, all of the data is read before the store gets any of it.
+    async fn save_file_by(
+        &self,
+        backup_id: &str,
+        store: &dyn BackupStore,
+        name: &str,
+        data: BoxRead,
+        aside: Option<Aside>,
+    ) -> Result<(u64, String), NotSaved> {
         let (read, stored) = (Arc::default(), Arc::<Mutex<Seen>>::default());
         let (data, _held) = held(data);
         let sealed = seal::seal(&self.engine.cx.secrets, backup_id, watch(data, Arc::clone(&read)));
-        let saved = store.put(name, watch(sealed.map_err(NotSaved::Store)?, stored.clone())).await;
+        let mut sealed = sealed.map_err(NotSaved::Store)?;
+        if let Some(aside) = aside {
+            match aside.keep(sealed).await {
+                Ok(data) => sealed = data,
+                Err(error) => return Err(broke_off(&read, error)),
+            }
+        }
+        let saved = store.put(name, watch(sealed, stored.clone())).await;
 
         let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
         if saved.is_err() || failed.is_some() {

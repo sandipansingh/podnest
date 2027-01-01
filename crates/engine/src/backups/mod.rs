@@ -5,6 +5,7 @@
 //! encryption, into the store: it is never written to this server's disk on the way.
 
 mod alert;
+mod aside;
 mod call;
 mod check_store;
 pub mod download;
@@ -135,6 +136,8 @@ pub struct Backups<'a> {
     engine: &'a Engine,
     longest_rest: Duration,
     limits: Limits,
+    /// Whether a copy may wait on the disk of this server for its way to a place elsewhere.
+    aside: bool,
     /// How long a database may take until it answers.
     patience: Duration,
 }
@@ -147,12 +150,17 @@ pub struct Source {
 
 impl<'a> Backups<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine, longest_rest: LONGEST_REST, limits: LIMITS, patience: PATIENCE }
+        Self { engine, longest_rest: LONGEST_REST, limits: LIMITS, aside: true, patience: PATIENCE }
     }
 
     /// An app or project may be offline for this long while its files are copied.
     pub fn resting_at_most(self, longest_rest: Duration) -> Self {
         Self { longest_rest, ..self }
+    }
+
+    /// As if the disk of this server had no room for a copy that waits.
+    pub fn nothing_aside(self) -> Self {
+        Self { aside: false, ..self }
     }
 
     /// Work on a backup ends after nothing moved for this long.

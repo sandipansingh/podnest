@@ -194,6 +194,11 @@ pub(super) struct Copying {
 }
 
 impl Copying {
+    /// What its files need, about. Nothing if nobody could count them.
+    pub fn bytes(&self) -> Option<u64> {
+        self.project.bytes
+    }
+
     pub async fn end(self) -> Result<()> {
         self.project.host.remove(&self.helper).await
     }
