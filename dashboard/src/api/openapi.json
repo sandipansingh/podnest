@@ -375,22 +375,6 @@
         ],
         "type": "object"
       },
-      "AppImportance": {
-        "properties": {
-          "place": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SleepsWhenLow",
-                "description": "When the app sleeps if its server runs out of memory. Empty means that it stays on"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object"
-      },
       "AppNote": {
         "properties": {
           "text": {
@@ -1857,39 +1841,6 @@
               "text",
               "steps"
             ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "audit_event_id": {
-                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "audit_event_id"
-            ],
-            "type": "object"
-          }
-        ],
-        "description": "The answer to a change: what the action gives back, and what `undo` needs."
-      },
-      "Changed_AppImportance": {
-        "allOf": [
-          {
-            "properties": {
-              "place": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/SleepsWhenLow",
-                    "description": "When the app sleeps if its server runs out of memory. Empty means that it stays on"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
             "type": "object"
           },
           {
@@ -5230,22 +5181,6 @@
             "type": [
               "string",
               "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "EditAppImportance": {
-        "properties": {
-          "place": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SleepsWhenLow",
-                "description": "Empty keeps the app on"
-              },
-              {
-                "type": "null"
-              }
             ]
           }
         },
@@ -19028,14 +18963,6 @@
           "reason"
         ],
         "type": "object"
-      },
-      "SleepsWhenLow": {
-        "description": "When an app sleeps. One without any of these always stays on.",
-        "enum": [
-          "first",
-          "last"
-        ],
-        "type": "string"
       },
       "SourceKind": {
         "enum": [
@@ -44084,124 +44011,6 @@
         },
         "summary": "Tell the team about newer versions of an image, or also deploy them at an hour you choose",
         "x-podnest-action": "image_updates.change",
-        "x-podnest-permission": "services.update"
-      }
-    },
-    "/services/{id}/importance": {
-      "get": {
-        "operationId": "read_app_importance",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppImportance"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Whether an app sleeps when its server runs out of memory"
-      },
-      "put": {
-        "description": "The next visitor wakes it up. Without this, no app ever sleeps because of memory. An app that\ncannot sleep while nobody visits it cannot do this either.",
-        "operationId": "set_app_importance",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EditAppImportance"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Changed_AppImportance"
-                }
-              }
-            }
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
-          }
-        },
-        "summary": "Let an app sleep when its server runs out of memory, or keep it on",
-        "x-podnest-action": "importance.set",
         "x-podnest-permission": "services.update"
       }
     },

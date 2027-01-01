@@ -1,10 +1,13 @@
 //! Apps that sleep while nobody visits, with a real app, a real Caddy and the real API. Needs
 //! Docker.
 
-mod waking;
 mod world;
 
-use std::time::{Duration, Instant};
+use std::{
+    net::SocketAddr,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 use podnest_actions::areas::{
     app_sleep::{SetAppSleep, is_asleep},
@@ -14,18 +17,20 @@ use podnest_actions::areas::{
     settings::ChangeSettings,
     site_rules::ChangeSiteRules,
 };
+use podnest_api::EngineClient;
+use podnest_core::Config;
 use podnest_db::{
     entities::jobs,
     queue::JobKind,
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
 };
-use podnest_engine::repair::repair;
+use podnest_engine::{repair::repair, work::Every};
+use reqwest::Response;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     time::sleep,
 };
-use waking::{Web, every, send};
 use world::{App, World, docker, run, runs};
 
 const MINUTES: u32 = 30;
@@ -56,6 +61,61 @@ class App(BaseHTTPRequestHandler):
     do_GET = do_POST = answer
 ThreadingHTTPServer(("0.0.0.0", int(os.environ["PORT"])), App).serve_forever()
 "#;
+
+/// Takes the place of the container `podnest-web` and passes everything on to this test.
+const WEB: &str = r#"
+import socket, sys, threading
+def copy(a, b):
+    try:
+        while data := a.recv(65536): b.sendall(data)
+        b.shutdown(socket.SHUT_WR)
+    except OSError: pass
+server = socket.create_server(("0.0.0.0", 3000))
+while True:
+    a, _ = server.accept()
+    b = socket.create_connection(("host.docker.internal", int(sys.argv[1])))
+    for pair in ((a, b), (b, a)): threading.Thread(target=copy, args=pair, daemon=True).start()
+"#;
+
+/// The real API behind the name that Caddy knows. Gone with this value.
+struct Web(String);
+
+impl Web {
+    async fn start(world: &World) -> Self {
+        let engine = EngineClient::new(world.engine.config.engine_socket.clone());
+        // The gate sends visitors there to sign in.
+        let dashboard_domain = Some("podnest.test".to_owned());
+        let config = Config { dashboard_domain, ..world.engine.config.clone() };
+        let (router, _) = podnest_api::app(world.cx.clone(), engine, &config);
+        let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
+        let router = router.into_make_service_with_connect_info::<SocketAddr>();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let name = world.caddy().replace("-caddy", "-web");
+        let network = world.caddy().replace("-caddy", "-base");
+        docker(
+            &[
+                &["run", "-d", "--name", &name, "--network", &network][..],
+                &["--network-alias", "podnest-web.podnest"],
+                &["--add-host", "host.docker.internal:host-gateway"],
+                &["python:3.14-alpine", "python", "-c", WEB, &port],
+            ]
+            .concat(),
+        );
+        Self(name)
+    }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        Command::new("docker").args(["rm", "-f", "-v", &self.0]).output().ok();
+    }
+}
+
+async fn every(world: &World, name: &str) {
+    let every = inventory::iter::<Every>.into_iter().find(|every| every.name == name).unwrap();
+    (every.run)(world.engine.clone()).await.unwrap();
+}
 
 /// An app that may sleep, and the ID of its live version.
 async fn sleeper<'a>(world: &'a World, slow: &str) -> (App<'a>, String) {
@@ -101,6 +161,20 @@ async fn fall_asleep(world: &World, app: &App<'_>, live: &str) {
     look(world).await;
     assert!(asleep(world, app).await);
     assert_eq!(runs(live), Some(false));
+}
+
+/// Sends a request while engine works, as it always does outside of tests.
+async fn send(world: &World, request: reqwest::RequestBuilder) -> Response {
+    let work = async {
+        loop {
+            world.work.look().await.unwrap();
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::select! {
+        answer = request.timeout(Duration::from_secs(60)).send() => answer.unwrap(),
+        () = work => unreachable!(),
+    }
 }
 
 async fn told(world: &World) -> usize {
