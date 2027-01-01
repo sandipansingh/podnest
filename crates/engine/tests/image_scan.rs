@@ -197,12 +197,15 @@ async fn a_program_that_writes_much_waits_for_the_disk() {
 async fn a_scanner_without_enough_memory_says_so() {
     let _one = ONE.lock().await;
     let host = local();
-    let dockerfile = "FROM busybox:1.37\nCOPY --chmod=755 trivy /bin/trivy\n";
-    let killed = ("trivy", "#!/bin/sh\nkill -9 $$\n".as_bytes());
+    let dockerfile =
+        "FROM busybox:1.37\nCOPY --chmod=755 trivy /bin/trivy\nENTRYPOINT [\"trivy\"]\n";
+    let killed = ("trivy", "#!/bin/sh\nexit 137\n".as_bytes());
     let image = Image::build("podnest-test-scanner", dockerfile, &[killed]);
     let scanner = Scanner { host: &host, image: &image.0 };
     let why = scanner.prepare().await.unwrap_err().public_message();
-    assert!(why.contains("ran out of memory"), "{why}");
+    assert!(why.contains("ran out of memory") && why.contains("Free some memory"), "{why}");
+    let why = scanner.look(Files::OfImage(image.0.clone())).await.unwrap_err().public_message();
+    assert!(why.contains("too large for a check"), "{why}");
     scanner.clean_up().await.unwrap();
 }
 

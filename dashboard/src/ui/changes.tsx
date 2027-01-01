@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { Button, Problem, type Strong } from '.'
 import { closeUndo, type Undoable, useUndo } from './undo'
@@ -50,8 +50,13 @@ export function UndoNotice() {
   )
 }
 
+/** Long enough to read it and to reach it. Later, the history still has Undo. */
+const STAYS = 60_000
+
 function Offer({ text, eventId }: Undoable) {
   const queries = useQueryClient()
+  // It waits while someone is on it.
+  const [held, setHeld] = useState(false)
   const undo = api.useMutation('post', '/audit-events/{id}/undo', {
     onSuccess: async () => {
       closeUndo()
@@ -59,8 +64,20 @@ function Offer({ text, eventId }: Undoable) {
       await queries.invalidateQueries()
     },
   })
+  const stays = held || undo.isPending || undo.isError
+  useEffect(() => {
+    if (stays) return undefined
+    const timer = setTimeout(closeUndo, STAYS)
+    return () => clearTimeout(timer)
+  }, [stays])
   return (
-    <div className="flex flex-col gap-3 rounded-md border border-line-strong bg-panel p-3">
+    <div
+      className="flex flex-col gap-3 rounded-md border border-line-strong bg-panel p-3"
+      onPointerEnter={() => setHeld(true)}
+      onPointerLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
+    >
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 break-words">{text}</p>
         <div className="flex shrink-0 gap-2">

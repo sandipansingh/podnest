@@ -93,6 +93,55 @@ test('alerts are shown with the name of what is wrong', async ({ page, podnest }
   await expect(page.getByRole('region', { name: 'Now' }).getByText(/almost full/)).toBeVisible()
 })
 
+test('an alert of a database names its project and opens the database', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const post = async (path: string, data: unknown) => {
+    const headers = { Origin: podnest.url }
+    const answer = await page.request.post(`${podnest.url}/api/v1${path}`, {
+      data,
+      headers,
+    })
+    expect(answer.ok(), await answer.text()).toBe(true)
+    return (await answer.json()) as { id: string }
+  }
+  const get = async (path: string) =>
+    (await page.request.get(`${podnest.url}/api/v1${path}`)).json()
+  const project = await post('/projects', {
+    team_id: (await get('/me')).teams[0].id,
+    name: 'Corner Shop',
+  })
+  const [environment] = (await get(`/environments?project_id=${project.id}`)).items
+  const database = await post('/services', {
+    environment_id: environment.id,
+    kind: 'database',
+    name: 'Orders',
+    database: { engine: 'postgres' },
+  })
+  await page.route('**/api/v1/alerts?*', (route) => {
+    const item = {
+      id: 'alt_1',
+      team_id: 't',
+      service_id: database.id,
+      server_id: null,
+      rule: 'backup.failed',
+      state: 'open',
+      opened_at: Date.now(),
+      closed_at: null,
+    }
+    const open = route.request().url().includes('state=open')
+    return route.fulfill({ json: { items: open ? [item] : [], next: null } })
+  })
+  await page.goto(`${podnest.url}/servers/alerts`)
+  const now = page.getByRole('region', { name: 'Now' })
+  await expect(now.getByText('The backup of Orders fails')).toBeVisible()
+  await expect(now.getByText('Corner Shop')).toBeVisible()
+  await now.getByRole('listitem').click()
+  await expect(page.getByRole('heading', { name: 'Orders', level: 1 })).toBeVisible()
+})
+
 test('site checks are switched on and off again', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/servers/alerts`)

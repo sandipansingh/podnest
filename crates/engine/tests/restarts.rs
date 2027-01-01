@@ -452,7 +452,7 @@ fn a_damaged_database_stops_podnest_but_not_the_sites() {
         std::fs::remove_file(&file).unwrap();
         std::fs::copy(good, &file).unwrap();
         wait_for("engine", async || health(&socket).await["status"] == "ok").await;
-        assert!(looked.load(Ordering::Relaxed));
+        wait_for("a look for jobs", async || looked.load(Ordering::Relaxed)).await;
         stop.cancel();
         engine.await.unwrap().unwrap();
     });

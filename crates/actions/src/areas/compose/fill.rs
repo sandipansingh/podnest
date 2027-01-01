@@ -1,5 +1,7 @@
 //! `${NAME}` in Compose files, with the same rules as Docker Compose.
 
+use std::{cell::RefCell, collections::BTreeSet};
+
 use podnest_core::{Error, Result};
 
 /// How deep `${A:-${B:-…}}` may go. Each level is a call, so without an end a small file could fill
@@ -8,10 +10,39 @@ const DEEPEST: usize = 20;
 
 /// Fills in the variables of a text. A `$` that starts none stays as it is.
 pub fn fill(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String> {
-    fill_at(text, env, 0)
+    fill_at(text, &Values { env, empty: &|_| () }, 0)
 }
 
-fn fill_at(text: &str, env: &dyn Fn(&str) -> Option<String>, depth: usize) -> Result<String> {
+/// Adds the variables that become empty without a word, because they have neither a value nor
+/// another text for that case.
+pub(super) fn add_missing(
+    text: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+    missing: &RefCell<BTreeSet<String>>,
+) {
+    let empty = |name: &str| {
+        missing.borrow_mut().insert(name.to_owned());
+    };
+    // A mistake in the text is told where the text is used.
+    let _ = fill_at(text, &Values { env, empty: &empty }, 0);
+}
+
+struct Values<'a> {
+    env: &'a dyn Fn(&str) -> Option<String>,
+    /// Hears of each variable without a value.
+    empty: &'a dyn Fn(&str),
+}
+
+impl Values<'_> {
+    fn or_empty(&self, name: &str) -> String {
+        (self.env)(name).unwrap_or_else(|| {
+            (self.empty)(name);
+            String::new()
+        })
+    }
+}
+
+fn fill_at(text: &str, env: &Values, depth: usize) -> Result<String> {
     if depth > DEEPEST {
         return Err(wrong("Too many variables are inside each other."));
     }
@@ -32,7 +63,7 @@ fn fill_at(text: &str, env: &dyn Fn(&str) -> Option<String>, depth: usize) -> Re
             if name.is_empty() {
                 out.push('$');
             } else {
-                out.push_str(&env(name).unwrap_or_default());
+                out.push_str(&env.or_empty(name));
             }
             rest = after;
         }
@@ -64,15 +95,15 @@ fn split_name(text: &str) -> (&str, &str) {
     text.split_at(end.unwrap_or(text.len()))
 }
 
-fn braces(text: &str, env: &dyn Fn(&str) -> Option<String>, depth: usize) -> Result<String> {
+fn braces(text: &str, env: &Values, depth: usize) -> Result<String> {
     let (name, rest) = split_name(text);
     if name.is_empty() {
         return Err(wrong("A \"${\" is not followed by the name of a variable."));
     }
-    let value = env(name);
     if rest.is_empty() {
-        return Ok(value.unwrap_or_default());
+        return Ok(env.or_empty(name));
     }
+    let value = (env.env)(name);
     // With a colon, an empty value counts as missing.
     let (rest, value) = match rest.strip_prefix(':') {
         Some(rest) => (rest, value.filter(|value| !value.is_empty())),

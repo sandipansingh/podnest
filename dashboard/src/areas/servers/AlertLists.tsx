@@ -7,7 +7,7 @@ import { StateIcon } from '../../ui/State'
 import { Table } from '../../ui/Table'
 import { ago } from '../deploys/words'
 import { describeAlert, duration } from './alert'
-import { useAlerts, useSubjects } from './data'
+import { type Subject, useAlerts, useSubjects } from './data'
 
 type Props = {
   /** Only the alerts of this server. */
@@ -121,7 +121,7 @@ const subjectOf = ({ service_id, server_id }: Alert) => service_id ?? server_id 
 
 type AboutProps = {
   alert: Alert
-  subject?: { name: string; to: string }
+  subject?: Subject
   /** The whole row is the link. */
   wide?: boolean
 }
@@ -130,9 +130,12 @@ function About({ alert, subject, wide }: AboutProps) {
   const text = describeAlert(alert, subject?.name)
   if (!subject) return text
   return (
-    <Link to={subject.to} className={wide ? 'after:absolute after:inset-0' : 'hover:underline'}>
-      {text}
-    </Link>
+    <>
+      <Link to={subject.to} className={wide ? 'after:absolute after:inset-0' : 'hover:underline'}>
+        {text}
+      </Link>
+      {subject.project && <span className="block font-normal text-muted">{subject.project}</span>}
+    </>
   )
 }
 

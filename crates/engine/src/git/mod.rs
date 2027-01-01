@@ -13,6 +13,7 @@ use podnest_actions::{
         connections::{find_in_team, open, read_settings},
         deploys::CreateDeploy,
         git::{HANDLER, PushJob, TAGS, enqueue},
+        git_polls,
         services::{Found, SourceSpec},
     },
     run,
@@ -262,6 +263,10 @@ async fn look_for_missed(engine: &Engine) -> Result<()> {
         for source in used.all(db).await? {
             // The code of a fork is only deployed after a person allowed it.
             if source.branch.as_ref().is_some_and(|branch| branch.starts_with("refs/")) {
+                continue;
+            }
+            // It looks more often by itself, and two looks at once could deploy a commit twice.
+            if git_polls::rule(db, &source.service_id).await?.is_some() {
                 continue;
             }
             let Ok(found) = Found::find_active(db, &source.service_id).await else { continue };

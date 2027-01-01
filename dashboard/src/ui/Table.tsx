@@ -20,6 +20,8 @@ type TableProps<Row> = {
   columns: Column<Row>[]
   /** Buttons of a row. They show when it is pointed at or focused. On a phone they stand below it. */
   actions?: (row: Row) => ReactNode
+  /** Shows them all the time, for a page that is only there for them. */
+  actionsStay?: boolean
   /** Said when there are no rows. */
   empty: string
 }
@@ -32,7 +34,15 @@ const onPhone = (changed: () => void) => {
 }
 
 /** The one table for everything: members, keys, domains, servers, services. */
-export function Table<Row>({ label, rows, id, columns, actions, empty }: TableProps<Row>) {
+export function Table<Row>({
+  label,
+  rows,
+  id,
+  columns,
+  actions,
+  actionsStay,
+  empty,
+}: TableProps<Row>) {
   const below = useSyncExternalStore(
     onPhone,
     () => phone().matches,
@@ -85,7 +95,9 @@ export function Table<Row>({ label, rows, id, columns, actions, empty }: TablePr
                 )}
                 {actions && !below && (
                   <td className="px-4 py-2">
-                    <div className="flex justify-end gap-2 group-focus-within:opacity-100 group-hover:opacity-100 pointer-fine:opacity-0">
+                    <div
+                      className={`flex justify-end gap-2 ${actionsStay ? '' : 'group-focus-within:opacity-100 group-hover:opacity-100 pointer-fine:opacity-0'}`}
+                    >
                       {actions(row)}
                     </div>
                   </td>

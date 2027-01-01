@@ -44,7 +44,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
   })
   const join = api.useMutation('post', '/sign-in/invite', {
     // A full load, so that nothing of the time before stays in memory.
-    onSuccess: () => welcome(() => window.location.replace('/teams')),
+    onSuccess: () => welcome(() => window.location.replace('/projects')),
   })
   // The browser sends the token back to this page after signing in.
   const signIn = `/sign-in?next=${encodeURIComponent(`/invite?token=${encodeURIComponent(token)}`)}`
@@ -59,8 +59,8 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
           const next = join.isSuccess && (
             <output className="text-muted">
               You are in. If nothing opens,{' '}
-              <a href="/teams" className="text-text underline">
-                open your teams
+              <a href="/projects" className="text-text underline">
+                open your projects
               </a>
               .
             </output>
@@ -219,7 +219,7 @@ function OtherAccounts(props: {
     mutationFn: async ({ provider, name }: { provider: string; name: string }) => {
       const body = { token: props.token, provider, name }
       const { url } = (await client.POST('/sign-in/invite/with', { body })).data!
-      keepNext('?next=/teams')
+      keepNext('?next=/projects')
       openLoginPage(url)
     },
     onMutate: () => props.failed(undefined),

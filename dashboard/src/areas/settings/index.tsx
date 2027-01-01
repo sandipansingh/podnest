@@ -14,6 +14,7 @@ export const area: Area = {
   pages: [
     { path: '/settings/domains', Component: lazy(() => import('./OwnDomains')) },
     { path: '/settings/sign-in', Component: lazy(() => import('./SignInProviders')) },
+    { path: '/settings/disk', Component: lazy(() => import('../make-room/Disk')) },
     { path: '/settings/updates', Component: lazy(() => import('./Updates')) },
   ],
 }

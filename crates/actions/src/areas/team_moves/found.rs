@@ -34,13 +34,14 @@ use crate::{
 ///
 /// What `hole_watch` found names the server, also an earlier one. The next check finds it again, and
 /// tells the new team.
-const CUT_SETTINGS: [&str; 8] = [
+const CUT_SETTINGS: [&str; 9] = [
     "log_export",
     "domain_records",
     IMAGE_UPDATES,
     "image_seen",
     "deploy_waits_now",
     "deploy_plan",
+    "git_polls_looked",
     "asked_with",
     "hole_watch_app",
 ];
