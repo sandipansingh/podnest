@@ -184,7 +184,7 @@ function Copy(props: {
           )}
           {mayStop && (
             <Button
-              look="plain"
+              look="warn"
               aria-label={`Stop the backup of ${name} from ${at}`}
               onClick={() => setAsks('stop')}
             >
