@@ -66,7 +66,7 @@ RUN sed -i 's|http://|https://|' /etc/apt/sources.list.d/* && get="-o Acquire::h
   apt-get $get update -q && DEBIAN_FRONTEND=noninteractive apt-get $get install -yq --no-install-recommends \
     systemd systemd-sysv dbus ca-certificates curl iproute2 iptables iputils-ping kmod openssh-server procps && \
   rm /tmp/all.crt && \
-  rm -f /etc/ssh/ssh_host_* && : >/etc/machine-id && systemctl enable ssh && mkdir -p /etc/docker && \
+  rm -f /etc/ssh/ssh_host_* && rm -f /var/lib/dbus/machine-id && : >/etc/machine-id && systemctl enable ssh && mkdir -p /etc/docker && \
   echo '{"insecure-registries":["5.6.7.1:5000"]}' >/etc/docker/daemon.json
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
