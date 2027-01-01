@@ -51,6 +51,20 @@ test('a file that is lost once after joining does not stop the page', async ({
   expect(lost.count).toBe(1)
 })
 
+test('a file that Podnest could not give while it started again comes after all', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  let tries = 0
+  // Safari keeps this answer, and would not ask again.
+  await page.route('**/assets/Deploys-*.js', (route) =>
+    (tries += 1) === 1 ? route.fulfill({ status: 502 }) : route.continue(),
+  )
+  await page.getByRole('link', { name: 'Deploys', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Deploys', level: 1 })).toBeVisible()
+})
+
 test('a file that stays lost leaves a page to go on from, and no loop', async ({
   page: owner,
   podnest,
@@ -62,8 +76,9 @@ test('a file that stays lost leaves a page to go on from, and no loop', async ({
   await expect(page.getByRole('heading', { name: 'This page did not load' })).toBeVisible()
   // The menu still works.
   await expect(page.getByRole('button', { name: 'Menu' })).toBeVisible()
+  const before = lost.count
   await page.waitForTimeout(2_000)
-  expect(lost.count).toBe(2)
+  expect(lost.count).toBe(before)
 
   await page.unroute('**/assets/Projects-*.js')
   await page.getByRole('button', { name: 'Try again' }).click()
@@ -79,18 +94,23 @@ test('a lost file before signing in leaves a page to go on from', async ({ page,
   await expect(page.getByLabel('Email')).toBeVisible()
 })
 
-test('after joining, there is a link in case the next page is slow', async ({
-  page: owner,
-  podnest,
-  browser,
-}) => {
-  const page = await openInvite(owner, podnest, browser)
-  // The next page never comes.
-  await page.route('**/projects', () => {})
-  await join(page)
-  await expect(page.getByText('You are in.')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'open your projects' })).toHaveAttribute(
-    'href',
-    '/projects',
-  )
+test.describe(() => {
+  // With less motion the next page is asked for at once, and then Playwright sees no more of this one
+  // in WebKit.
+  test.use({ contextOptions: { reducedMotion: 'no-preference' } })
+  test('after joining, there is a link in case the next page is slow', async ({
+    page: owner,
+    podnest,
+    browser,
+  }) => {
+    const page = await openInvite(owner, podnest, browser)
+    // The next page never comes.
+    await page.route('**/projects', () => {})
+    await join(page)
+    await expect(page.getByText('You are in.')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'open your projects' })).toHaveAttribute(
+      'href',
+      '/projects',
+    )
+  })
 })

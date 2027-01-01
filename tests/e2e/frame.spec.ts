@@ -59,6 +59,7 @@ test('the pods beside the sign-in hide from a password and react to the answer',
 })
 
 test('the pods welcome someone before the next page opens', async ({ page, podnest }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await setUp(page, podnest)
   await page.context().clearCookies()
   await page.goto(`${podnest.url}/sign-in`)

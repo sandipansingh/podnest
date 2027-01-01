@@ -101,6 +101,7 @@ test('a Compose project is made on the chosen server', async ({ page, podnest })
 test('a one-click service is installed on the chosen server', async ({ page, podnest }) => {
   const { paris } = await start(page, podnest)
   await page.goto(`${podnest.url}/templates`)
+  await expect(page.getByRole('heading', { name: 'One-click services', level: 1 })).toBeVisible()
   await page.route(/\/api\/v1\/templates\/blog$/, (route) =>
     route.fulfill({
       json: {

@@ -143,12 +143,17 @@ async fn live(mut answer: Response) -> Value {
     let end = Instant::now() + LIVE;
     let mut pause = end;
     let mut bytes = Vec::new();
+    let mut begun = false;
     while let Ok(Ok(Some(chunk))) = timeout_at(pause.min(end), answer.chunk()).await {
         bytes.extend_from_slice(&chunk);
+        // The server says hello with a comment, long before a slow log has its first line.
+        begun = begun || bytes.starts_with(b"data:") || bytes.windows(6).any(|at| at == b"\ndata:");
         // Only the newest lines count.
         let extra = bytes.len().saturating_sub(MOST_BYTES);
         bytes.drain(..extra);
-        pause = Instant::now() + LIVE_PAUSE;
+        if begun {
+            pause = Instant::now() + LIVE_PAUSE;
+        }
     }
     events(&String::from_utf8_lossy(&bytes))
 }

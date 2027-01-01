@@ -134,7 +134,8 @@ async function standIn(
       })
     }
     // Has a test of its own.
-    if (!path.endsWith('/check')) changes.push({ request: `${request.method()} ${path}${search}`, body })
+    if (!path.endsWith('/check'))
+      changes.push({ request: `${request.method()} ${path}${search}`, body })
     if (request.method() === 'DELETE') lists[name] = items.filter((item) => item.id !== id)
     if (request.method() === 'PATCH') {
       lists[name] = items.map((item) =>
@@ -741,6 +742,7 @@ test('a backup goes into another service, also when the first one is gone', asyn
 })
 
 test('a backup is downloaded after a question, and a refusal is shown', async ({
+  browserName,
   page,
   podnest,
 }) => {
@@ -765,15 +767,17 @@ test('a backup is downloaded after a question, and a refusal is shown', async ({
   await question.getByRole('button', { name: 'Download' }).click()
   await expect(question).toContainText('The place does not answer.')
   allowed = true
-  const file = page.waitForEvent('download')
+  // The browser saves it by itself. In Firefox the stand-in answers that too, and as it has no file,
+  // there is no download. In the others it gets to the server.
+  const file = browserName === 'firefox' ? undefined : page.waitForEvent('download')
   await question.getByRole('button', { name: 'Download' }).click()
-  // The browser saves it by itself, so no stand-in can answer this one.
-  expect((await file).url()).toBe(`${podnest.url}/api/v1/backups/bkp_1/download`)
+  if (file) expect((await file).url()).toBe(`${podnest.url}/api/v1/backups/bkp_1/download`)
   await expect(question).toBeHidden()
-  expect(asked).toEqual(['?check=true', '?check=true'])
+  const checks = ['?check=true', '?check=true']
+  await expect.poll(() => asked).toEqual(file ? checks : [...checks, ''])
 })
 
-test('a file becomes a backup of a database', async ({ page, podnest }) => {
+test('a file becomes a backup of a database', async ({ browserName, page, podnest }) => {
   await setUp(page, podnest)
   const backups: Item[] = []
   await standIn(page, { backups })
@@ -807,7 +811,9 @@ test('a file becomes a backup of a database', async ({ page, podnest }) => {
   await expect(form).toBeHidden()
   await expect(page.getByRole('list', { name: 'Backups' })).toContainText('From a file')
   await expect(page.getByText('Waiting')).toBeVisible()
-  expect(sent).toEqual(['sto_1: SELECT 1;', 'sto_1: SELECT 1;'])
+  // Playwright does not see what is in a file that WebKit sends.
+  const body = browserName === 'webkit' ? 'null' : 'SELECT 1;'
+  expect(sent).toEqual([`sto_1: ${body}`, `sto_1: ${body}`])
 })
 
 test('a place that does not work is marked, not chosen first, and removed only after a question', async ({

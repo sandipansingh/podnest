@@ -10,10 +10,7 @@ use std::{
 use axum::{
     extract::{FromRequestParts, Path, State},
     http::request::Parts,
-    response::{
-        IntoResponse, Response, Sse,
-        sse::{Event, KeepAlive},
-    },
+    response::{IntoResponse, Response, sse::Event},
 };
 use futures_util::{Stream, StreamExt, stream};
 use podnest_actions::{
@@ -124,8 +121,7 @@ pub async fn logs(
             }
         }
     });
-    let events = Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)));
-    Ok(events.into_response())
+    Ok(answer::live(events).into_response())
 }
 
 fn may_read(caller: &Caller, found: &Found) -> Result<()> {
