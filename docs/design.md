@@ -459,7 +459,7 @@ started, and a sleeping deploy stayed asleep. A real server also needs time to b
 | Podnest's database is damaged | It is checked on start. If damaged, Podnest stops and offers the latest good copy, while sites keep running |
 | Restart during a Podnest update | Returns to the version and database copy from before the update |
 | Certificates | Stored on disk, so a restart does not request new ones |
-| The server's address changed | Compared with DNS on start, and the owner is warned |
+| The server's address changed | Asked for once after each start of the server, unless switched off, and compared with DNS. The owner is warned |
 | A container keeps crashing | Restarts slow down, and the owner is told with the last log lines |
 | Another managed server restarts | Shown as offline, checked again when it answers, owner told if it stays away |
 | The server is lost for good | One command restores Podnest and its backups on a new server |

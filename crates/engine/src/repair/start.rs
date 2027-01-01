@@ -45,6 +45,8 @@ const MOST_TRIES: i64 = 2;
 
 /// Its row in `settings`, with a `Known`.
 const SETTING: &str = "engine.last_start";
+/// The switch of the question for the server's address. On when missing.
+const MAY_ASK: &str = "address.look";
 
 /// Asks a container for a page the way Caddy does. Every answer below 500 is fine. With a third
 /// value, an open port that does not speak HTTP is fine too.
@@ -163,6 +165,10 @@ fn address_in(trace: &str) -> Option<Ipv4Addr> {
 struct Known {
     boot_id: String,
     address: Option<Ipv4Addr>,
+    /// The start of the server after which the address was last found out. An older Podnest did not
+    /// save it.
+    #[serde(default)]
+    asked_in: Option<String>,
 }
 
 /// Whether a build may take the server's memory now. After a restart, live sites come first.
@@ -181,6 +187,8 @@ pub async fn may_build(engine: &Engine, server_id: &str) -> Result<bool> {
 
 /// Waits for the live sites, then tells the owner about a restart of the server, and about names
 /// that lead to its old address. `address` finds the server's address on the internet, if it can.
+/// It asks somebody outside, so it runs only once after each start of the server, and never when
+/// that is switched off. The first engine asks too, or the first restart had nothing to compare.
 pub async fn after_start(
     engine: &Engine,
     machine: &Machine,
@@ -188,6 +196,12 @@ pub async fn after_start(
 ) -> Result<()> {
     let start = &engine.memory.start;
     let interrupted = start.interrupted.get_or_try_init(|| interrupted(engine).boxed()).await?;
+    let last: Option<Known> =
+        setting(engine, SETTING).await?.and_then(|value| serde_json::from_value(value).ok());
+    let asked_in = last.as_ref().and_then(|last| last.asked_in.clone());
+    let ask = asked_in.as_ref() != Some(&machine.boot_id)
+        && setting(engine, MAY_ASK).await? != Some(json!(false));
+    let address = async { if ask { address.await } else { None } };
     let servers = servers::Entity::find().all(engine.cx.db.read()).await?;
     // The team hears about a lost server from its own alert.
     let there = servers.iter().filter(|server| !away(server));
@@ -201,15 +215,11 @@ pub async fn after_start(
         came.down.extend(sites.down);
     }
 
-    let row = settings::Entity::find().filter(settings::Column::Key.eq(SETTING));
-    let row = row.one(engine.cx.db.read()).await?;
-    let last: Option<Known> = match row.and_then(|row| row.value) {
-        Some(value) => serde_json::from_value(value.0).ok(),
-        None => None,
-    };
     let known = Known {
         boot_id: machine.boot_id.clone(),
         address: address.or(last.as_ref().and_then(|last| last.address)),
+        // Without an answer, the next engine asks again.
+        asked_in: address.map(|_| machine.boot_id.clone()).or(asked_in),
     };
     let mut notices = Vec::new();
     if let Some(last) = &last {
@@ -245,6 +255,11 @@ pub async fn after_start(
     }
     *start.done.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
     Ok(())
+}
+
+async fn setting(engine: &Engine, key: &str) -> Result<Option<serde_json::Value>> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(key));
+    Ok(row.one(engine.cx.db.read()).await?.and_then(|row| row.value).map(|value| value.0))
 }
 
 /// The apps whose deploy was cut off by the end of the last engine.
@@ -448,6 +463,14 @@ mod tests {
         assert_eq!(address_in("fl=1\nip=203.0.113.7\nts=1\n"), Some([203, 0, 113, 7].into()));
         assert_eq!(address_in("fl=1\nip=2001:db8::1\n"), None);
         assert_eq!(address_in(""), None);
+    }
+
+    #[test]
+    fn what_an_older_podnest_saved_still_counts() {
+        let old = json!({ "boot_id": "first", "address": "203.0.113.7" });
+        let known: Known = serde_json::from_value(old).unwrap();
+        assert_eq!(known.address, Some([203, 0, 113, 7].into()));
+        assert_eq!(known.asked_in, None);
     }
 
     #[test]

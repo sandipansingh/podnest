@@ -30,6 +30,7 @@ use std::{
     time::Duration,
 };
 
+use podnest_actions::areas::settings::ChangeSettings;
 use podnest_core::Config;
 use podnest_db::{
     entities::{jobs, notification_targets, services},
@@ -292,27 +293,63 @@ fn a_changed_address_is_compared_with_dns() {
         // Nobody knows this one, which says nothing.
         app.domain("unknown.invalid").await;
         let at = |last: u8| Some(Ipv4Addr::new(127, 0, 0, last));
-        let start = async |world: &mut World, address: Option<Ipv4Addr>| {
+        // Each time the server itself restarted.
+        let start = async |world: &mut World, boot: &str, address: Option<Ipv4Addr>| {
             world.restart_engine();
-            after_start(&world.engine, &machine("same boot"), async { address }).await.unwrap();
+            after_start(&world.engine, &machine(boot), async { address }).await.unwrap();
         };
-        start(&mut world, at(9)).await;
-        let before = told(&world).await.len();
+        let warnings = async |world: &World| {
+            let mut told = told(world).await;
+            told.retain(|message| message["event"] == "server.address_changed");
+            told
+        };
+        start(&mut world, "1", at(9)).await;
         // It moved to where the name leads.
-        start(&mut world, at(1)).await;
-        assert_eq!(told(&world).await.len(), before);
+        start(&mut world, "2", at(1)).await;
         // An address that cannot be found out is not a new one.
-        start(&mut world, None).await;
-        assert_eq!(told(&world).await.len(), before);
-        for _ in 0..2 {
-            start(&mut world, at(2)).await;
+        start(&mut world, "3", None).await;
+        assert_eq!(warnings(&world).await, Vec::<Value>::new());
+        for boot in ["4", "5"] {
+            start(&mut world, boot, at(2)).await;
         }
-        let told = told(&world).await.split_off(before);
+        let told = warnings(&world).await;
         assert_eq!(told.len(), 1, "{told:?}");
-        assert_eq!(told[0]["event"], "server.address_changed");
         let text = told[0]["text"].as_str().unwrap();
         assert!(text.contains("localhost") && text.contains("127.0.0.2"), "{text}");
         assert!(!text.contains("unknown.invalid"), "{text}");
+    }));
+}
+
+#[test]
+fn the_address_is_asked_for_only_after_the_server_restarted() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        // Whether somebody outside was asked.
+        let asks = async |world: &mut World, boot: &str, answer: Option<Ipv4Addr>| {
+            world.restart_engine();
+            let asked = AtomicBool::new(false);
+            let address = async {
+                asked.store(true, Ordering::Relaxed);
+                answer
+            };
+            after_start(&world.engine, &machine(boot), address).await.unwrap();
+            asked.into_inner()
+        };
+        let address = Some(Ipv4Addr::new(127, 0, 0, 9));
+        // Without this one, the first restart would have nothing to compare with.
+        assert!(asks(&mut world, "first", address).await);
+        assert!(!asks(&mut world, "first", address).await);
+        // The network was not there yet, so the next engine asks again.
+        assert!(asks(&mut world, "second", None).await);
+        assert!(asks(&mut world, "second", address).await);
+        assert!(!asks(&mut world, "second", address).await);
+
+        let switch =
+            |on: bool| ChangeSettings { values: [("address.look".into(), json!(on))].into() };
+        world.act(switch(false)).await;
+        assert!(!asks(&mut world, "third", address).await);
+        world.act(switch(true)).await;
+        assert!(asks(&mut world, "third", address).await);
     }));
 }
 
