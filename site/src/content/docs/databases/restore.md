@@ -36,6 +36,30 @@ good, its backups cannot be restored from the dashboard.
 Restores wait for each other. All teams on one server share one place for them, so a long restore of one
 team makes the restore of another team wait. A fair queue is planned for version 1.
 
+## Download a backup
+
+Choose **Download** in the menu of a backup. Podnest decrypts it on the way, so whoever has the file can
+read all data in it. It needs the right to restore backups and to change the database.
+
+The file is made for the database's own programs. Most are not text, so they look broken in an editor.
+That is normal. Put the name of your file in place of `backup`:
+
+| Kind | What the file is | How to read it |
+|---|---|---|
+| PostgreSQL | `.dump`, the custom format of `pg_dump` | `pg_restore -f backup.sql backup.dump` makes SQL text of it. `pg_restore -d my_database backup.dump` loads it |
+| MySQL | `.sql.gz`, SQL text packed with gzip | `gunzip -c backup.sql.gz \| mysql my_database` |
+| MariaDB | `.sql.gz`, SQL text packed with gzip | `gunzip -c backup.sql.gz \| mariadb my_database` |
+| MongoDB | `.archive.gz`, an archive of `mongodump` | `mongorestore --gzip --archive=backup.archive.gz` |
+| Redis, Valkey, KeyDB | `.rdb`, a snapshot | The server reads it at its start, as `dump.rdb` in its data folder. `redis-check-rdb backup.rdb` looks at it. The others have `valkey-check-rdb` and `keydb-check-rdb` |
+| Dragonfly | `.rdb`, a snapshot of Dragonfly | Load it into Podnest again |
+| ClickHouse | `.zip`, a backup of ClickHouse | Put it into the server's folder for backups, then `RESTORE DATABASE my_database FROM File('backup.zip')` |
+| SQLite | `.db`, the whole database | `sqlite3 backup.db` |
+| libSQL | `.sql`, SQL text | `sqlite3 new.db < backup.sql` |
+| The files of an app or a Compose project | `.tar`, a folder for each volume | `tar -xf backup.tar` |
+
+Use programs of the same version as the database, or newer. A backup of one database inside a Compose
+project cannot be downloaded.
+
 ## Go back with the database
 
 When you go back to an earlier version of an app, the data stays as it is. Podnest never moves a

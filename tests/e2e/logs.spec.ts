@@ -181,6 +181,19 @@ test('searches, filters, pauses and downloads', async ({ page, podnest, stand })
   await expect(log.getByRole('listitem')).toHaveCount(5)
 })
 
+test('a search says from when on there are lines', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  send(stand, lines(0, 1000))
+  await expect(page.getByText('1,000 lines')).toBeVisible()
+  const note = page.getByText(/^The lines here start at 31 Dec, /)
+  await expect(note).toBeHidden()
+  await page.getByLabel('Search').fill('line 7')
+  await expect(note).toBeVisible()
+  await page.getByLabel('Search').fill('')
+  await page.getByLabel('Time').selectOption('Last 24 hours')
+  await expect(note).toBeHidden()
+})
+
 test('what Podnest writes itself is marked once', async ({ page, podnest, stand }) => {
   await openLogs(page, podnest, stand)
   send(stand, line(1) + line(2, 'Ready', { source: 'podnest', stream: 'podnest' }))
