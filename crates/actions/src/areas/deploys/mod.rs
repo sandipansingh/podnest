@@ -10,6 +10,7 @@ mod from_hook;
 mod hide;
 mod paused;
 mod power;
+mod power_all;
 pub mod turns;
 mod undo;
 
@@ -57,6 +58,7 @@ pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use paused::{holds, went_back};
 pub(super) use power::restart_later;
 pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
+pub use power_all::{StartAll, StopAll, SwitchedAll};
 pub use undo::{UNDO, UndoDeploy};
 
 /// Not over yet.

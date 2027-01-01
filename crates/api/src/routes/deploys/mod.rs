@@ -3,6 +3,7 @@
 mod all;
 pub(super) mod commits;
 mod logs;
+mod power_all;
 pub(super) mod upload;
 mod waits;
 
@@ -12,17 +13,7 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::{
-    ActorKind, Ref,
-    areas::{
-        backups::GoBackWithDatabase,
-        deploys::{
-            Addresses, ApplyEnv, CancelDeploy, CreateDeploy, DeployAll, RUNNING, ResumeDeploys,
-            Rollback, UploadDeploy, message,
-        },
-        services::Found,
-    },
-};
+use podnest_actions::{ActorKind, Ref, areas::{backups::GoBackWithDatabase, deploys::{Addresses, ApplyEnv, CancelDeploy, CreateDeploy, DeployAll, RUNNING, ResumeDeploys, Rollback, UploadDeploy, message, StartAll, StopAll}, services::Found}};
 use podnest_core::{Error, created_at_ms};
 use podnest_db::{
     entities::{deploys, service_servers, services},
@@ -110,6 +101,8 @@ pub fn routes() -> Routes {
         .change::<CreateDeploy>(routes!(create))
         .change::<DeployAll>(routes!(all::create_all))
         .change::<ApplyEnv>(routes!(apply_env))
+        .change::<StopAll>(routes!(power_all::stop_all))
+        .change::<StartAll>(routes!(power_all::start_all))
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))
