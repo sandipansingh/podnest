@@ -49,19 +49,44 @@ async function standIn(
   await page.route(/\/services\/[^/]+\/volumes$/, (route) =>
     route.fulfill({ json: { items: [volume], next: null } }),
   )
+  const written: { path: string; text: string }[] = []
+  const done = { id: 'vol_1', done: true, audit_event_id: 'aud_1' }
+  const split = (path: string) =>
+    [path.split('/').slice(0, -1).join('/'), path.split('/').at(-1)!] as [string, string]
+  const put = (path: string, file: File) => {
+    const [folder, name] = split(path)
+    folders[folder] = [...folders[folder]!.filter((it) => it.name !== name), { ...file, name }]
+  }
   await page.route(/\/services\/[^/]+\/files\/content\?/, (route) => {
     const path = new URL(route.request().url()).searchParams.get('path')!
+    if (route.request().method() === 'PUT') {
+      if (path.endsWith('bad.txt')) {
+        const error = { code: 'conflict', message: 'The disk is full.' }
+        return route.fulfill({ status: 409, json: { error } })
+      }
+      contents[path] = route.request().postDataBuffer() ?? Buffer.alloc(0)
+      written.push({ path, text: contents[path].toString() })
+      put(path, entry(path))
+      return route.fulfill({ json: done })
+    }
     const headers = { 'content-disposition': 'attachment' }
     return route.fulfill({ body: contents[path], headers, contentType: 'application/octet-stream' })
   })
-  const written: { path: string; text: string }[] = []
+  await page.route(/\/services\/[^/]+\/files\/(folder|rename)$/, (route) => {
+    const { path, name } = route.request().postDataJSON()
+    const [folder, old] = split(path)
+    const taken = name === undefined ? old : name
+    if (folders[folder]!.some((it) => it.name === taken)) {
+      const error = { code: 'conflict', message: 'There is already something with this name.' }
+      return route.fulfill({ status: 409, json: { error } })
+    }
+    const now = folders[folder]!.find((it) => it.name === old) ?? entry(old, 'folder')
+    folders[folder] = folders[folder]!.filter((it) => it.name !== old)
+    put(folder ? `${folder}/${taken}` : taken, now)
+    return route.fulfill({ json: done })
+  })
   await page.route(/\/services\/[^/]+\/files(\?.*)?$/, (route) => {
     const request = route.request()
-    const done = { id: 'vol_1', done: true, audit_event_id: 'aud_1' }
-    const split = (path: string) => [
-      path.split('/').slice(0, -1).join('/'),
-      path.split('/').at(-1)!,
-    ]
     if (request.method() === 'GET') {
       const path = new URL(request.url()).searchParams.get('path')!
       return route.fulfill({ json: { items: folders[path], complete: true } })
@@ -72,16 +97,12 @@ async function standIn(
         const error = { code: 'not_found', message: 'This folder was not found.' }
         return route.fulfill({ status: 404, json: { error } })
       }
-      const [folder, name] = split(path) as [string, string]
       contents[path] = Buffer.from(content_base64, 'base64')
       written.push({ path, text: contents[path].toString() })
-      folders[folder] = [...folders[folder]!.filter((it) => it.name !== name), entry(name)]
+      put(path, entry(path))
       return route.fulfill({ json: done })
     }
-    const [folder, name] = split(new URL(request.url()).searchParams.get('path')!) as [
-      string,
-      string,
-    ]
+    const [folder, name] = split(new URL(request.url()).searchParams.get('path')!)
     folders[folder] = folders[folder]!.filter((it) => it.name !== name)
     return route.fulfill({ json: done })
   })
@@ -127,7 +148,7 @@ test('a person looks through folders and changes a file', async ({ page, podnest
 test('replacing and deleting ask first', async ({ page, podnest }) => {
   const written = await standIn(page, { '': [entry('a.txt'), entry('old', 'folder')] }, {})
   await openApp(page, podnest, 'files')
-  const upload = page.getByLabel('File to upload')
+  const upload = page.getByLabel('Files to upload')
   await upload.setInputFiles({ name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.from('b') })
   await expect(page.getByRole('button', { name: 'Open b.txt' })).toBeVisible()
   await upload.setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('new') })
@@ -136,14 +157,43 @@ test('replacing and deleting ask first', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Replace file' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(written.at(-1)).toEqual({ path: 'a.txt', text: 'new' })
-  const large = Buffer.alloc(5 * 1024 * 1024 + 1)
-  await upload.setInputFiles({ name: 'big', mimeType: 'text/plain', buffer: large })
-  await expect(page.getByRole('alert')).toContainText('larger than 5 MB')
-
   await page.getByRole('button', { name: 'Delete old' }).click()
   await expect(page.getByText('Everything in it is deleted too.')).toBeVisible()
   await page.getByRole('button', { name: 'Delete folder' }).click()
   await expect(page.getByRole('button', { name: 'old/' })).toHaveCount(0)
+})
+
+test('several files go up, and folders and names change', async ({ page, podnest }) => {
+  const written = await standIn(page, { '': [entry('a.txt'), entry('b.txt')] }, {})
+  await openApp(page, podnest, 'files')
+  const file = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })
+  const upload = page.getByLabel('Files to upload')
+  await upload.setInputFiles([file('a.txt'), file('b.txt'), file('c.txt')])
+  await expect(page.getByRole('heading', { name: 'Replace 2 files?' })).toBeVisible()
+  await expect(page.getByText('These are there already: a.txt, b.txt.')).toBeVisible()
+  expect(written).toEqual([])
+  await page.getByRole('button', { name: 'Replace files' }).click()
+  await expect(page.getByRole('button', { name: 'Open c.txt' })).toBeVisible()
+  expect(written.map(({ text }) => text)).toEqual(['a.txt', 'b.txt', 'c.txt'])
+
+  // What came before one that fails stays, and the rest is not sent.
+  await upload.setInputFiles([file('d.txt'), file('bad.txt'), file('e.txt')])
+  await expect(page.getByRole('alert')).toHaveText('bad.txt: The disk is full.')
+  await expect(page.getByRole('button', { name: 'Open d.txt' })).toBeVisible()
+  expect(written.map(({ path }) => path)).not.toContain('e.txt')
+
+  await page.getByRole('button', { name: 'New folder' }).click()
+  await page.getByLabel('Name').fill('pictures')
+  await page.getByRole('button', { name: 'Create folder' }).click()
+  await expect(page.getByRole('button', { name: 'pictures/' })).toBeVisible()
+  await page.getByRole('button', { name: 'Rename pictures' }).click()
+  await page.getByLabel('Name').fill('a.txt')
+  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('already something with this name')
+  await page.getByLabel('Name').fill('films')
+  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'films/' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'pictures/' })).toHaveCount(0)
 })
 
 test('without a volume or a running container the tabs say so', async ({ page, podnest }) => {

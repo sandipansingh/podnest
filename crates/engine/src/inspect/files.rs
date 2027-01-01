@@ -1,6 +1,14 @@
 //! The files in a volume.
 
-use std::pin::Pin;
+use std::{
+    io,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
     Json,
@@ -11,16 +19,21 @@ use axum::{
 };
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt, TryStreamExt, stream};
-use podnest_actions::areas::inspect::FilePath;
+use podnest_actions::areas::inspect::{FilePath, LARGEST_UPLOAD};
 use podnest_core::{Error, Result, new_id};
 use serde::{Deserialize, Serialize};
-use tokio_util::io::ReaderStream;
+use tokio::time::timeout;
+use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{Inspect, Refusal, helper::Helper};
-use crate::host::{ExecOutput, Host};
+use crate::host::{ExecOutput, Host, RESERVED_BYTES};
 
 /// More would only make the page slow.
 const MOST_ENTRIES: usize = 10_000;
+/// How long the sender of a file may be silent.
+const SILENCE: Duration = Duration::from_secs(60);
+/// A little less than a helper lives.
+const LONGEST_UPLOAD: Duration = Duration::from_secs(55 * 60);
 
 /// Goes to the folder `$1` and makes sure that no link led out of the volume. After that, only
 /// names in the current folder are used, so swapping a folder for a link later changes nothing.
@@ -55,6 +68,24 @@ cat > "$t" || exit 47
 like=. mode=644
 [ -f "$f" ] && like="$f" mode="$(printf %o "$((0$(stat -c %a "$f") & 0777))")"
 chown -h "$(stat -c %u:%g "$like")" "$t" && chmod "$mode" "$t" && mv -f -T "$t" "$f" || exit 47"#;
+/// It belongs to the owner of the folder it is in. `$3` says that an earlier try may have made it.
+const MAKE_FOLDER: &str = r#"
+[ "$3" = again ] && [ -d "$f" ] && ! [ -L "$f" ] && exit 0
+{ [ -e "$f" ] || [ -L "$f" ]; } && exit 48
+umask 022
+mkdir "$f" && chown -h "$(stat -c %u:%g .)" "$f" || exit 47"#;
+/// `$3` is the new name, in the same folder, and `$4` is like the `$3` of a new folder.
+const RENAME: &str = r#"
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+t="./$3"
+if ! there "$f"; then
+    [ "$4" = again ] && there "$t" && exit 0
+    exit 44
+fi
+there "$t" && exit 48
+mv -n -T "$f" "$t" || exit 47
+there "$f" && exit 48
+exit 0"#;
 const DELETE: &str = r#"
 [ -e "$f" ] || [ -L "$f" ] || exit 44
 rm -rf "$f" || exit 47"#;
@@ -94,6 +125,7 @@ fn check(output: &ExecOutput) -> Result<()> {
         44 => Error::not_found("file"),
         45 => Error::conflict("This is a folder, not a file."),
         46 => Error::conflict("This is not a normal file, so it cannot be opened."),
+        48 => Error::conflict("There is already something with this name."),
         code => {
             let reason = String::from_utf8_lossy(&output.err).trim().to_owned();
             tracing::warn!("a script for files ended with {code}: {reason}");
@@ -195,6 +227,84 @@ pub(super) async fn write(
     let (size, free) = (content.len().to_string(), format!(".{}", new_id("podnest")));
     let values = [folder, name, &size, &free];
     check(&helper.run(&script, &values, Some(content)).await?.0)
+}
+
+#[derive(Deserialize)]
+pub(super) struct Sent {
+    #[serde(flatten)]
+    at: Wanted,
+    size_bytes: u64,
+}
+
+/// Writes the body into a file as it comes. `web` has asked for the permission and written it down.
+pub async fn upload(
+    State(inspect): State<Inspect>,
+    Path(server): Path<String>,
+    Query(Sent { at: wanted, size_bytes }): Query<Sent>,
+    body: Body,
+) -> Result<(), Refusal> {
+    let turn = inspect.uploads.take(&wanted.environment_id)?;
+    let path = FilePath::parse(&wanted.path)?;
+    if size_bytes > LARGEST_UPLOAD {
+        return Err(Error::invalid("file", "The file is too large.").into());
+    }
+    let host = inspect.servers.host(&server).await?;
+    // The live apps and databases must not run out of space.
+    if host.disk().await?.free_bytes < RESERVED_BYTES + size_bytes {
+        return Err(Error::conflict("The server has too little free disk space for it.").into());
+    }
+    // In a task of its own, because nobody waits any more when the sender goes away, and the script
+    // still has to remove the half of the file.
+    let work = tokio::spawn(async move {
+        let _turn = turn;
+        let broke_off = Arc::new(AtomicBool::new(false));
+        let noted = broke_off.clone();
+        let parts = body.into_data_stream().map_err(io::Error::other);
+        let parts = stream::try_unfold(parts, async |mut parts| {
+            let silent = |_| io::Error::from(io::ErrorKind::TimedOut);
+            let part = timeout(SILENCE, parts.try_next()).await.map_err(silent)??;
+            Ok::<_, io::Error>(part.map(|part| (part, parts)))
+        });
+        let parts = parts.take_until(inspect.stop.clone().cancelled_owned());
+        let parts = parts.inspect_err(move |_| noted.store(true, Ordering::Relaxed));
+        let mut content = StreamReader::new(Box::pin(parts));
+        let helper = Helper::start(&*host, &wanted.volume, &wanted.environment_id, true).await?;
+        let (script, folder, name) = at(WRITE, &path);
+        let (size, free) = (size_bytes.to_string(), format!(".{}", new_id("podnest")));
+        let values = [folder, name, &size, &free];
+        let done = helper.run_with(&script, &values, Some(&mut content), LONGEST_UPLOAD).await;
+        if broke_off.load(Ordering::Relaxed) {
+            return Err(Error::conflict("The upload broke off. Please send it again."));
+        }
+        check(&done?.0)
+    });
+    Ok(work.await.map_err(anyhow::Error::from)??)
+}
+
+pub(super) async fn make_folder(
+    host: &dyn Host,
+    (volume, environment_id): (&str, &str),
+    path: &FilePath,
+    again: bool,
+) -> Result<()> {
+    let helper = Helper::start(host, volume, environment_id, true).await?;
+    let (script, folder, name) = at(MAKE_FOLDER, path);
+    let again = if again { "again" } else { "" };
+    check(&helper.run(&script, &[folder, name, again], None).await?.0)
+}
+
+/// `to` is a name in the same folder.
+pub(super) async fn rename(
+    host: &dyn Host,
+    (volume, environment_id): (&str, &str),
+    path: &FilePath,
+    to: &FilePath,
+    again: bool,
+) -> Result<()> {
+    let helper = Helper::start(host, volume, environment_id, true).await?;
+    let (script, folder, name) = at(RENAME, path);
+    let (to, again) = (to.split().1, if again { "again" } else { "" });
+    check(&helper.run(&script, &[folder, name, to, again], None).await?.0)
 }
 
 /// `Error::NotFound` if there is no such file.

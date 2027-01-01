@@ -68,6 +68,26 @@ fn delete((service_id, volume_id): &(String, String)) -> DeleteFile {
     DeleteFile { service_id: service_id.clone(), volume_id: volume_id.clone(), path }
 }
 
+fn new_folder((service_id, volume_id): &(String, String)) -> MakeFolder {
+    let path = FilePath::parse("conf/new").unwrap();
+    MakeFolder { service_id: service_id.clone(), volume_id: volume_id.clone(), path }
+}
+
+fn rename((service_id, volume_id): &(String, String), name: &str) -> RenameFile {
+    let (service_id, volume_id) = (service_id.clone(), volume_id.clone());
+    RenameFile {
+        service_id,
+        volume_id,
+        path: FilePath::parse("conf/.env").unwrap(),
+        name: name.into(),
+    }
+}
+
+fn upload((service_id, volume_id): &(String, String), size_bytes: u64) -> UploadFile {
+    let path = FilePath::parse("conf/film").unwrap();
+    UploadFile { service_id: service_id.clone(), volume_id: volume_id.clone(), path, size_bytes }
+}
+
 fn read((service_id, volume_id): &(String, String)) -> ReadFile {
     let path = FilePath::parse("conf/.env").unwrap();
     ReadFile { service_id: service_id.clone(), volume_id: volume_id.clone(), path }
@@ -135,6 +155,9 @@ async fn only_an_admin_gets_to_files_and_terminals() {
         let at = plain(&cx, &team).await;
         forbidden(run(&cx, &team.member, write(&at, b"x")).await.map(drop));
         forbidden(run(&cx, &team.member, delete(&at)).await.map(drop));
+        forbidden(run(&cx, &team.member, new_folder(&at)).await.map(drop));
+        forbidden(run(&cx, &team.member, rename(&at, "b")).await.map(drop));
+        forbidden(run(&cx, &team.member, upload(&at, 1)).await.map(drop));
         forbidden(run(&cx, &team.member, read(&at)).await.map(drop));
         forbidden(run(&cx, &team.member, terminal(&at)).await.map(drop));
         run(&cx, &team.admin, read(&at)).await.unwrap();
@@ -143,6 +166,9 @@ async fn only_an_admin_gets_to_files_and_terminals() {
         let stranger = Team::add(&cx, "other").await.owner;
         missing(run(&cx, &stranger, write(&at, b"x")).await.map(drop));
         missing(run(&cx, &stranger, delete(&at)).await.map(drop));
+        missing(run(&cx, &stranger, new_folder(&at)).await.map(drop));
+        missing(run(&cx, &stranger, rename(&at, "b")).await.map(drop));
+        missing(run(&cx, &stranger, upload(&at, 1)).await.map(drop));
         missing(run(&cx, &stranger, read(&at)).await.map(drop));
         missing(run(&cx, &stranger, terminal(&at)).await.map(drop));
         assert!(all_jobs(&cx).await.is_empty());
@@ -158,6 +184,9 @@ async fn an_ai_waits_for_approval() {
         let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
         waits(run(&cx, &ai, write(&at, b"x")).await);
         waits(run(&cx, &ai, delete(&at)).await);
+        waits(run(&cx, &ai, new_folder(&at)).await);
+        waits(run(&cx, &ai, rename(&at, "b")).await);
+        waits(run(&cx, &ai, upload(&at, 1)).await);
         waits(run(&cx, &ai, read(&at)).await);
         waits(run(&cx, &ai, terminal(&at)).await);
         assert!(all_jobs(&cx).await.is_empty());
@@ -173,6 +202,9 @@ async fn a_volume_of_another_service_is_not_there() {
         let mixed = (one.0.clone(), two.1.clone());
         missing(run(&cx, &team.owner, write(&mixed, b"x")).await.map(drop));
         missing(run(&cx, &team.owner, delete(&mixed)).await.map(drop));
+        missing(run(&cx, &team.owner, new_folder(&mixed)).await.map(drop));
+        missing(run(&cx, &team.owner, rename(&mixed, "b")).await.map(drop));
+        missing(run(&cx, &team.owner, upload(&mixed, 1)).await.map(drop));
         missing(run(&cx, &team.owner, read(&mixed)).await.map(drop));
     })
     .await;
@@ -188,6 +220,9 @@ async fn databases_and_server_folders_stay_closed() {
             for result in [
                 run(&cx, &team.owner, write(at, b"x")).await.map(drop),
                 run(&cx, &team.owner, delete(at)).await.map(drop),
+                run(&cx, &team.owner, new_folder(at)).await.map(drop),
+                run(&cx, &team.owner, rename(at, "b")).await.map(drop),
+                run(&cx, &team.owner, upload(at, 1)).await.map(drop),
                 run(&cx, &team.owner, read(at)).await.map(drop),
             ] {
                 assert!(matches!(result, Err(Error::Conflict { .. })), "{result:?}");
@@ -248,6 +283,45 @@ async fn a_role_that_may_change_files_may_not_delete_them() {
     .await;
 }
 
+#[tokio::test]
+async fn a_new_name_can_be_taken_back_and_is_only_a_name() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let at = plain(&cx, &team).await;
+        let done = run(&cx, &team.owner, rename(&at, "b c.env")).await.unwrap();
+        let Outcome::Done { audit_event_id, .. } = done else { panic!("it waits") };
+        crate::undo(&cx, &team.owner, &audit_event_id).await.unwrap();
+        let jobs = all_jobs(&cx).await;
+        let asked = |n: usize| (&jobs[n].payload.0["path"], &jobs[n].payload.0["name"]);
+        assert_eq!(asked(0), (&json!("conf/.env"), &json!("b c.env")));
+        assert_eq!(asked(1), (&json!("conf/b c.env"), &json!(".env")));
+        for wrong in ["", ".env", "..", ".", "a/b", "/a", "a/", "a\0", &"x".repeat(256)] {
+            let error = run(&cx, &team.owner, rename(&at, wrong)).await.map(drop).unwrap_err();
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "name"), "{wrong:?}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_upload_has_a_limit_and_is_written_down() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let at = plain(&cx, &team).await;
+        run(&cx, &team.owner, upload(&at, LARGEST_UPLOAD)).await.unwrap();
+        let error = run(&cx, &team.owner, upload(&at, LARGEST_UPLOAD + 1)).await.map(drop);
+        assert!(matches!(error, Err(Error::Invalid { .. })), "{error:?}");
+        let history = audit_events::Entity::find()
+            .filter(audit_events::Column::Action.eq(UploadFile::NAME))
+            .all(cx.db.read())
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 1, "{history:?}");
+        assert!(format!("{history:?}").contains("conf/film"));
+    })
+    .await;
+}
+
 /// A script in a volume runs beside these folders, so changing it gives them too.
 #[tokio::test]
 async fn changes_beside_folders_of_the_server_need_the_owner_of_the_install() {
@@ -266,6 +340,9 @@ async fn changes_beside_folders_of_the_server_need_the_owner_of_the_install() {
         for refused in [
             run(&cx, &team.admin, write(&at, b"x")).await.map(drop),
             run(&cx, &team.admin, delete(&at)).await.map(drop),
+            run(&cx, &team.admin, new_folder(&at)).await.map(drop),
+            run(&cx, &team.admin, rename(&at, "b")).await.map(drop),
+            run(&cx, &team.admin, upload(&at, 1)).await.map(drop),
             run(&cx, &team.admin, terminal(&at)).await.map(drop),
         ] {
             let error = refused.expect_err("it was allowed");
