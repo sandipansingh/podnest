@@ -31,6 +31,9 @@ A service without `restart` that ends without an error is a task: it runs once w
 Podnest learns this at the first deploy, where it runs a few times. Write `restart: "no"` to avoid
 that, or `restart: always` for one that should always run.
 
+All services share the network of their environment. So `internal`, `external`, fixed addresses and
+separate networks have no effect, and the plan says so.
+
 When a container has to end, it gets 10 seconds, or its `stop_grace_period` of up to 10 minutes.
 
 A service in a profile is left out, unless the environment variable `COMPOSE_PROFILES` names the
@@ -63,7 +66,8 @@ environment variables can use it. A value for `${NAME}` can change which folder 
 
 ## Sizes and limits
 
-- The file can be up to 1 MB, with up to 100 services.
+- The file can be up to 1 MB, with up to 100 services. An environment has room for 60 containers that
+  run at the same time, together with its apps and databases.
 - Files next to the file, such as `./nginx.conf`, can be up to 4 MB together per version.
 - **Memory in MB for each service** applies to services without a limit of their own in the file.
 - **Seconds until everything must work**: a version that takes longer does not go live.

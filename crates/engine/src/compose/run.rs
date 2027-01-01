@@ -137,6 +137,17 @@ async fn change(
     let start: Vec<bool> = planned.iter().map(|plan| !right(plan)).collect();
     let kept = planned.iter().zip(&start).filter(|(_, start)| !**start);
     let mut stay: BTreeSet<String> = kept.map(|(plan, _)| plan.spec.name.clone()).collect();
+    let mut room = 0;
+    if start.contains(&true) {
+        let own: BTreeSet<&str> = there.iter().map(|state| &*state.name).collect();
+        let going =
+            |state: &ContainerState| own.contains(&*state.name) && !stay.contains(&state.name);
+        // A task may be over before the others start.
+        let runs = |(plan, start): &(&Planned, &bool)| **start && plan.restart != Restart::Never;
+        let coming = planned.iter().zip(&start).filter(runs).count();
+        let environment = &found.service.environment_id;
+        room = network::room_after(&host.list().await?, environment, going, coming)?;
+    }
 
     let mut beside = Beside::new();
     for (plan, start) in planned.iter_mut().zip(&start) {
@@ -144,11 +155,16 @@ async fn change(
         let Some(old) = old.filter(|_| *start && mode == Mode::Update && plan.can_overlap) else {
             continue;
         };
+        // Both do not fit, so the old one stops first.
+        if room == 0 {
+            continue;
+        }
         // The files are in one place, so the old one would see the new ones.
         let reads_files = !plan.spec.mounts.is_empty() || !plan.spec.extras.parts.is_empty();
         if reads_files && old.labels.get(FILES) != plan.spec.labels.get(FILES) {
             continue;
         }
+        room -= 1;
         open_door(&mut plan.spec, &new_id("door"));
         stay.insert(old.name.clone());
         plan.spec.name = next_name(&found.service.id, &plan.name);
