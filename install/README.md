@@ -66,6 +66,9 @@ came with HTTPS.
 `install.sh --bind 203.0.113.7` uses the ports 80 and 443 only on that IPv4 address of the server, so another web
 server can use the others. It is `PODNEST_BIND` in `/opt/podnest/.env`. Empty means all addresses, as before.
 
+`podnest-admin trust FILE` lets `web` and `engine` trust a company's own certificate authority too. At each start the
+list of the image and the own one become `/var/lib/podnest/certificates/all.pem`, which both can only read.
+
 `PODNEST_HTTP3=on` in `/opt/podnest/.env`, and then `podnest-admin start`, offers HTTP/3 to visitors. It is off
 because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
 
@@ -184,7 +187,7 @@ install/tests/clean-system.sh                           # five systems side by s
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
-# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain,
+# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain, own-authority,
 # broken-updates, automatic-updates, one-address, ipv6 (needs a machine with IPv6, or it tries only the refusal)
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on five played servers with systemd

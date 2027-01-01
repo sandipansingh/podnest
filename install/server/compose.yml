@@ -33,6 +33,7 @@ services:
     image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
     container_name: podnest-web
     command: [web]
+    env_file: [{ path: /opt/podnest/certificates.env, required: false }] # from "podnest-admin trust"
     user: "10001:10001"
     restart: unless-stopped
     environment:
@@ -42,6 +43,7 @@ services:
     volumes:
       - /var/lib/podnest/data:/var/lib/podnest/data
       - /var/lib/podnest/run/engine:/var/lib/podnest/run/engine:ro
+      - /var/lib/podnest/certificates:/var/lib/podnest/certificates:ro
     networks: [podnest, database]
     read_only: true
     tmpfs: [/tmp]
@@ -54,6 +56,7 @@ services:
     image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
     container_name: podnest-engine
     command: [engine]
+    env_file: [{ path: /opt/podnest/certificates.env, required: false }] # from "podnest-admin trust"
     init: true # clears up after git, which leaves processes behind
     user: "10001:10001"
     group_add: ["${PODNEST_DOCKER_GROUP:?}"]
@@ -68,6 +71,7 @@ services:
       - /var/lib/podnest/data:/var/lib/podnest/data
       - /var/lib/podnest/run/engine:/var/lib/podnest/run/engine
       - /var/lib/podnest/backups:/var/lib/podnest/backups
+      - /var/lib/podnest/certificates:/var/lib/podnest/certificates:ro
       - /var/lib/podnest/run/caddy:/run/caddy
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [engine, database]
