@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2",
-  "checked_at": "2026-12-30T21:52:38.044Z",
-  "seconds": 54
+  "checked_at": "2027-01-01T06:42:44.420Z",
+  "seconds": 37,
+  "memory_mb": {
+    "uptime-kuma": 116
+  }
 }

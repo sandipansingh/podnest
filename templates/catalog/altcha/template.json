@@ -11,7 +11,7 @@
     "security"
   ],
   "docs": "https://altcha.org/docs/sentinel/install/docker/",
-  "version": "-1.43.0}",
+  "version": "1.43.0",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/altcha.yaml",

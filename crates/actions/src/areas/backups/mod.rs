@@ -269,14 +269,17 @@ impl Thing {
 
     /// What a person should know before it is saved in this place.
     fn warnings(&self, store: &backup_stores::Model) -> Vec<String> {
-        let local = store.kind == StoreKind::Local;
-        let own = matches!(self, Self::Podnest { .. });
-        [(local, ON_THIS_SERVER), (own, NEEDS_RECOVERY_FILE), (self.has_files(), STOPS)]
-            .into_iter()
-            .filter(|(applies, _)| *applies)
-            .map(|(_, text)| text.to_owned())
-            .collect()
+        warnings_of(store, matches!(self, Self::Podnest { .. }), self.has_files())
     }
+}
+
+fn warnings_of(store: &backup_stores::Model, own: bool, has_files: bool) -> Vec<String> {
+    let local = store.kind == StoreKind::Local;
+    [(local, ON_THIS_SERVER), (own, NEEDS_RECOVERY_FILE), (has_files, STOPS)]
+        .into_iter()
+        .filter(|(applies, _)| *applies)
+        .map(|(_, text)| text.to_owned())
+        .collect()
 }
 
 const ON_THIS_SERVER: &str = "This place is on the server itself. If the server is lost, the backups \

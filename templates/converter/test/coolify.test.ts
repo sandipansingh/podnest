@@ -51,6 +51,13 @@ test("reads the header", () => {
   assert.deepEqual(t.source, { collection: "coolify", path: "templates/compose/thing.yaml", commit: "def", license: "Apache-2.0" });
 });
 
+test("a version that can be changed is its default", () => {
+  for (const [tag, version] of [["${TAG:-v1.4}", "v1.4"], ["${TAG-1.46.0}", "1.46.0"], ["3.1", "3.1"]]) {
+    const changed = text.replace("image: x/web:2.0\n    env", `image: x/web:${tag}\n    env`);
+    assert.equal(convertCoolify({ slug: "thing", text: changed, commit: "def" }).version, version);
+  }
+});
+
 test("turns magic variables into generated values", () => {
   assert.deepEqual(variable("SERVICE_FQDN_WEB"), { name: "SERVICE_FQDN_WEB", make: "domain" });
   assert.equal(variable("SERVICE_URL_WEB")!.value, "${PODNEST_SCHEME}://${SERVICE_FQDN_WEB}");

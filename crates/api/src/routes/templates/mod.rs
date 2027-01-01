@@ -10,9 +10,12 @@ use axum::{
 };
 use podnest_actions::{
     ActorKind, Ref,
-    areas::templates::{
-        self, ChangeTeamTemplate, ChangeTemplateRegistries, CreateTeamTemplate, Definition,
-        DeleteTeamTemplate, UpdateTemplateService,
+    areas::{
+        backups::ByTime,
+        templates::{
+            self, ChangeTeamTemplate, ChangeTemplateMemory, ChangeTemplateRegistries,
+            CreateTeamTemplate, Definition, DeleteTeamTemplate, UpdateTemplateService,
+        },
     },
 };
 use podnest_core::{Error, Secret};
@@ -57,6 +60,8 @@ pub struct TemplateDetails {
     pub checked_at: Option<i64>,
     /// Its Docker Compose file
     pub compose: String,
+    /// Whether it has volumes, so that its data can be backed up
+    pub keeps_data: bool,
     /// What a person can fill in. Passwords and addresses are made by Podnest
     pub variables: Vec<TemplateVariable>,
 }
@@ -82,12 +87,40 @@ pub struct InstallTemplate {
     /// Connections to registries, for private images. Each image gets the login of its own registry
     #[serde(default)]
     pub registries: Vec<String>,
+    /// Backs up all its volumes regularly. Left out, it gets no backups
+    pub backups: Option<InstallBackups>,
+}
+
+/// It becomes a backup plan like any other. The service is offline while its volumes are copied
+#[derive(Deserialize, ToSchema)]
+pub struct InstallBackups {
+    /// The place that keeps them
+    pub store_id: String,
+    /// Five cron fields. Every day at 3 if it is left out
+    pub schedule: Option<String>,
+    /// Such as `Asia/Kolkata`. UTC if it is left out
+    pub time_zone: Option<String>,
+    /// The newest 7 stay if nothing says what to keep. `0` means no limit
+    pub keep_count: Option<i64>,
+    pub keep_days: Option<i64>,
+    /// The newest backup of so many days. Not together with `keep_count` or `keep_days`
+    pub keep_daily: Option<i64>,
+    /// The newest backup of so many weeks, from Monday to Sunday
+    pub keep_weekly: Option<i64>,
+    /// The newest backup of so many months
+    pub keep_monthly: Option<i64>,
 }
 
 #[derive(Deserialize, ToSchema)]
 pub struct TemplateRegistries {
     /// Replaces all of them
     pub registries: Vec<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct TemplateMemory {
+    /// For each container without a limit of its own. Left out, it is what the template says
+    pub memory_mb: Option<u64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -105,6 +138,7 @@ pub fn routes() -> Routes {
         .change::<templates::InstallTemplate>(routes!(install))
         .change::<UpdateTemplateService>(routes!(update))
         .change::<ChangeTemplateRegistries>(routes!(change_registries))
+        .change::<ChangeTemplateMemory>(routes!(change_memory))
         .read(routes!(own::list))
         .read(routes!(own::read))
         .change::<CreateTeamTemplate>(routes!(own::create))
@@ -214,6 +248,7 @@ fn details(definition: Definition) -> TemplateDetails {
     TemplateDetails {
         variables: variables.collect(),
         docs: definition.docs.clone(),
+        keeps_data: templates::keeps_data(&definition),
         compose: definition.compose.clone(),
         template: definition.into(),
         team_id: None,
@@ -242,6 +277,20 @@ async fn install(
     }
     action.variables = new.variables;
     action.registries = new.registries;
+    if let Some(backups) = new.backups {
+        action = action.with_backups(templates::InstallBackups {
+            store_id: backups.store_id,
+            schedule: backups.schedule,
+            time_zone: backups.time_zone,
+            keep_count: backups.keep_count,
+            keep_days: backups.keep_days,
+            by_time: ByTime {
+                daily: backups.keep_daily.unwrap_or(0),
+                weekly: backups.keep_weekly.unwrap_or(0),
+                monthly: backups.keep_monthly.unwrap_or(0),
+            },
+        });
+    }
     action.apps_domain.clone_from(&state.config.apps_domain);
     Ok(match caller.change(&state, plan, action).await? {
         ChangeAnswer::Done(Changed { value, audit_event_id }) => {
@@ -286,5 +335,22 @@ async fn change_registries(
     Body(new): Body<TemplateRegistries>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let action = ChangeTemplateRegistries { id, registries: new.registries };
+    caller.change(&state, plan, action).await
+}
+
+/// Choose how much memory a one-click service may use
+///
+/// The next version that starts uses it. To start one now, update the service.
+#[utoipa::path(put, path = "/services/{id}/memory", operation_id = "change_template_memory",
+    params(("id" = String, Path)), request_body = TemplateMemory,
+    responses((status = 200, body = Changed<Id>)))]
+async fn change_memory(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<TemplateMemory>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let action = ChangeTemplateMemory { id, memory_mb: new.memory_mb };
     caller.change(&state, plan, action).await
 }

@@ -301,7 +301,7 @@ async fn check_origin(
     let settings = StackSettings { web: stack.web.clone(), ..Default::default() };
     settings.check()?;
     let warnings = folders_warning("project", &stack.server_folders).into_iter().collect();
-    Ok(Checked { images: Default::default(), warnings, missing: Default::default() })
+    Ok(Checked { warnings, ..Default::default() })
 }
 
 /// Changes a Compose project. The next deploy uses it.

@@ -1,1 +1,5 @@
-{"compose": {"services": {"langflow": {"environment": {"LANGFLOW_CONFIG_DIR": "/app/langflow"}}}}}
+{
+  "compose": {
+    "services": { "langflow": { "mem_limit": "3g", "environment": { "LANGFLOW_CONFIG_DIR": "/app/langflow" } } }
+  }
+}

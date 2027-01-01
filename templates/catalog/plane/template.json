@@ -17,7 +17,7 @@
     "pm"
   ],
   "docs": "https://docs.plane.so/self-hosting/methods/docker-compose",
-  "version": "-v1.4.3}",
+  "version": "v1.4.3",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/plane.yaml",

@@ -11,7 +11,7 @@ use podnest_db::{
     values::Json,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     Definition, TemplateSettings, Values,
@@ -22,9 +22,10 @@ use super::{
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
     areas::{
+        backups::{ByTime, CreatePlan},
         compose::{
-            StackSettings, check_registries, count_version, for_sealing_map, read_connection,
-            save_version,
+            Checked, StackSettings, check_registries, count_version, for_sealing_map,
+            read_connection, save_version,
         },
         deploys::deploy_group,
         env_vars::CreateEnvVar,
@@ -59,7 +60,27 @@ pub struct InstallTemplate {
     pub registries: Vec<String>,
     /// `Config::apps_domain`, which only the caller knows.
     pub apps_domain: Option<String>,
+    /// Backups that are made from the start, with a plan like any other.
+    #[serde(default)]
+    backups: Option<CreatePlan>,
 }
+
+/// How often and where to back up something new. What is left out is the usual choice.
+#[derive(Clone, Debug, Default)]
+pub struct InstallBackups {
+    pub store_id: String,
+    pub schedule: Option<String>,
+    pub time_zone: Option<String>,
+    pub keep_count: Option<i64>,
+    pub keep_days: Option<i64>,
+    /// In place of the two above.
+    pub by_time: ByTime,
+}
+
+const DAILY: &str = "0 3 * * *";
+const KEEP: i64 = 7;
+const NO_BACKUPS: &str = "It gets no backups. If its data is lost, nobody can bring it back. You can \
+                          make a backup plan at any time.";
 
 #[derive(Debug, Serialize)]
 pub struct Installed {
@@ -94,7 +115,26 @@ impl InstallTemplate {
             variables: Values::new(),
             registries: Vec::new(),
             apps_domain: None,
+            backups: None,
         }
+    }
+
+    /// Makes a backup plan together with it. Without a limit, the newest seven stay.
+    pub fn with_backups(mut self, new: InstallBackups) -> Self {
+        let no_rule = new.keep_days.is_none() && new.by_time == ByTime::default();
+        let keep = new.keep_count.or(no_rule.then_some(KEEP));
+        let plan = CreatePlan::new(
+            self.id.clone(),
+            new.store_id,
+            new.schedule.unwrap_or_else(|| DAILY.to_owned()),
+            new.time_zone,
+            keep,
+            new.keep_days,
+        )
+        .by_time(new.by_time);
+        // All its volumes are copied.
+        self.backups = Some(plan.offline(true));
+        self
     }
 
     async fn fill(&self, tx: &WriteTx) -> Result<(Definition, String, Filled)> {
@@ -148,6 +188,12 @@ impl Action for InstallTemplate {
                 sets_env |= !template.variables.is_empty();
             }
         }
+        if self.backups.is_some() {
+            // The same as for a plan of a service that is there already. It stops for each backup.
+            for permission in [CreatePlan::PERMISSION, "services.restart"] {
+                needs.push((permission.to_owned(), target.clone()));
+            }
+        }
         if sets_env {
             needs.push(("env_vars.create".to_owned(), target));
         }
@@ -165,11 +211,26 @@ impl Action for InstallTemplate {
                 .check()
                 .map_err(|error| Error::invalid("variables", error.public_message()))?;
         }
-        let images = stack.check()?.images;
+        let Checked { images, volumes, .. } = stack.check()?;
         let mut warnings = Vec::new();
         if stack.open_ports {
             warnings.push(OPENS_PORTS.to_owned());
         }
+        let backups = match &self.backups {
+            Some(_) if volumes.is_empty() => {
+                let message = "It has no volumes, so there is nothing to back up.";
+                return Err(Error::invalid("backups", message));
+            }
+            Some(plan) => {
+                let (plan, more) = plan.check_for_new(tx, &team_id).await?;
+                warnings.extend(more);
+                plan
+            }
+            None => {
+                warnings.extend((!volumes.is_empty()).then(|| NO_BACKUPS.to_owned()));
+                Value::Null
+            }
+        };
         let after = json!({
             "name": clean_name(&self.name)?,
             "slug": slug,
@@ -180,6 +241,7 @@ impl Action for InstallTemplate {
             "variables": self.variables.keys().collect::<Vec<_>>(),
             "open_ports": stack.open_ports,
             "registries": self.registries,
+            "backups": backups,
         });
         Ok(Change { after, warnings, ..Default::default() })
     }
@@ -227,6 +289,9 @@ impl Action for InstallTemplate {
         let version_id = save_version(cx, tx, &self.id, &stack).await?;
         count(tx, &self.id, &version_id).await?;
         limits::hold(tx, &self.environment_id, Some(&self.id)).await?;
+        if let Some(plan) = &self.backups {
+            plan.apply(cx, tx).await?;
+        }
         let found = Found::find(&**tx, &self.id).await?;
         start(cx, tx, &found.service, &version_id, &template.version).await?;
         let undo = Undo::Run {
