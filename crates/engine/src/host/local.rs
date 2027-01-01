@@ -262,10 +262,7 @@ impl LocalHost {
             return Ok(());
         }
         self.pull_image(beside::IMAGE).await?;
-        for wanted in &spec.extras.owners.0 {
-            owner::give(self.docker().await?, wanted).await?;
-        }
-        Ok(())
+        owner::give_all(self.docker().await?, &spec.extras.owners.0).await
     }
 
     /// `true` if the network exists as asked.
