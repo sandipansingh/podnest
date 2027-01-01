@@ -50,8 +50,9 @@ pub(crate) async fn many_newest_lines(
         let mut next = Newest::new(room);
         let done = matches!(timeout_at(until, next.read(host, id, step)).await, Ok(Ok(())));
         // There are no more, or no more have room.
-        let all = next.lines.len() <= best.lines.len() || next.is_cut;
-        if done || best.lines.is_empty() {
+        let more = next.lines.len() > best.lines.len();
+        let all = !more || next.is_cut;
+        if (done && more) || best.lines.is_empty() {
             best = next;
         }
         if !done || all {

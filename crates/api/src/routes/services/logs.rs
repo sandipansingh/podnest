@@ -116,7 +116,7 @@ pub async fn logs(
         server_id: String::new(),
         place,
         lines: None,
-        hidden: Vec::new(),
+        hidden: Hidden::default(),
         asked: Instant::now(),
         looked: Instant::now(),
     };
@@ -220,9 +220,9 @@ struct Log {
     server_id: String,
     place: Position,
     lines: Option<Lines>,
-    /// The secret values that this version was started with, or all passwords that a database had
+    /// The secret values that the version and those around it were started with, or all passwords that a database had
     /// since the reader came.
-    hidden: Vec<Hidden>,
+    hidden: Hidden,
     asked: Instant,
     looked: Instant,
 }
@@ -276,9 +276,7 @@ impl Log {
                     lines.skip = 0;
                     self.place.add(&line);
                     line.source.clone_from(&self.source);
-                    for hidden in &self.hidden {
-                        line.text = hidden.hide(&line.text);
-                    }
+                    line.text = self.hidden.hide(&line.text);
                     return Event::default().id(self.place.id()).json_data(line).internal();
                 }
                 Ok(end) => {
@@ -328,19 +326,16 @@ impl Log {
     /// The password of a database can change while its log is open.
     async fn look_for_passwords(&mut self) -> Result<()> {
         if self.database.is_some() {
-            let now = hidden_of_service(&self.state.cx, &self.id).await?;
-            if !self.hidden.contains(&now) {
-                self.hidden.push(now);
-            }
+            self.hidden.add(&hidden_of_service(&self.state.cx, &self.id).await?);
         }
         Ok(())
     }
 
-    async fn hidden(&mut self, container: &str) -> Result<Vec<Hidden>> {
+    async fn hidden(&mut self, container: &str) -> Result<Hidden> {
         let cx = &self.state.cx;
         if self.part.is_none() {
             let deploy = container.split('-').next().unwrap_or(container);
-            return Ok(vec![hidden_of_deploy(cx, deploy).await?]);
+            return hidden_of_deploy(cx, deploy).await;
         }
         // A container can be of the live version, or already of one that is about to go live or
         // just failed, or still of the one before. So the values of all of these are hidden.
@@ -358,9 +353,9 @@ impl Log {
         ids.extend(live);
         ids.sort();
         ids.dedup();
-        let mut all = Vec::new();
+        let mut all = Hidden::default();
         for id in ids {
-            all.push(hidden_of_deploy(cx, &id).await?);
+            all.add(&hidden_of_deploy(cx, &id).await?);
         }
         Ok(all)
     }

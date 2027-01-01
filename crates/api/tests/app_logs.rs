@@ -599,3 +599,27 @@ async fn the_secret_of_the_version_before_stays_hidden() {
     })
     .await;
 }
+
+/// A longer secret starts with the one before it. All of it stays hidden.
+#[tokio::test]
+async fn a_secret_that_got_longer_stays_hidden() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service) = compose(&web, &team).await;
+        go_live(&web, &db, &owner, &service).await;
+        let vars = format!("GET /services/{service}/env-vars");
+        let vars = web.call(&owner, &vars, Value::Null).await.is(200);
+        let change = format!(
+            "PATCH /services/{service}/env-vars/{}",
+            vars["items"][0]["id"].as_str().unwrap()
+        );
+        web.call(&owner, &change, json!({ "value": "one-secret-and-tail" })).await.is(200);
+        go_live(&web, &db, &owner, &service).await;
+        engine.write(&format!("{service}-web"), 1, "now one-secret-and-tail");
+        let line = format!("GET /services/{service}/logs?service=web");
+        let mut log = Events::open_at(&web, &owner, &line, None).await;
+        assert_eq!(log.texts(1).await, ["now ***"]);
+    })
+    .await;
+}
