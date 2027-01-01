@@ -154,7 +154,8 @@ impl All {
             None => wanted.filter(services::Column::DeletedAt.is_null()),
         };
         let wanted = wanted.all(db).await?;
-        let places = Self::environments(db, &rows).await?;
+        let only = service_id.and(wanted.first()).map(|service| &*service.environment_id);
+        let places = Self::environments(db, &rows, only).await?;
         let of = wanted.into_iter().filter_map(|service| {
             let scope = places.get(&service.environment_id)?;
             let shared = shown(rows.get(scope.id())?);
@@ -163,16 +164,21 @@ impl All {
         Ok(Self { of: of.collect(), rows })
     }
 
-    /// Which choice holds in each environment.
+    /// Which choice holds in each environment, or only in this one.
     async fn environments(
         db: &impl ConnectionTrait,
         rows: &HashMap<String, settings::Model>,
+        only: Option<&str>,
     ) -> Result<HashMap<String, Scope>> {
-        let all = environments::Entity::find().filter(
-            (environments::Column::Id.is_in(rows.keys()))
-                .or(environments::Column::ProjectId.is_in(rows.keys()))
-                .or(environments::Column::Kind.eq(EnvironmentKind::Preview)),
-        );
+        let all = environments::Entity::find();
+        let all = match only {
+            Some(id) => all.filter(environments::Column::Id.eq(id)),
+            None => all.filter(
+                (environments::Column::Id.is_in(rows.keys()))
+                    .or(environments::Column::ProjectId.is_in(rows.keys()))
+                    .or(environments::Column::Kind.eq(EnvironmentKind::Preview)),
+            ),
+        };
         let all = all.all(db).await?;
         let originals = originals(db, &all).await?;
         let scope = |row: environments::Model| {
@@ -358,7 +364,14 @@ impl Action for SetVisitorAccess {
         let above = match &self.scope {
             Scope::Project(_) => None,
             Scope::Environment(id) => {
-                chosen(&**tx, &Place::find_active(&**tx, id).await?.project.id).await?
+                let place = Place::find_active(&**tx, id).await?;
+                // A choice here would do nothing, and its apps would stay open.
+                if place.environment.kind == EnvironmentKind::Preview {
+                    return Err(Error::conflict(
+                        "A preview follows the environment of its app. Choose it there.",
+                    ));
+                }
+                chosen(&**tx, &place.project.id).await?
             }
         };
         let holds = |own: &Option<Shared>| {

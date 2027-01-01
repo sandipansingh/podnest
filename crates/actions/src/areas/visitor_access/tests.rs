@@ -175,7 +175,7 @@ async fn a_preview_follows_the_environment_of_its_app() {
         previews::Entity::insert(previews::ActiveModel {
             id: Set(new_id("prv")),
             service_id: Set(shop.test.clone()),
-            environment_id: Set(environment),
+            environment_id: Set(environment.clone()),
             pull_request: Set(1),
             branch: Set("change".into()),
             closed_at: Set(None),
@@ -199,6 +199,12 @@ async fn a_preview_follows_the_environment_of_its_app() {
         })
         .await;
         assert!(!shop.signs_in(&copy).await);
+
+        // A choice for the preview itself would do nothing, so nobody may think that it is closed.
+        let scope = Scope::Environment(environment);
+        let own = SetVisitorAccess { scope, access: Some(Access::SignIn) };
+        let error = run(&shop.cx, &shop.team.owner, own).await.map(|_| ()).unwrap_err();
+        assert!(error.public_message().contains("environment of its app"), "{error}");
     })
     .await;
 }
