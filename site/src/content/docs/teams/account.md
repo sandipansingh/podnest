@@ -14,7 +14,7 @@ A password has at least 10 characters. Changing it signs you out everywhere else
 ## Two-factor codes
 
 Under **Two-factor codes**, choose **Switch on** and scan the QR code with an authenticator app on your phone.
-After your password, Podnest then asks for a code. You also get 10 recovery codes for a lost phone.
+The app shows the entry as "Podnest" with your dashboard's domain. After your password, Podnest then asks for a code. You also get 10 recovery codes for a lost phone.
 Keep them somewhere safe.
 
 ### For a whole team
