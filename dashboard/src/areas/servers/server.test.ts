@@ -7,6 +7,7 @@ import {
   editOf,
   finds,
   newServerOf,
+  otherKeyOf,
   runsOn,
   stateOf,
   workOf,
@@ -127,4 +128,13 @@ test('what uses the most comes first, and what is not measured last', () => {
     ['light', 2],
     ['quiet', undefined],
   ])
+})
+
+test('a key is only sent if the person has one', () => {
+  expect(otherKeyOf({})).toEqual({ private_key: null, remove_old: false })
+  expect(otherKeyOf({ private_key: 'typed, then not wanted', remove_old: 'on' })).toEqual({
+    private_key: null,
+    remove_old: true,
+  })
+  expect(otherKeyOf({ own: 'on', private_key: 'KEY' }).private_key).toBe('KEY\n')
 })

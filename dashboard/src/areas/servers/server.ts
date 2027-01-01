@@ -1,4 +1,4 @@
-import type { EditServer, NewServer, Server, Service, ServiceUsageNow } from '../../api/schema'
+import type type, { EditServer, NewServer, OtherKey, Server, Service, ServiceUsageNow } from '../../api/schema'
 import type { Look } from '../../ui/Status'
 
 /** The word for the state of a server, and its color. */
@@ -32,6 +32,12 @@ export function newServerOf(form: Form, team_id: string | null): NewServer {
     private_key: form.private_key ? `${form.private_key}\n` : null,
   }
 }
+
+/** Podnest makes a key if the person has none. */
+export const otherKeyOf = (form: Form): OtherKey => ({
+  private_key: form.own && form.private_key ? `${form.private_key}\n` : null,
+  remove_old: Boolean(form.remove_old),
+})
 
 /** The request for what changed, or nothing. */
 export function editOf(server: Server, form: Form): EditServer | undefined {

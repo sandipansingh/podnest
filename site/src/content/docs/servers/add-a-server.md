@@ -32,6 +32,24 @@ sudo podnest-admin ipv6 on
 Podnest restarts for that, which cuts off a running deploy. Your sites keep running. To undo it, use
 `off` instead of `on`. Apps themselves still cannot reach addresses that have only IPv6.
 
+## Change the key of Podnest
+
+From version 0.1.5-preview.10. Do this if somebody else may have the key that Podnest signs in with, such
+as one that you pasted. Your apps stay where they are, and keep running.
+
+Open the server, then **Settings**, and choose **Change key**. Podnest makes a new key, or takes one of
+yours. It puts it on the server, signs in with it once, and only then uses it. If that fails, the old
+key stays in use and the server's page says why.
+
+**As long as the old key is on the server, it still opens it.** Tick **Take the old key off the server**
+if it leaked. Leave it if you or other programs sign in with it.
+
+Podnest then tries whether the old key still opens the server. If it does, each check of the server says so
+and names the key, until it is gone.
+
+If Podnest cannot sign in any more at all, change the key too: the server's page then shows a line to add
+to `.ssh/authorized_keys` there. Check the server again after that.
+
 ## Choose where something runs
 
 With more than one server, you choose the **Server** when you make a new app, database, Compose
