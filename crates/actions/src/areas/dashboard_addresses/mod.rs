@@ -36,15 +36,16 @@ const KEY: &str = "dashboard.allow_ips";
 /// - the step of the login gate that leads back to an app.
 const OPEN: &str = "assets(?:/\\w[\\w.-]*)+|favicon\\.svg|app-icon-180\\.png|status/[\\w-]+\
                     |api/v1/(?:hooks(?:/[\\w-][\\w.-]*)+|system/health|status/[\\w-]+|branding(?:/logo)?|gate/[a-z]+)";
-/// Only while an app has a login gate: its visitors sign in at the dashboard's address.
-const SIGN_IN: &str = "|sign-in(?:/[a-z-]+)?|api/v1/(?:sign-in|sso)(?:/[\\w-]+)*";
+/// Only while an app has a login gate: its visitors sign in at the dashboard's address. A company
+/// login and other accounts end at `/`, whose page leads on to the app.
+const SIGN_IN: &str = "||sign-in(?:/[a-z-]+)?|api/v1/(?:sign-in|sso)(?:/[\\w-]+)*";
 
 /// The addresses and ranges that get in. Empty means everyone. One that cannot be read lets nobody
 /// in, and `podnest-admin open-dashboard` opens it again.
 pub async fn read(db: &impl ConnectionTrait) -> Result<Vec<String>> {
     let row = settings::Entity::find().filter(settings::Column::Key.eq(KEY)).one(db).await?;
-    let Some(value) = row.and_then(|row| row.value) else { return Ok(Vec::new()) };
-    serde_json::from_value(value.0).map_err(|error| {
+    let Some(row) = row else { return Ok(Vec::new()) };
+    serde_json::from_value(row.value.map_or(Value::Null, |value| value.0)).map_err(|error| {
         tracing::error!("the addresses for the dashboard cannot be read: {error}");
         Error::conflict("The list of addresses is damaged. Save it again.")
     })
@@ -161,7 +162,8 @@ impl Action for SetDashboardAddresses {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
         let allow = self.checked()?;
-        let mut before = before(tx).await?;
+        let is_damaged = matches!(read(&**tx).await, Err(Error::Conflict { .. }));
+        let before = before(tx).await?;
         settings::Entity::delete_many().filter(settings::Column::Key.eq(KEY)).exec(&**tx).await?;
         if !allow.is_empty() {
             settings::Entity::insert(settings::ActiveModel {
@@ -182,17 +184,12 @@ impl Action for SetDashboardAddresses {
         };
         enqueue(tx, job).await?;
 
-        // Whoever takes this back is here now, and was not always on the earlier list.
-        match self.from {
-            Some(from) if !before.is_empty() && !covers(&before, from) => {
-                before.push(from.to_canonical().to_string());
-            }
-            Some(_) => {}
-            None if !before.is_empty() => {
-                let reason = "Save the addresses again in the settings.".to_owned();
-                return Ok(((), Undo::Impossible { reason }));
-            }
-            None => {}
+        // A damaged list let nobody in, and is not to be taken for an open dashboard. And whoever
+        // takes this back may be at any of the addresses that get in now.
+        let loses = allow.is_empty() || allow.iter().any(|one| !before.contains(one));
+        if is_damaged || (!before.is_empty() && loses) {
+            let reason = "Going back could lock you out. Save the addresses again in the settings.";
+            return Ok(((), Undo::Impossible { reason: reason.to_owned() }));
         }
         let undo = Undo::Run {
             action: Self::NAME,

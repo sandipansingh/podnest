@@ -39,24 +39,31 @@ async fn nobody_locks_themselves_out_and_only_an_owner_of_the_install_decides() 
         let jobs = jobs::Entity::find().all(cx.db.read()).await.unwrap();
         assert!(jobs.iter().any(|job| job.payload.0 == json!({ "handler": "routes.apply" })));
 
-        // Somebody works from another place since. Taking that back must not lock them out.
-        let second = change(&cx, &team.owner, set(&["192.0.2.1"], Some("192.0.2.1"))).await;
-        undo(&cx, &team.owner, &second).await.unwrap();
-        let now = read(cx.db.read()).await.unwrap();
-        assert_eq!(now, ["203.0.113.0/24", "198.51.100.7", "192.0.2.1"]);
+        // Fewer addresses can be taken back. More cannot: whoever does it may be at the new one.
+        let fewer = change(&cx, &team.owner, set(&office[..1], Some("203.0.113.9"))).await;
+        undo(&cx, &team.owner, &fewer).await.unwrap();
+        assert_eq!(read(cx.db.read()).await.unwrap(), office);
+        let more = ["203.0.113.0/24", "198.51.100.7", "192.0.2.1"];
+        let more = change(&cx, &team.owner, set(&more, Some("203.0.113.9"))).await;
+        let everyone = change(&cx, &team.owner, set(&[], Some("192.0.2.1"))).await;
+        for event in [more, everyone] {
+            assert!(undo(&cx, &team.owner, &event).await.is_err());
+        }
         assert!(undo(&cx, &team.owner, &first).await.is_err(), "a newer change is in the way");
+        change(&cx, &team.owner, set(&office, Some("203.0.113.9"))).await;
 
         // The server's terminal opens it, whatever is saved.
-        let tx = cx.db.begin_write().await.unwrap();
-        let damaged = settings::ActiveModel {
-            value: Set(Some(Json(json!("nonsense")))),
-            ..Default::default()
-        };
-        let rows = settings::Entity::update_many().set(damaged);
-        rows.filter(settings::Column::Key.eq(KEY)).exec(&*tx).await.unwrap();
-        tx.commit().await.unwrap();
-        let closed = rules(cx.db.read()).await.unwrap();
-        assert_eq!(closed.block_ips, Rules::closed().block_ips, "nobody gets in");
+        for nonsense in [Some(Json(json!("nonsense"))), None] {
+            let tx = cx.db.begin_write().await.unwrap();
+            let damaged = settings::ActiveModel { value: Set(nonsense), ..Default::default() };
+            let rows = settings::Entity::update_many().set(damaged);
+            rows.filter(settings::Column::Key.eq(KEY)).exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let closed = rules(cx.db.read()).await.unwrap();
+            assert_eq!(closed.block_ips, Rules::closed().block_ips, "nobody gets in");
+        }
+        let again = change(&cx, &team.owner, set(&office, Some("203.0.113.9"))).await;
+        assert!(undo(&cx, &team.owner, &again).await.is_err(), "it would open to everyone");
         change(&cx, &Actor::system("terminal"), set(&[], None)).await;
         assert_eq!(rules(cx.db.read()).await.unwrap(), Rules::default());
     })
@@ -93,7 +100,7 @@ fn only_what_everyone_needs_stays_open() {
         assert!(open(false, path), "{path}");
     }
     for path in [
-        "/",
+        "//",
         "/projects",
         "/api/v1/me",
         "/api/v1/projects",
@@ -111,6 +118,7 @@ fn only_what_everyone_needs_stays_open() {
         assert!(!open(true, path) && !open(false, path), "{path}");
     }
     for path in [
+        "/",
         "/sign-in?next=x",
         "/sign-in/forgot-password",
         "/api/v1/sign-in",

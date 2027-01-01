@@ -71,7 +71,9 @@ fn others_get_only_to_what_has_to_stay_open() {
             "/api/v1/status/page_1",
             "/assets/index.js",
         ];
-        let sign_in = ["/sign-in?next=x", "/api/v1/sign-in"];
+        // A company login and other accounts end at `/`, which leads on to the app.
+        let sign_in =
+            ["/sign-in?next=x", "/api/v1/sign-in", "/", "/api/v1/sign-in/with/gitlab/start"];
         let all = |paths: &[&str]| visit(&world, paths).1;
         assert_eq!(all(&closed), [502; 8], "everyone gets in at first");
 
@@ -79,7 +81,7 @@ fn others_get_only_to_what_has_to_stay_open() {
         let (mine, answers) = visit(&world, &closed);
         assert_eq!(answers, [403; 8]);
         assert_eq!(all(&open), [502; 6]);
-        assert_eq!(all(&sign_in), [403; 2]);
+        assert_eq!(all(&sign_in), [403; 4]);
         assert_eq!(app.visit("/").await, (200, "hello".into()), "apps are as open as before");
         // Docker's gateway brings this test. Nobody knows who that is.
         assert_eq!(world.visit(HOST, "/").await.unwrap().0, 403);
@@ -87,11 +89,11 @@ fn others_get_only_to_what_has_to_stay_open() {
         // The visitors of an app with a gate sign in at the dashboard.
         world.act(SetLoginGate { service_id: app.id.clone(), on: true }).await;
         world.finish().await;
-        assert_eq!(all(&sign_in), [502; 2]);
-        assert_eq!(all(&["/", "/api/v1/projects"]), [403; 2]);
+        assert_eq!(all(&sign_in), [502; 4]);
+        assert_eq!(all(&["/projects", "/api/v1/projects"]), [403; 2]);
 
         allow(&world, &["203.0.113.0/24", &mine]).await;
-        assert_eq!(all(&["/", "/api/v1/projects"]), [502; 2]);
+        assert_eq!(all(&["/projects", "/api/v1/projects"]), [502; 2]);
         allow(&world, &[]).await;
         assert_eq!(world.visit(HOST, "/").await.unwrap().0, 502);
     });

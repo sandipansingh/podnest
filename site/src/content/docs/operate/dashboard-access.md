@@ -35,4 +35,6 @@ sudo podnest-admin open-dashboard
 - It works for IPv4. Podnest cannot see the address of somebody who comes by IPv6, so they never get in
   while there is a list. If your browser prefers IPv6, remove the AAAA record of the dashboard's domain.
 - A terminal or a log that somebody already has open can stay open for up to an hour.
+- You can undo a change of the list only if nobody who gets in now would lose that. Otherwise save the
+  addresses again.
 - It does not replace a good password and a second factor.
