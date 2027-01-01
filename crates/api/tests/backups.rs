@@ -151,6 +151,14 @@ async fn a_backup_is_made_restored_and_deleted() {
         assert_eq!(list["items"][0]["error"], "No space.");
         assert!(list["next"].is_string());
 
+        let long = web.call(&owner, "POST /backups", new()).await.is(200);
+        let long = format!("/backups/{}", long["id"].as_str().unwrap());
+        web.call(&owner, &format!("POST {long}/stop"), Value::Null).await.is(200);
+        let shown = web.call(&owner, &format!("GET {long}"), Value::Null).await.is(200);
+        let said = [&shown["state"], &shown["error"]];
+        assert_eq!(said, ["failed", "It was stopped by a person."]);
+        web.call(&owner, &format!("POST {long}/stop"), Value::Null).await.fails(409, "conflict");
+
         web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
         let missing = "GET /backups/bak_missing";
         web.call(&owner, missing, Value::Null).await.fails(404, "not_found");

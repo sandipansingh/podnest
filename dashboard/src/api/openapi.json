@@ -21102,6 +21102,89 @@
         "x-podnest-permission": "backups.restore"
       }
     },
+    "/backups/{id}/stop": {
+      "post": {
+        "description": "What is there of its file is removed. An app or project that is offline for it runs again after a\nfew seconds. Its state is then `failed`.",
+        "operationId": "stop_backup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Stop a backup that waits or runs",
+        "x-podnest-action": "backups.stop",
+        "x-podnest-permission": "backups.create"
+      }
+    },
     "/backups/{id}/verify": {
       "post": {
         "description": "The copy goes into a container of its own, so the real database is not touched. Podnest also does\nthis by itself after every backup. The backup's `check` says how far it is.",
