@@ -143,7 +143,11 @@ put_old_back() {
   docker rename "$CADDY-old" "$CADDY"
 }
 
-# The server may have stopped while Caddy was replaced.
+# The server may have stopped while Caddy was replaced. If the new one already answers, it stays.
+if docker inspect "$CADDY-old" >/dev/null 2>&1 && docker exec "$CADDY" test -S /run/caddy/admin.sock 2>/dev/null; then
+  docker rm -f "$CADDY-old" >/dev/null
+  rm -f "$SAVED.before"
+fi
 put_old_back
 docker rm -f "$CADDY-new" >/dev/null 2>&1 || true
 
