@@ -358,7 +358,7 @@ export function GitFields({ source, error, branches = [], noun = 'app' }: GitPro
         name="root_dir"
         autoCapitalize="none"
         defaultValue={source?.root_dir ?? ''}
-        hint={`For a repository with several ${noun}s, such as ${noun}s/web.`}
+        hint={`For a repository with several ${noun}s, such as ${noun}s/web.${noun === 'app' ? ' The build gets only this folder.' : ''}`}
         error={error}
       />
     </>
