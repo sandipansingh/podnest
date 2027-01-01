@@ -5,6 +5,7 @@
 //! steps: save it, then `apply`.
 
 pub(crate) mod download;
+mod guard;
 mod jobs;
 mod place;
 mod port;
@@ -44,7 +45,10 @@ use tokio::{
 };
 
 use self::download::Image;
-use crate::host::{ContainerState, Host, logs::newest_lines};
+use crate::{
+    host::{ContainerState, Host, logs::newest_lines},
+    server_safety::Shell,
+};
 
 /// The service a container belongs to.
 const SERVICE: &str = "dev.podnest.service";
@@ -86,6 +90,8 @@ pub struct Databases {
     host: Arc<dyn Host>,
     /// The server of `host`. A database that moved to another one is left alone.
     server_id: Option<String>,
+    /// The way to the server itself, for the lists of addresses. Without it they are only checked.
+    shell: Option<Shell>,
     /// How long a database may take until it answers.
     pub patience: Duration,
 }
@@ -119,7 +125,8 @@ impl Rows {
     /// Changes whenever the container must be replaced. It is a label, so it only holds a
     /// fingerprint, and of the password only the sealed form goes into it.
     fn made_from(&self) -> String {
-        let Settings { limits, stopped: _, restarted_at } = &self.settings;
+        // The firewall keeps the list of addresses, so a new one needs no restart.
+        let Settings { limits, stopped: _, restarted_at, allowed: _ } = &self.settings;
         let sealed = self.database.password_sealed.as_ref().map(Sealed::as_str);
         let parts = (
             (&self.database.engine, &self.database.version, sealed),
@@ -174,7 +181,12 @@ impl Rows {
 
 impl Databases {
     pub fn new(db: Db, secrets: Arc<SecretBox>, host: Arc<dyn Host>) -> Self {
-        Self { db, secrets, host, server_id: None, patience: Duration::from_secs(180) }
+        Self { db, secrets, host, server_id: None, shell: None, patience: Duration::from_secs(180) }
+    }
+
+    /// With the way to the server itself, which the lists of addresses need.
+    pub fn with_shell(self, shell: Shell) -> Self {
+        Self { shell: Some(shell), ..self }
     }
 
     /// Makes Docker match what is saved about a database: starts, replaces, stops or removes its
@@ -331,6 +343,7 @@ impl Databases {
 
     /// Compares every database of a server with Docker, and corrects what differs.
     pub async fn repair(&self, server_id: &str) -> Result<Repaired> {
+        self.guard_all(server_id).await;
         let found = self.host.list().await?;
         let mut states: HashMap<_, _> =
             found.into_iter().map(|state| (state.name.clone(), state)).collect();
@@ -479,11 +492,14 @@ impl Databases {
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
             }
+            self.guard(rows).await?;
             port::check(&*self.host, &spec, state.as_ref()).await?;
             if let Some(state) = &state {
                 self.remove(state).await?;
             }
             image.start(&*self.host, &spec).await?;
+        } else {
+            self.guard(rows).await?;
         }
         let next = self.next(rows, &open)?;
         self.wait(rows, &open, next.as_ref()).await?;

@@ -21,6 +21,7 @@ use podnest_engine::{
     databases::Databases,
     host::{ENVIRONMENT, Host, LocalHost},
     monitoring::Hosts,
+    server_safety::Shell,
 };
 use podnest_integrations::{
     Label, Provider,
@@ -1323,4 +1324,68 @@ async fn data_outside_of_the_volume_is_never_thrown_away() {
         assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
     })
     .await;
+}
+
+/// Changes the firewall of the machine that runs it, and takes that back at the end.
+#[tokio::test]
+#[ignore = "needs containers with full rights"]
+async fn only_some_addresses_reach_a_database_from_outside() {
+    let own = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    own.connect("192.0.2.1:9").unwrap();
+    let own = own.local_addr().unwrap().ip().to_string();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("podnest.db");
+    let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+    let mut shop = Shop::new(db, &POSTGRES).await;
+    // As the server itself, because some machines let no container get to their first process.
+    let config = Config::from_env().unwrap();
+    let server = LocalHost::from_env(&config).unwrap().with_first_process(std::process::id());
+    let server = Arc::new(server);
+    let shell = || Shell::Here(server.clone());
+    let with = Databases::new(shop.db.clone(), shop.secrets.clone(), shop.host.clone());
+    let with = with.with_shell(shell());
+    let port = free_port();
+    shop.open_to_internet(port, true).await;
+
+    // Two clients with other addresses, as the server sees them.
+    let networks = ["one", "two"].map(|name| format!("{}-{name}", shop.name));
+    for network in &networks {
+        docker(&["network", "create", network]).unwrap();
+    }
+    let range = |network: &str| {
+        docker(&["network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", network]).unwrap()
+    };
+    let gets_in = |network: &str| {
+        let password = format!("PGPASSWORD={FIRST}");
+        let url = format!("postgres://shop@{own}:{port}/shop?sslmode=require&connect_timeout=3");
+        let run = ["run", "--rm", "--network", network, "-e", &password, POSTGRES.image];
+        docker(&[&run[..], &["psql", "-XAt", &url, "-c", "SELECT 1"]].concat()).is_ok()
+    };
+    let both = || (gets_in(&networks[0]), gets_in(&networks[1]));
+
+    // Without a way to the server it does not open at all.
+    shop.settings(json!({ "memory_mb": 512, "allowed": [range(&networks[0])] })).await;
+    let error = shop.apply().await.unwrap_err();
+    assert!(error.public_message().contains("is not in the firewall"), "{error}");
+    assert!(shop.container().await.is_none());
+
+    shop.databases = with;
+    shop.apply().await.unwrap();
+    let first = shop.container().await.unwrap();
+    assert_eq!(both(), (true, false));
+    assert!(gets_in("host"), "the server itself");
+
+    // Another list needs no restart, and the repair puts it there too.
+    shop.settings(json!({ "memory_mb": 512, "allowed": [range(&networks[1])] })).await;
+    shop.databases.repair(&shop.server).await.unwrap();
+    assert_eq!(both(), (false, true));
+    shop.settings(json!({ "memory_mb": 512 })).await;
+    shop.apply().await.unwrap();
+    assert_eq!(both(), (true, true));
+    assert_eq!(shop.container().await.unwrap(), first);
+    let left = shell().run("nft list tables; ls /etc", Duration::from_secs(30)).await.unwrap();
+    assert!(!left.contains("podnest_databases") && !left.contains("podnest-databases"), "{left}");
+    for network in &networks {
+        docker(&["network", "rm", network]).unwrap();
+    }
 }

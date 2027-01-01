@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub use bots::Bots;
+pub(crate) use check::addresses;
 pub use redirects::Redirect;
 
 use crate::{

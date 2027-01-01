@@ -3451,6 +3451,13 @@
       },
       "DatabaseConnection": {
         "properties": {
+          "allowed_addresses": {
+            "description": "The IP addresses and ranges that can connect from outside. Empty means everybody",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "apps": {
             "description": "The apps that are connected to it. Empty if you may not read env vars",
             "items": {
@@ -3550,6 +3557,7 @@
           "port",
           "tls",
           "tls_only",
+          "allowed_addresses",
           "certificate_names",
           "url_without_password",
           "is_file",
@@ -14239,6 +14247,16 @@
       },
       "PublicAccess": {
         "properties": {
+          "allowed_addresses": {
+            "description": "Only these IP addresses and ranges can connect from outside, such as `203.0.113.7` and\n`2001:db8::/32`. An empty list lets everybody in. Without the list, it stays as it is",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "enabled": {
             "type": "boolean"
           },
