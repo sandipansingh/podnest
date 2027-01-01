@@ -290,7 +290,8 @@ async fn ports_of(
     deploy::ports::repair(engine, host, &found, row).await
 }
 
-/// Lets an old version finish its requests, unless a job already decides about it.
+/// Lets an old version finish its requests, unless a job already decides about it. Returns whether
+/// something was wrong: an app that was just deleted always stops this way.
 async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let group = podnest_actions::areas::deploys::switch_group(&row.service_id);
     let tx = engine.cx.db.begin_write().await?;
@@ -314,7 +315,7 @@ async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let after = if service.deleted_at.is_some() { 0 } else { deploy::GRACE_MS };
     deploy::sleep_later(engine, &tx, &service, &row.id, after).await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(service.deleted_at.is_none())
 }
 
 /// Deploys whose job the queue gave up, because it was interrupted too often.
