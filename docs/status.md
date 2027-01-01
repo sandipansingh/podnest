@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 14:11 IST (08:41 UTC)**, at `main` 8bf9df03.
+Last refreshed: **1 January 2027, 14:58 IST (09:28 UTC)**, at `main` de33b9ec.
 It is refreshed every hour while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -57,9 +57,11 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/core-57` (cb45b257) | 506 | Core batch 57. The full check runs until about 14:15 IST. **Lands next.** It first joins `main` again, and the tests of features, moves and renting run once more |
+| `batch/preview-7` (0dd6a6da) | No change of its own | The full check of exactly this commit of `main`, for preview 7, until about 15:25 IST |
 
-Engine batch 38 and core batch 56 are in `main`. Two tests failed once earlier that morning, and nobody
+**No code goes into `main` until preview 7 is published**, about 16:15 IST. Docs and `site/` may.
+
+Engine batch 38 and core batch 57 are in `main`. Two tests failed once earlier that morning, and nobody
 knows why yet: `a_whole_project_follows_its_pull_request` in `compose_previews.rs` (the old version 5
 seconds after a push) and `a_lowered_limit_does_not_stop_the_old_version_from_coming_back` in
 `template_updates.rs` (a 502 after going back). Repeated on GitHub, they passed 60 of 60 and 15 of 15
@@ -68,14 +70,15 @@ you start it again. Do not only make it wait longer.
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 506 | `it6c1i` | One line switches off a feature that is not ready, for seven features. All stay on for now | Joined by the Core Integrator, and the Engine Integrator read that join | Core batch 57 |
-| 508 | `0ragop` | Docs: what came after preview 6 | Only `site/` | Screens Integrator |
+| 515 | `u5u2d0` | The checks of every minute read fewer and smaller rows, so they use less memory | Cleared | The next engine batch |
+| 518 | `it6c1i` | API-only mode: Podnest runs without the dashboard, if somebody chooses it. From preview 8 | Cleared | Core batch 59, after preview 7 |
 
 **Jobs of the helper account.** Nobody else does these. A draft pull request from `helper/...` shows that a
 job has begun:
 
 1. A script that tests a real second server.
-2. Enough memory for each one-click service, shown before the install. Can start, 500 is in `main`.
+2. Enough memory for each one-click service, shown before the install. Can start: 500 is in `main`, and
+   the test of all services has ended (run 53102188159, 20 results).
 3. The browser tests in Safari's engine and in Firefox.
 4. Backup and restore of a 20 GB volume.
 5. Cleaning a real small disk at 85% full.
@@ -85,10 +88,9 @@ job has begun:
 
 **Not in `main` yet.** The [roadmap](roadmap.md) names these, but `main` does not have them:
 
-| What | State on 1 January, 14:00 IST |
+| What | State on 1 January, 15:00 IST |
 |---|---|
-| An off switch for features that are not proven by 3 January. Only Docker Swarm has one | 506 |
-| API-only mode | Being written, as a second pull request after the off switches |
+| API-only mode | 518 |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
 platforms for, and approved all of it. The list and its order are in the private pack. Ideas marked "after
@@ -137,7 +139,7 @@ they were never tried with real accounts.
 - One-click services were start-tested outside Podnest, mostly on Intel, and without its limit of 1024 MB
   for each container. The 20 most used were now installed through Podnest on real Intel and ARM machines.
   With the fixes of 500 all 20 worked on ARM and 19 on Intel, where one download was refused. A start test
-  of all 782 with the limit runs on GitHub until about 16:00 IST.
+  of all 782 with the limit ran on GitHub on 1 January. Nobody has read its results yet.
 - Visitors over IPv6 are refused by an app with IP rules. Apps cannot reach addresses that have only IPv6.
 - Changing a site can still lose a rare request on a busy server.
 - A build on GitHub's machines worked in a real deploy on 1 January: live 39 seconds after the push. It
@@ -167,11 +169,12 @@ they were never tried with real accounts.
 
 ## What to do next
 
-1. Land core batch 57.
-2. Review API-only mode when its pull request is open.
+1. Publish preview 7 from 0dd6a6da when its full check is green. The release thread does it.
+2. Then land core batch 59 with 518, and 515 in the next engine batch.
 3. Try a real restart, power cuts, a second server and the firewall on two rented servers. The plan is
    ready in the private pack. Renting costs money, so the owner has to say yes first.
-4. Decide on the evening of 3 January which features are switched off.
+4. Decide on the evening of 3 January which features are switched off. That is one line in
+   `crates/actions/src/features.rs`. All are on until then.
 5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give.
    They were asked on 1 January.
