@@ -573,3 +573,29 @@ async fn a_database_that_is_a_file_has_no_log() {
     })
     .await;
 }
+
+/// A Docker Swarm can still stop a container of the version before.
+#[tokio::test]
+async fn the_secret_of_the_version_before_stays_hidden() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service) = compose(&web, &team).await;
+        go_live(&web, &db, &owner, &service).await;
+        let vars = format!("GET /services/{service}/env-vars");
+        let vars = web.call(&owner, &vars, Value::Null).await.is(200);
+        let change = format!(
+            "PATCH /services/{service}/env-vars/{}",
+            vars["items"][0]["id"].as_str().unwrap()
+        );
+        web.call(&owner, &change, json!({ "value": "second-secret" })).await.is(200);
+        go_live(&web, &db, &owner, &service).await;
+        let container = format!("{service}-web");
+        engine.write(&container, 1, "old one-secret");
+        engine.write(&container, 2, "new second-secret");
+        let line = format!("GET /services/{service}/logs?service=web&lines=40000");
+        let mut log = Events::open_at(&web, &owner, &line, None).await;
+        assert_eq!(log.texts(2).await, ["old ***", "new ***"]);
+    })
+    .await;
+}

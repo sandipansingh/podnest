@@ -30,7 +30,7 @@ use podnest_core::{Error, LogLine, OrInternal, Result};
 use podnest_db::{
     entities::{deploys, services},
     kinds::{DeployState, ServiceKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
 use serde::Deserialize;
 use tokio::time::{sleep, timeout};
@@ -43,6 +43,8 @@ const FIRST_LINES: u32 = 1000;
 const MOST_LINES: u32 = 40_000;
 /// Handled together at most. A line can have 256 KB.
 const MOST_AT_ONCE: usize = 50;
+/// The secret values of so many versions are hidden in the log of a Compose project.
+const NEWEST_HIDDEN: u64 = 10;
 /// How soon a new version is followed, or a container that was away.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// Someone who may not read the log any more must not go on reading it.
@@ -63,7 +65,8 @@ pub struct Which {
 /// The log of an app or a database as it is written
 ///
 /// Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000
-/// lines, or as many as `lines` says, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.
+/// lines, or as many as `lines` says, or after the one in `Last-Event-ID`, and goes on with the
+/// next version after a deploy.
 ///
 /// A database writes data of failed queries to its log, so that one needs `databases.update` as
 /// well, and an AI cannot read it.
@@ -340,7 +343,7 @@ impl Log {
             return Ok(vec![hidden_of_deploy(cx, deploy).await?]);
         }
         // A container can be of the live version, or already of one that is about to go live or
-        // just failed. So the values of all of these are hidden.
+        // just failed, or still of the one before. So the values of all of these are hidden.
         let db = cx.db.read();
         let live = Found::find_active(db, &self.id).await?.service.live_deploy_id;
         let own = || {
@@ -350,7 +353,7 @@ impl Log {
         };
         let moving = [DeployState::Building, DeployState::Starting, DeployState::Checking];
         let moving = own().filter(deploys::Column::State.is_in(moving)).all(db).await?;
-        let newest = own().one(db).await?;
+        let newest = own().limit(NEWEST_HIDDEN).all(db).await?;
         let mut ids: Vec<_> = moving.into_iter().chain(newest).map(|deploy| deploy.id).collect();
         ids.extend(live);
         ids.sort();

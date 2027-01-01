@@ -42,7 +42,7 @@ use super::{
     Files, Folders, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
     check::{check, check_labels, check_name},
     exec::Running,
-    logs::Lines,
+    logs::{Lines, to_ms},
     on_server, registry, space,
     usage::{of_container, of_server},
 };
@@ -973,6 +973,7 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
     ContainerState {
         id: found.id.unwrap_or_default(),
         name: found.name.unwrap_or_default().trim_start_matches('/').to_owned(),
+        made_ms: found.created.as_deref().and_then(to_ms).unwrap_or_default(),
         running,
         restarting: state.restarting == Some(true),
         exit_code: state.exit_code.filter(|_| started && !running),
