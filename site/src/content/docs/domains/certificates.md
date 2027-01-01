@@ -44,7 +44,7 @@ Let's Encrypt and a DNS provider, not with real ones. The dashboard's own addres
 
 ## When Let's Encrypt does not answer
 
-From version 0.1.5-preview.9, Podnest can ask a second company, ZeroSSL, when Let's Encrypt fails, such
+From version 0.1.5-preview.10, Podnest can ask a second company, ZeroSSL, when Let's Encrypt fails, such
 as at one of its limits. This is off by default, because ZeroSSL needs an email address. On the server:
 
 1. Open `/opt/podnest/.env` and add the line `PODNEST_CERTIFICATE_EMAIL=you@example.com`.
