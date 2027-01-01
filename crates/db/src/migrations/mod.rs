@@ -54,6 +54,10 @@ pub const MAIN: &[Step] = &[
     },
     Step { name: "m0016_domain_off", sql: |_| include_str!("m0016_domain_off.sql").to_owned() },
     Step {
+        name: "m0017_cron_own_copy",
+        sql: |_| include_str!("m0017_cron_own_copy.sql").to_owned(),
+    },
+    Step {
         name: "m0019_team_keys",
         sql: |backend| match backend {
             DbBackend::Sqlite => include_str!("m0019_team_keys.sql").to_owned(),

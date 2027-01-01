@@ -190,12 +190,17 @@ async fn another_user_can_be_chosen_and_undone_but_not_while_it_runs() {
         let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
         assert_eq!(field(run(&cx, &team.owner, on_server).await), "no_shell");
 
-        let mut bare = ChangeCron::new(&made.id);
-        bare.no_shell = Some(true);
-        let (_, event) = done(run(&cx, &team.owner, bare).await);
-        assert!(find(&cx, &made.id).await.unwrap().no_shell);
+        let on_server = CronSpec { own_copy: true, ..hourly() };
+        let on_server = CreateServerCron::new(LOCAL_SERVER, on_server);
+        assert_eq!(field(run(&cx, &team.owner, on_server).await), "own_copy");
+
+        let mut apart = ChangeCron::new(&made.id);
+        (apart.no_shell, apart.own_copy) = (Some(true), Some(true));
+        let (_, event) = done(run(&cx, &team.owner, apart).await);
+        let now = async || find(&cx, &made.id).await.map(|row| (row.no_shell, row.own_copy));
+        assert_eq!(now().await, Some((true, true)));
         undo(&cx, &team.owner, &event).await.unwrap();
-        assert!(!find(&cx, &made.id).await.unwrap().no_shell);
+        assert_eq!(now().await, Some((false, false)));
     })
     .await;
 }

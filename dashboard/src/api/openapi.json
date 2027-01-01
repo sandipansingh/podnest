@@ -3587,6 +3587,10 @@
             "description": "Whether it may start while the last run still goes on.",
             "type": "boolean"
           },
+          "own_copy": {
+            "description": "Whether the command runs in a fresh copy of the container.",
+            "type": "boolean"
+          },
           "part": {
             "description": "The service inside a Compose project that runs the command.",
             "type": [
@@ -3620,6 +3624,7 @@
           "time_zone",
           "command",
           "no_shell",
+          "own_copy",
           "overlap",
           "run_if_missed",
           "limit_minutes",
@@ -5107,6 +5112,12 @@
               "null"
             ]
           },
+          "own_copy": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "part": {
             "type": [
               "string",
@@ -6220,6 +6231,10 @@
             "type": "boolean"
           },
           "overlap": {
+            "type": "boolean"
+          },
+          "own_copy": {
+            "description": "Runs the command in a fresh copy of the container.",
             "type": "boolean"
           },
           "run_if_missed": {
@@ -9077,6 +9092,13 @@
               "null"
             ]
           },
+          "own_copy": {
+            "description": "Runs the command in a fresh copy of the container, with the same env vars, volumes and limits.\nThen a deploy does not cut it off, and what it writes outside of a volume is gone at its end.\nOnly for apps and Compose projects. Empty means no.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "part": {
             "description": "The service inside a Compose project that runs the command. Others have none.",
             "type": [
@@ -11626,6 +11648,10 @@
                   "description": "Whether it may start while the last run still goes on.",
                   "type": "boolean"
                 },
+                "own_copy": {
+                  "description": "Whether the command runs in a fresh copy of the container.",
+                  "type": "boolean"
+                },
                 "part": {
                   "description": "The service inside a Compose project that runs the command.",
                   "type": [
@@ -11659,6 +11685,7 @@
                 "time_zone",
                 "command",
                 "no_shell",
+                "own_copy",
                 "overlap",
                 "run_if_missed",
                 "limit_minutes",

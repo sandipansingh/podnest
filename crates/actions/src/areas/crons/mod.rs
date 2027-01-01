@@ -72,6 +72,9 @@ pub struct CronSpec {
     /// that has no `/bin/sh`.
     #[serde(default)]
     pub no_shell: bool,
+    /// Runs in a fresh copy of the container, so a deploy does not cut it off.
+    #[serde(default)]
+    pub own_copy: bool,
     /// Whether it may start while the last run still goes on.
     pub overlap: bool,
     /// Whether to run once, late, when its time passed while the server was off.
@@ -94,6 +97,7 @@ impl CronSpec {
             part: None,
             user: None,
             no_shell: false,
+            own_copy: false,
             overlap: false,
             run_if_missed: false,
             limit_minutes: 60,
@@ -110,6 +114,7 @@ impl CronSpec {
             part: row.part.clone(),
             user: row.run_as.clone(),
             no_shell: row.no_shell,
+            own_copy: row.own_copy,
             overlap: row.overlap,
             run_if_missed: row.run_if_missed,
             limit_minutes: row.limit_minutes,
@@ -151,10 +156,12 @@ impl CronSpec {
             }
             check_user(user)?;
         }
-        if self.no_shell {
-            if !owner.can_copy() {
-                return wrong("no_shell", "Only an app or a Compose project can have such a job.");
+        for (on, field) in [(self.no_shell, "no_shell"), (self.own_copy, "own_copy")] {
+            if on && !owner.can_copy() {
+                return wrong(field, "Only an app or a Compose project can have such a job.");
             }
+        }
+        if self.no_shell {
             words(command)?;
         }
         Ok(Self {
@@ -384,6 +391,7 @@ impl<P: Place> Action for CreateAt<P> {
             part: spec.part,
             run_as: spec.user,
             no_shell: spec.no_shell,
+            own_copy: spec.own_copy,
             overlap: spec.overlap,
             limit_minutes: spec.limit_minutes,
             next_at,
@@ -409,6 +417,7 @@ pub struct ChangeAt<P> {
     /// An empty text goes back to the user of the container.
     pub user: Option<String>,
     pub no_shell: Option<bool>,
+    pub own_copy: Option<bool>,
     pub overlap: Option<bool>,
     pub run_if_missed: Option<bool>,
     pub limit_minutes: Option<i64>,
@@ -431,6 +440,7 @@ impl<P: Place> ChangeAt<P> {
             part: None,
             user: None,
             no_shell: None,
+            own_copy: None,
             overlap: None,
             run_if_missed: None,
             limit_minutes: None,
@@ -448,6 +458,7 @@ impl<P: Place> ChangeAt<P> {
             && self.part.is_none()
             && self.user.is_none()
             && self.no_shell.is_none()
+            && self.own_copy.is_none()
             && self.overlap.is_none()
             && self.run_if_missed.is_none()
             && self.limit_minutes.is_none()
@@ -462,6 +473,7 @@ impl<P: Place> ChangeAt<P> {
             part: self.part.clone().or(old.part),
             user: self.user.clone().or(old.user),
             no_shell: self.no_shell.unwrap_or(old.no_shell),
+            own_copy: self.own_copy.unwrap_or(old.own_copy),
             overlap: self.overlap.unwrap_or(old.overlap),
             run_if_missed: self.run_if_missed.unwrap_or(old.run_if_missed),
             limit_minutes: self.limit_minutes.unwrap_or(old.limit_minutes),
@@ -522,6 +534,7 @@ impl<P: Place> Action for ChangeAt<P> {
         row.part = Set(spec.part);
         row.run_as = Set(spec.user);
         row.no_shell = Set(spec.no_shell);
+        row.own_copy = Set(spec.own_copy);
         row.overlap = Set(spec.overlap);
         row.run_if_missed = Set(spec.run_if_missed);
         row.limit_minutes = Set(spec.limit_minutes);

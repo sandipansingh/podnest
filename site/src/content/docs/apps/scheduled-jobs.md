@@ -23,6 +23,10 @@ limits of the app or service, which is removed when it ends. Names such as `$POR
 it reaches the service itself by its name, not by `localhost`. It does not work for databases, servers and
 Docker Swarm.
 
+A job runs in the container of the app, so a deploy cuts it off. From version 0.1.5-preview.7, choose
+**Run in a fresh copy** to give it a new container, with the env vars, volumes and limits of the app. It
+goes on while you deploy. What it writes outside of a volume is gone when it ends.
+
 You can also run it late if it was missed while Podnest was off, and let up to 4 runs go at once.
 
 A repository of scripts does not need a program that runs all the time: see
