@@ -125,6 +125,7 @@ impl World {
             apps_domain: Some("test".to_owned()),
             tls_internal: true,
             certificate_email: None,
+            proxies: Vec::new(),
             ..Config::default()
         };
         let engine = EngineClient::new(folder.path().join("engine.sock"));

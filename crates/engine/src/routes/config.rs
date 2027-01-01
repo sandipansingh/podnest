@@ -40,6 +40,8 @@ pub(super) struct Places<'a> {
     /// The addresses that hide who a visitor is, see `site_rules::addresses`.
     pub unknown: &'a [String],
     pub cloudflare: Option<&'a Cloudflare>,
+    /// The owner's own web servers in front of this one.
+    pub proxies: &'a [String],
     /// The apps that run on several servers.
     pub shares: &'a Shares,
     /// Those that people brought, and the one for the apps domain.
@@ -70,7 +72,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     }
     let has_https = matches!(tls, Tls::Public { .. } | Tls::Internal);
     if has_https && !places.http3 {
-        first.push(forget_http3());
+        first.push(forget_http3(places.proxies));
     }
     routes.insert(0, for_all(first));
 
@@ -106,7 +108,17 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             if !hosts.is_empty() {
                 plain.insert(1, to_https(json!({ "host": hosts })));
             }
+            if !places.proxies.is_empty() {
+                // Or each visit would count twice: here, and again when it comes back.
+                plain.insert(0, json!({ "handle": [request_logs::skip()] }));
+                plain.insert(0, came_with_https(places.proxies, &servers["main"]["routes"]));
+            }
             servers["plain"] = json!({ "listen": [":80"], "routes": plain });
+            if !places.proxies.is_empty() {
+                for server in ["main", "plain"] {
+                    believe_proxies(&mut servers[server], places.proxies);
+                }
+            }
         }
     }
     if has_https && !places.http3 {
@@ -140,8 +152,11 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         // name one in the server's own network.
         config["apps"]["tls"]["disable_ocsp_stapling"] = json!(true);
     }
-    // Not on `plain`, which only leads to HTTPS, or each visit there would count twice.
+    // `plain` mostly only leads to HTTPS, or each visit there would count twice.
     if let Some(logs) = logs {
+        if has_https && !places.proxies.is_empty() {
+            servers["plain"]["logs"] = logs.clone();
+        }
         servers["main"]["logs"] = logs;
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
@@ -204,6 +219,27 @@ fn believe(cloudflare: &Cloudflare) -> Value {
     })
 }
 
+/// Shows the sites on port 80 to a visitor who came to a proxy with HTTPS. Leading to HTTPS once more
+/// would be a circle.
+fn came_with_https(proxies: &[String], routes: &Value) -> Value {
+    json!({
+        "match": [{
+            "remote_ip": { "ranges": proxies },
+            "header": { "X-Forwarded-Proto": ["https"] }
+        }],
+        "handle": [{ "handler": "subroute", "routes": routes }],
+        "terminal": true
+    })
+}
+
+/// Each proxy adds who asked it at the end of this header. What comes before that, a visitor can have
+/// written, so the last address that is no proxy counts.
+fn believe_proxies(server: &mut Value, proxies: &[String]) {
+    server["trusted_proxies"] = json!({ "source": "static", "ranges": proxies });
+    server["client_ip_headers"] = json!(["X-Forwarded-For"]);
+    server["trusted_proxies_strict"] = json!(1);
+}
+
 fn to_https(matching: Value) -> Value {
     json!({
         "match": [matching],
@@ -238,10 +274,14 @@ fn close_if_asked() -> Value {
 
 /// Caddy offers HTTP/3 by itself, and browsers remember that for 30 days. Where only TCP gets
 /// through, they would go on trying, so this tells them to forget it.
-fn forget_http3() -> Value {
+fn forget_http3(proxies: &[String]) -> Value {
+    // Cloudflare speaks HTTP/3 with visitors itself, and others in front of this server can too.
+    let mut not = vec![json!({ "header": { VISITOR_ADDRESS: ["*"] } })];
+    if !proxies.is_empty() {
+        not.push(json!({ "remote_ip": { "ranges": proxies } }));
+    }
     json!({
-        // Cloudflare speaks HTTP/3 with visitors itself.
-        "match": [{ "not": [{ "header": { VISITOR_ADDRESS: ["*"] } }] }],
+        "match": [{ "not": not }],
         "handle": [{
             "handler": "headers",
             "response": { "deferred": true, "set": { "Alt-Svc": ["clear"] } }
@@ -643,12 +683,17 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
+        config_behind(&[], sites, tls)
+    }
+
+    fn config_behind(proxies: &[String], sites: &[Site], tls: &Tls) -> Result<Value> {
         let shares = Shares::default();
         let places = Places {
             web: WEB,
             here: HERE_WORD,
             unknown: &[],
             cloudflare: None,
+            proxies,
             certificates: &[],
             shares: &shares,
             http3: false,
@@ -897,6 +942,35 @@ mod tests {
                 assert_eq!(fields[field]["filter"], "delete", "{field}");
             }
         }
+    }
+
+    #[test]
+    fn visits_through_a_proxy_are_logged_once() {
+        let proxies = ["203.0.113.0/24".to_owned()];
+        let sites = [Site {
+            log: Some("svc_1".into()),
+            ..site(
+                "shop.test",
+                SiteTarget::App { environment_id: "env".into(), container: "app".into(), port: 80 },
+            )
+        }];
+        let config = config_behind(&proxies, &sites, &Tls::Internal).unwrap();
+        let servers = &config["apps"]["http"]["servers"];
+        for name in ["main", "plain"] {
+            let server = &servers[name];
+            assert!(!server["logs"]["logger_names"]["shop.test"].is_null(), "{name}");
+            assert_eq!(server["trusted_proxies"]["ranges"], json!(proxies), "{name}");
+            assert_eq!(server["trusted_proxies_strict"], 1, "{name}");
+        }
+        // Everything after the first route only leads to HTTPS.
+        let plain = &servers["plain"]["routes"];
+        assert_eq!(plain[0]["match"][0]["remote_ip"]["ranges"], json!(proxies));
+        assert_eq!(plain[0]["terminal"], true);
+        assert_eq!(plain[1]["handle"][0], request_logs::skip());
+        // A tunnel names the visitors in its own way.
+        let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
+        let with = config_behind(&proxies, &sites, &tunnel).unwrap();
+        assert_eq!(with, self::config(&sites, &tunnel).unwrap());
     }
 
     #[test]

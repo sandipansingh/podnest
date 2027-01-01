@@ -42,3 +42,4 @@ old ones do. Leave compression off if secrets still worry you. Images, videos, a
 apps and request logs see an address of Docker. If your server has IPv6, run
 `sudo podnest-admin ipv6-visitors on` there. All sites pause for a few seconds. To undo it, use `off`.
 If a service such as Cloudflare passes visitors on, Podnest may see its address instead.
+For your own web server or another CDN, see [Behind another web server or CDN](/docs/domains/behind-a-proxy/).

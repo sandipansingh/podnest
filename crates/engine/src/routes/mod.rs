@@ -2,6 +2,7 @@
 
 mod caddy;
 mod config;
+mod proxies;
 mod targets;
 
 use std::{collections::BTreeMap, net::Ipv4Addr};

@@ -745,6 +745,7 @@ async fn the_program_starts_and_stops_the_tunnel() {
             dashboard_domain: Some("panel.shop.test".into()),
             tls_internal: true,
             certificate_email: None,
+            proxies: Vec::new(),
             data_dir: world.dir.path().join("podnest"),
             ..Config::default()
         };

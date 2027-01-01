@@ -20,7 +20,7 @@ use tokio::{
 use super::{
     Certificate, Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
-    targets,
+    proxies, targets,
 };
 use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
 
@@ -38,6 +38,7 @@ pub struct Caddy {
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
     cloudflare: Option<Cloudflare>,
+    proxies: Vec<String>,
     /// The apps that run on several servers.
     shares: Shares,
     http3: bool,
@@ -72,6 +73,7 @@ impl Caddy {
             here: String::new(),
             web: None,
             cloudflare: None,
+            proxies: Vec::new(),
             shares: Shares::default(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
@@ -112,6 +114,14 @@ impl Caddy {
         Self { cloudflare, ..self }
     }
 
+    /// Believes these addresses and ranges about every visitor, and that one came with HTTPS. They
+    /// are the owner's own web server or CDN in front of this server. Docker's networks that Caddy is
+    /// in do not count, also if a range holds them.
+    #[must_use]
+    pub fn with_proxies(self, proxies: Vec<String>) -> Self {
+        Self { proxies, ..self }
+    }
+
     /// For a server with apps that run on several servers.
     #[must_use]
     pub fn with_shares(self, shares: Shares) -> Self {
@@ -147,12 +157,18 @@ impl Caddy {
         let docker = self.docker()?;
         let ask = sites.iter().any(|site| asks_for_address(&site.rules));
         let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let proxies = if self.proxies.is_empty() {
+            Vec::new()
+        } else {
+            proxies::outside(&self.proxies, &self.networks(&docker).await?)
+        };
         let new = |certificates: &[Certificate]| {
             let places = Places {
                 web: self.web.as_deref().unwrap_or(WEB),
                 here: &self.here,
                 unknown: &unknown,
                 cloudflare: self.cloudflare.as_ref(),
+                proxies: &proxies,
                 certificates,
                 shares: &self.shares,
                 http3: self.http3,

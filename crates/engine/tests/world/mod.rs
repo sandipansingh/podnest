@@ -180,6 +180,7 @@ impl World {
             apps_domain: Some("apps.test".into()),
             tls_internal: true,
             certificate_email: None,
+            proxies: Vec::new(),
             ..Config::default()
         };
         fs::create_dir(&config.data_dir).unwrap();

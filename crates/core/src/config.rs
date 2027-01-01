@@ -1,4 +1,8 @@
-use std::{fmt, net::SocketAddr, path::PathBuf};
+use std::{
+    fmt,
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+};
 
 use crate::{Error, Result};
 
@@ -21,6 +25,9 @@ pub struct Config {
     pub dashboard: bool,
     /// Switches on ZeroSSL for when Let's Encrypt fails. Both get this address.
     pub certificate_email: Option<String>,
+    /// The web servers or the CDN in front of this server, such as `203.0.113.0/24`. Only these are
+    /// believed about a visitor's address, and about HTTPS on port 80.
+    pub proxies: Vec<String>,
 }
 
 impl Config {
@@ -66,6 +73,7 @@ impl Config {
                 }
             },
             certificate_email: var("PODNEST_CERTIFICATE_EMAIL").map(check_email).transpose()?,
+            proxies: check_proxies(&or("PODNEST_PROXIES", ""))?,
             data_dir,
         })
     }
@@ -99,6 +107,31 @@ fn check_email(email: String) -> Result<String> {
     }
 }
 
+/// Addresses and ranges, with a comma or a space between them.
+fn check_proxies(list: &str) -> Result<Vec<String>> {
+    let all = list.split([',', ' ']).filter(|one| !one.is_empty());
+    all.map(|one| {
+        let (ip, size) = one.split_once('/').map_or((one, None), |(ip, size)| (ip, Some(size)));
+        // Wider than any company's range. Whoever is in it can say that they are somebody else.
+        let fits = |ip: IpAddr, size: &str| {
+            let sizes = if ip.is_ipv4() { 8..=32 } else { 16..=128 };
+            size.parse().is_ok_and(|size: u8| sizes.contains(&size))
+        };
+        match ip.parse() {
+            Ok(ip) if size.is_none_or(|size| fits(ip, size)) => Ok(one.to_owned()),
+            _ => Err(Error::invalid(
+                "PODNEST_PROXIES",
+                format!(
+                    "PODNEST_PROXIES must be a list of addresses or ranges, such as 203.0.113.7 or \
+                     203.0.113.0/24, and no range may be wider than /8, or /16 for IPv6. \
+                     \"{one}\" is not one."
+                ),
+            )),
+        }
+    })
+    .collect()
+}
+
 /// The documented defaults. Tests change what they need, so that a new setting breaks none of them.
 impl Default for Config {
     fn default() -> Self {
@@ -119,6 +152,7 @@ impl fmt::Debug for Config {
             .field("tls_internal", &self.tls_internal)
             .field("dashboard", &self.dashboard)
             .field("certificate_email", &self.certificate_email)
+            .field("proxies", &self.proxies)
             .finish()
     }
 }
@@ -184,6 +218,22 @@ mod tests {
         for wrong in ["a", "a@b", "@b.test", "a@b.test, c@d.test", "a b@c.test", "a@b@c.test"] {
             let error = email(wrong).unwrap_err().public_message();
             assert!(error.contains("PODNEST_CERTIFICATE_EMAIL"), "{wrong}: {error}");
+        }
+    }
+
+    #[test]
+    fn only_a_list_of_addresses_can_be_proxies() {
+        let proxies = |text: &'static str| {
+            Config::from_vars(move |name| (name == "PODNEST_PROXIES").then(|| text.to_owned()))
+        };
+        assert!(Config::default().proxies.is_empty());
+        let some = proxies("203.0.113.7, 198.51.100.0/24 2001:db8::/32").unwrap().proxies;
+        assert_eq!(some, ["203.0.113.7", "198.51.100.0/24", "2001:db8::/32"]);
+        let wrong =
+            ["proxy.test", "0.0.0.0/0", "::/0", "1.2.3.4/33", "1.2.3.4/", "1.2.3.4/7", "/8"];
+        for wrong in wrong {
+            let error = proxies(wrong).unwrap_err().public_message();
+            assert!(error.contains("PODNEST_PROXIES") && error.contains(wrong), "{error}");
         }
     }
 
