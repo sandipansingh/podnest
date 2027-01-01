@@ -16,8 +16,7 @@ choose **Deploy when someone pushes**:
 - **New commits on the branch**,
 - **A new tag**. The highest version deploys, not the tag pushed last. Or
 - **Nothing, only when I press Deploy**. Pushes and tags are ignored, and Podnest does not look for
-  new commits. **Deploy**, the API and deploy hooks still work, and previews go on. Compose projects
-  do not have this choice yet.
+  new commits. **Deploy**, the API and deploy hooks still work, and previews go on.
 
 With **Only if one of these changed**, list folders or files, one on each line, such as `apps/web`.
 They count from the top of the repository, not from the app's folder. A `!` in front leaves one out.
@@ -95,8 +94,8 @@ other program calls it with `POST`:
 curl -X POST https://deploy.example.com/api/v1/hooks/deploy/YOUR-TOKEN
 ```
 
-Anyone who has the address can deploy the app, so keep it private. Compose projects can have deploy
-hooks too.
+Anyone who has the address can deploy the app, so keep it private. Compose projects have deploy hooks
+in their **Settings** too.
 
 The program can say what the deploy is. The list of deploys then shows that message:
 
