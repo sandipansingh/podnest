@@ -125,7 +125,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
               <p>
                 <strong className="font-medium">{on ? 'On' : 'Off'}: </strong>
                 {on
-                  ? `each pull request gets its own copy of this ${thing}, at its own address.`
+                  ? `each pull request${label ? ` with the label ${label}` : ''} gets its own copy of this ${thing}, at its own address.`
                   : `pull requests get no copy of this ${thing}.`}
               </p>
               <ul className="list-disc pl-5 text-muted">
