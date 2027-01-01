@@ -12,4 +12,5 @@ Type=oneshot
 LogLevelMax=notice
 SyslogLevel=notice
 ExecStart=/opt/podnest/files/podnest-room
-TimeoutStartSec=5min
+# As long as podnest-recover, because it does the same work after a killed update.
+TimeoutStartSec=15min

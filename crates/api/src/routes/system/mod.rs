@@ -123,7 +123,7 @@ async fn update(
     caller: Caller,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, UpdatePodnest {}).await
+    caller.change(&state, plan, UpdatePodnest::default()).await
 }
 
 /// Look for problems, with a fix for each

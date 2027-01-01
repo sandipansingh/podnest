@@ -29,8 +29,11 @@
 3. Copy the database and the scripts, then start the new version.
 4. If it does not answer, put the copy back and start the old version.
 
-A note in `updates/in-progress` says how far it got. If the server loses power, the service
-`podnest-recover` reads the note after the restart and goes back.
+A note in `updates/in-progress` says how far it got. If a step fails, such as the copy of the database, the
+script reads the note and goes back at once. If the server loses power, the service `podnest-recover` does so
+after the restart. If the script was killed, or going back failed, `podnest-room` does it within a minute, or as
+soon as the disk has space. Once the copy is back, the note only asks for a start, so that nothing puts the copy
+over newer work.
 
 `back` also returns Podnest's database, so deploys and settings made since the update are undone. It
 saves today's state first and prints the command that brings it back.
@@ -61,7 +64,8 @@ and the API and the `podnest` program work as before. `install.sh --no-dashboard
 dashboard back. Updates keep the choice.
 
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
-its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
+its socket. A second line, `automatic`, means that nobody asked. The server then leaves out the last version that
+did not start, whose name is in `updates/did-not-start`, and waits for the next one. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
 `update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
 `message` and `at`. `version` is the installed one. `tried` is the one to install, and empty until it is
 known. `web` sees that folder read-only, but it shares the database with
@@ -153,7 +157,8 @@ install/tests/clean-system.sh                           # three systems side by 
 PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, with a private network made here
 install/tests/room.sh                                   # podnest-room, with a small disk in memory
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
-# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain
+# or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server, change-domain,
+# broken-updates, automatic-updates
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
 PODNEST_THROWAWAY=yes install/tests/real-server.sh start # on a rented, empty server: the public line, a restart and four power cuts. It says what else it needs
