@@ -173,9 +173,12 @@ pub async fn received(
     let mut count = 0;
     for (found, source) in apps_of(cx, connection, Some(&pull.repo)).await? {
         let app = found.service;
+        if !pull.open {
+            // First, or a look could still make one after `open` was read.
+            forget_look(cx, &app.id, pull.number).await?;
+        }
         let open = newest(cx, &app.id, pull.number).await?.filter(|row| row.closed_at.is_none());
         if !pull.open {
-            forget_look(cx, &app.id, pull.number).await?;
             note(cx, &app.id, pull, None).await?;
             if let Some(row) = open {
                 count += usize::from(close(cx, actor, row, pull).await?);
