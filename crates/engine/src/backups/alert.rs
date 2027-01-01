@@ -1,7 +1,7 @@
 //! Tells the team when a planned backup fails, once, and when the next one worked again. Somebody
 //! who starts a backup by hand sees for themselves how it ends.
 
-use podnest_actions::areas::{backups::Thing, notifications};
+use podnest_actions::areas::backups::Thing;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     entities::{alerts, backups},
@@ -13,6 +13,7 @@ use podnest_db::{
 use podnest_integrations::notifications::{Level, Notice};
 
 use super::Backups;
+use crate::monitoring::trouble::tell;
 
 const RULE: &str = "backup.failed";
 
@@ -84,8 +85,9 @@ impl Backups<'_> {
             url: None,
             at_ms: now,
         };
-        let about = row.service_id.as_deref();
-        notifications::send_about(&tx, &*cx.clock, thing.team_id(), about, &notice).await?;
+        let dashboard = self.engine.config.dashboard_domain.as_deref();
+        let about = (row.service_id.as_deref(), None);
+        tell(&tx, &*cx.clock, dashboard, thing.team_id(), about, &notice).await?;
         tx.commit().await
     }
 }

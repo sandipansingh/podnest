@@ -1,6 +1,5 @@
 //! Tells a team what repair found.
 
-use podnest_actions::areas::notifications;
 use podnest_core::{Result, new_id};
 use podnest_db::{
     entities::{alerts, environments, projects, services},
@@ -11,7 +10,7 @@ use podnest_db::{
 };
 use podnest_integrations::notifications::{Level, Notice};
 
-use crate::Engine;
+use crate::{Engine, monitoring::trouble::tell};
 
 pub fn notice(engine: &Engine, event: &str, level: Level, title: String, text: String) -> Notice {
     let at_ms = engine.cx.clock.now_ms();
@@ -52,21 +51,26 @@ pub async fn open(
     })
     .exec_without_returning(&*tx)
     .await?;
-    notifications::send_about(&tx, &*cx.clock, &project.team_id, Some(&service.id), notice).await?;
+    let dashboard = engine.config.dashboard_domain.as_deref();
+    let about = (Some(&*service.id), None);
+    tell(&tx, &*cx.clock, dashboard, &project.team_id, about, notice).await?;
     tx.commit().await
 }
 
 /// Closes an alert. The team is told if there is something to say.
 pub async fn close(engine: &Engine, alert: alerts::Model, notice: Option<&Notice>) -> Result<()> {
     let cx = &engine.cx;
-    let (team_id, about) = (alert.team_id.clone(), alert.service_id.clone());
+    let (team_id, service_id) = (alert.team_id.clone(), alert.service_id.clone());
+    let server_id = alert.server_id.clone();
     let tx = cx.db.begin_write().await?;
     let mut row = alert.into_active_model();
     row.state = Set(AlertState::Closed);
     row.closed_at = Set(Some(cx.clock.now_ms()));
     row.update(&*tx).await?;
     if let Some(notice) = notice {
-        notifications::send_about(&tx, &*cx.clock, &team_id, about.as_deref(), notice).await?;
+        let dashboard = engine.config.dashboard_domain.as_deref();
+        let about = (service_id.as_deref(), server_id.as_deref());
+        tell(&tx, &*cx.clock, dashboard, &team_id, about, notice).await?;
     }
     tx.commit().await
 }

@@ -159,11 +159,10 @@ pub async fn tell(
             match Found::find(&**tx, id).await {
                 Ok(found) if found.place.project.team_id == team_id => {
                     let Place { project, environment, .. } = &found.place;
-                    for (name, value) in
-                        [("Project", &project.name), ("Environment", &environment.name)]
-                    {
-                        notice.facts.push(Fact { name: name.to_owned(), value: value.clone() });
-                    }
+                    let names = [("Project", &project.name), ("Environment", &environment.name)];
+                    let facts = names
+                        .map(|(name, value)| Fact { name: name.to_owned(), value: value.clone() });
+                    notice.facts.splice(0..0, facts);
                     Some(page_of(&found, &notice.event))
                 }
                 // It is gone for good or belongs to another team now. The message still goes out.
@@ -172,6 +171,8 @@ pub async fn tell(
             }
         }
         (None, Some(id)) => Some(format!("servers/{id}")),
+        // Podnest's own backup.
+        (None, None) if notice.event.starts_with("backup.") => Some("backups".to_owned()),
         (None, None) => None,
     };
     notice.url = dashboard.zip(page).map(|(domain, page)| format!("https://{domain}/{page}"));
@@ -180,15 +181,16 @@ pub async fn tell(
 
 fn page_of(Found { service, place }: &Found, event: &str) -> String {
     let id = &service.id;
-    let is_usage = ["app.memory_", "app.cpu_"].iter().any(|start| event.starts_with(start));
+    let tabs = [
+        ("app.memory_", "/usage"),
+        ("app.cpu_", "/usage"),
+        ("backup.", "/backups"),
+        ("domain.", "/domains"),
+    ];
+    let tab = tabs.iter().find(|(start, _)| event.starts_with(start)).map_or("", |(_, tab)| *tab);
     match service.kind {
-        ServiceKind::App if event.starts_with("domain.") => {
-            format!("projects/{}/apps/{id}/domains", place.project.id)
-        }
-        ServiceKind::App if is_usage => format!("projects/{}/apps/{id}/usage", place.project.id),
-        ServiceKind::App => format!("projects/{}/apps/{id}", place.project.id),
-        ServiceKind::Database if is_usage => format!("databases/{id}/usage"),
-        ServiceKind::Database => format!("databases/{id}"),
+        ServiceKind::App => format!("projects/{}/apps/{id}{tab}", place.project.id),
+        ServiceKind::Database => format!("databases/{id}{tab}"),
         ServiceKind::Compose => format!("compose/{id}"),
         ServiceKind::Template => format!("templates/installed/{id}"),
     }

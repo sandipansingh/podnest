@@ -75,7 +75,8 @@ async fn open_alerts(world: &World) -> Vec<String> {
 #[test]
 fn an_app_that_hangs_is_restarted_and_keeps_its_files() {
     run(both(|db| async move {
-        let world = World::on(db).await;
+        let mut world = World::on(db).await;
+        world.has_dashboard();
         world.wants(json!(["app.*"])).await;
         let app = world.app("shop").await;
         app.push_text("one");
@@ -108,6 +109,10 @@ fn an_app_that_hangs_is_restarted_and_keeps_its_files() {
         assert_eq!(told.len(), 2, "{told:?}");
         assert_eq!(told[0]["event"], "app.restarted");
         assert_eq!(told[1]["event"], "app.recovered");
+        for told in &told {
+            assert_eq!(told["facts"], World::place());
+            assert_eq!(told["url"], app.page().await);
+        }
         // The usual repair has nothing to do.
         assert_eq!(repair(&world.engine).await.unwrap(), Default::default());
     }));

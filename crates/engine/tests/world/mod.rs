@@ -446,6 +446,20 @@ impl World {
         self.wants(json!(["*"])).await;
     }
 
+    /// From now on the messages can name a page of the dashboard, at https://podnest.test.
+    pub fn has_dashboard(&mut self) {
+        self.config.dashboard_domain = Some("podnest.test".into());
+        self.restart_engine();
+    }
+
+    /// What a message about something in the project of this test says next to its text.
+    pub fn place() -> Value {
+        json!([
+            { "name": "Project", "value": "My Shop" },
+            { "name": "Environment", "value": "production" },
+        ])
+    }
+
     /// A place that gets the messages about these events.
     pub async fn wants(&self, events: Value) {
         let id = new_id("ntt");
@@ -630,6 +644,13 @@ pub struct App<'a> {
 }
 
 impl App<'_> {
+    /// Its page in the dashboard of `has_dashboard`.
+    pub async fn page(&self) -> String {
+        let environment = environments::Entity::find_by_id(&self.world.environment);
+        let environment = environment.one(self.world.cx.db.read()).await.unwrap().unwrap();
+        format!("https://podnest.test/projects/{}/apps/{}", environment.project_id, self.id)
+    }
+
     /// The address of its repository.
     pub fn repo(&self) -> String {
         format!("http://{}/{}/.git", self.world.git, self.name)
