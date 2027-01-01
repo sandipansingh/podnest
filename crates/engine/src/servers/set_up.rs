@@ -140,6 +140,15 @@ fn start_config() -> serde_json::Value {
 mod tests {
     use super::*;
 
+    /// Otherwise Ubuntu restarts every program whose library was replaced, such as a database.
+    #[test]
+    fn docker_is_installed_without_restarting_other_programs() {
+        for script in [SCRIPT, include_str!("../../../../install/install.sh")] {
+            assert!(script.contains(" NEEDRESTART_SUSPEND=1"));
+            assert!(!script.contains("NEEDRESTART_MODE"));
+        }
+    }
+
     #[test]
     fn web_has_the_name_that_the_installer_gives_it() {
         let file = include_str!("../../../../install/server/compose.yml");

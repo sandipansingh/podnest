@@ -6,13 +6,14 @@ use std::{sync::atomic::Ordering, time::Duration};
 
 use monitoring_common::{GB, Install, answer};
 use podnest_actions::areas::{deploys::set_stopped, notifications};
+use podnest_core::new_id;
 use podnest_db::{
     entities::{
         alerts, deploys, domains, environments, jobs, previews, projects, services, settings,
         uptime_checks,
     },
     kinds::{AlertState, EnvironmentKind},
-    sea_orm::{ActiveValue::Set, EntityTrait, PaginatorTrait, sea_query::Expr},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, PaginatorTrait, sea_query::Expr},
     testing::both,
     values::Json,
 };
@@ -154,6 +155,33 @@ async fn a_lost_server_sends_one_alert_and_nothing_about_its_sites() {
         install.minute().await;
         install.work().await;
         assert_eq!(install.events().await, ["server.lost", "server.back"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_that_was_removed_leaves_no_alert() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        for rule in ["server.lost", "disk.full", "server.memory_high"] {
+            let tx = install.db.begin_write().await.unwrap();
+            alerts::ActiveModel {
+                id: Set(new_id("alr")),
+                team_id: Set(install.team_id.clone()),
+                server_id: Set(Some("srv_gone".into())),
+                rule: Set(rule.into()),
+                state: Set(AlertState::Open),
+                ..Default::default()
+            }
+            .insert(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+        install.minute().await;
+        let all = alerts::Entity::find().all(install.db.read()).await.unwrap();
+        assert!(all.iter().all(|alert| alert.state == AlertState::Closed), "{all:?}");
+        assert_eq!(install.work().await, 0, "nobody needs a message about it");
     })
     .await;
 }

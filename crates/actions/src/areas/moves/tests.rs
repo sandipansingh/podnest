@@ -14,12 +14,12 @@ use crate::{
         audit::{empty_bin, is_newest},
         deploys::set_stopped,
         projects::CreateProject,
-        servers::{DeleteServer, ONLINE},
+        servers::{AddServer, DeleteServer, OFFLINE, ONLINE},
         services::CreateService,
         swarm,
         volumes::{CreateVolume, DeleteVolume},
     },
-    run,
+    preview, run,
     testing::Team,
 };
 
@@ -402,6 +402,48 @@ async fn data_that_two_services_use_stays_together() {
         let mail = all.iter().find(|one| one.name == "Mail").unwrap();
         folder(&mail.id, &shop.app).await;
         assert!(shop.refused("two").await.contains("Other apps have"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_that_is_gone_can_be_deleted_although_apps_moved_away_from_it() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let add = AddServer::new(None, "Old", "a.com", 22, "root", None).unwrap();
+        let Outcome::Done { value: old, .. } =
+            run(&shop.cx, &shop.team.owner, add).await.unwrap()
+        else {
+            panic!("it waits for approval")
+        };
+        let set_status = async |status: &str| {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let mut server =
+                servers::ActiveModel { id: Set(old.id.clone()), ..Default::default() };
+            server.status = Set(status.into());
+            server.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let (here, elsewhere) = (
+            Left { server_id: old.id.clone(), until_ms: i64::MAX, ..Left::default() },
+            Left { server_id: "srv_other".into(), until_ms: i64::MAX, ..Left::default() },
+        );
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        save_left(&tx, &shop.app, &[here.clone(), elsewhere.clone()]).await.unwrap();
+        tx.commit().await.unwrap();
+        let delete = || DeleteServer { id: old.id.clone() };
+
+        set_status(ONLINE).await;
+        let error = run(&shop.cx, &shop.team.owner, delete()).await.map(|_| ()).unwrap_err();
+        assert!(error.public_message().contains("moved away"), "{error}");
+
+        set_status(OFFLINE).await;
+        let change = preview(&shop.cx, &shop.team.owner, delete()).await.unwrap();
+        assert!(change.warnings.iter().any(|one| one.contains("moved away")), "{change:?}");
+        run(&shop.cx, &shop.team.owner, delete()).await.unwrap();
+        // `engine` forgets it at its next look, together with the versions that were only there.
+        let all = left(shop.cx.db.read(), &shop.app).await.unwrap();
+        assert_eq!(all, [Left { until_ms: 0, ..here }, elsewhere]);
     })
     .await;
 }
