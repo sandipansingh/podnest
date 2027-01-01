@@ -462,8 +462,10 @@ async fn an_open_websocket_survives_a_switch() {
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();
     sleep(Duration::from_secs(2)).await;
     socket.write_all(b"still here").await.unwrap();
-    let size = timeout(Duration::from_secs(5), socket.read(&mut buffer)).await.unwrap().unwrap();
-    assert_eq!(&buffer[..size], b"still here");
+    // The answer may come in pieces.
+    let answer = &mut buffer[..10];
+    timeout(Duration::from_secs(5), socket.read_exact(answer)).await.unwrap().unwrap();
+    assert_eq!(answer, b"still here");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1102,8 +1104,10 @@ async fn only_the_fixed_files_of_the_dashboard_are_compressed() {
     let size = socket.read(&mut buffer).await.unwrap();
     assert!(buffer[..size].starts_with(b"HTTP/1.1 101"));
     socket.write_all(b"ls").await.unwrap();
-    let size = timeout(Duration::from_secs(5), socket.read(&mut buffer)).await.unwrap().unwrap();
-    assert_eq!(&buffer[..size], b"ls");
+    // The answer may come in pieces.
+    let answer = &mut buffer[..2];
+    timeout(Duration::from_secs(5), socket.read_exact(answer)).await.unwrap().unwrap();
+    assert_eq!(answer, b"ls");
 }
 
 /// Many providers let only TCP through to port 443. A browser that was told about HTTP/3 would try
