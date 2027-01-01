@@ -91,7 +91,9 @@ function Extras(props: { now: string | undefined; version: string; error: unknow
       >
         <option value="">None</option>
         <option value={imageWith('pgvector', version)}>Vector search (pgvector)</option>
-        <option value={imageWith('postgis', version)}>Maps and places (PostGIS, not for ARM servers)</option>
+        <option value={imageWith('postgis', version)}>
+          Maps and places (PostGIS, not for ARM servers)
+        </option>
         <option value="own">Own image</option>
       </Select>
       {own && <OwnImage now={now} error={error} />}
