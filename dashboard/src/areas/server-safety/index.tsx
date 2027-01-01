@@ -6,7 +6,7 @@ export const area: Area = {
   path: '/server-safety',
   title: 'Server safety',
   nav: 'settings',
-  needs: { right: 'servers.read', in: 'team' },
+  needs: { right: 'servers.protect', in: 'team' },
   group: 'This Podnest',
   icon: ShieldCheck,
   order: 60,

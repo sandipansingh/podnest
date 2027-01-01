@@ -54,6 +54,9 @@ test('a link is only there for somebody who sees something behind it', () => {
     expect(onlyOne).not.toContain(path)
   }
   expect(of(role(['projects.read']))).not.toContain('/databases')
+  // Its page asks for more than seeing the servers.
+  expect(of(role(['servers.read']))).not.toContain('/server-safety')
+  expect(of(role(['servers.protect']))).toContain('/server-safety')
   // Another role can give it.
   expect(of(role(['projects.read']), role(['servers.read'], { id: 'team_2' }))).toContain(
     '/servers',
