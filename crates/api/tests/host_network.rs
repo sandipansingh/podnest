@@ -20,8 +20,10 @@ async fn an_app_gets_the_servers_network_only_from_the_owner() {
         });
         let app = web.call(&owner, "POST /services", new).await.is(200)["id"].clone();
         let app = app.as_str().unwrap();
-        let (get, put) =
-            (format!("GET /services/{app}/host-network"), format!("PUT /services/{app}/host-network"));
+        let (get, put) = (
+            format!("GET /services/{app}/host-network"),
+            format!("PUT /services/{app}/host-network"),
+        );
         let on = || json!({ "on": true });
         assert_eq!(web.call(&owner, &get, Value::Null).await.is(200), json!({ "on": false }));
         // An app with an address does not fit.

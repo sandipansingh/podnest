@@ -22,8 +22,7 @@ use crate::{
         backups::refuse_while_going_back,
         deploy_times::is_deploying,
         deploys::{is_stopped, switch_group},
-        host_network,
-        ports,
+        host_network, ports,
         servers::{OFFLINE, WAITING, check_place},
         services::Found,
         swarm,
@@ -166,7 +165,8 @@ pub async fn last_move(db: &impl ConnectionTrait, service_id: &str) -> Result<La
 /// An app can have the folder of a database that is a file, such as SQLite. Then both must stay on one
 /// server, or the app would go on writing into the old copy.
 pub async fn refuse_shared(db: &impl ConnectionTrait, service_id: &str) -> Result<()> {
-    let message = "It uses the network of its server, which cannot move with it. Switch that off first.";
+    let message =
+        "It uses the network of its server, which cannot move with it. Switch that off first.";
     host_network::refuse(db, service_id, message).await?;
     let folders = || {
         volumes::Entity::find()
