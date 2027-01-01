@@ -849,6 +849,7 @@ mod tests {
             environment_id: "env_1".into(),
             container: "api".into(),
             port: 80,
+            https: false,
         };
         for (path, routes) in [("/api", 2), ("/.podnest", 1), ("/.Podnest", 1), ("/.PODNEST/x", 1)]
         {
