@@ -23,7 +23,7 @@ use crate::host::{ENVIRONMENT, ExecOutput, HELPER_IMAGE, Host, MANAGED, exec::Ru
 
 const MB: i64 = 1024 * 1024;
 /// It ends by itself, also when `engine` crashed. A download may take this long.
-const LIVES: Duration = Duration::from_secs(60 * 60);
+pub const LIVES: Duration = Duration::from_secs(60 * 60);
 const WAIT: Duration = Duration::from_secs(60);
 
 /// The rest of a longer answer is dropped.

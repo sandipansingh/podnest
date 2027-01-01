@@ -22,8 +22,11 @@ use futures_util::{Stream, StreamExt, TryStreamExt, stream};
 use podnest_actions::areas::inspect::{FilePath, LARGEST_UPLOAD};
 use podnest_core::{Error, Result, new_id};
 use serde::{Deserialize, Serialize};
-use tokio::time::timeout;
-use tokio_util::io::{ReaderStream, StreamReader};
+use tokio::time::{sleep, timeout};
+use tokio_util::{
+    io::{ReaderStream, StreamReader},
+    sync::CancellationToken,
+};
 
 use super::{Inspect, Refusal, helper::Helper};
 use crate::host::{ExecOutput, Host, RESERVED_BYTES};
@@ -32,8 +35,10 @@ use crate::host::{ExecOutput, Host, RESERVED_BYTES};
 const MOST_ENTRIES: usize = 10_000;
 /// How long the sender of a file may be silent.
 const SILENCE: Duration = Duration::from_secs(60);
-/// A little less than a helper lives.
-const LONGEST_UPLOAD: Duration = Duration::from_secs(55 * 60);
+/// What is not there by then counts as broken off.
+const LONGEST_UPLOAD: Duration = Duration::from_secs(50 * 60);
+/// What the script gets after that to remove its half. Together, this is less than a helper lives.
+const TO_TIDY: Duration = Duration::from_secs(5 * 60);
 
 /// Goes to the folder `$1` and makes sure that no link led out of the volume. After that, only
 /// names in the current folder are used, so swapping a folder for a link later changes nothing.
@@ -229,6 +234,31 @@ pub(super) async fn write(
     check(&helper.run(&script, &values, Some(content)).await?.0)
 }
 
+/// The body as it comes. It ends early if the sender is silent, if all of it takes longer than
+/// `longest`, or with `stop`. `broke_off` says so then.
+fn arriving(
+    body: Body,
+    stop: CancellationToken,
+    longest: Duration,
+    broke_off: Arc<AtomicBool>,
+) -> impl Stream<Item = io::Result<Bytes>> + Send {
+    let parts = body.into_data_stream().map_err(io::Error::other);
+    let parts = stream::try_unfold(parts, async |mut parts| {
+        let silent = |_| io::Error::from(io::ErrorKind::TimedOut);
+        let part = timeout(SILENCE, parts.try_next()).await.map_err(silent)??;
+        Ok::<_, io::Error>(part.map(|part| (part, parts)))
+    });
+    let noted = broke_off.clone();
+    let end = async move {
+        tokio::select! {
+            () = stop.cancelled() => {}
+            () = sleep(longest) => {}
+        }
+        noted.store(true, Ordering::Relaxed);
+    };
+    parts.take_until(Box::pin(end)).inspect_err(move |_| broke_off.store(true, Ordering::Relaxed))
+}
+
 #[derive(Deserialize)]
 pub(super) struct Sent {
     #[serde(flatten)]
@@ -258,21 +288,14 @@ pub async fn upload(
     let work = tokio::spawn(async move {
         let _turn = turn;
         let broke_off = Arc::new(AtomicBool::new(false));
-        let noted = broke_off.clone();
-        let parts = body.into_data_stream().map_err(io::Error::other);
-        let parts = stream::try_unfold(parts, async |mut parts| {
-            let silent = |_| io::Error::from(io::ErrorKind::TimedOut);
-            let part = timeout(SILENCE, parts.try_next()).await.map_err(silent)??;
-            Ok::<_, io::Error>(part.map(|part| (part, parts)))
-        });
-        let parts = parts.take_until(inspect.stop.clone().cancelled_owned());
-        let parts = parts.inspect_err(move |_| noted.store(true, Ordering::Relaxed));
+        let parts = arriving(body, inspect.stop.clone(), LONGEST_UPLOAD, broke_off.clone());
         let mut content = StreamReader::new(Box::pin(parts));
         let helper = Helper::start(&*host, &wanted.volume, &wanted.environment_id, true).await?;
         let (script, folder, name) = at(WRITE, &path);
         let (size, free) = (size_bytes.to_string(), format!(".{}", new_id("podnest")));
         let values = [folder, name, &size, &free];
-        let done = helper.run_with(&script, &values, Some(&mut content), LONGEST_UPLOAD).await;
+        let longest = LONGEST_UPLOAD + TO_TIDY;
+        let done = helper.run_with(&script, &values, Some(&mut content), longest).await;
         if broke_off.load(Ordering::Relaxed) {
             return Err(Error::conflict("The upload broke off. Please send it again."));
         }
@@ -321,6 +344,30 @@ pub(super) async fn delete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_upload_that_takes_too_long_ends_before_its_helper() {
+        assert!(LONGEST_UPLOAD + TO_TIDY < super::super::helper::LIVES);
+        let ends = async |more: bool, stopped: bool, longest: u64| {
+            let (broke_off, stop) = (Arc::new(AtomicBool::new(false)), CancellationToken::new());
+            if stopped {
+                stop.cancel();
+            }
+            let part = stream::iter([Ok::<_, io::Error>(Bytes::from_static(b"a"))]);
+            let body = if more {
+                Body::from_stream(part.chain(stream::pending()))
+            } else {
+                Body::from_stream(part)
+            };
+            let longest = Duration::from_millis(longest);
+            let parts = arriving(body, stop, longest, broke_off.clone()).collect::<Vec<_>>();
+            timeout(Duration::from_secs(20), parts).await.expect("it goes on");
+            broke_off.load(Ordering::Relaxed)
+        };
+        assert!(ends(true, false, 50).await);
+        assert!(ends(true, true, 60_000).await);
+        assert!(!ends(false, false, 60_000).await);
+    }
 
     #[test]
     fn a_list_survives_strange_names() {
