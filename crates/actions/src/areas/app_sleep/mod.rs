@@ -23,7 +23,7 @@ use crate::{
     areas::{
         deploys::{may_wake, switch_group},
         gate::APPLY,
-        ports,
+        importance, ports,
         services::{Found, Reach, most_copies},
         spread::copies_of,
     },
@@ -60,6 +60,13 @@ pub async fn all(db: &impl ConnectionTrait) -> Result<HashMap<String, Sleep>> {
         Some((id, serde_json::from_value(row.value?.0).ok()?))
     };
     Ok(rows.into_iter().filter_map(one).collect())
+}
+
+/// The apps that Caddy must be able to wake: those above, and those that sleep when memory is low.
+pub async fn wakeable(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let mut ids = importance::chosen(db).await?;
+    ids.extend(all(db).await?.into_keys());
+    Ok(ids)
 }
 
 pub async fn of(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<Sleep>> {
@@ -165,6 +172,11 @@ pub async fn is_waking(db: &impl ConnectionTrait, service_id: &str) -> Result<bo
         .all(db)
         .await?;
     Ok(open.iter().any(|job| job.payload.0["handler"] == WAKE))
+}
+
+/// Wakes an app that sleeps, because a person no longer wants it to.
+pub(super) async fn stay_awake(cx: &Cx, tx: &WriteTx, service: &services::Model) -> Result<()> {
+    if is_asleep(&**tx, &service.id).await? { wake_later(cx, tx, service).await } else { Ok(()) }
 }
 
 async fn wake_later(cx: &Cx, tx: &WriteTx, service: &services::Model) -> Result<()> {
@@ -276,8 +288,8 @@ impl Action for SetAppSleep {
                 };
                 enqueue(tx, job).await?;
             }
-            if sleep.is_none() && is_asleep(&**tx, &service.id).await? {
-                wake_later(cx, tx, &service).await?;
+            if sleep.is_none() {
+                stay_awake(cx, tx, &service).await?;
             }
         }
         Ok((SleepState { after_minutes: self.after_minutes }, undo))

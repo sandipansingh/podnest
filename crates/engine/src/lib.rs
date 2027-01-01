@@ -26,6 +26,7 @@ pub mod hide;
 pub mod hole_watch;
 pub mod host;
 pub mod image_updates;
+pub mod importance;
 pub mod inspect;
 pub mod log_export;
 pub mod make_room;

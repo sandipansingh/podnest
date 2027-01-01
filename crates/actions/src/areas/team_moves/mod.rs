@@ -247,6 +247,7 @@ async fn kinds_in(tx: &WriteTx, project_id: &str) -> Result<Kinds> {
     let chosen = [
         "site_rules",
         "app_sleep",
+        "importance",
         "self_heal",
         "deploy_times",
         "git_polls",

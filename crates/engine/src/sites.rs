@@ -154,7 +154,7 @@ impl Guards {
     async fn read(engine: &Engine) -> Result<Self> {
         let gates = gate::all_on(engine.cx.db.read()).await?;
         let logs = request_logs::all_on(engine.cx.db.read()).await?;
-        let may_sleep = app_sleep::all(engine.cx.db.read()).await?.into_keys().collect();
+        let may_sleep = app_sleep::wakeable(engine.cx.db.read()).await?;
         let asleep = app_sleep::asleep_apps(engine.cx.db.read()).await?;
         let rules = site_rules::all(&engine.cx).await?;
         Ok(Self { gates, logs, may_sleep, asleep, rules })
