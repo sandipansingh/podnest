@@ -12,7 +12,7 @@ use super::{
     Definition, TemplateSettings, UpdateTemplateService,
     bin::find,
     stack::pages,
-    update::{NewAddress, template_of},
+    update::{AddressOf, NewAddress, template_of},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -40,8 +40,23 @@ pub struct ChangeTemplateAddress {
 
 register_action!(ChangeTemplateAddress);
 
-fn describe(found: &Found, address: Option<&String>) -> Value {
+/// What the plan and the record say. Both can be read by people who may not see secrets.
+fn describe(found: &Found, address: &AddressOf) -> Value {
+    let address = match address {
+        AddressOf::Podnest => None,
+        AddressOf::Domain(host) => Some(host.as_str()),
+        AddressOf::Typed(_) => Some("typed under Env vars"),
+    };
     json!({ "name": found.service.name, "main_address": address })
+}
+
+/// The address before a change, without the value that somebody typed.
+fn now_of(settings: &TemplateSettings, variable: &str) -> AddressOf {
+    match settings.main_addresses.get(variable) {
+        Some(host) => AddressOf::Domain(host.clone()),
+        None if settings.own.contains(variable) => AddressOf::Typed("".into()),
+        None => AddressOf::Podnest,
+    }
 }
 
 impl ChangeTemplateAddress {
@@ -88,7 +103,11 @@ impl ChangeTemplateAddress {
             )
         })?;
         let variable = web.domain.clone();
-        Ok(NewAddress { variable, host: ours.is_none().then(|| self.host.clone()) })
+        let to = match ours {
+            Some(_) => AddressOf::Podnest,
+            None => AddressOf::Domain(self.host.clone()),
+        };
+        Ok(NewAddress { variable, to })
     }
 
     async fn own_domain(&self, tx: &WriteTx) -> Result<domains::Model> {
@@ -133,14 +152,12 @@ impl Action for ChangeTemplateAddress {
         let template = template_of(tx, &found).await?;
         let new = self.new_address(tx, &found, &template).await?;
         let settings = TemplateSettings::of(&found.service)?;
-        let now = settings.main_addresses.get(&new.variable);
-        // One that was typed under Env vars is in none of the two.
-        let is_typed = settings.own.contains(&new.variable);
-        if self.back.is_none() && !is_typed && now == new.host.as_ref() {
+        let now = now_of(&settings, &new.variable);
+        if self.back.is_none() && now == new.to {
             return Err(Error::conflict(format!("{} is the main address already.", self.host)));
         }
         let update = UpdateTemplateService::preview_of(tx, &self.id).await?;
-        let mut after = describe(&found, new.host.as_ref());
+        let mut after = describe(&found, &new.to);
         for key in ["images", "open_ports"] {
             if let Some(value) = update.after.get(key) {
                 after[key] = value.clone();
@@ -157,20 +174,20 @@ impl Action for ChangeTemplateAddress {
              service already saved with that address stays as it is."
                 .to_owned(),
         );
-        Ok(Change { before: describe(&found, now), after, warnings })
+        Ok(Change { before: describe(&found, &now), after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let found = find(tx, &self.id, false).await?;
         let template = template_of(tx, &found).await?;
         let new = self.new_address(tx, &found, &template).await?;
-        let expects = describe(&found, new.host.as_ref());
+        let expects = describe(&found, &new.to);
         let mut update = UpdateTemplateService::new(cx, &self.id);
         update.apps_domain.clone_from(&self.apps_domain);
         let back = update.start(cx, tx, Some(&new)).await?;
         let args = json!({
             "id": self.id,
-            "host": back.as_ref().and_then(|back| back.host.as_deref()).unwrap_or_default(),
+            "host": "",
             "back": back,
             "apps_domain": self.apps_domain,
         });
