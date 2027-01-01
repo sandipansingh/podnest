@@ -270,9 +270,7 @@ impl Shop {
             web_addr: "127.0.0.1:0".parse().unwrap(),
             engine_socket: "/srv/podnest-test/engine.sock".into(),
             caddy_socket: "/srv/podnest-test/caddy.sock".into(),
-            dashboard_domain: None,
-            apps_domain: None,
-            tls_internal: false,
+            ..Config::default()
         };
         let host = Arc::new(LocalHost::new(Path::new("/var/run/docker.sock").into(), &config));
         let [team, server, project, environment, service, database, volume] =

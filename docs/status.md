@@ -94,8 +94,7 @@ job has begun:
 |---|---|
 | Deploy keys: an own SSH key for a Git repository | 498 |
 | A backup plan that is made when a one-click service is installed | 500 |
-| An off switch for features that are not proven by 3 January. Only Docker Swarm has one | 506, a draft |
-| API-only mode | Being written, as a second pull request after the off switches |
+| API-only mode | Written, in review. Not tried on a real server |
 | Two servers with different kinds of processor: say so before an app moves | 505 |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
