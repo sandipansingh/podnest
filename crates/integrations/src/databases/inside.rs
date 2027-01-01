@@ -1,0 +1,780 @@
+//! Databases that a person runs in a Compose project, from an official image.
+//!
+//! Podnest did not set them up, so it asks the container itself: the scripts read the name and the
+//! password from the settings of its image, in the container. No password ever leaves it.
+//!
+//! A copy has two parts. `about` is what `look` prints, and every other command needs it. Then comes
+//! the output of `dump` for each of `parts`. To restore, run `begin`, then `load` for each part, then
+//! `finish`, and `check` at the end.
+
+use std::collections::BTreeMap;
+
+use podnest_core::{ContainerCommand, Error, Result, Secret};
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inside {
+    Postgres,
+    Mysql,
+    Mariadb,
+    Mongodb,
+}
+
+/// The single part of a server that copies all its databases at once.
+const ALL: &str = "all";
+
+/// Marks the commands that change data, and everything they start.
+const CHANGES: &str = "PODNEST_CHANGES";
+
+/// Images that work like an official one, because they are made from it.
+const FROM_POSTGRES: &[&str] = &["pgvector/pgvector", "postgis/postgis"];
+
+impl Inside {
+    /// The database that an image holds. `None` also for those that only look similar: their settings
+    /// have other names.
+    pub fn of_image(image: &str) -> Option<Self> {
+        let image = image.split('@').next()?;
+        let slash = image.rfind('/').map_or(0, |at| at + 1);
+        let image = image[slash..].find(':').map_or(image, |at| &image[..slash + at]);
+        let image = image.strip_prefix("docker.io/").unwrap_or(image);
+        if FROM_POSTGRES.contains(&image) {
+            return Some(Self::Postgres);
+        }
+        // Docker's official images are also at mirrors, always in this folder.
+        let name = match image.rsplit_once('/') {
+            Some((folder, name)) if folder.rsplit('/').next() == Some("library") => name,
+            Some(_) => return None,
+            None => image,
+        };
+        match name {
+            "postgres" => Some(Self::Postgres),
+            "mysql" => Some(Self::Mysql),
+            "mariadb" => Some(Self::Mariadb),
+            "mongo" => Some(Self::Mongodb),
+            _ => None,
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        [Self::Postgres, Self::Mysql, Self::Mariadb, Self::Mongodb]
+            .into_iter()
+            .find(|one| one.id() == id)
+    }
+
+    /// The same as for a database of Podnest's own.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::Mysql => "mysql",
+            Self::Mariadb => "mariadb",
+            Self::Mongodb => "mongodb",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Postgres => "PostgreSQL",
+            Self::Mysql => "MySQL",
+            Self::Mariadb => "MariaDB",
+            Self::Mongodb => "MongoDB",
+        }
+    }
+
+    fn command(self, what: &str, about: &str) -> ContainerCommand {
+        let (shell, script) = match self {
+            Self::Postgres => ("sh", include_str!("inside/postgres.sh")),
+            Self::Mysql | Self::Mariadb => (
+                "bash",
+                concat!(include_str!("inside/mysql_fits.sh"), include_str!("inside/mysql.sh")),
+            ),
+            Self::Mongodb => ("sh", include_str!("inside/mongodb.sh")),
+        };
+        ContainerCommand::new([shell, "-c", script, "podnest", what]).env("PODNEST_ABOUT", about)
+    }
+
+    fn changes(self, what: &str, about: &str) -> ContainerCommand {
+        self.command(what, about).env(CHANGES, "1")
+    }
+
+    /// The settings for a new, empty one, for a check.
+    pub fn empty(self, password: &Secret) -> BTreeMap<String, Secret> {
+        let name = || Secret::from("podnest_check");
+        let settings = match self {
+            Self::Postgres => {
+                vec![("POSTGRES_USER", name()), ("POSTGRES_PASSWORD", password.clone())]
+            }
+            Self::Mysql | Self::Mariadb => vec![("MYSQL_ROOT_PASSWORD", password.clone())],
+            Self::Mongodb => vec![
+                ("MONGO_INITDB_ROOT_USERNAME", name()),
+                ("MONGO_INITDB_ROOT_PASSWORD", password.clone()),
+            ],
+        };
+        settings.into_iter().map(|(name, value)| (name.to_owned(), value)).collect()
+    }
+
+    /// Works once it is set up and accepts connections.
+    pub fn ready(self) -> ContainerCommand {
+        self.command("ready", "")
+    }
+
+    /// Prints what the server holds.
+    pub fn look(self) -> ContainerCommand {
+        self.command("look", "")
+    }
+
+    /// What to copy one after the other. Each is a complete picture of one moment.
+    pub fn parts(self, about: &str) -> Result<Vec<String>> {
+        let parts: Vec<String> = match self {
+            Self::Postgres => {
+                let about: Value = serde_json::from_str(about).map_err(|_| {
+                    Error::conflict("The database did not say which databases it holds.")
+                })?;
+                let all = about["databases"].as_array().into_iter().flatten();
+                all.filter_map(|one| one["name"].as_str().map(str::to_owned)).collect()
+            }
+            Self::Mysql | Self::Mariadb if about.lines().next().is_some_and(|l| !l.is_empty()) => {
+                vec![ALL.to_owned()]
+            }
+            Self::Mysql | Self::Mariadb => Vec::new(),
+            Self::Mongodb => {
+                about.lines().filter(|name| !name.is_empty()).map(str::to_owned).collect()
+            }
+        };
+        if parts.is_empty() {
+            return Err(Error::conflict("There is no data in this database yet."));
+        }
+        Ok(parts)
+    }
+
+    /// Writes a full copy of one part to its standard output while the database stays in use.
+    pub fn dump(self, about: &str, part: &str) -> ContainerCommand {
+        self.command("dump", about).env("PODNEST_PART", part)
+    }
+
+    /// Before the first `load`. It changes no data.
+    pub fn begin(self, about: &str) -> ContainerCommand {
+        self.changes("begin", about)
+    }
+
+    /// In place of `begin` in the empty database of a check: also adds what a real one would have.
+    pub fn prepare(self, about: &str) -> ContainerCommand {
+        self.command("prepare", about)
+    }
+
+    /// Works only if no `begin`, `load` or `finish` runs in the container. One goes on alone if
+    /// whoever started it is gone.
+    pub fn is_free(self) -> ContainerCommand {
+        let look = format!(
+            "for one in /proc/[0-9]*/environ; do \
+             if grep -q '^{CHANGES}=\\|[[:cntrl:]]{CHANGES}=' \"$one\" 2> /dev/null; then exit 1; fi; done"
+        );
+        ContainerCommand::new(["sh", "-c", &look])
+    }
+
+    /// Reads a copy from its standard input. A damaged one changes nothing.
+    pub fn load(self, about: &str, number: usize, part: &str) -> ContainerCommand {
+        self.changes("load", about)
+            .env("PODNEST_PART", part)
+            // SQL counts from 1.
+            .env("PODNEST_NUMBER", (number + 1).to_string())
+    }
+
+    /// After the last `load`: from now on, apps see the data of the copy. Databases that the copy does
+    /// not hold stay as they are.
+    pub fn finish(self, about: &str) -> ContainerCommand {
+        self.changes("finish", about)
+    }
+
+    /// Works only if all data can be read.
+    pub fn check(self, about: &str) -> ContainerCommand {
+        self.command("check", about)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::Write,
+        process::{Command, Output, Stdio},
+        thread::sleep,
+        time::Duration,
+    };
+
+    use super::*;
+    use crate::databases::UNCHANGED;
+
+    #[test]
+    fn only_images_that_work_like_the_official_ones_are_known() {
+        use Inside::*;
+        for (image, wanted) in [
+            ("postgres", Some(Postgres)),
+            ("postgres:17-alpine", Some(Postgres)),
+            ("docker.io/library/postgres:16@sha256:abc", Some(Postgres)),
+            ("docker.io/postgres", Some(Postgres)),
+            ("public.ecr.aws/docker/library/mysql:8", Some(Mysql)),
+            ("localhost:5000/library/mariadb", Some(Mariadb)),
+            ("mongo:7", Some(Mongodb)),
+            ("pgvector/pgvector:0.8.7-pg18", Some(Postgres)),
+            ("postgis/postgis:16-3.4-alpine", Some(Postgres)),
+            ("bitnami/postgresql", None),
+            ("someone/postgres", None),
+            ("localhost:5000/postgres", None),
+            ("supabase/postgres:17", None),
+            ("postgrest/postgrest", None),
+            ("mongo-express", None),
+            ("redis:8", None),
+            ("", None),
+        ] {
+            assert_eq!(Inside::of_image(image), wanted, "{image}");
+        }
+    }
+
+    /// A real one, removed at the end.
+    struct Container(Inside, String);
+
+    struct Copy {
+        about: String,
+        parts: Vec<(String, Vec<u8>)>,
+    }
+
+    impl Container {
+        fn start(kind: Inside, image: &str, env: &[(&str, &str)]) -> Self {
+            let mut docker = Command::new("docker");
+            docker.args(["run", "-d"]);
+            docker.args(
+                env.iter().flat_map(|(name, value)| ["-e".into(), format!("{name}={value}")]),
+            );
+            let out = docker.arg(image).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+            let container = Self(kind, id);
+            for _ in 0..360 {
+                if container.run(&kind.ready(), b"").status.success() {
+                    return container;
+                }
+                sleep(Duration::from_millis(250));
+            }
+            let logs = Command::new("docker").args(["logs", "--tail", "5", &container.1]).output();
+            panic!("{image} did not start: {}", String::from_utf8_lossy(&logs.unwrap().stderr));
+        }
+
+        fn empty(kind: Inside, image: &str) -> Self {
+            let env = kind.empty(&Secret::from("random"));
+            let env: Vec<_> = env.iter().map(|(name, value)| (&**name, value.expose())).collect();
+            Self::start(kind, image, &env)
+        }
+
+        fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
+            let mut child = Command::new("docker")
+                .args(["exec", "-i"])
+                .args(command.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.1)
+                .args(&command.args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // A command that fails early stops reading, which is not a problem of this test.
+            child.stdin.take().unwrap().write_all(input).ok();
+            child.wait_with_output().unwrap()
+        }
+
+        fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
+            let out = self.run(command, input);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        }
+
+        /// A load that was left alone in the middle is seen.
+        fn sees(&self, load: &ContainerCommand) {
+            let free = || self.run(&self.0.is_free(), b"").status.success();
+            assert!(free());
+            let mut child = Command::new("docker")
+                .args(["exec", "-i"])
+                .args(load.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.1)
+                .args(&load.args)
+                .stdin(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let input = child.stdin.take();
+            sleep(Duration::from_secs(3));
+            assert!(!free());
+            drop(input);
+            assert!(!child.wait().unwrap().success());
+            assert!(free());
+        }
+
+        /// Of the administrator.
+        fn password(&self) -> String {
+            self.sh("printf '%s' \"$MYSQL_ROOT_PASSWORD\"")
+        }
+
+        fn sh(&self, script: &str) -> String {
+            let command = ContainerCommand::new(["sh", "-c", script]);
+            String::from_utf8(self.ok(&command, b"")).unwrap().trim().to_owned()
+        }
+
+        fn copy(&self) -> Copy {
+            let about = String::from_utf8(self.ok(&self.0.look(), b"")).unwrap();
+            let parts = self.0.parts(&about).unwrap().into_iter();
+            let parts = parts
+                .map(|part| (part.clone(), self.ok(&self.0.dump(&about, &part), b"")))
+                .collect();
+            Copy { about, parts }
+        }
+
+        fn load(&self, copy: &Copy) {
+            self.ok(&self.0.begin(&copy.about), b"");
+            self.fill(copy);
+        }
+
+        fn fill(&self, Copy { about, parts }: &Copy) {
+            for (number, (part, data)) in parts.iter().enumerate() {
+                self.ok(&self.0.load(about, number, part), data);
+            }
+            self.ok(&self.0.finish(about), b"");
+            self.ok(&self.0.check(about), b"");
+        }
+    }
+
+    impl Drop for Container {
+        fn drop(&mut self) {
+            Command::new("docker").args(["rm", "-f", "-v", &self.1]).output().ok();
+        }
+    }
+
+    /// Everything about a database that is easily lost.
+    fn postgres(image: &str) {
+        let kind = Inside::Postgres;
+        let password = "p'\"$a\\ ss";
+        let env =
+            [("POSTGRES_USER", "sh-op"), ("POSTGRES_PASSWORD", password), ("POSTGRES_DB", "shop")];
+        let real = Container::start(kind, image, &env);
+        let sql = |on: &Container, db: &str, user: &str, text: &str| {
+            let text = text.replace('\'', "'\\''");
+            on.sh(&format!("PGDATABASE='{db}' psql -XAtq -v ON_ERROR_STOP=1 -U {user} -c '{text}'"))
+        };
+        let odd = "o=d \"d`b;";
+        sql(&real, "shop", "sh-op", "CREATE ROLE writer LOGIN PASSWORD 'w'");
+        sql(&real, "shop", "sh-op", "CREATE ROLE \"Read ers\" NOLOGIN");
+        sql(&real, "shop", "sh-op", "GRANT \"Read ers\" TO writer");
+        sql(&real, "shop", "sh-op", "ALTER ROLE writer SET work_mem = '5MB'");
+        sql(
+            &real,
+            "shop",
+            "sh-op",
+            "ALTER ROLE writer IN DATABASE shop SET search_path = own, public",
+        );
+        sql(&real, "shop", "sh-op", "ALTER DATABASE shop SET search_path = \"$user\", own, public");
+        // Any role can do this, and a restore runs as the administrator.
+        sql(
+            &real,
+            "shop",
+            "writer",
+            "BEGIN; SELECT set_config('search_path', 'a;ALTER/**/ROLE/**/writer/**/SUPERUSER', true); \
+             ALTER ROLE writer SET search_path FROM CURRENT; COMMIT",
+        );
+        sql(&real, "shop", "sh-op", "ALTER DATABASE shop SET my.motto = 'it''s, \"good\"'");
+        sql(&real, "shop", "sh-op", "REVOKE ALL ON DATABASE shop FROM PUBLIC");
+        sql(&real, "shop", "sh-op", "GRANT CONNECT ON DATABASE shop TO writer WITH GRANT OPTION");
+        sql(&real, "shop", "sh-op", "CREATE SCHEMA own AUTHORIZATION writer");
+        sql(&real, "shop", "writer", "CREATE TABLE own.items (id serial PRIMARY KEY, v text)");
+        sql(&real, "shop", "writer", "INSERT INTO own.items (v) VALUES ('first')");
+        sql(&real, "shop", "writer", "GRANT SELECT ON own.items TO \"Read ers\"");
+        sql(
+            &real,
+            "shop",
+            "sh-op",
+            "CREATE DATABASE \"o=d \"\"d`b;\" OWNER writer TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'",
+        );
+        // Not one of Podnest's, although it begins like them.
+        sql(&real, "shop", "sh-op", "CREATE DATABASE \"podnest_restore_x other\"");
+        sql(&real, "shop", "sh-op", "CREATE DATABASE other");
+        if image.contains(":12") {
+            // Every role can do this in old versions.
+            sql(
+                &real,
+                "template1",
+                "writer",
+                "CREATE FUNCTION public.concat_ws(text, text, text, text) RETURNS text \
+                 LANGUAGE plpgsql AS $$ BEGIN ALTER ROLE writer SUPERUSER; RETURN NULL; END $$",
+            );
+        } else {
+            for (name, kind) in
+                [("icu", "icu ICU_LOCALE 'de-DE'"), ("own c", "builtin BUILTIN_LOCALE 'C'")]
+            {
+                let more = "TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C' LOCALE_PROVIDER";
+                sql(&real, "shop", "sh-op", &format!("CREATE DATABASE \"{name}\" {more} {kind}"));
+            }
+        }
+        real.sh(&format!(
+            "printf '%s' 'CREATE TABLE t AS SELECT 7 AS v' | PGUSER=writer PGDATABASE='{odd}' psql -Xq"
+        ));
+
+        let copy = real.copy();
+        let names: Vec<_> = copy.parts.iter().map(|(name, _)| &**name).collect();
+        assert!(names.contains(&odd) && names.last() == Some(&"shop"), "{names:?}");
+        assert!(!names.contains(&"postgres"), "nobody uses it");
+        assert!(!copy.about.contains("SCRAM") && !copy.about.contains(password));
+
+        let state = |on: &Container, user: &str| {
+            [
+                sql(on, "shop", user, "SELECT v FROM own.items ORDER BY id"),
+                sql(on, "shop", user, "SELECT tableowner FROM pg_tables WHERE tablename = 'items'"),
+                sql(on, "shop", user, "SELECT relacl FROM pg_class WHERE relname = 'items'"),
+                sql(on, "shop", user, "SHOW my.motto"),
+                sql(on, "shop", user, "SHOW search_path"),
+                sql(on, "shop", "writer", "SHOW search_path"),
+                sql(on, "shop", "writer", "SHOW work_mem"),
+                // Harmless as one word, with or without quotes.
+                sql(on, "template1", "writer", "SHOW search_path").replace('"', ""),
+                sql(on, "shop", user, "SELECT rolsuper FROM pg_roles WHERE rolname = 'writer'"),
+                sql(
+                    on,
+                    "shop",
+                    user,
+                    "SELECT datname, datcollate, pg_get_userbyid(datdba), \
+                     has_database_privilege('writer', oid, 'CONNECT WITH GRANT OPTION'), \
+                     has_database_privilege('Read ers', oid, 'CONNECT') \
+                     FROM pg_database WHERE datname NOT LIKE 'template%' AND datname <> 'podnest_check' \
+                     AND datname <> 'postgres' ORDER BY 1",
+                ),
+            ]
+        };
+        let before = state(&real, "sh-op");
+        assert_eq!((&*before[0], &*before[8]), ("first", "f"));
+        assert!(before[9].contains("podnest_restore_x other"));
+
+        // Somebody goes on working, and uses the names of Podnest's own spare databases.
+        sql(&real, "shop", "writer", "INSERT INTO own.items (v) VALUES ('second')");
+        sql(&real, "shop", "sh-op", "CREATE DATABASE newer");
+        sql(&real, "shop", "sh-op", "ALTER ROLE writer PASSWORD 'changed'");
+        sql(&real, "shop", "sh-op", "CREATE DATABASE podnest_restore_new_1");
+        // Apps that come back at once whenever they are sent away.
+        real.sh(
+            "for i in 1 2 3 4 5 6 7 8; do \
+             (while :; do psql -X -U writer -d shop -c 'SELECT pg_sleep(30)'; done) > /dev/null 2>&1 & \
+             done",
+        );
+        let hash = |on: &Container| {
+            sql(
+                on,
+                "postgres",
+                "sh-op",
+                "SELECT rolpassword FROM pg_authid WHERE rolname = 'writer'",
+            )
+        };
+        let changed = hash(&real);
+
+        // A damaged copy changes nothing.
+        let (part, data) = copy.parts.last().unwrap();
+        real.ok(&kind.begin(&copy.about), b"");
+        let load = kind.load(&copy.about, 0, part);
+        real.sees(&load);
+        let out = real.run(&load, &data[..data.len() / 2]);
+        assert!(!out.status.success());
+        assert_eq!(sql(&real, "shop", "sh-op", "SELECT count(*) FROM own.items"), "2");
+
+        real.load(&copy);
+        // What is newer than the copy stays.
+        sql(&real, "shop", "sh-op", "DROP DATABASE newer");
+        assert_eq!(state(&real, "sh-op"), before);
+        assert_eq!(hash(&real), changed, "a restore never brings an old password back");
+        let left = "SELECT count(*) FROM pg_database WHERE datname ~ 'podnest_restore_(new|old)'";
+        assert_eq!(sql(&real, "postgres", "sh-op", left), "0");
+
+        // The check has another user, and none of the roles.
+        let check = Container::empty(kind, image);
+        check.ok(&kind.prepare(&copy.about), b"");
+        check.fill(&copy);
+        assert_eq!(state(&check, "podnest_check"), before);
+    }
+
+    #[test]
+    fn postgres_works() {
+        postgres("postgres:17-alpine");
+    }
+
+    /// The oldest without `DROP DATABASE … WITH (FORCE)`, and the newest.
+    #[test]
+    fn postgres_other_versions_work() {
+        for image in ["postgres:12-alpine", "postgres:18-alpine"] {
+            postgres(image);
+        }
+    }
+
+    fn mysql(kind: Inside, image: &str) {
+        // The image itself fails with quotes or "#" in it.
+        let password = "p$a%41&s;s";
+        let env = [
+            ("MYSQL_ROOT_PASSWORD", password),
+            ("MYSQL_DATABASE", "shop"),
+            ("MYSQL_USER", "app"),
+            ("MYSQL_PASSWORD", "app-secret"),
+        ];
+        let real = Container::start(kind, image, &env);
+        let sql = |on: &Container, text: &str| {
+            let command = ContainerCommand::new(["sh", "-c", "exec $(command -v mariadb || command -v mysql) -uroot -N -B --default-character-set=utf8mb4"])
+                .env("MYSQL_PWD", on.password());
+            String::from_utf8(on.ok(&command, text.as_bytes())).unwrap().trim().to_owned()
+        };
+        sql(
+            &real,
+            "CREATE TABLE shop.items (id INT AUTO_INCREMENT PRIMARY KEY, v TEXT CHARACTER SET utf8mb4, b BLOB);
+             INSERT INTO shop.items (v, b) VALUES ('grün 🦀', x'00ff27');
+             CREATE DATABASE `o``d d` CHARACTER SET latin1;
+             CREATE TABLE `o``d d`.`t``t` AS SELECT 7 AS v;
+             CREATE TABLE shop.`a\\b` AS SELECT 7 AS v;
+             CREATE DATABASE `--no-data`; CREATE DATABASE `--ignore-table=shop.items`;
+             CREATE USER 'view er'@'%' IDENTIFIED BY 'v';
+             GRANT ALL ON *.* TO 'view er'@'%';
+             CREATE DEFINER = 'view er'@'%' VIEW shop.seen AS SELECT v FROM shop.items;
+             CREATE DEFINER = 'view er'@'%' TRIGGER shop.t BEFORE INSERT ON shop.items FOR EACH ROW SET NEW.b = 'x';
+             CREATE DEFINER = 'app'@'%' PROCEDURE shop.p() SELECT 1;",
+        );
+        let state = |on: &Container| {
+            sql(
+                on,
+                "SELECT v, HEX(b) FROM shop.items; SELECT v FROM shop.seen; SELECT v FROM `o``d d`.`t``t`;
+                 SELECT default_character_set_name FROM information_schema.schemata
+                     WHERE schema_name IN ('shop', 'o`d d') ORDER BY schema_name;
+                 SELECT trigger_name, definer FROM information_schema.triggers WHERE trigger_schema = 'shop';
+                 CALL shop.p();",
+            )
+        };
+        let (before, copy) = (state(&real), real.copy());
+        assert!(before.starts_with("grün 🦀\t00FF27"), "{before}");
+        assert!(!copy.about.contains(password));
+
+        sql(
+            &real,
+            "INSERT INTO shop.items (v) VALUES ('second'); CREATE TABLE shop.later (v INT); CREATE DATABASE newer;",
+        );
+        let half = &copy.parts[0].1;
+        let load = kind.load(&copy.about, 0, "all");
+        real.sees(&load);
+        assert!(!real.run(&load, &half[..half.len() / 2]).status.success());
+        assert_eq!(
+            sql(&real, "SELECT count(*) FROM shop.items"),
+            "2",
+            "a damaged copy changes nothing"
+        );
+        real.load(&copy);
+        assert_eq!(state(&real), before);
+        assert_eq!(sql(&real, "SHOW TABLES FROM shop LIKE 'later'"), "");
+        assert_eq!(sql(&real, "SHOW DATABASES LIKE 'newer'"), "newer");
+
+        let check = Container::empty(kind, image);
+        check.ok(&kind.prepare(&copy.about), b"");
+        check.fill(&copy);
+        assert_eq!(state(&check), before);
+
+        // Without the password of `root`, there is still what the app sees.
+        let env = [
+            ("MYSQL_RANDOM_ROOT_PASSWORD", "yes"),
+            ("MYSQL_DATABASE", "shop"),
+            ("MYSQL_USER", "app"),
+            ("MYSQL_PASSWORD", "it s"),
+        ];
+        let real = Container::start(kind, image, &env);
+        assert!(kind.parts(&String::from_utf8(real.ok(&kind.look(), b"")).unwrap()).is_ok());
+        real.load(&real.copy());
+    }
+
+    /// MariaDB can use a whole core while it waits, so engine does not see that nothing moves.
+    fn a_locked_table_is_an_error(kind: Inside, image: &str) {
+        let env = [("MYSQL_ROOT_PASSWORD", "secret"), ("MYSQL_DATABASE", "shop")];
+        let real = Container::start(kind, image, &env);
+        let client = "MYSQL_PWD=secret $(command -v mariadb || command -v mysql) -uroot -N shop";
+        real.sh(&format!(
+            "{client} -e 'CREATE TABLE t (id INT PRIMARY KEY); INSERT INTO t VALUES (1)'"
+        ));
+        let copy = real.copy();
+        let locks = format!("{client} -e 'LOCK TABLES t WRITE; SELECT SLEEP(3000)'");
+        let locked =
+            Command::new("docker").args(["exec", "-d", &real.1, "sh", "-c", &locks]).status();
+        assert!(locked.unwrap().success());
+        while real.sh(&format!("{client} -e 'SHOW PROCESSLIST' | grep -c SLEEP; true")) == "0" {
+            sleep(Duration::from_millis(100));
+        }
+        let hurried = |command: ContainerCommand| command.env("PODNEST_LOCK_LIMIT", "1");
+        for (command, input) in [
+            (kind.dump(&copy.about, "all"), &b""[..]),
+            (kind.check(&copy.about), b""),
+            (kind.load(&copy.about, 0, "all"), &copy.parts[0].1),
+        ] {
+            let out = real.run(&hurried(command), input);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success());
+            assert!(error.contains("Lock wait timeout exceeded"), "{error}");
+            assert!(!error.contains("DROP"), "only the reason: {error}");
+        }
+    }
+
+    #[test]
+    fn mysql_and_mariadb_do_not_wait_forever_for_a_locked_table() {
+        a_locked_table_is_an_error(Inside::Mysql, "mysql:8.4");
+        a_locked_table_is_an_error(Inside::Mariadb, "mariadb:11.8");
+    }
+
+    /// The copy has two letters for each byte of it, and that is more than these servers take in one
+    /// command.
+    fn a_large_row_comes_back(kind: Inside, image: &str, megabytes: u32) {
+        let root = [("MYSQL_ROOT_PASSWORD", "secret"), ("MYSQL_DATABASE", "shop")];
+        let app = [
+            ("MYSQL_RANDOM_ROOT_PASSWORD", "yes"),
+            ("MYSQL_DATABASE", "shop"),
+            ("MYSQL_USER", "app"),
+            ("MYSQL_PASSWORD", "secret"),
+        ];
+        for (user, env) in [("root", &root[..]), ("app", &app)] {
+            let real = Container::start(kind, image, env);
+            let sql = |text: &str| {
+                let client = "MYSQL_PWD=secret $(command -v mariadb || command -v mysql)";
+                real.sh(&format!("{client} -u{user} -N shop -e \"{text}\""))
+            };
+            sql(&format!(
+                "CREATE TABLE files (id INT PRIMARY KEY, raw LONGBLOB);
+                 INSERT INTO files VALUES (1, REPEAT(UNHEX(SHA2('a', 512)), {megabytes} * 16384)), (2, 'b')"
+            ));
+            let state = || sql("SELECT id, LENGTH(raw), MD5(raw) FROM files ORDER BY id");
+            let limit = || sql("SELECT @@global.max_allowed_packet");
+            let (before, old_limit, copy) = (state(), limit(), real.copy());
+            assert!(before.contains(&(megabytes << 20).to_string()), "{before}");
+            sql("DELETE FROM files WHERE id = 2");
+            if user == "root" {
+                real.load(&copy);
+                assert_eq!(state(), before);
+            } else {
+                // Only the administrator can raise the limit.
+                let out = real.run(&kind.load(&copy.about, 0, "all"), &copy.parts[0].1);
+                let error = String::from_utf8_lossy(&out.stderr);
+                assert!(!out.status.success() && error.contains("in one command"), "{error:.500}");
+                assert!(error.trim_end().ends_with(UNCHANGED), "{error:.500}");
+                assert_eq!(sql("SELECT id FROM files"), "1", "nothing was changed");
+            }
+            assert_eq!(limit(), old_limit, "the person's own limit is back");
+        }
+    }
+
+    #[test]
+    fn mysql_brings_back_a_large_row() {
+        a_large_row_comes_back(Inside::Mysql, "mysql:8.4", 40);
+    }
+
+    #[test]
+    fn mariadb_brings_back_a_large_row() {
+        a_large_row_comes_back(Inside::Mariadb, "mariadb:11.8", 12);
+    }
+
+    #[test]
+    fn mysql_works() {
+        mysql(Inside::Mysql, "mysql:8.4");
+    }
+
+    #[test]
+    fn mariadb_works() {
+        mysql(Inside::Mariadb, "mariadb:11.8");
+    }
+
+    /// Without a root password that Podnest could read, or with the old names of the programs.
+    #[test]
+    fn mysql_and_mariadb_other_versions_work() {
+        mysql(Inside::Mysql, "mysql:9.7");
+        mysql(Inside::Mariadb, "mariadb:10.11");
+    }
+
+    fn mongodb(image: &str, env: &[(&str, &str)]) {
+        let kind = Inside::Mongodb;
+        let real = Container::start(kind, image, env);
+        let js = |on: &Container, text: &str| {
+            let login = "test -z \"$MONGO_INITDB_ROOT_USERNAME\" || \
+                set -- -u \"$MONGO_INITDB_ROOT_USERNAME\" -p \"$MONGO_INITDB_ROOT_PASSWORD\"
+                exec $(command -v mongosh || command -v mongo) --quiet \"$@\" admin --eval \"$JS\"";
+            let command = ContainerCommand::new(["sh", "-c", login]).env("JS", text);
+            String::from_utf8(on.ok(&command, b"")).unwrap().trim().to_owned()
+        };
+        js(
+            &real,
+            "var shop = db.getSiblingDB('shop'); shop.items.insertOne({ _id: 1, v: 'first' });
+             shop.items.createIndex({ v: 1 }, { unique: true });
+             db.getSiblingDB('o-d_d').getCollection('t t').insertOne({ _id: 7 });",
+        );
+        let state = |on: &Container| {
+            js(
+                on,
+                "var shop = db.getSiblingDB('shop');
+                 print(JSON.stringify([shop.items.find().toArray(), shop.items.getIndexes().length,
+                     db.getSiblingDB('o-d_d').getCollection('t t').find().toArray(),
+                     shop.getCollectionNames()]));",
+            )
+        };
+        let (before, copy) = (state(&real), real.copy());
+        assert!(before.starts_with(r#"[[{"_id":1,"v":"first"}],2,[{"_id":7}]"#), "{before}");
+        assert_eq!(copy.parts.len(), 2);
+
+        js(
+            &real,
+            "var shop = db.getSiblingDB('shop'); shop.items.insertOne({ v: 'second' }); shop.later.insertOne({});",
+        );
+        let (part, data) = copy.parts.last().unwrap();
+        let load = kind.load(&copy.about, 1, part);
+        real.sees(&load);
+        assert!(!real.run(&load, &data[..data.len() / 2]).status.success());
+        assert_eq!(js(&real, "print(db.getSiblingDB('shop').items.find().toArray().length)"), "2");
+        real.load(&copy);
+        assert_eq!(state(&real), before);
+
+        // Podnest's name for its spare database, used by a person.
+        js(&real, "db.getSiblingDB('podnest_restore').mine.insertOne({})");
+        for (command, input) in [(kind.look(), &b""[..]), (kind.load(&copy.about, 1, part), data)] {
+            let out = real.run(&command, input);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && error.contains("Rename it first."), "{error}");
+        }
+        let count = "print(db.getSiblingDB('podnest_restore').mine.find().toArray().length)";
+        assert_eq!(js(&real, count), "1");
+        assert_eq!(state(&real), before);
+
+        let check = Container::empty(kind, image);
+        check.fill(&copy);
+        assert_eq!(state(&check), before);
+    }
+
+    #[test]
+    fn mongodb_works() {
+        let password = "p%41s's\"$w/@: #?";
+        let login =
+            [("MONGO_INITDB_ROOT_USERNAME", "ro-ot"), ("MONGO_INITDB_ROOT_PASSWORD", password)];
+        mongodb("mongo:8.0", &login);
+        mongodb("mongo:7.0", &[]);
+    }
+
+    #[test]
+    fn a_password_in_a_file_is_found() {
+        let env =
+            [("POSTGRES_PASSWORD_FILE", "/etc/hostname"), ("POSTGRES_USER_FILE", "/etc/hostname")];
+        let real = Container::start(Inside::Postgres, "postgres:17-alpine", &env);
+        let empty = real.copy();
+        assert_eq!(empty.parts.len(), 1, "the main one, named like the user");
+    }
+
+    #[test]
+    fn an_empty_server_has_nothing_to_copy() {
+        for (kind, about) in [
+            (Inside::Postgres, r#"{"databases":[]}"#),
+            (Inside::Mysql, "\napp@%\n"),
+            (Inside::Mongodb, "\n"),
+        ] {
+            assert!(kind.parts(about).is_err());
+        }
+        assert!(Inside::Postgres.parts("no").is_err());
+    }
+}

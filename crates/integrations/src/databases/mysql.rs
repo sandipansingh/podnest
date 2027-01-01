@@ -3,15 +3,15 @@
 //! MariaDB comes from the same code base and is run the same way, so `mariadb.rs` uses what is here.
 //!
 //! The database's administrator, `root`, has no password, and can only sign in from inside the
-//! container. Everything here works as the app's own user, whose password is therefore in the
-//! commands.
+//! container. Everything here works as the app's own user, whose password is in the environment
+//! of the commands.
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, LOCK_LIMIT, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -32,12 +32,18 @@ const MYSQL: Server = Server {
     allow_no_root_password: "MYSQL_ALLOW_EMPTY_PASSWORD",
     daemon: "mysqld",
     client: "mysql",
+    short_errors: "",
     dump: "mysqldump --no-tablespaces --set-gtid-purged=OFF",
     set_password: ["SET PASSWORD = '", "'"],
     // The binary log is only for replicas. With it on, the app's user could not create triggers or
     // functions, and it fills the disk.
-    options: &["--skip-log-bin"],
+    options: &["--skip-log-bin", LARGEST],
 };
+
+/// How much fits in one command, and a row of a copy is one. This is the most that there is, and takes
+/// no memory until it is used. A copy has two letters for each byte of a file in a row, so with the
+/// usual limits, of 64 MB and in MariaDB 16 MB, a database can hold rows that it cannot take back.
+pub(super) const LARGEST: &str = "--max-allowed-packet=1G";
 
 /// What differs between MySQL and MariaDB.
 pub(super) struct Server {
@@ -52,6 +58,8 @@ pub(super) struct Server {
     /// The server program.
     pub daemon: &'static str,
     pub client: &'static str,
+    /// An option of the client, so that an error is only its reason.
+    pub short_errors: &'static str,
     /// The program that writes a copy, with what only this server needs.
     pub dump: &'static str,
     /// The SQL that changes one's own password, before and after the password.
@@ -60,11 +68,45 @@ pub(super) struct Server {
     pub options: &'static [&'static str],
 }
 
-/// Signs in as the app's user. `$1` is the user, `$2` the database and `$3` the password. The
-/// password goes in the environment, so the programs' own process lists do not show it.
-const SIGN_IN: &str = r#"set -eo pipefail
-export MYSQL_PWD="$3"
+/// `$1` is the user and `$2` the database. The programs read the password from `MYSQL_PWD`.
+const BEGIN: &str = "set -eo pipefail\n";
+
+/// Opens every table once, so that one which an app keeps locked is an error with its reason. MariaDB's
+/// dump program has no limit of its own for that. `sql` runs SQL.
+fn all_open(sql: &str) -> String {
+    format!(
+        r#"{sql} -Nr -e "SELECT CONCAT('SELECT 1 FROM \`', REPLACE(table_name, '\`', '\`\`'), '\` LIMIT 0;')
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE() AND table_type NOT IN ('VIEW', 'SYSTEM VIEW')" "$2" | {sql} "$2"
+"#
+    )
+}
+
+/// Only `root` sees everything. The image makes it without a password, for connections from inside.
+/// If somebody gave it one, nobody can look, and the new version would not have that password.
+const LEFT_OUT: &str = r#"
+ask() { MYSQL_PWD= "$client" -u root --default-character-set=utf8mb4 -N -B -e "$1" 2> /dev/null; }
+if ! ask 'SELECT 1' > /dev/null; then echo "a password of the user root"; exit 0; fi
+ask "SELECT CONCAT('the database ', schema_name) FROM information_schema.schemata
+    WHERE schema_name NOT IN
+        ('information_schema', 'performance_schema', 'mysql', 'sys', '$2')"
+ask "SELECT CONCAT('the user ', user, '@', host) FROM mysql.user
+    WHERE user NOT IN ('', 'root', 'healthcheck', '$1') AND user NOT LIKE 'mysql.%'
+        AND user NOT LIKE 'mariadb.%'"
+[ "$client" != mysql ] || ask "SELECT 'settings from SET PERSIST'
+    FROM performance_schema.persisted_variables LIMIT 1"
 "#;
+/// Takes out what only the server that made the file can do: its own names for the database and for
+/// users, and its place among replicas. Those are on lines of their own, never beside rows.
+const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
+    -e '/^\/\*M?!999999\\- enable the sandbox mode/d' \
+    -e '/^SET @@GLOBAL.GTID_PURGED/,/;[[:space:]]*$/d' \
+    -e '/^SET (@MYSQLDUMP_TEMP_LOG_BIN|@@SESSION.SQL_LOG_BIN)/d' \
+    -e '/^(\/\*![0-9]+ )?(CREATE|DROP) DATABASE /d' \
+    -e '/^USE [^ ]+;[[:space:]]*$/d' \
+    -e '/^(CREATE|\/\*!)/ s/DEFINER ?= ?(`[^`]*`@`[^`]*`|[^ `]+@[^ `]+)//' "$file""#;
+/// `longest_line` and `fits`.
+const FITS: &str = include_str!("inside/mysql_fits.sh");
 
 /// Runs as root before the image's own start, which then changes to the user `mysql`. The files
 /// are not in the volume, so they are never copied with the data. The folder stays with root: an app
@@ -89,26 +131,59 @@ impl Server {
         if self.escapes_password { password.clone() } else { Secret::from(quoted(password)) }
     }
 
-    /// A bash script that signs in first.
-    fn script(&self, script: &str, name: &str, db: &DbSpec) -> Vec<String> {
-        let script = format!("{SIGN_IN}{script}");
-        ["bash", "-c", &script, name, &db.username, &db.database, db.password.expose()]
-            .map(String::from)
-            .into()
+    /// A bash script that works as the app's user.
+    fn script(&self, script: &str, name: &str, db: &DbSpec) -> ContainerCommand {
+        let script = format!("{BEGIN}{script}");
+        ContainerCommand::new(["bash", "-c", &script, name, &db.username, &db.database])
+            .env("MYSQL_PWD", db.password.clone())
+            .env("LOCK_LIMIT", LOCK_LIMIT)
     }
 
     /// The program that writes a copy of everything in the database.
     fn copy(&self) -> String {
         format!(
             "{} -u \"$1\" --single-transaction --routines --events --triggers --hex-blob \
-             --default-character-set=utf8mb4 \"$2\"",
+             {LARGEST} --default-character-set=utf8mb4 \"$2\"",
+            self.dump
+        )
+    }
+
+    /// The same without the rows, and without what changes by itself: the next number of a table,
+    /// and comments that name the version.
+    fn structure_only(&self) -> String {
+        format!(
+            "set -e\n\
+             all=$({} -u \"$1\" --single-transaction --no-data --routines --events --triggers \
+             --skip-comments --default-character-set=utf8mb4 \"$2\")\n\
+             printf '%s\\n' \"$all\" | sed 's/ AUTO_INCREMENT=[0-9]*//'",
             self.dump
         )
     }
 
     /// The program that runs SQL. `--binary-mode` stops a copy from running programs through it.
     fn sql(&self) -> String {
-        format!("{} -u \"$1\" --binary-mode --default-character-set=utf8mb4", self.client)
+        format!(
+            "{} -u \"$1\" --binary-mode {LARGEST} {} --default-character-set=utf8mb4 \
+             --init-command=\"SET SESSION lock_wait_timeout = $LOCK_LIMIT\"",
+            self.client, self.short_errors
+        )
+    }
+
+    /// Lets the server take the largest rows until the script ends, which also removes `$file`. One
+    /// that runs since before `LARGEST` has a lower limit, and so can one with settings of a person.
+    /// Only `root` may do this. If somebody gave it a password, the limit stays as it is.
+    fn take_large_rows(&self) -> String {
+        format!(
+            r#"limit=$({sql} -Ne 'SELECT @@global.max_allowed_packet')
+set_limit() {{
+    MYSQL_PWD= {client} -u root -e "SET GLOBAL max_allowed_packet = $1" 2> /dev/null || true
+}}
+trap 'rm -f "$file"; set_limit "$limit"' EXIT
+set_limit 1073741824
+"#,
+            sql = self.sql(),
+            client = self.client
+        )
     }
 }
 
@@ -130,6 +205,74 @@ impl DatabaseEngine for Server {
         true
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "port",
+                "bind_address",
+                "socket",
+                "datadir",
+                "basedir",
+                "tmpdir",
+                // Also the beginnings of their names, which the program takes too.
+                "innodb_data_*",
+                "innodb_undo_directory",
+                "innodb_log_group_home_dir",
+                "innodb_doublewrite_dir",
+                "innodb_directories",
+                "innodb_temp_data_file_path",
+                "innodb_temp_tablespaces_dir",
+                "innodb_tmpdir",
+                "aria_log_dir_path",
+                "rocksdb_datadir",
+                "rocksdb_wal_dir",
+                "binlog_directory",
+                "log_bin_index",
+                "log_tc",
+                "relay_log",
+                "relay_log_index",
+                "relay_log_info_file",
+                "general_log_file",
+                "slow_query_log_file",
+                "log_slow_query_file",
+                "log_basename",
+                "log_isam",
+                "log_ddl_recovery",
+                "master_info_file",
+                "wsrep_*",
+                "user",
+                "chroot",
+                "defaults_*",
+                "no_defaults",
+                "print_defaults",
+                "help",
+                "version",
+                "initialize*",
+                "bootstrap",
+                "init_file",
+                "skip_grant_tables",
+                "grant_tables",
+                "skip_networking",
+                "networking",
+                "admin_*",
+                "daemonize",
+                "log_error",
+                "pid_file",
+                "plugin_*",
+                "ssl_cert",
+                "ssl_key",
+                "ssl_ca",
+                "ssl_capath",
+                // Podnest reads names with the usual spelling.
+                "lower_case_table_names",
+                "log_bin",
+            ],
+            takes_short_names: true,
+            whole: &["general_log", "slow_query_log", "log_slow_query", "innodb_doublewrite"],
+            fronts: &["loose_", "skip_", "enable_", "disable_", "maximum_"],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         let name = |end: &str| format!("{}_{end}", self.prefix);
         let mut env = BTreeMap::from([
@@ -139,8 +282,13 @@ impl DatabaseEngine for Server {
             (name("ROOT_HOST"), Secret::from("localhost")),
             (self.allow_no_root_password.to_owned(), Secret::from("yes")),
         ]);
-        let start: Vec<String> =
-            [self.daemon].iter().chain(self.options).map(|&word| word.to_owned()).collect();
+        let own = db.options.iter().map(|(name, value)| format!("--{name}={value}"));
+        let start: Vec<String> = [self.daemon]
+            .iter()
+            .chain(self.options)
+            .map(|&word| word.to_owned())
+            .chain(own)
+            .collect();
         let command = match &db.tls {
             Some(tls) => {
                 env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
@@ -150,7 +298,7 @@ impl DatabaseEngine for Server {
                 command.extend(start);
                 Some(command)
             }
-            None => (!self.options.is_empty()).then_some(start),
+            None => (start.len() > 1).then_some(start),
         };
         Ok(ContainerSpec {
             name: db.name.clone(),
@@ -170,24 +318,29 @@ impl DatabaseEngine for Server {
         })
     }
 
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
         // While the image sets itself up, it answers on its socket only, so this asks over TCP.
         let script =
             format!("exec {} -h 127.0.0.1 --protocol=TCP -e 'SELECT 1' \"$2\"", self.sql());
         self.script(&script, "ready", db)
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
         // Compressed, because that also adds a checksum which `restore` can test.
-        self.script(&format!("{} | gzip", self.copy()), "dump", db)
+        self.script(&format!("{}{} | gzip", all_open(&self.sql()), self.copy()), "dump", db)
     }
 
-    /// The whole copy is tested before anything is removed: its checksum, and the line that the
-    /// dump program writes last.
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
-        let sql = self.sql();
+    fn dump_ending(&self) -> &'static str {
+        "sql.gz"
+    }
+
+    /// The whole copy is tested before anything is removed: its checksum, the line that the dump
+    /// program writes last, and whether the server and its memory are large enough for its largest row.
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
+        let (sql, take_large_rows) = (self.sql(), self.take_large_rows());
         let script = format!(
-            r#"file=$(mktemp)
+            r#"{FITS}
+file=$(mktemp)
 trap 'rm -f "$file"' EXIT
 cat > "$file"
 gzip -t "$file"
@@ -195,6 +348,10 @@ if [[ "$(gzip -dc "$file" | tail -n 1)" != "-- Dump completed"* ]]; then
     echo "The copy is not complete." >&2
     exit 1
 fi
+{take_large_rows}
+longest=$(longest_line "$file")
+most=$({sql} -Ne 'SELECT @@max_allowed_packet')
+fits "$longest" "$most" || exit 1
 {sql} -e "DROP DATABASE IF EXISTS \`$2\`; CREATE DATABASE \`$2\`"
 gzip -dc "$file" | {sql} "$2"
 "#
@@ -202,17 +359,57 @@ gzip -dc "$file" | {sql} "$2"
         self.script(&script, "restore", db)
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
-        self.script(&format!("exec {} > /dev/null", self.copy()), "check", db)
+    fn import(&self, db: &DbSpec) -> ContainerCommand {
+        let (sql, take_large_rows) = (self.sql(), self.take_large_rows());
+        let script = format!(
+            r#"file=$(mktemp)
+trap 'rm -f "$file"' EXIT
+cat > "$file"
+fail() {{ printf '%s\n' "$1" >&2; exit 1; }}
+names=$({{ LC_ALL=C grep -aoE '^USE [^ ]+;' "$file" || true; }} | sort -u | tr -d '`;' | cut -c 5-)
+if [ "$(printf '%s\n' "$names" | wc -l)" != 1 ]; then
+    fail "The file holds several databases: ${{names//$'\n'/, }}. Export only the one that you want."
+fi
+# The dump programs end with this line, unless they were told to leave comments out.
+if head -n 5 "$file" | grep -qaE '^-- (MySQL|MariaDB) dump' &&
+    ! tail -n 3 "$file" | grep -qa '^-- Dump completed'; then
+    fail 'The file is not complete. Its end is missing.'
+fi
+{take_large_rows}
+{WITHOUT_ITS_SERVER} | {sql} "$2"
+if [ "$({sql} -Ne 'SHOW TABLES' "$2" | wc -l)" = 0 ]; then
+    fail 'There are no tables in this file.'
+fi
+"#
+        );
+        self.script(&script, "import", db)
     }
 
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
+        self.script(
+            &format!("{}exec {} > /dev/null", all_open(&self.sql()), self.copy()),
+            "check",
+            db,
+        )
+    }
+
+    fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(self.script(
+            &format!("{}{}", all_open(&self.sql()), self.structure_only()),
+            "structure",
+            db,
+        ))
+    }
+
+    fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(self.script(&format!("client={}\n{LEFT_OUT}", self.client), "left-out", db))
+    }
+
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
         let new = quoted(new);
-        let script = format!("exec {} -e \"$4\"", self.sql());
-        let mut command = self.script(&script, "password", db);
+        let script = format!("printf '%s' \"$PODNEST_SQL\" | {}", self.sql());
         let [before, after] = self.set_password;
-        command.push(format!("{before}{new}{after}"));
-        command
+        self.script(&script, "password", db).env("PODNEST_SQL", format!("{before}{new}{after};"))
     }
 
     fn url(&self, db: &DbSpec) -> Secret {
@@ -229,14 +426,13 @@ gzip -dc "$file" | {sql} "$2"
 #[cfg(test)]
 pub(super) mod tests {
     use std::{
-        io::Write,
-        process::{Command, Output, Stdio},
+        process::{Command, Output},
         thread::sleep,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use super::*;
-    use crate::databases::{Tls, sample};
+    use crate::databases::{Options, Tls, UNCHANGED, sample, soon};
 
     /// A real database server, removed at the end.
     struct Container<'a>(String, &'a Server);
@@ -280,21 +476,11 @@ pub(super) mod tests {
             panic!("it did not start:\n{}", text(&logs.stderr));
         }
 
-        fn run(&self, command: &[String], input: &[u8]) -> Output {
-            let mut child = Command::new("docker")
-                .args(["exec", "-i", &self.0])
-                .args(command)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // A command that fails early stops reading, which is not a problem of this test.
-            child.stdin.take().unwrap().write_all(input).ok();
-            child.wait_with_output().unwrap()
+        fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
+            crate::databases::exec(&self.0, command, input)
         }
 
-        fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+        fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
             let out = self.run(command, input);
             assert!(out.status.success(), "{}", text(&out.stderr));
             out.stdout
@@ -327,6 +513,77 @@ pub(super) mod tests {
         }
     }
 
+    /// What the tools write on a server with other users and another database.
+    pub fn reads_files_from_elsewhere(server: &Server, version: &str) {
+        let there = DbSpec { database: "old_shop".into(), ..sample(version) };
+        let from = Container::start(server, &there);
+        // As the administrator, so that everything belongs to a user that is not there later.
+        let programs = format!(
+            "sql() {{ {} -u root \"$@\"; }}; dump() {{ {} -u root \"$@\"; }};",
+            server.client,
+            server.dump.split(' ').next().unwrap()
+        );
+        let sh = |script: &str| {
+            from.ok(&ContainerCommand::new(["bash", "-ec", &format!("{programs}{script}")]), b"")
+        };
+        sh(r#"sql --default-character-set=utf8mb4 old_shop -e "
+            CREATE TABLE orders (id int PRIMARY KEY, note varchar(80), raw blob);
+            INSERT INTO orders VALUES (1, 'USE other;\nDEFINER=\`a\`@\`b\` 🚀', x'00ff27'), (2, 'b', NULL);
+            CREATE VIEW ids AS SELECT id FROM orders;
+            CREATE TRIGGER marks BEFORE INSERT ON orders FOR EACH ROW SET NEW.note = 'new';
+            CREATE FUNCTION two() RETURNS int DETERMINISTIC RETURN 2;
+            CREATE DATABASE second; CREATE TABLE second.a (id int)""#);
+
+        let here = sample(version);
+        let load = |file: &[u8]| {
+            let container = Container::start(server, &here);
+            let out = container.run(&server.import(&here), file);
+            (container, out)
+        };
+        let all = "--routines --events --default-character-set=utf8mb4";
+        for dump in [
+            format!("dump {all} old_shop"),
+            format!(
+                "dump {all} --hex-blob --skip-comments --add-drop-database --databases old_shop"
+            ),
+        ] {
+            let (container, out) = load(&sh(&dump));
+            assert!(out.status.success(), "{version}, {dump}: {}", text(&out.stderr));
+            let copy = container.ok(&server.dump(&here), b"");
+            let real = Container::start(server, &here);
+            real.ok(&server.restore(&here), &copy);
+            let query = |sql: &str| real.ask(&here, here.password.expose(), "", sql).unwrap();
+            assert_eq!(query("SELECT count(*) FROM ids"), "2", "{dump}");
+            assert_eq!(
+                query("SELECT note, hex(raw) FROM orders WHERE id = 1"),
+                "USE other;\\nDEFINER=`a`@`b` 🚀\t00FF27"
+            );
+            query("INSERT INTO orders (id) VALUES (4)");
+            assert_eq!(query("SELECT concat(note, two()) FROM orders WHERE id = 4"), "new2");
+        }
+
+        let plain = sh(&format!("dump {all} old_shop"));
+        for (file, reason) in [
+            (&plain[..plain.len() / 2], "not complete"),
+            (&sh("dump --databases old_shop second")[..], "several databases: old_shop, second"),
+            (b"CREATE TABLE a (id int); INSERT INTO missing VALUES (1);", "missing"),
+            (b"", "no tables"),
+            (b"\x89PNG\r\n\x1a\n\0\0", "error in your SQL syntax"),
+        ] {
+            let (_container, out) = load(file);
+            let error = text(&out.stderr);
+            assert!(!out.status.success(), "{reason}");
+            assert!(error.contains(reason), "{reason}: {error}");
+            assert!(!error.contains(here.password.expose()));
+            assert!(!error.contains("INSERT"), "only the reason: {error}");
+        }
+    }
+
+    #[test]
+    fn mysql_reads_files_from_elsewhere() {
+        reads_files_from_elsewhere(&MYSQL, "8.4");
+    }
+
     /// Start, connect, restart, dump, restore and a new password.
     pub fn works(server: &Server, version: &str) {
         // A name that breaks SQL which is not quoted.
@@ -355,7 +612,8 @@ pub(super) mod tests {
         // A damaged copy changes nothing.
         let mut flipped = copy.clone();
         flipped[copy.len() / 2] ^= 1;
-        let plain = container.ok(&["bash", "-c", "echo 'SELECT 1;' | gzip"].map(String::from), b"");
+        let plain =
+            container.ok(&ContainerCommand::new(["bash", "-c", "echo 'SELECT 1;' | gzip"]), b"");
         for damaged in [&copy[..copy.len() / 2], &flipped, &plain, b""] {
             assert!(!container.run(&server.restore(&db), damaged).status.success());
             assert_eq!(query("SELECT count(*) FROM orders"), "3");
@@ -370,6 +628,15 @@ pub(super) mod tests {
         query("INSERT INTO orders (id) VALUES (4)");
         assert_eq!(query("SELECT note FROM orders WHERE id = 4"), "new");
         container.ok(&server.check(&db), b"");
+
+        query("CREATE TABLE numbered (id int AUTO_INCREMENT PRIMARY KEY)");
+        let structure = || container.ok(&server.structure(&db).unwrap(), b"");
+        let before = structure();
+        assert!(text(&before).contains("CREATE TABLE `orders`"), "{}", text(&before));
+        query("INSERT INTO numbered VALUES (), (), ()");
+        assert_eq!(text(&structure()), text(&before), "only the data changed");
+        query("ALTER TABLE orders ADD COLUMN extra int");
+        assert_ne!(structure(), before);
 
         // The administrator has no password, so it must not be reachable from other containers.
         assert!(
@@ -400,6 +667,102 @@ pub(super) mod tests {
         }
     }
 
+    /// `megabytes` in one row are more than the server takes in one command, because the copy has two
+    /// letters for each byte. `own` is the limit that somebody chose, as on a server that still runs
+    /// from before Podnest set one.
+    pub fn brings_back_a_large_row(server: &Server, version: &str, megabytes: u32, own: &str) {
+        let mut db = sample(version);
+        db.options.insert("max_allowed_packet".into(), own.into());
+        db.memory_mb = 2048;
+        let container = Container::start(server, &db);
+        let query = |sql: &str| container.ask(&db, db.password.expose(), "", sql).unwrap();
+        query(&format!(
+            "CREATE TABLE files (id int PRIMARY KEY, raw longblob); \
+             INSERT INTO files VALUES (1, repeat(unhex(sha2('a', 512)), {megabytes} * 16384)), (2, 'b')"
+        ));
+        let state = "SELECT id, length(raw), md5(raw) FROM files ORDER BY id";
+        let limit = || query("SELECT @@global.max_allowed_packet");
+        let (before, old_limit) = (query(state), limit());
+        assert!(before.contains(&(megabytes << 20).to_string()), "{before}");
+
+        let copy = container.ok(&server.dump(&db), b"");
+        query("DELETE FROM files");
+        container.ok(&server.restore(&db), &copy);
+        assert_eq!(query(state), before);
+        assert_eq!(limit(), old_limit, "the person's own limit is back");
+
+        // With too little memory for it, Linux would end the server in the middle of the restore.
+        query("DELETE FROM files WHERE id = 2");
+        let refused = |reason: &str| {
+            let error = text(&container.run(&server.restore(&db), &copy).stderr);
+            assert!(error.contains(reason) && error.ends_with(UNCHANGED), "{error:.500}");
+            assert_eq!(query("SELECT id FROM files"), "1", "nothing was changed");
+            assert_eq!(limit(), old_limit);
+        };
+        let memory = |mb: &str| {
+            docker(&["update", "--memory", mb, "--memory-swap", mb, &container.0]);
+        };
+        let script = "cat /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory/memory.stat 2> /dev/null \
+                      | awk '/^(anon|total_rss) / { print int($2 / 1048576) }'";
+        let used = container.ok(&ContainerCommand::new(["bash", "-c", script]), b"");
+        // Enough for the server as it is, and for a part of the row.
+        memory(&format!("{}m", text(&used).parse::<u32>().unwrap() + megabytes * 10));
+        refused("too little memory");
+        memory("2048m");
+
+        // If Podnest cannot raise the limit, it says so before anything is removed.
+        let root = format!(
+            "{} -u root -e \"ALTER USER root@localhost IDENTIFIED BY 'own'\"",
+            server.client
+        );
+        container.ok(&ContainerCommand::new(["bash", "-c", &root]), b"");
+        refused("in one command");
+
+        let fresh = Container::start(server, &DbSpec { options: Options::new(), ..db.clone() });
+        let limit = fresh.ask(&db, db.password.expose(), "", "SELECT @@max_allowed_packet");
+        assert_eq!(limit.unwrap(), (1 << 30).to_string());
+        fresh.ok(&server.restore(&db), &copy);
+    }
+
+    #[test]
+    fn mysql_brings_back_a_large_row() {
+        brings_back_a_large_row(&MYSQL, "8.4", 40, "64M");
+    }
+
+    pub fn does_not_wait_forever_for_a_locked_table(server: &Server, version: &str) {
+        let db = sample(version);
+        let container = Container::start(server, &db);
+        let query = |sql: &str| container.ask(&db, db.password.expose(), "", sql).unwrap();
+        query(
+            "CREATE TABLE `a``b` (id int); INSERT INTO `a``b` VALUES (1); CREATE VIEW seen AS SELECT 1",
+        );
+        let copy = container.ok(&server.dump(&db), b"");
+        let password = format!("MYSQL_PWD={}", db.password.expose());
+        let sql = "LOCK TABLES `a``b` WRITE; SELECT sleep(25)";
+        let client = [server.client, "-u", &db.username, &db.database, "-e", sql];
+        docker(&[&["exec", "-d", "-e", &password, &container.0][..], &client].concat());
+        sleep(Duration::from_secs(1));
+        let commands = [server.dump(&db), server.check(&db), server.structure(&db).unwrap()];
+        for command in commands.into_iter().chain([server.restore(&db)]) {
+            let start = Instant::now();
+            let out = container.run(&soon(command), &copy);
+            let error = text(&out.stderr);
+            assert!(!out.status.success() && error.contains("Lock wait timeout"), "{error}");
+            assert!(!error.contains("DROP"), "only the reason: {error}");
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+        assert_eq!(query("SHOW FULL PROCESSLIST").matches("sleep(25)").count(), 1, "still locked");
+        // Nothing was changed.
+        sleep(Duration::from_secs(25));
+        assert_eq!(query("SELECT count(*) FROM `a``b`"), "1");
+        container.ok(&server.restore(&db), &copy);
+    }
+
+    #[test]
+    fn mysql_does_not_wait_forever_for_a_locked_table() {
+        does_not_wait_forever_for_a_locked_table(&MYSQL, "8.4");
+    }
+
     /// A certificate that signs itself, only for this test.
     fn certificate() -> Tls {
         let script = "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=shop-db \
@@ -424,7 +787,7 @@ pub(super) mod tests {
         assert_eq!(cipher(plain), "");
 
         let show = |script: &str| {
-            let command = ["bash", "-c", script].map(String::from);
+            let command = ContainerCommand::new(["bash", "-c", script]);
             text(&container.ok(&command, b""))
         };
         // The server presents the certificate it was given.

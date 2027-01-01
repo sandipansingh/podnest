@@ -13,7 +13,9 @@ use std::{
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
-use podnest_core::{ContainerSpec, LogLine, Result, SecretBox, SystemClock, TestClock, new_id};
+use podnest_core::{
+    ContainerSpec, Error, LogLine, Result, SecretBox, SystemClock, TestClock, new_id,
+};
 use podnest_db::{
     Db,
     entities::{
@@ -21,12 +23,17 @@ use podnest_db::{
     },
     kinds::{EnvironmentKind, ServerKind, ServiceKind},
     queue::{self, JobKind},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr,
+    },
     values::Json,
 };
 use podnest_engine::{
-    host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
-    monitoring::{self, Hosts, Watch},
+    host::{
+        BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage, SpaceOf,
+        SpaceUsed,
+    },
+    monitoring::{self, Hosts, Meter, Watch},
     routes::Tls,
 };
 use serde_json::{Value, json};
@@ -34,9 +41,19 @@ use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
 pub const GB: u64 = 1024 * 1024 * 1024;
 
-/// Docker with nothing but a disk.
+/// Docker with nothing but a disk and usage numbers.
 pub struct FakeHost {
     pub free_bytes: Mutex<u64>,
+    /// `None` when Docker does not answer.
+    pub usage: Mutex<Option<Vec<ContainerUsage>>>,
+    pub server_usage: Mutex<ServerUsage>,
+    pub measured: AtomicUsize,
+    /// `None` when the files cannot be counted.
+    pub space: Mutex<Option<SpaceUsed>>,
+    /// The services whose files were counted.
+    pub counted: Mutex<Vec<String>>,
+    /// Whoever holds this keeps a count from ending.
+    pub counting: tokio::sync::Mutex<()>,
     pub asked: AtomicUsize,
 }
 
@@ -52,13 +69,13 @@ impl Host for FakeHost {
         unimplemented!()
     }
     async fn remove(&self, _: &str) -> Result<()> {
-        unimplemented!()
+        Ok(())
     }
     async fn state(&self, _: &str) -> Result<Option<ContainerState>> {
         unimplemented!()
     }
     async fn list(&self) -> Result<Vec<ContainerState>> {
-        unimplemented!()
+        Ok(Vec::new())
     }
     async fn logs(&self, _: &str, _: i64, _: bool) -> Result<BoxStream<'static, Result<LogLine>>> {
         unimplemented!()
@@ -76,16 +93,25 @@ impl Host for FakeHost {
         unimplemented!()
     }
     async fn remove_image(&self, _: &str) -> Result<()> {
-        unimplemented!()
+        Ok(())
     }
     async fn remove_volume(&self, _: &str) -> Result<()> {
         unimplemented!()
     }
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {
-        unimplemented!()
+        self.measured.fetch_add(1, Ordering::SeqCst);
+        let usage = self.usage.lock().unwrap().clone();
+        usage.ok_or_else(|| Error::conflict("Docker does not answer."))
+    }
+    async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
+        self.counted.lock().unwrap().push(of.service_id.to_owned());
+        let _ends = self.counting.lock().await;
+        let used = self.space.lock().unwrap().clone();
+        used.ok_or_else(|| Error::conflict("Too many files."))
     }
     async fn server_usage(&self) -> Result<ServerUsage> {
-        unimplemented!()
+        self.measured.fetch_add(1, Ordering::SeqCst);
+        Ok(*self.server_usage.lock().unwrap())
     }
     async fn disk(&self) -> Result<DiskSpace> {
         self.asked.fetch_add(1, Ordering::SeqCst);
@@ -98,6 +124,7 @@ pub struct Install {
     pub secrets: SecretBox,
     pub clock: TestClock,
     pub host: Arc<FakeHost>,
+    pub meter: tokio::sync::Mutex<Meter>,
     pub site: MockServer,
     pub webhook: MockServer,
     pub team_id: String,
@@ -118,12 +145,23 @@ impl Install {
     pub async fn new(db: Db) -> Self {
         use podnest_core::Clock;
 
+        podnest_integrations::network::allow_this_machine();
         let folder = tempfile::tempdir().unwrap();
         let install = Self {
             db,
             secrets: SecretBox::load_or_create(&folder.path().join("key")).unwrap(),
             clock: TestClock::new(SystemClock.now_ms()),
-            host: Arc::new(FakeHost { free_bytes: Mutex::new(60 * GB), asked: 0.into() }),
+            host: Arc::new(FakeHost {
+                free_bytes: Mutex::new(60 * GB),
+                usage: Mutex::new(Some(Vec::new())),
+                server_usage: Mutex::default(),
+                measured: 0.into(),
+                space: Mutex::default(),
+                counted: Mutex::default(),
+                counting: Default::default(),
+                asked: 0.into(),
+            }),
+            meter: Meter::default().into(),
             // Not `MockServer::start`, which keeps its servers for the next test.
             site: MockServer::builder().start().await,
             webhook: MockServer::builder().start().await,
@@ -143,6 +181,7 @@ impl Install {
         .insert(&*tx)
         .await
         .unwrap();
+        podnest_actions::set_instance_team(&tx, &install.team_id).await.unwrap();
         servers::ActiveModel {
             id: Set(install.server_id.clone()),
             name: Set("main".into()),
@@ -262,6 +301,47 @@ impl Install {
         id
     }
 
+    /// A place that hears only about one app or project.
+    pub async fn add_target_for(&self, url: &str, only: &str) {
+        let id = self.add_target(url, json!(["*"])).await;
+        let tx = self.db.begin_write().await.unwrap();
+        podnest_actions::areas::notifications::only::save(&tx, &id, &[only.to_owned()])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    pub async fn pause_targets(&self) {
+        let tx = self.db.begin_write().await.unwrap();
+        notification_targets::Entity::update_many()
+            .col_expr(notification_targets::Column::Events, Expr::value("[]"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    pub async fn set_host(&self, host: &str) {
+        let tx = self.db.begin_write().await.unwrap();
+        domains::Entity::update_many()
+            .col_expr(domains::Column::Host, Expr::value(host))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    pub async fn set_first_team(&self, id: &str) {
+        let tx = self.db.begin_write().await.unwrap();
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq("install.team_id"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        podnest_actions::set_instance_team(&tx, id).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
     pub async fn set_server(&self, status: &str) {
         let tx = self.db.begin_write().await.unwrap();
         servers::ActiveModel {
@@ -284,13 +364,20 @@ impl Install {
             hosts: self,
             tls: Tls::Off,
             apps_domain: None,
+            dashboard_domain: Some("deploy.test".into()),
         };
         monitoring::check(&watch).await.unwrap();
+        self.meter.lock().await.measure(&watch).await.unwrap();
     }
 
     /// Runs the waiting jobs that are due, and returns how many there were.
     pub async fn work(&self) -> usize {
-        let mut count = 0;
+        self.work_with_errors().await.len()
+    }
+
+    /// The same, with the error of each message that did not arrive.
+    pub async fn work_with_errors(&self) -> Vec<Option<String>> {
+        let mut errors = Vec::new();
         while let Some(job) =
             queue::claim(&self.db, &self.clock, "test", &self.server_id, JobKind::Check, 9)
                 .await
@@ -300,10 +387,12 @@ impl Install {
             let result =
                 monitoring::notify::deliver(&self.db, &self.secrets, &self.clock, &job).await;
             let error = result.err().map(|error| error.to_string());
-            queue::finish(&self.db, &self.clock, &job.id, "test", error).await.unwrap();
-            count += 1;
+            queue::finish(&self.db, &self.clock, &job.id, "test", job.tries, error.clone())
+                .await
+                .unwrap();
+            errors.push(error);
         }
-        count
+        errors
     }
 
     /// The events that reached the webhook, with their titles.
@@ -315,6 +404,13 @@ impl Install {
             (text(&body["event"]), text(&body["title"]))
         };
         requests.iter().map(read).collect()
+    }
+
+    /// All that the webhook got.
+    #[allow(dead_code)]
+    pub async fn bodies(&self) -> Vec<Value> {
+        let requests = self.webhook.received_requests().await.unwrap();
+        requests.iter().map(|request| request.body_json().unwrap()).collect()
     }
 
     pub async fn events(&self) -> Vec<String> {

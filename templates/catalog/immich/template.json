@@ -16,7 +16,7 @@
     "recognition"
   ],
   "docs": "https://immich.app/docs/overview/introduction",
-  "version": "-v3.4.1}",
+  "version": "v3.4.1",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/immich.yaml",
@@ -76,5 +76,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/immich"
-  }
+  },
+  "fixed": true
 }

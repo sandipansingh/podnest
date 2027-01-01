@@ -1,0 +1,740 @@
+use podnest_core::{Error, Result, Secret};
+use podnest_db::{
+    Db,
+    entities::*,
+    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, StoreKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
+    testing::both,
+    values::Json,
+};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{
+    Action, Actor, ActorKind, Change, Cx, Outcome,
+    areas::{
+        backups::{ByTime, ChangePlan, CreateStore, PlanEdit},
+        compose::StackSettings,
+        connections::{CreateConnection, DeleteConnection},
+        deploys::{Rollback, open_env},
+        env_vars::{ChangeEnvVar, CreateEnvVar, open},
+        projects::CreateProject,
+        teams::limits::{Amounts, ChangeLimit, CreateLimit, NewAmounts},
+    },
+    preview, run,
+    testing::Team,
+    undo,
+};
+
+const COMPOSE: &str = "services:\n  app:\n    image: blog:IMAGE\n    environment:\n      KEY: ${KEY}\n      URL: ${URL}\n    volumes: ['./files/app.conf:/app.conf']\n    ports: ['2222:22']\n";
+
+fn blog(version: &str, more: Value) -> Definition {
+    let mut variables = json!([
+        { "name": "HOST", "make": "domain" },
+        { "name": "KEY", "make": "password" },
+        { "name": "URL", "value": "https://${HOST}/v" },
+        { "name": "MAIL", "make": "input", "required": true },
+    ]);
+    variables[2]["value"] = json!(format!("https://${{HOST}}/{version}"));
+    variables.as_array_mut().unwrap().extend(more.as_array().unwrap().clone());
+    let definition = json!({
+        "slug": "blog", "name": "Blog", "version": version, "needs": ["ports"],
+        "source": { "collection": "dokploy", "path": "p", "commit": "c", "license": "MIT" },
+        "variables": variables,
+        "files": [{ "path": "app.conf", "content": "key=${KEY} $x" }],
+        "web": [{ "service": "app", "port": 80, "domain": "HOST" }],
+        "compose": COMPOSE.replace("IMAGE", version),
+    });
+    Definition::read(&definition.to_string()).unwrap()
+}
+
+struct Install {
+    cx: Cx,
+    team: Team,
+    environment: String,
+}
+
+impl Install {
+    async fn new(db: Db) -> Self {
+        let (cx, team) = Team::new(db).await;
+        run(&cx, &team.owner, CreateProject::new(&team.id, "Shop")).await.unwrap();
+        let environment = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap().id;
+        let install = Self { cx, team, environment };
+        install.list(&blog("1", json!([]))).await;
+        install
+    }
+
+    /// Puts this version in the list, in place of the one before.
+    async fn list(&self, template: &Definition) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        templates::Entity::delete_many().exec(&*tx).await.unwrap();
+        templates::Entity::insert(templates::ActiveModel {
+            id: Set(template_id(&template.slug)),
+            slug: Set(template.slug.clone()),
+            name: Set(template.name.clone()),
+            version: Set(template.version.clone()),
+            source: Set("https://example.com".into()),
+            license: Set("MIT".into()),
+            definition: Set(serde_json::to_string(template).unwrap()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn action(&self) -> InstallTemplate {
+        let mut action = InstallTemplate::new(&self.cx, "blog", &self.environment, "My Blog");
+        action.variables.insert("MAIL".into(), "me@example.com".into());
+        action.apps_domain = Some("apps.test".into());
+        action
+    }
+
+    async fn installed(&self) -> (Installed, String) {
+        done(run(&self.cx, &self.team.admin, self.action()).await)
+    }
+
+    async fn update(&self, id: &str) -> Result<Outcome<crate::Ref>> {
+        let mut action = UpdateTemplateService::new(&self.cx, id);
+        action.apps_domain = Some("apps.test".into());
+        run(&self.cx, &self.team.admin, action).await
+    }
+
+    async fn service(&self) -> services::Model {
+        services::Entity::find().one(self.cx.db.read()).await.unwrap().unwrap()
+    }
+
+    /// The env of the last version.
+    async fn env(&self) -> Values {
+        let last = deploys::Entity::find().order_by_desc(deploys::Column::Number);
+        let last = last.one(self.cx.db.read()).await.unwrap().unwrap();
+        let env = open_env(&self.cx, &last).unwrap();
+        env.into_iter().map(|(name, value)| (name, value.value)).collect()
+    }
+
+    async fn vars(&self) -> Vec<env_vars::Model> {
+        let rows = env_vars::Entity::find().order_by_asc(env_vars::Column::Name);
+        rows.all(self.cx.db.read()).await.unwrap()
+    }
+
+    async fn var(&self, name: &str) -> env_vars::Model {
+        self.vars().await.into_iter().find(|row| row.name == name).unwrap()
+    }
+
+    async fn set(&self, name: &str, value: &str) {
+        let mut change = ChangeEnvVar::new(self.var(name).await.id);
+        change.value = Some(value.into());
+        run(&self.cx, &self.team.admin, change).await.unwrap();
+    }
+
+    /// Does the part of `engine`: the last version is live now.
+    async fn goes_live(&self) {
+        let last = deploys::Entity::find().order_by_desc(deploys::Column::Number);
+        let last = last.one(self.cx.db.read()).await.unwrap().unwrap();
+        let version = self.jobs().await.last().unwrap()["version"].as_str().unwrap().to_owned();
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let mut service = self.service().await.into_active_model();
+        service.live_deploy_id = Set(Some(last.id));
+        service.version = Set(Some(version));
+        service.update(&*tx).await.unwrap();
+        deploys::Entity::update_many()
+            .set(deploys::ActiveModel { state: Set(DeployState::Ready), ..Default::default() })
+            .exec(&*tx)
+            .await
+            .unwrap();
+        jobs::Entity::update_many()
+            .set(jobs::ActiveModel { state: Set(JobState::Done), ..Default::default() })
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The jobs that start a version.
+    async fn jobs(&self) -> Vec<Value> {
+        let rows = jobs::Entity::find().order_by_asc(jobs::Column::Id);
+        let rows = rows.all(self.cx.db.read()).await.unwrap();
+        rows.into_iter().map(|job| job.payload.0).filter(|job| job["handler"] == START).collect()
+    }
+}
+
+/// A blog with a volume in place of the file.
+fn with_data(version: &str) -> Definition {
+    let mut template = blog(version, json!([]));
+    template.compose = template.compose.replace("'./files/app.conf:/app.conf'", "'data:/data'");
+    template.compose += "volumes: { data: {} }\n";
+    template
+}
+
+fn done<T>(outcome: Result<Outcome<T>>) -> (T, String) {
+    match outcome.unwrap() {
+        Outcome::Done { value, audit_event_id } => (value, audit_event_id),
+        Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+fn error<T>(result: Result<T>) -> Error {
+    result.err().expect("an error")
+}
+
+#[tokio::test]
+async fn installing_saves_a_version_and_a_job() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (made, event) = install.installed().await;
+        let service = install.service().await;
+        assert_eq!((service.kind, &*service.slug), (ServiceKind::Template, "my-blog"));
+        assert_eq!(service.version.as_deref(), Some("1"));
+        assert_eq!(
+            service.settings.0,
+            json!({ "template": "blog", "total_memory_mb": 1024, "total_cpu_milli": null })
+        );
+        assert_eq!(service.live_deploy_id, None);
+
+        let env = install.env().await;
+        assert_eq!(env["MAIL"].expose(), "me@example.com");
+        assert_eq!(env["HOST"].expose(), "my-blog.apps.test");
+        assert_eq!(env["URL"].expose(), "https://my-blog.apps.test/1");
+        // Shown once to the person, but not in what is saved or sent on.
+        assert_eq!(made.made.keys().collect::<Vec<_>>(), ["KEY"]);
+        assert_eq!(made.made["KEY"], env["KEY"]);
+        assert_eq!(serde_json::to_value(&made).unwrap(), json!({ "id": service.id }));
+
+        let vars = install.vars().await;
+        let vars: Vec<_> = vars.iter().map(|row| (&*row.name, row.secret)).collect();
+        assert_eq!(vars, [("HOST", false), ("KEY", true), ("MAIL", false), ("URL", true)]);
+
+        let deploy = deploys::Entity::find().one(install.cx.db.read()).await.unwrap().unwrap();
+        assert_eq!((deploy.number, deploy.state), (1, DeployState::Queued));
+        let settings = StackSettings::read(&deploy.settings.0).unwrap();
+        assert!(settings.open_ports && settings.server_folders.is_empty());
+        assert_eq!((settings.web.len(), settings.web[0].port), (1, 80));
+        let content = settings.open(&install.cx, &service.id).unwrap();
+        let key = env["KEY"].expose();
+        assert_eq!(content.files["files/app.conf"].expose(), format!("key={key} $x"));
+        let job = json!({
+            "handler": START, "service_id": service.id, "deploy_id": deploy.id, "version": "1",
+        });
+        assert_eq!(install.jobs().await, [job]);
+
+        let events = audit_events::Entity::find().all(install.cx.db.read()).await.unwrap();
+        let text = format!("{events:?} {:?}", deploy.settings);
+        assert!(!text.contains(key) && !text.contains("me@example.com"));
+
+        done(undo(&install.cx, &install.team.admin, &event).await);
+        assert!(install.service().await.deleted_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_plan_says_what_would_run() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let change = preview(&install.cx, &install.team.admin, install.action()).await.unwrap();
+        assert_eq!(change.after["images"], json!({ "app": "blog:1" }));
+        assert_eq!(change.after["addresses"], json!(["my-blog.apps.test"]));
+        assert_eq!(change.after["variables"], json!(["MAIL"]));
+        assert_eq!(change.warnings.len(), 1);
+        assert!(!change.after.to_string().contains("me@example.com"));
+
+        // An AI may only ask for it.
+        let ai = Actor { kind: ActorKind::Mcp, ..install.team.key.clone() };
+        let answer = run(&install.cx, &ai, install.action()).await.unwrap();
+        assert!(matches!(answer, Outcome::Waiting { .. }));
+        assert!(services::Entity::find().one(install.cx.db.read()).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_install_can_bring_its_backup_plan() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let settings = [("url".into(), Some("https://nas.example.com/b".into()))];
+        let place = |team_id: &str| {
+            let settings = settings.clone().into_iter().collect();
+            CreateStore::new(team_id.into(), StoreKind::Webdav, "NAS".into(), settings)
+        };
+        let store_id = done(run(cx, &team.admin, place(&team.id)).await).0.id;
+        let other = Team::add(cx, "other").await;
+        let foreign = done(run(cx, &other.owner, place(&other.id)).await).0.id;
+        let with = |store_id: &str, change: fn(&mut InstallBackups)| {
+            let mut backups = InstallBackups { store_id: store_id.into(), ..Default::default() };
+            change(&mut backups);
+            install.action().with_backups(backups)
+        };
+
+        // Without volumes there is nothing to copy, and nothing to warn about.
+        assert!(!keeps_data(&blog("1", json!([]))) && keeps_data(&with_data("1")));
+        let nothing = error(run(cx, &team.admin, with(&store_id, |_| ())).await);
+        assert!(nothing.public_message().contains("keeps no data"), "{nothing}");
+        install.list(&with_data("1")).await;
+
+        let change = preview(cx, &team.admin, install.action()).await.unwrap();
+        assert_eq!(change.after["backups"], Value::Null);
+        let warns = |change: &Change, of: &str| change.warnings.iter().any(|one| one.contains(of));
+        assert!(warns(&change, "no backups"), "{:?}", change.warnings);
+        for (action, field) in [
+            (with(&foreign, |_| ()), "store_id"),
+            (with(&store_id, |new| new.schedule = Some("often".into())), "schedule"),
+            (with(&store_id, |new| new.time_zone = Some("Mars".into())), "time_zone"),
+            (with(&store_id, |new| new.keep_count = Some(-1)), "keep_count"),
+            (with(&store_id, |new| new.by_time.weekly = -1), "keep_weekly"),
+            (
+                with(&store_id, |new| {
+                    new.keep_count = Some(3);
+                    new.by_time.daily = 7;
+                }),
+                "keep_count",
+            ),
+        ] {
+            let Error::Invalid { field: found, .. } = error(run(cx, &team.admin, action).await)
+            else {
+                panic!("{field}")
+            };
+            assert_eq!(found, field);
+        }
+        // Nothing is left of an install that was refused.
+        assert!(services::Entity::find().one(cx.db.read()).await.unwrap().is_none());
+
+        let action = with(&store_id, |new| new.time_zone = Some("Asia/Kolkata".into()));
+        let change = preview(cx, &team.admin, action).await.unwrap();
+        assert_eq!(change.after["backups"]["schedule"], "0 3 * * *");
+        assert!(warns(&change, "offline while its volumes are copied"));
+        assert!(!warns(&change, "no backups"));
+
+        let action = with(&store_id, |new| new.time_zone = Some("Asia/Kolkata".into()));
+        let (made, event) = done(run(cx, &team.admin, action).await);
+        let plan = backup_plans::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        assert_eq!((plan.service_id.as_ref(), &plan.store_id), (Some(&made.id), &store_id));
+        assert_eq!((&*plan.schedule, &*plan.time_zone), ("0 3 * * *", "Asia/Kolkata"));
+        assert_eq!((plan.keep_count, plan.keep_days, plan.part), (Some(7), None, None));
+        assert!(plan.enabled);
+        // It is a plan like any other, and goes to the bin and comes back with its service.
+        done(undo(cx, &team.admin, &event).await);
+        let back = RestoreTemplateService { id: made.id };
+        done(run(cx, &team.admin, back).await);
+        let change = ChangePlan {
+            id: plan.id,
+            edit: PlanEdit { enabled: Some(false), ..Default::default() },
+        };
+        done(run(cx, &team.admin, change).await);
+
+        // The usual seven would delete what is kept by day, week and month.
+        let by_time = ByTime { daily: 7, weekly: 4, monthly: 0 };
+        let mut backups = InstallBackups { store_id, ..Default::default() };
+        backups.by_time = by_time;
+        let mut action = install.action().with_backups(backups);
+        action.name = "Second".into();
+        let (made, _) = done(run(cx, &team.admin, action).await);
+        let plan = backup_plans::Entity::find().filter(backup_plans::Column::ServiceId.eq(made.id));
+        let plan = plan.one(cx.db.read()).await.unwrap().unwrap();
+        assert_eq!((plan.keep_count, plan.keep_days), (None, None));
+        assert_eq!(ByTime::of(cx.db.read(), &plan.id).await.unwrap(), Some(by_time));
+    })
+    .await;
+}
+
+/// Some keep it in a folder beside the Compose file, which `engine` puts into a volume, too.
+#[test]
+fn a_folder_of_the_project_is_data_too() {
+    let with = |mount: &str| {
+        let mut template = blog("1", json!([]));
+        template.compose = template.compose.replace("./files/app.conf:/app.conf", mount);
+        keeps_data(&template)
+    };
+    assert!(with("./files/world:/data"));
+    assert!(!with("./files/world:/data:ro"));
+    assert!(!with("./files/app.conf:/app.conf"));
+
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/catalog");
+    for (slug, keeps) in
+        [("minecraft", true), ("pastefy", true), ("ghost", true), ("adminer", false)]
+    {
+        let read = |file: &str| std::fs::read_to_string(folder.join(slug).join(file)).unwrap();
+        let mut template: Value = serde_json::from_str(&read("template.json")).unwrap();
+        template["compose"] = read("compose.yaml").into();
+        assert_eq!(keeps_data(&Definition::read(&template.to_string()).unwrap()), keeps, "{slug}");
+    }
+}
+
+/// Env vars and backups have permissions of their own, so an install is no way around them.
+#[tokio::test]
+async fn what_an_install_brings_needs_its_own_right() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        install.list(&with_data("1")).await;
+        let settings = [("url".into(), Some("https://nas.example.com/b".into()))];
+        let place = CreateStore::new(
+            team.id.clone(),
+            StoreKind::Webdav,
+            "NAS".into(),
+            settings.into_iter().collect(),
+        );
+        let store_id = done(run(cx, &team.admin, place).await).0.id;
+        let backups = || InstallBackups { store_id: store_id.clone(), ..Default::default() };
+        let (create, env, plan) = ("services.create", "env_vars.create", "backups.create");
+        for (number, (permissions, backed_up, missing)) in [
+            (vec!["services.*"], false, Some(env)),
+            (vec!["services.*", env], false, None),
+            (vec!["services.*", env], true, Some(plan)),
+            (vec![create, env, plan], true, Some("services.restart")),
+            (vec![create, env, plan, "services.restart"], true, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("key_{number}");
+            let tx = cx.db.begin_write().await.unwrap();
+            api_keys::Entity::insert(api_keys::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(team.id.clone()),
+                user_id: Set(team.owner.id.clone()),
+                name: Set(id.clone()),
+                token_hash: Set(id.clone()),
+                permissions: Set(Json(json!(permissions))),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let key = Actor { kind: ActorKind::ApiKey, id, ip: None };
+            let action = install.action();
+            let action = if backed_up { action.with_backups(backups()) } else { action };
+            let answer = run(cx, &key, action).await.map(drop);
+            match (answer, missing) {
+                (Ok(()), None) => {}
+                (Err(error), Some(missing)) => {
+                    assert!(error.public_message().contains(missing), "{missing}: {error}");
+                }
+                other => panic!("{permissions:?} {other:?}"),
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_wrong_install_makes_nothing() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let with = |code, change: fn(&mut InstallTemplate)| {
+            let mut action = install.action();
+            change(&mut action);
+            (action, code)
+        };
+        let wrong = [
+            with("invalid", |action| action.variables.clear()),
+            with("invalid", |action| drop(action.variables.insert("KEY".into(), "mine".into()))),
+            with("not_found", |action| action.template = "nothing".into()),
+            with("conflict", |action| action.apps_domain = None),
+            with("not_found", |action| action.server_id = "srv_x".into()),
+        ];
+        for (action, code) in wrong {
+            let result = run(&install.cx, &install.team.owner, action).await;
+            assert_eq!(error(result).code(), code);
+        }
+        let other = Team::add(&install.cx, "other").await;
+        let result = run(&install.cx, &other.owner, install.action()).await;
+        assert_eq!(error(result).code(), "not_found");
+        assert!(services::Entity::find().one(install.cx.db.read()).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_update_keeps_what_people_and_podnest_chose() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        let first = install.env().await;
+        let busy = error(install.update(&id).await);
+        assert!(busy.public_message().contains("still being"), "{busy}");
+        install.goes_live().await;
+        let same = error(install.update(&id).await);
+        assert_eq!(same.public_message(), "It already has the newest version.");
+
+        install.set("HOST", "blog.example.com").await;
+        let scope = podnest_db::kinds::ScopeType::Service;
+        let extra = CreateEnvVar::new(scope, &id, "EXTRA", "mine".into());
+        run(&install.cx, &install.team.admin, extra).await.unwrap();
+        install.list(&blog("2", json!([{ "name": "SALT", "make": "password" }]))).await;
+        done(install.update(&id).await);
+
+        let second = install.env().await;
+        for name in ["KEY", "MAIL"] {
+            assert_eq!(second[name], first[name], "{name}");
+        }
+        assert_eq!(second["URL"].expose(), "https://blog.example.com/2");
+        assert_eq!(second["EXTRA"].expose(), "mine");
+        assert_eq!(second["SALT"].expose().len(), 32);
+        assert_eq!(install.jobs().await.last().unwrap()["version"], "2");
+        // The list of env vars shows what the new version gets.
+        let url = install.var("URL").await;
+        assert_eq!(open(&install.cx, &url).unwrap().unwrap(), second["URL"]);
+        // The old version is still the one that runs.
+        assert_eq!(install.service().await.version.as_deref(), Some("1"));
+
+        install.goes_live().await;
+        install.list(&blog("3", json!([]))).await;
+        done(install.update(&id).await);
+        let third = install.env().await;
+        assert_eq!(third["URL"].expose(), "https://blog.example.com/3");
+        assert_eq!(third["EXTRA"].expose(), "mine");
+        assert!(!third.contains_key("SALT"));
+        assert!(install.vars().await.iter().all(|row| row.name != "SALT"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_update_that_did_not_work_can_be_tried_again() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let live = install.service().await;
+        install.list(&blog("2", json!([]))).await;
+        done(install.update(&id).await);
+        install.goes_live().await;
+        // `engine` went back to the first version.
+        let tx = install.cx.db.begin_write().await.unwrap();
+        live.clone().into_active_model().reset_all().update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        done(install.update(&id).await);
+        // What the first try wrote is not taken for a wish of a person.
+        assert_eq!(install.service().await.settings, live.settings);
+    })
+    .await;
+}
+
+/// The old version would meet data that the new one has already changed.
+#[tokio::test]
+async fn going_back_to_an_old_version_is_refused() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let old = install.service().await.live_deploy_id.unwrap();
+        install.list(&blog("2", json!([]))).await;
+        done(install.update(&id).await);
+        install.goes_live().await;
+        let back = Rollback { deploy_id: old };
+        let message = error(run(&install.cx, &install.team.admin, back).await).public_message();
+        assert!(message.contains("Restore a backup"), "{message}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_update_asks_for_new_information() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let asks = json!([{ "name": "LICENSE", "make": "input", "required": true }]);
+        install.list(&blog("2", asks)).await;
+        let message = error(install.update(&id).await).public_message();
+        assert!(message.ends_with("add these env vars first: LICENSE."), "{message}");
+        let scope = podnest_db::kinds::ScopeType::Service;
+        let new = CreateEnvVar::new(scope, &id, "LICENSE", "abc".into());
+        run(&install.cx, &install.team.admin, new).await.unwrap();
+        done(install.update(&id).await);
+        assert_eq!(install.env().await["LICENSE"].expose(), "abc");
+
+        let tx = install.cx.db.begin_write().await.unwrap();
+        templates::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        install.goes_live().await;
+        let message = error(install.update(&id).await).public_message();
+        assert!(message.contains("no longer in Podnest's list"), "{message}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_service_is_renamed_deleted_and_restored() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        let rename = RenameTemplateService { id: id.clone(), name: " News ".into() };
+        let (_, event) = done(run(&install.cx, &install.team.admin, rename).await);
+        assert_eq!(
+            (&*install.service().await.name, &*install.service().await.slug),
+            ("News", "my-blog")
+        );
+        done(undo(&install.cx, &install.team.admin, &event).await);
+        assert_eq!(install.service().await.name, "My Blog");
+
+        let delete = DeleteTemplateService { id: id.clone() };
+        let (_, event) = done(run(&install.cx, &install.team.admin, delete).await);
+        assert!(install.service().await.deleted_at.is_some());
+        assert_eq!(error(install.update(&id).await).code(), "not_found");
+        done(undo(&install.cx, &install.team.admin, &event).await);
+        assert!(install.service().await.deleted_at.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_service_counts_in_the_limits_with_its_whole_file() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let id = install.installed().await.0.id;
+        let settings = TemplateSettings::of(&install.service().await).unwrap();
+        assert_eq!((settings.total_memory_mb, settings.total_cpu_milli), (Some(1024), None));
+
+        let one = Amounts { services_max: Some(1), ..Amounts::default() };
+        let limit = CreateLimit::new(ScopeType::Environment, &install.environment, one);
+        let limit = done(run(cx, &team.owner, limit).await).0.id;
+        let refused = error(run(cx, &team.admin, install.action()).await);
+        assert!(refused.public_message().contains("1 services"), "{refused}");
+        assert_eq!(services::Entity::find().all(cx.db.read()).await.unwrap().len(), 1);
+
+        // One in the bin does not count, and cannot come back into a full environment.
+        done(run(cx, &team.admin, DeleteTemplateService { id: id.clone() }).await);
+        let none = NewAmounts { services_max: Some(Some(0)), ..Default::default() };
+        done(run(cx, &team.owner, ChangeLimit { id: limit.clone(), amounts: none }).await);
+        let back = || run(cx, &team.admin, RestoreTemplateService { id: id.clone() });
+        assert_eq!(error(back().await).code(), "conflict");
+        let one = NewAmounts { services_max: Some(Some(1)), ..Default::default() };
+        done(run(cx, &team.owner, ChangeLimit { id: limit, amounts: one }).await);
+        done(back().await);
+    })
+    .await;
+}
+
+/// Its env vars can name other images, so whoever chooses a login can read all that it can read.
+#[tokio::test]
+async fn private_images_need_the_right_to_use_their_connection() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let connect = async |team: &Team, kind, provider: &str, fields: &[(&str, &str)]| {
+            let fields =
+                fields.iter().map(|(id, value)| ((*id).to_owned(), Some(Secret::from(*value))));
+            let (provider, name) = (provider.to_owned(), provider.to_owned());
+            let id = team.id.clone();
+            let new = CreateConnection::new(id, kind, provider, name, fields.collect());
+            done(run(cx, &team.owner, new).await).0.id
+        };
+        let login = [("username", "dana"), ("password", "hunter2")];
+        let hub = connect(team, ConnectionKind::Registry, "docker_hub", &login).await;
+        let github = connect(team, ConnectionKind::Registry, "github", &login).await;
+        let ai = connect(team, ConnectionKind::Ai, "mistral", &[("api_key", "x")]).await;
+        let other = Team::add(cx, "other").await;
+        let foreign = connect(&other, ConnectionKind::Registry, "docker_hub", &login).await;
+        let list = |ids: &[&String]| ids.iter().map(|id| (*id).clone()).collect::<Vec<_>>();
+        let with = |ids: &[&String]| {
+            let mut action = install.action();
+            action.registries = list(ids);
+            action
+        };
+
+        assert_eq!(error(preview(cx, &team.owner, with(&[&foreign])).await).code(), "not_found");
+        for wrong in [vec![&ai], vec![&hub, &hub]] {
+            let error = error(preview(cx, &team.owner, with(&wrong)).await);
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "registries"));
+        }
+        let read = |id: &String| ("connections.read".to_owned(), Some(id.clone()));
+        let needs = async |action: ChangeTemplateRegistries| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let needs = action.needs(&tx).await.unwrap();
+            needs.into_iter().map(|(name, target)| (name, target.id)).collect::<Vec<_>>()
+        };
+        {
+            let tx = cx.db.begin_write().await.unwrap();
+            let needs = with(&[&hub]).needs(&tx).await.unwrap();
+            assert!(
+                needs.iter().any(|(name, target)| (name.clone(), target.id.clone()) == read(&hub))
+            );
+        }
+        let plan = preview(cx, &team.owner, with(&[&hub])).await.unwrap();
+        assert_eq!(plan.after["registries"], json!([hub]));
+        let id = done(run(cx, &team.owner, with(&[&hub])).await).0.id;
+        let versions = async || {
+            let rows = deploys::Entity::find().order_by_asc(deploys::Column::Number);
+            let rows = rows.all(cx.db.read()).await.unwrap();
+            rows.iter()
+                .map(|row| StackSettings::read(&row.settings.0).unwrap().registries)
+                .collect::<Vec<_>>()
+        };
+        let now = async || TemplateSettings::of(&install.service().await).unwrap().registries;
+        assert_eq!((now().await, versions().await), (list(&[&hub]), vec![list(&[&hub])]));
+        let change =
+            |ids: &[&String]| ChangeTemplateRegistries { id: id.clone(), registries: list(ids) };
+        let busy = error(preview(cx, &team.owner, change(&[])).await);
+        assert!(busy.public_message().contains("still being"), "{busy}");
+        install.goes_live().await;
+        assert_eq!(error(preview(cx, &team.owner, change(&[&foreign])).await).code(), "not_found");
+        assert_eq!(error(preview(cx, &team.owner, change(&[&ai])).await).code(), "invalid");
+        assert_eq!(needs(change(&[])).await, []);
+        assert_eq!(needs(change(&[&hub])).await, []);
+        assert_eq!(needs(change(&[&hub, &github])).await, [read(&github)]);
+        done(run(cx, &team.owner, change(&[&hub, &github])).await);
+        assert_eq!(now().await, list(&[&hub, &github]));
+
+        // A version that runs has the old list, so the same version can start again with the new.
+        done(install.update(&id).await);
+        assert_eq!(versions().await[1], list(&[&hub, &github]));
+        install.goes_live().await;
+        let same = error(install.update(&id).await);
+        assert_eq!(same.public_message(), "It already has the newest version.");
+
+        // Without it, the service could not get its images again.
+        let delete = |id: &String| DeleteConnection { id: id.clone() };
+        assert_eq!(error(preview(cx, &team.owner, delete(&hub)).await).code(), "conflict");
+        let event = done(run(cx, &team.owner, change(&[])).await).1;
+        preview(cx, &team.owner, delete(&hub)).await.unwrap();
+        // One that was taken away counts at once, so nothing has to start again.
+        assert_eq!(error(install.update(&id).await).code(), "conflict");
+        done(undo(cx, &team.owner, &event).await);
+        assert_eq!(now().await, list(&[&hub, &github]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_memory_of_an_installed_service_can_be_raised() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let id = done(run(cx, &team.owner, install.action()).await).0.id;
+        let change = |memory_mb| ChangeTemplateMemory { id: id.clone(), memory_mb };
+        let newest = async || {
+            let rows = deploys::Entity::find().order_by_desc(deploys::Column::Number);
+            let row = rows.one(cx.db.read()).await.unwrap().unwrap();
+            StackSettings::read(&row.settings.0).unwrap().memory_mb
+        };
+        let busy = error(preview(cx, &team.owner, change(Some(4096))).await);
+        assert!(busy.public_message().contains("still being"), "{busy}");
+        install.goes_live().await;
+        for wrong in [0, 15, u64::MAX] {
+            let error = error(preview(cx, &team.owner, change(Some(wrong))).await);
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "memory_mb"));
+        }
+        assert_eq!(newest().await, 1024);
+        let event = done(run(cx, &team.owner, change(Some(4096))).await).1;
+        // The same version starts again with it, and keeps it from then on.
+        done(install.update(&id).await);
+        assert_eq!(newest().await, 4096);
+        install.goes_live().await;
+        let same = error(install.update(&id).await);
+        assert_eq!(same.public_message(), "It already has the newest version.");
+
+        done(undo(cx, &team.owner, &event).await);
+        assert_eq!(TemplateSettings::of(&install.service().await).unwrap().memory_mb, None);
+        done(install.update(&id).await);
+        assert_eq!(newest().await, 1024);
+    })
+    .await;
+}

@@ -1,5 +1,6 @@
 //! Where a team's messages go, and sending them.
 
+pub mod only;
 mod send;
 
 use std::collections::BTreeMap;
@@ -12,12 +13,15 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, ModelTrait},
     values::{Json, Sealed},
 };
-use podnest_integrations::{notifications::Notifier, open, providers};
+use podnest_integrations::{notifications::Notifier, open_with, providers};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub use send::{HANDLER, Payload, TestNotificationTarget, TestSent, enqueue, send};
+pub use send::{
+    DEPLOY_LIVE, HANDLER, Payload, TestNotificationTarget, TestSent, enqueue, send, send_about,
+};
 
+use self::only::Chosen;
 use crate::{Action, Change, Cx, Risk, Target, Undo, mark, register_action};
 
 /// What a person filled in, by the field's id. In a change, empty removes a field.
@@ -38,6 +42,9 @@ pub struct CreateNotificationTarget {
     #[serde(with = "fields")]
     pub settings: Fields,
     pub events: Vec<String>,
+    /// The IDs of the apps and projects that it hears about. Empty means the whole team.
+    #[serde(default)]
+    pub only: Vec<String>,
     /// Only for an undo: how these settings were sealed before. Sealing them anew would look like
     /// a newer change, and the change before could no longer be undone.
     #[serde(default)]
@@ -52,7 +59,8 @@ impl CreateNotificationTarget {
         settings: Fields,
         events: Vec<String>,
     ) -> Self {
-        Self { id: new_id("ntt"), team_id, provider, name, settings, events, sealed_before: None }
+        let (id, only) = (new_id("ntt"), Vec::new());
+        Self { id, team_id, provider, name, settings, events, only, sealed_before: None }
     }
 }
 
@@ -70,16 +78,25 @@ impl Action for CreateNotificationTarget {
         Ok(target_of(&self.team_id, &self.id))
     }
 
-    async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(self.chosen(tx).await?.into_iter().map(Chosen::need).collect())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         check_provider(&self.provider, &self.settings)?;
         check_events(&self.events)?;
-        let after = json!({
+        let mut after = json!({
             "name": clean_name(&self.name)?,
             "provider": self.provider,
             "events": self.events,
             "settings": shown(&self.provider, &self.settings),
         });
-        Ok(Change { after, ..Default::default() })
+        let mut warnings = Vec::new();
+        if !self.only.is_empty() {
+            after["only"] = json!(only::tidy(&self.only));
+            warnings.push(only::explain(&self.only, &self.chosen(tx).await?));
+        }
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(TargetRef, Undo)> {
@@ -97,12 +114,20 @@ impl Action for CreateNotificationTarget {
             events: Set(Json(json!(self.events))),
         };
         let row = row.insert(&**tx).await?;
+        let only = only::tidy(&self.only);
+        only::save(tx, &self.id, &only).await?;
         let undo = Undo::Run {
             action: DeleteNotificationTarget::NAME,
             args: json!({ "id": self.id }),
-            expects: describe(&row),
+            expects: describe(&row, &only),
         };
         Ok((TargetRef { id: row.id }, undo))
+    }
+}
+
+impl CreateNotificationTarget {
+    async fn chosen(&self, tx: &WriteTx) -> Result<Vec<Chosen>> {
+        only::chosen(tx, &self.team_id, &self.only, &[], self.sealed_before.is_some()).await
     }
 }
 
@@ -123,6 +148,10 @@ impl Action for RestoreNotificationTarget {
         self.0.target(tx).await
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        self.0.needs(tx).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         self.0.preview(tx).await
     }
@@ -141,6 +170,9 @@ pub struct ChangeNotificationTarget {
     #[serde(with = "fields")]
     pub settings: Fields,
     pub events: Option<Vec<String>>,
+    /// The IDs of the apps and projects that it hears about. An empty list means the whole team.
+    #[serde(default)]
+    pub only: Option<Vec<String>>,
     /// Only for an undo: how these settings were sealed before. Sealing them anew would look like
     /// a newer change, and the change before could no longer be undone.
     #[serde(default)]
@@ -154,7 +186,7 @@ impl ChangeNotificationTarget {
         settings: Fields,
         events: Option<Vec<String>>,
     ) -> Self {
-        Self { id, name, settings, events, sealed_before: None }
+        Self { id, name, settings, events, only: None, sealed_before: None }
     }
 }
 
@@ -171,9 +203,17 @@ impl Action for ChangeNotificationTarget {
         find(tx, &self.id).await.map(|row| target_of(&row.team_id, &row.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let row = find(tx, &self.id).await?;
+        let before = only::of(&**tx, &self.id).await?;
+        Ok(self.chosen(tx, &row.team_id, &before).await?.into_iter().map(Chosen::need).collect())
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
+        let only = only::of(&**tx, &self.id).await?;
         let mut after = json!({});
+        let mut warnings = Vec::new();
         if let Some(name) = &self.name {
             after["name"] = json!(clean_name(name)?);
         }
@@ -185,17 +225,24 @@ impl Action for ChangeNotificationTarget {
             after["changed_settings"] = json!(self.settings.keys().collect::<Vec<_>>());
             after["settings"] = shown(&row.provider, &self.settings);
         }
-        Ok(Change { before: self.before(&row), after, warnings: Vec::new() })
+        if let Some(new) = &self.only {
+            after["only"] = json!(only::tidy(new));
+            let chosen = self.chosen(tx, &row.team_id, &only).await?;
+            warnings.push(only::explain(new, &chosen));
+        }
+        Ok(Change { before: self.before(&row, &only), after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(TargetRef, Undo)> {
         let old = find(tx, &self.id).await?;
         let mut settings = read_settings(&cx.secrets, &old)?;
+        let old_only = only::of(&**tx, &self.id).await?;
         let mut undo = Self {
             id: self.id.clone(),
             name: self.name.as_ref().map(|_| old.name.clone()),
             settings: Fields::new(),
             events: self.events.as_ref().map(|_| events_of(&old)),
+            only: self.only.as_ref().map(|_| old_only.clone()),
             sealed_before: Some(old.settings_sealed.as_str().to_owned()),
         };
         let mut row = old.clone().into_active_model();
@@ -219,9 +266,11 @@ impl Action for ChangeNotificationTarget {
                 Set(seal(&cx.secrets, &old.id, &settings, self.sealed_before.as_deref())?);
         }
         let row = row.update(&**tx).await?;
+        let only = self.only.as_deref().map_or(old_only, only::tidy);
+        only::save(tx, &self.id, &only).await?;
         let undo = Undo::Run {
             action: Self::NAME,
-            expects: undo.before(&row),
+            expects: undo.before(&row, &only),
             args: serde_json::to_value(undo).internal()?,
         };
         Ok((TargetRef { id: row.id }, undo))
@@ -229,6 +278,11 @@ impl Action for ChangeNotificationTarget {
 }
 
 impl ChangeNotificationTarget {
+    async fn chosen(&self, tx: &WriteTx, team_id: &str, before: &[String]) -> Result<Vec<Chosen>> {
+        let only = self.only.as_deref().unwrap_or_default();
+        only::chosen(tx, team_id, only, before, self.sealed_before.is_some()).await
+    }
+
     /// Whoever changes where messages go must know the secrets. Otherwise they could have a saved
     /// password sent to a server of their own.
     fn check_secrets(&self, provider: &str, saved: &Fields) -> Result<()> {
@@ -249,13 +303,16 @@ impl ChangeNotificationTarget {
     }
 
     /// Only what this change touches, so that undo refuses exactly when that was changed since.
-    fn before(&self, row: &notification_targets::Model) -> Value {
+    fn before(&self, row: &notification_targets::Model, only: &[String]) -> Value {
         let mut before = json!({});
         if self.name.is_some() {
             before["name"] = json!(row.name);
         }
         if self.events.is_some() {
             before["events"] = row.events.0.clone();
+        }
+        if self.only.is_some() {
+            before["only"] = json!(only);
         }
         if !self.settings.is_empty() {
             before["settings_mark"] = json!(mark(&row.settings_sealed));
@@ -285,7 +342,8 @@ impl Action for DeleteNotificationTarget {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let before = describe(&find(tx, &self.id).await?);
+        let row = find(tx, &self.id).await?;
+        let before = describe(&row, &only::of(&**tx, &self.id).await?);
         Ok(Change { before, ..Default::default() })
     }
 
@@ -298,9 +356,11 @@ impl Action for DeleteNotificationTarget {
             name: row.name.clone(),
             settings: read_settings(&cx.secrets, &row)?,
             events: events_of(&row),
+            only: only::of(&**tx, &self.id).await?,
             sealed_before: Some(row.settings_sealed.as_str().to_owned()),
         };
         row.delete(&**tx).await?;
+        only::save(tx, &self.id, &[]).await?;
         let undo = Undo::Run {
             action: RestoreNotificationTarget::NAME,
             args: serde_json::to_value(RestoreNotificationTarget(again)).internal()?,
@@ -331,14 +391,16 @@ fn shown(provider: &str, settings: &Fields) -> Value {
     open.map(|(field, value)| (field.clone(), json!(value.as_ref().map(Secret::expose)))).collect()
 }
 
-/// Opens the provider of a target.
-pub fn notifier(provider: &str, settings: Fields) -> Result<Box<dyn Notifier>> {
+/// Opens the provider of a target. Only for the first team, the one that owns the install, does it
+/// connect to private networks.
+pub fn notifier(provider: &str, settings: Fields, first_team: bool) -> Result<Box<dyn Notifier>> {
     let settings = settings.into_iter().filter_map(|(field, value)| Some((field, value?)));
-    open::<dyn Notifier>(provider, settings.collect())
+    open_with::<dyn Notifier>(provider, settings.collect(), first_team)
 }
 
 fn check_provider(provider: &str, settings: &Fields) -> Result<()> {
-    match notifier(provider, settings.clone()) {
+    // It only reads them, and connects nowhere.
+    match notifier(provider, settings.clone(), false) {
         Ok(_) => Ok(()),
         Err(Error::NotFound { .. }) => {
             Err(Error::invalid("provider", format!("There is no provider {provider}.")))
@@ -397,13 +459,18 @@ pub fn target_of(team_id: &str, id: &str) -> Target {
     }
 }
 
-fn describe(row: &notification_targets::Model) -> Value {
-    json!({
+fn describe(row: &notification_targets::Model, only: &[String]) -> Value {
+    let mut all = json!({
         "name": row.name,
         "provider": row.provider,
         "events": row.events.0,
         "settings_mark": mark(&row.settings_sealed),
-    })
+    });
+    // Left out for the whole team, so that undo steps from before this existed still work.
+    if !only.is_empty() {
+        all["only"] = json!(only);
+    }
+    all
 }
 
 pub fn events_of(row: &notification_targets::Model) -> Vec<String> {

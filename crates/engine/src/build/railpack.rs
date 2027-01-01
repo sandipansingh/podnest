@@ -5,7 +5,7 @@ use std::{path::Path, time::Duration};
 
 use podnest_core::Result;
 
-use super::{BuildRequest, Recipe, buildkit::Work, failed, fingerprint, output::BuildLog};
+use super::{BuildRequest, Recipe, buildkit::Work, failed, output::BuildLog};
 
 /// Version 0.46.2. It holds both the program and the frontend.
 pub const IMAGE: &str = "ghcr.io/railwayapp/railpack-frontend:v0.46.2@sha256:89ecf01c32063c9b554e775e6dd47e35bc27f8645edb00350d6ed1caf0585a0a";
@@ -19,6 +19,7 @@ pub async fn recipe(
     image: &str,
     root: &Path,
     req: &BuildRequest,
+    caches: &str,
     log: &BuildLog,
 ) -> Result<Recipe> {
     let mut command = vec![
@@ -52,15 +53,15 @@ pub async fn recipe(
         })?;
     Ok(Recipe {
         context: root.to_owned(),
-        extra: vec![(PLAN, plan)],
+        extra: vec![(PLAN.into(), plan)],
         args: vec![
             "--frontend=gateway.v0".into(),
             format!("--opt=source={image}"),
             "--local=context=app".into(),
             "--local=dockerfile=extra".into(),
             // Makes BuildKit run the steps again when a value changed.
-            format!("--opt=build-arg:secrets-hash={}", fingerprint(&req.env)),
-            format!("--opt=build-arg:cache-key={}", req.image.split(':').next().unwrap_or("")),
+            format!("--opt=build-arg:secrets-hash={}", req.values(caches)),
+            format!("--opt=build-arg:cache-key={caches}"),
         ],
         asks_for_secrets: false,
     })

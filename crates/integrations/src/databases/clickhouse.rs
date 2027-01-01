@@ -9,10 +9,10 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Error, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, Mount, Result, Secret};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec};
+use super::{DatabaseEngine, DbSpec, Options, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -53,7 +53,8 @@ XML
     };
 }
 
-/// Runs as root before the image's own start. Its own settings switch off the logs that ClickHouse
+/// Runs as root before the image's own start. It creates the database itself, because the image would
+/// put the password in the arguments of a program at every start. Its own settings switch off the logs that ClickHouse
 /// writes about itself all the time, which fill the disk of a small server.
 const START: &str = concat!(
     "set -e\n",
@@ -93,18 +94,25 @@ cat > "$own/config.d/podnest.xml" <<XML
 </clickhouse>
 XML
 
+# ClickHouse reads the files by their names, so those of Podnest come last.
+[ -z "$PODNEST_OPTIONS" ] || printf '%s\n' "$PODNEST_OPTIONS" > "$own/config.d/options.xml"
+[ -z "$PODNEST_PROFILE" ] || printf '%s\n' "$PODNEST_PROFILE" > "$own/users.d/options.xml"
+
 write_user "$CLICKHOUSE_USER" "$CLICKHOUSE_PASSWORD"
+cat > /docker-entrypoint-initdb.d/podnest.sh <<'SH'
+clickhouse-client --host 127.0.0.1 -q "CREATE DATABASE IF NOT EXISTS \`$PODNEST_DATABASE\`"
+SH
 exec /entrypoint.sh
 "#
 );
 
-/// Every other command logs in with the name and password from `"$1"` and `"$2"`, and works on the
-/// database `"$3"`.
+/// Every other command logs in with the name from `"$1"` and the password from
+/// `CLICKHOUSE_PASSWORD`, and works on the database `"$2"`.
 macro_rules! login {
     () => {
         r#"set -e
-export CLICKHOUSE_USER="$1" CLICKHOUSE_PASSWORD="$2"
-database=$3
+export CLICKHOUSE_USER="$1"
+database=$2
 # A person's database may be large, or have a dictionary that reads one of its tables. Neither may
 # stop a restore.
 sql() {
@@ -115,11 +123,10 @@ sql() {
     };
 }
 
-/// While the image sets itself up, it listens on `127.0.0.1` only, so this asks over the network.
-const READY: &str = concat!(
-    login!(),
-    r#"sql --host "$(hostname)" --database "$database" -q 'SELECT 1' > /dev/null"#
-);
+/// While the image sets itself up, it listens on `127.0.0.1` only. The finished server listens
+/// on every address, also in a container without a network, so this asks another one of its own.
+const READY: &str =
+    concat!(login!(), r#"sql --host 127.0.0.2 --database "$database" -q 'SELECT 1' > /dev/null"#);
 
 const DUMP: &str = concat!(
     login!(),
@@ -128,6 +135,28 @@ copy=/var/lib/podnest-backup/out/$$.zip
 trap 'rm -f "$copy"' EXIT
 sql -q "BACKUP DATABASE \`$database\` TO File('$copy')" > /dev/null
 cat "$copy"
+"#
+);
+
+const LEFT_OUT: &str = concat!(
+    login!(),
+    r#"
+sql --param_database="$database" -q "
+    SELECT 'the database ' || name FROM system.databases WHERE name NOT IN
+        ('system', 'default', 'information_schema', 'INFORMATION_SCHEMA', {database:String})
+    UNION ALL SELECT DISTINCT 'tables in the database default' FROM system.tables
+        WHERE database = 'default' AND {database:String} != 'default'
+    UNION ALL SELECT 'the user ' || name FROM system.users WHERE storage = 'local_directory'
+    UNION ALL SELECT 'the role ' || name FROM system.roles WHERE storage = 'local_directory'"
+"#
+);
+
+/// The tables that hold the data of views are left out. Their names change with every restore.
+const STRUCTURE: &str = concat!(
+    login!(),
+    r#"
+sql --param_database="$database" -q "SELECT create_table_query FROM system.tables
+    WHERE database = {database:String} AND name NOT LIKE '.inner%' ORDER BY name"
 "#
 );
 
@@ -187,9 +216,9 @@ const SET_PASSWORD: &str = concat!(
     write_user!(),
     r#"
 sql -q 'SELECT 1' > /dev/null
-write_user "$1" "$4"
+write_user "$1" "$PODNEST_NEW_PASSWORD"
 for attempt in $(seq 60); do
-    if CLICKHOUSE_PASSWORD="$4" sql -q 'SELECT 1' > /dev/null 2>&1; then exit 0; fi
+    if CLICKHOUSE_PASSWORD="$PODNEST_NEW_PASSWORD" sql -q 'SELECT 1' > /dev/null 2>&1; then exit 0; fi
     sleep 0.5
 done
 echo 'ClickHouse did not read the new password.' >&2
@@ -197,10 +226,26 @@ exit 1
 "#
 );
 
-fn script(script: &str, db: &DbSpec) -> Vec<String> {
-    ["sh", "-c", script, "clickhouse", &db.username, db.password.expose(), &db.database]
-        .map(String::from)
-        .into()
+/// Settings that count for each question, such as `max_memory_usage`, are in another file than those
+/// of the server.
+const PROFILE: &str = "profiles.default.";
+
+/// `a.b` is the tag `b` in `a`.
+fn xml(options: &Options, of_profile: bool) -> Option<String> {
+    let mut all = String::new();
+    for (name, value) in options.iter().filter(|(name, _)| name.starts_with(PROFILE) == of_profile)
+    {
+        let tags: Vec<&str> = name.split('.').collect();
+        tags.iter().for_each(|tag| all.push_str(&format!("<{tag}>")));
+        all.push_str(&value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"));
+        tags.iter().rev().for_each(|tag| all.push_str(&format!("</{tag}>")));
+    }
+    (!all.is_empty()).then(|| format!("<clickhouse>{all}</clickhouse>"))
+}
+
+fn script(script: &str, db: &DbSpec) -> ContainerCommand {
+    ContainerCommand::new(["sh", "-c", script, "clickhouse", &db.username, &db.database])
+        .env("CLICKHOUSE_PASSWORD", db.password.clone())
 }
 
 impl DatabaseEngine for ClickHouse {
@@ -221,6 +266,43 @@ impl DatabaseEngine for ClickHouse {
         true
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "http_port",
+                "https_port",
+                "tcp_port",
+                "tcp_port_secure",
+                "mysql_port",
+                "postgresql_port",
+                "interserver_*",
+                "listen_*",
+                "path",
+                "tmp_path",
+                "user_files_path",
+                "users_config",
+                "user_directories*",
+                "users*",
+                "include_from",
+                "openssl*",
+                "backups*",
+                "logger*",
+                "storage_configuration*",
+                "merge_tree.disk",
+                "merge_tree.storage_policy",
+                "database_disk*",
+                "named_collections_storage*",
+                "profiles",
+                "profiles.default",
+                "remote_servers*",
+                "zookeeper*",
+            ],
+            takes_short_names: false,
+            whole: &[],
+            fronts: &[],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         // The name becomes a tag in the settings file, and those start with a letter or `_`.
         let tag = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
@@ -233,8 +315,7 @@ impl DatabaseEngine for ClickHouse {
         let mut env = BTreeMap::from([
             ("CLICKHOUSE_USER".into(), Secret::from(&*db.username)),
             ("CLICKHOUSE_PASSWORD".into(), db.password.clone()),
-            // The image does not quote the name, and a name can have a `-`.
-            ("CLICKHOUSE_DB".into(), Secret::from(format!("`{}`", db.database))),
+            ("PODNEST_DATABASE".into(), Secret::from(&*db.database)),
             ("CLICKHOUSE_CONFIG".into(), Secret::from("/etc/podnest-clickhouse/config.xml")),
             // The start script above writes the user.
             ("CLICKHOUSE_SKIP_USER_SETUP".into(), Secret::from("1")),
@@ -244,6 +325,11 @@ impl DatabaseEngine for ClickHouse {
         if let Some(tls) = &db.tls {
             env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
             env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
+        }
+        for (name, of_profile) in [("PODNEST_OPTIONS", false), ("PODNEST_PROFILE", true)] {
+            if let Some(xml) = xml(&db.options, of_profile) {
+                env.insert(name.into(), Secret::from(xml));
+            }
         }
         Ok(ContainerSpec {
             name: db.name.clone(),
@@ -263,26 +349,36 @@ impl DatabaseEngine for ClickHouse {
         })
     }
 
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
         script(READY, db)
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
         script(DUMP, db)
     }
 
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
+    fn dump_ending(&self) -> &'static str {
+        "zip"
+    }
+
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
         script(RESTORE, db)
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
         script(CHECK, db)
     }
 
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
-        let mut command = script(SET_PASSWORD, db);
-        command.push(new.expose().to_owned());
-        command
+    fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(script(STRUCTURE, db))
+    }
+
+    fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
+        Some(script(LEFT_OUT, db))
+    }
+
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
+        script(SET_PASSWORD, db).env("PODNEST_NEW_PASSWORD", new.clone())
     }
 
     fn url(&self, db: &DbSpec) -> Secret {
@@ -298,8 +394,7 @@ impl DatabaseEngine for ClickHouse {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::Write,
-        process::{Command, Output, Stdio},
+        process::{Command, Output},
         thread::sleep,
         time::Duration,
     };
@@ -328,6 +423,8 @@ mod tests {
         let db = sample("26.8");
         let spec = ClickHouse.container(&db).unwrap();
         assert!(!spec.command.unwrap().concat().contains(db.password.expose()));
+        // With this, the image shows the password in the arguments of its client.
+        assert!(!spec.env.contains_key("CLICKHOUSE_DB"));
         assert!(!spec.env.keys().any(|name| name.contains("TLS")));
     }
 
@@ -386,21 +483,11 @@ mod tests {
             panic!("ClickHouse did not start: {}{}", text(&logs.stdout), text(&logs.stderr));
         }
 
-        fn run(&self, command: &[String], input: &[u8]) -> Output {
-            let mut child = Command::new("docker")
-                .args(["exec", "-i", &self.id])
-                .args(command)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            // A command that fails early stops reading, which is not a problem of this test.
-            child.stdin.take().unwrap().write_all(input).ok();
-            child.wait_with_output().unwrap()
+        fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
+            crate::databases::exec(&self.id, command, input)
         }
 
-        fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+        fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
             let out = self.run(command, input);
             assert!(out.status.success(), "{}", text(&out.stderr));
             out.stdout
@@ -408,10 +495,10 @@ mod tests {
 
         /// Asks over the network with a password, as an app does.
         fn query(&self, db: &DbSpec, password: &str, sql: &str) -> Result<String, String> {
-            let script = r#"CLICKHOUSE_PASSWORD="$2" exec clickhouse-client --host "$(hostname)" \
-                -u "$1" --database "$3" --multiquery -q "$4""#;
-            let command = ["sh", "-c", script, "query", &db.username, password, &db.database, sql]
-                .map(String::from);
+            let script = r#"exec clickhouse-client --host "$(hostname)" \
+                -u "$1" --database "$2" --multiquery -q "$3""#;
+            let args = ["sh", "-c", script, "query", &db.username, &db.database, sql];
+            let command = ContainerCommand::new(args).env("CLICKHOUSE_PASSWORD", password);
             let out = self.run(&command, b"");
             if out.status.success() { Ok(text(&out.stdout)) } else { Err(text(&out.stderr)) }
         }
@@ -469,6 +556,17 @@ mod tests {
         query(&container, "INSERT INTO orders VALUES (4)");
         assert_eq!(query(&container, "SELECT count() FROM totals"), "2", "{version}");
         container.ok(&ClickHouse.check(&db), b"");
+
+        let structure = || text(&container.ok(&ClickHouse.structure(&db).unwrap(), b""));
+        let before = structure();
+        assert!(before.contains("orders"), "{before}");
+        query(&container, "INSERT INTO orders VALUES (5)");
+        assert_eq!(structure(), before, "only the data changed");
+        query(&container, "ALTER TABLE orders ADD COLUMN note String");
+        assert_ne!(structure(), before);
+        // Back to what the copy holds, also in the names of hidden tables.
+        container.ok(&ClickHouse.restore(&db), &copy);
+        assert_eq!(structure(), before);
 
         // A restore that was stopped half way is undone by the next one.
         query(
@@ -532,14 +630,14 @@ mod tests {
         let db = DbSpec { username: "default".into(), tls: Some(tls), ..sample("26.8") };
         let container = Container::start(&db);
         let secure = |command: &str| {
-            let script = format!(r#"CLICKHOUSE_PASSWORD="$1" {command}"#);
-            let command = ["sh", "-c", &script, "secure", db.password.expose()].map(String::from);
+            let command = ContainerCommand::new(["sh", "-c", command])
+                .env("CLICKHOUSE_PASSWORD", db.password.clone());
             text(&container.ok(&command, b""))
         };
         let native = "clickhouse-client --secure --accept-invalid-certificate \
                       --host \"$(hostname)\" --port 9440 -u default -q 'SELECT 1'";
         let https = "wget -qO- --no-check-certificate --header \"X-ClickHouse-User: default\" \
-                     --header \"X-ClickHouse-Key: $1\" \
+                     --header \"X-ClickHouse-Key: $CLICKHOUSE_PASSWORD\" \
                      \"https://$(hostname):8443/?query=SELECT%201\"";
 
         assert_eq!(container.query(&db, db.password.expose(), "SELECT 1").unwrap(), "1");
@@ -554,7 +652,7 @@ mod tests {
         // Only the database's user can read the key, the folder stays with root, and the database
         // does not keep the key around.
         let show = |script: &str| {
-            let command = ["sh", "-c", script].map(String::from);
+            let command = ContainerCommand::new(["sh", "-c", script]);
             text(&container.ok(&command, b""))
         };
         let own = "/etc/podnest-clickhouse";

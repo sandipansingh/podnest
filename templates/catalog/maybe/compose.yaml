@@ -6,7 +6,7 @@ services:
     volumes:
       - ./files/uploads:/app/uploads
     environment:
-      DATABASE_URL: postgresql://maybe:maybe@db:5432/maybe
+      DATABASE_URL: postgresql://maybe:${PASSWORD}@db:5432/maybe
       SECRET_KEY_BASE: ${SECRET_KEY_BASE}
       SELF_HOSTED: true
       SYNTH_API_KEY: ${SYNTH_API_KEY}
@@ -31,6 +31,6 @@ services:
     environment:
       POSTGRES_DB: maybe
       POSTGRES_USER: maybe
-      POSTGRES_PASSWORD: maybe
+      POSTGRES_PASSWORD: ${PASSWORD}
 volumes:
   db-data: null

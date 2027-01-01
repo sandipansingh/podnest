@@ -1,0 +1,428 @@
+import { useNavigate } from '@tanstack/react-router'
+import { Mail, Pencil, Trash2, UserPlus } from 'lucide-react'
+import { useState } from 'react'
+import { useCan } from '../../api/access'
+import { api } from '../../api/client'
+import type { Invite, Member, Role, Team } from '../../api/schema'
+import { Button, Field, Load } from '../../ui'
+import { Confirm, offerUndo } from '../../ui/changes'
+import { focus } from '../../ui/fields'
+import { Table, Tools } from '../../ui/Table'
+import { BarActions } from '../../ui/Trail'
+import { closeUndo } from '../../ui/undo'
+import { useProjects, useRefresh } from '../projects/data'
+import { useAllEnvironments, useInvites, useMembers, useRoles } from './data'
+import { GrantFields, readGrant } from './Grant'
+import { Face, Filter, FormWindow, IconButton, Named, OnlyOnce, Section, When } from './parts'
+import { byPerson, type Person } from './people'
+import { mayGive } from './permissions'
+
+const WHOLE_TEAM = 'The whole team'
+const FIELDS = ['email', 'project_id', 'environment_id', 'role_id']
+
+/** One role of a person. Those with several have a row for each. */
+type Line = { member: Member; person: Person; first: boolean }
+
+export default function Members({ team }: { team: Team }) {
+  const members = useMembers(team.id)
+  const names = useNames(team.id)
+  const me = api.useQuery('get', '/me')
+  const [text, find] = useState('')
+  const [role, setRole] = useState('')
+
+  const lines = (all: Member[]): Line[] =>
+    byPerson(all).flatMap((person) =>
+      person.roles
+        .filter(
+          ({ name, email, role_id }) =>
+            `${name} ${email}`.toLowerCase().includes(text.toLowerCase()) &&
+            (!role || role_id === role),
+        )
+        .map((member, at) => ({ member, person, first: at === 0 })),
+    )
+  return (
+    <>
+      <NewInvite team={team} />
+      <Section title="People">
+        <Tools label="Find a person" text={text} find={find}>
+          <Filter label="Role" value={role} onChange={(event) => setRole(event.target.value)}>
+            <option value="">All roles</option>
+            {names.roles.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </Filter>
+        </Tools>
+        <Load query={members}>
+          {(items) => (
+            <Table
+              label="People"
+              rows={lines(items)}
+              id={({ member }) => member.id}
+              empty="Nobody fits this search."
+              columns={[
+                {
+                  title: 'Person',
+                  cell: ({ person }) => (
+                    <Named icon={<Face name={person.name} />} about={person.email}>
+                      {person.name}
+                      {person.user_id === me.data?.id && (
+                        <span className="font-normal text-muted"> (you)</span>
+                      )}
+                    </Named>
+                  ),
+                },
+                { title: 'Role', cell: ({ member }) => <RoleCell {...names.said(member)} /> },
+                {
+                  title: 'Where',
+                  wideOnly: true,
+                  cell: ({ member }) => <span className="text-muted">{names.whereOf(member)}</span>,
+                },
+              ]}
+              actions={(line) => <RoleActions {...line} team={team} />}
+            />
+          )}
+        </Load>
+      </Section>
+      <OpenInvites team={team} />
+    </>
+  )
+}
+
+/** On a phone a narrower place stands below the role, as there is no room for its column. */
+function RoleCell({ role, where }: { role: string; where: string }) {
+  return (
+    <>
+      {role}
+      {where !== WHOLE_TEAM && <span className="block text-muted md:hidden">{where}</span>}
+    </>
+  )
+}
+
+type Given = Pick<Member, 'role_id' | 'project_id' | 'environment_id'>
+
+/** Names for the role and the place of a member or an invite. */
+function useNames(team_id: string) {
+  const roles = useRoles(team_id)
+  const projects = useProjects()
+  const environments = useAllEnvironments()
+  const role = (id: string): Role | undefined => roles.data?.find((one) => one.id === id)
+  const roleOf = ({ role_id }: Given) => role(role_id)?.name ?? 'Unknown role'
+  const whereOf = ({ project_id, environment_id }: Given) => {
+    if (!project_id) return WHOLE_TEAM
+    // Someone may see a member without seeing the project, or it is in the bin.
+    const project = projects.data?.find((one) => one.id === project_id)?.name ?? project_id
+    if (!environment_id) return project
+    const environment = environments.data?.find((one) => one.id === environment_id)?.name
+    return `${project}, only ${environment ?? environment_id}`
+  }
+  return {
+    role,
+    roles: roles.data ?? [],
+    whereOf,
+    said: (given: Given) => ({ role: roleOf(given), where: whereOf(given) }),
+    inWords: (given: Given) =>
+      `${roleOf(given)} in ${given.project_id ? whereOf(given) : 'the whole team'}`,
+  }
+}
+
+/** Someone with a role in one project may do it there only, so this asks in each of their places. */
+function useMaySomewhere(team: Team) {
+  const can = useCan()
+  const mine = api.useQuery('get', '/me').data?.teams ?? []
+  return (permission: string) =>
+    mine.some(
+      ({ id, project_id, environment_id }) =>
+        id === team.id && can(permission, { team_id: team.id, project_id, environment_id }),
+    )
+}
+
+function RoleActions({ member, person, first, team }: Line & { team: Team }) {
+  const [open, setOpen] = useState<'add' | 'change' | 'remove'>()
+  const navigate = useNavigate()
+  const refresh = useRefresh()
+  const names = useNames(member.team_id)
+  const can = useCan()
+  const maySomewhere = useMaySomewhere(team)
+  const me = api.useQuery('get', '/me')
+  const { id, team_id, project_id, environment_id, name } = member
+  const myself = member.user_id === me.data?.id
+  const last = person.roles.length === 1
+  const params = { path: { id } }
+
+  const add = api.useMutation('post', '/members', {
+    onSuccess: async (answer) => {
+      offerUndo(`${name} got another role.`, answer)
+      await refresh()
+      setOpen(undefined)
+    },
+  })
+  const change = api.useMutation('patch', '/members/{id}', {
+    onSuccess: async (answer) => {
+      offerUndo(`The role of ${name} was changed.`, answer)
+      await refresh()
+      setOpen(undefined)
+    },
+  })
+  const remove = api.useMutation('delete', '/members/{id}', {
+    onSuccess: async (answer) => {
+      if (myself && last) {
+        // Nobody can undo leaving by themselves, and this page is gone for them.
+        closeUndo()
+        await navigate({ to: '/teams' })
+      } else {
+        offerUndo(last ? `${name} left the team.` : `${name} lost a role.`, answer)
+      }
+      await refresh()
+    },
+  })
+  const close = () => {
+    add.reset()
+    change.reset()
+    remove.reset()
+    setOpen(undefined)
+  }
+
+  const place = { team_id, project_id, environment_id }
+  const role = names.role(member.role_id)
+  // Nobody changes someone who has more rights than they have themselves.
+  const above = !role || !mayGive(me.data?.teams ?? [], role.permissions, place)
+  const text = names.inWords(member)
+
+  return (
+    <>
+      {first && maySomewhere('members.create') && (
+        <IconButton
+          icon={UserPlus}
+          label={`Give ${name} another role`}
+          onClick={() => setOpen('add')}
+        />
+      )}
+      {!above && can('members.update', place) && (
+        <IconButton
+          icon={Pencil}
+          label={`Change ${name}: ${text}`}
+          onClick={() => setOpen('change')}
+        />
+      )}
+      {!above && can('members.delete', place) && (
+        <IconButton
+          look="danger-soft"
+          icon={Trash2}
+          label={`Remove ${name}: ${text}`}
+          onClick={() => setOpen('remove')}
+        />
+      )}
+      {open === 'add' && (
+        <FormWindow
+          title={`Give ${name} another role`}
+          action="Add role"
+          pending={add.isPending}
+          error={add.error}
+          fields={FIELDS}
+          send={(form) =>
+            add.mutate({ body: { team_id, user_id: member.user_id, ...readGrant(form) } })
+          }
+          close={close}
+        >
+          <GrantFields team_id={team_id} permission="members.create" error={add.error} />
+        </FormWindow>
+      )}
+      {open === 'change' && (
+        <FormWindow
+          title={`Change the role of ${name}`}
+          action="Save role"
+          pending={change.isPending}
+          error={change.error}
+          fields={FIELDS}
+          send={(form) => change.mutate({ params, body: readGrant(form) })}
+          close={close}
+        >
+          <GrantFields
+            team_id={team_id}
+            permission="members.update"
+            given={member}
+            error={change.error}
+          />
+        </FormWindow>
+      )}
+      {open === 'remove' && (
+        <Confirm
+          look="danger"
+          title={last ? `Remove ${name} from the team?` : `Take this role away from ${name}?`}
+          action={last ? 'Remove from team' : 'Take role away'}
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate({ params })}
+          close={close}
+        >
+          <p className="wrap-anywhere">
+            {member.email}: {text}.
+          </p>
+          {last && (
+            <p>
+              {myself ? 'You lose' : 'They lose'} all access to this team, and{' '}
+              {myself ? 'your' : 'their'} API keys for it are deleted for good. Invites that{' '}
+              {myself ? 'you' : 'they'} sent still work, so check the open ones too.
+            </p>
+          )}
+        </Confirm>
+      )}
+    </>
+  )
+}
+
+function NewInvite({ team }: { team: Team }) {
+  const refresh = useRefresh()
+  const maySomewhere = useMaySomewhere(team)
+  const [adding, setAdding] = useState(false)
+  const [made, setMade] = useState<{ email: string; url: string }>()
+  const create = api.useMutation('post', '/invites', {
+    onSuccess: async (answer, sent) => {
+      if ('url' in answer) {
+        // Without a domain, as on a developer's machine, the answer is only the path.
+        const url = new URL(answer.url, window.location.origin).href
+        setMade({ email: sent.body.email, url })
+      }
+      // The link must not stay in memory once it is closed.
+      create.reset()
+      setAdding(false)
+      await refresh()
+    },
+  })
+  return (
+    <>
+      {maySomewhere('invites.create') && (
+        <BarActions>
+          <Button onClick={() => setAdding(true)}>Invite someone</Button>
+        </BarActions>
+      )}
+      {adding && (
+        <FormWindow
+          title={`Invite someone to ${team.name}`}
+          action="Make invite link"
+          pending={create.isPending}
+          error={create.error}
+          fields={FIELDS}
+          send={(form) =>
+            create.mutate({
+              body: { team_id: team.id, email: String(form.get('email')), ...readGrant(form) },
+            })
+          }
+          close={() => {
+            create.reset()
+            setAdding(false)
+          }}
+        >
+          <Field
+            ref={focus}
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="off"
+            required
+            error={create.error}
+          />
+          <GrantFields team_id={team.id} permission="invites.create" error={create.error} />
+        </FormWindow>
+      )}
+      {made && (
+        <OnlyOnce
+          title="Send this link"
+          label="Invite link"
+          secret={made.url}
+          close={() => setMade(undefined)}
+        >
+          <p className="wrap-anywhere">
+            Send it to {made.email}. It works once, for 7 days. It is shown only now, and Podnest
+            sends no email by itself.
+          </p>
+        </OnlyOnce>
+      )}
+    </>
+  )
+}
+
+function OpenInvites({ team }: { team: Team }) {
+  const invites = useInvites(team.id)
+  const names = useNames(team.id)
+  return (
+    <Load query={invites}>
+      {(items) =>
+        items.length > 0 && (
+          <Section title="Open invites">
+            <Table
+              label="Open invites"
+              rows={items}
+              id={(invite) => invite.id}
+              empty=""
+              columns={[
+                {
+                  title: 'Email',
+                  cell: (invite) => <Named icon={<Face icon={Mail} />}>{invite.email}</Named>,
+                },
+                { title: 'Role', cell: (invite) => <RoleCell {...names.said(invite)} /> },
+                {
+                  title: 'Where',
+                  wideOnly: true,
+                  cell: (invite) => <span className="text-muted">{names.whereOf(invite)}</span>,
+                },
+                {
+                  title: 'Link ends',
+                  wideOnly: true,
+                  cell: (invite) => (
+                    <span className="text-muted">
+                      <When at={invite.expires_at} />
+                    </span>
+                  ),
+                },
+              ]}
+              actions={(invite) => <TakeBack invite={invite} />}
+            />
+          </Section>
+        )
+      }
+    </Load>
+  )
+}
+
+function TakeBack({ invite }: { invite: Invite }) {
+  const [asking, setAsking] = useState(false)
+  const refresh = useRefresh()
+  const can = useCan()
+  // It cannot be undone, so there is no offer to.
+  const remove = api.useMutation('delete', '/invites/{id}', {
+    onSuccess: async () => {
+      closeUndo()
+      await refresh()
+    },
+  })
+  if (!can('invites.delete', invite)) return null
+  return (
+    <>
+      <IconButton
+        look="danger-soft"
+        icon={Trash2}
+        label={`Take back the invite for ${invite.email}`}
+        onClick={() => setAsking(true)}
+      />
+      {asking && (
+        <Confirm
+          look="danger"
+          title={`Take back the invite for ${invite.email}?`}
+          action="Take back invite"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate({ params: { path: { id: invite.id } } })}
+          close={() => {
+            remove.reset()
+            setAsking(false)
+          }}
+        >
+          <p>Its link stops working for good. You can make a new one.</p>
+        </Confirm>
+      )}
+    </>
+  )
+}

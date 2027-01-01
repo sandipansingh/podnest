@@ -1,0 +1,52 @@
+---
+title: Your account and signing in
+description: Passwords, two-factor codes, passkeys and sessions.
+sidebar:
+  order: 1
+---
+
+Everything here is under **Your account**, at the bottom of the menu.
+
+## Password
+
+A password has at least 10 characters. Changing it signs you out everywhere else.
+
+## Two-factor codes
+
+Under **Two-factor codes**, choose **Switch on** and scan the QR code with an authenticator app on your phone.
+After your password, Podnest then asks for a code. You also get 10 recovery codes for a lost phone.
+Keep them somewhere safe.
+
+### For a whole team
+
+An owner who has codes can require them from everyone: in the team's **Settings**, under **Two-factor
+codes for everyone**, choose **Require codes**. This works from version 0.1.5-preview.5, and is
+experimental.
+
+- People without codes can still sign in, but reach nothing of the team until they set codes up.
+  Their API keys for the team stop too, so tell them first, or their scripts stop.
+- Everyone who has codes is signed out, and signs in again with one. That is also so after a company
+  login. A passkey needs no code, but the account must have codes.
+- Tokens for [user sync](/docs/teams/user-sync/) and deploy hooks go on.
+- For a new phone, switch codes off and on again. For a lost phone without recovery codes, use the
+  command on the server below.
+
+## Passkeys
+
+Add a passkey to sign in with your fingerprint, face or security key. A passkey works for one
+dashboard address only, so it stops working if you change the domain. Passkeys have not been tried
+with a real phone or security key yet, or in Safari or Firefox.
+
+## Where you are signed in
+
+See your sessions and end the ones you do not know.
+
+## If you cannot sign in
+
+The person who runs the server can help, from its terminal:
+
+```sh
+sudo podnest-admin reset-password you@example.com
+sudo podnest-admin reset-two-factor you@example.com
+sudo podnest-admin change-email old@example.com new@example.com
+```

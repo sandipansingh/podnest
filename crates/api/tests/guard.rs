@@ -66,7 +66,9 @@ CRUD /environments, CRUD /tags,
 CRUD /services, POST /services/{}/restart, POST /services/{}/stop, POST /services/{}/start,
 POST /services/{}/move, GET /services/{}/logs, GET /services/{}/usage, GET /services/{}/terminal,
 CRUD /services/{}/env-vars, CRUD /services/{}/domains, CRUD /services/{}/volumes,
-CRUD /services/{}/crons, GET /services/{}/deploy-hooks, POST /services/{}/deploy-hooks,
+CRUD /services/{}/crons, POST /services/{}/crons/{}/run, GET /services/{}/crons/{}/runs,
+CRUD /servers/{}/crons, POST /servers/{}/crons/{}/run, GET /servers/{}/crons/{}/runs,
+GET /services/{}/deploy-hooks, POST /services/{}/deploy-hooks,
 DELETE /services/{}/deploy-hooks/{}, GET /services/{}/files, POST /services/{}/files,
 DELETE /services/{}/files,
 GET /deploys, POST /services/{}/deploys, GET /deploys/{}, GET /deploys/{}/logs,
@@ -138,11 +140,52 @@ fn the_saved_description_is_up_to_date() {
     assert!(saved == now, "run `make api` and commit dashboard/src/api/openapi.json");
 }
 
+/// The description keeps only one of two types with the same name, so one of their routes would show
+/// the wrong fields. `#[schema(as = OtherName)]` gives a type another name.
+#[test]
+fn no_two_types_share_a_name_in_the_description() {
+    let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))];
+    let mut found = std::collections::BTreeMap::<String, Vec<String>>::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() && !path.ends_with("tests") {
+                folders.push(path);
+            } else if path.extension().is_some_and(|end| end == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                // What comes after each derive, up to the start of the type's fields.
+                for part in text.split("#[derive(").skip(1) {
+                    let (derives, rest) = part.split_once(")]").unwrap_or_default();
+                    if !derives.contains("ToSchema") {
+                        continue;
+                    }
+                    let head = rest.split(['{', ';']).next().unwrap_or_default();
+                    let after = |word| head.split_once(word).map(|(_, name): (&str, &str)| name);
+                    let name = after("as = ").or(after("struct ")).or(after("enum "));
+                    let name = name.unwrap_or_else(|| panic!("a type in {}", path.display()));
+                    let end = |c: char| !c.is_alphanumeric() && c != '_';
+                    let name = name.split(end).next().unwrap_or_default();
+                    found.entry(name.to_owned()).or_default().push(path.display().to_string());
+                }
+            }
+        }
+    }
+    assert!(found.len() > 50, "found only {}", found.len());
+    found.retain(|_, places| places.len() > 1);
+    assert!(found.is_empty(), "types with the same name: {found:#?}");
+}
+
 #[tokio::test]
 async fn a_planned_route_says_so() {
     both(|db| async move {
         let (web, _) = Web::with_team(db).await;
-        web.call("", "GET /templates", Value::Null).await.fails(501, "not_built_yet");
+        // Whichever is left, so that building one breaks no test.
+        let planned = operations().into_iter().find(|(method, path, operation)| {
+            method == "GET" && !path.contains('{') && operation["x-podnest-planned"] == true
+        });
+        if let Some((_, path, _)) = planned {
+            web.call("", &format!("GET {path}"), Value::Null).await.fails(501, "not_built_yet");
+        }
         web.call("", "GET /nothing", Value::Null).await.fails(404, "not_found");
         web.call("", "DELETE /me", Value::Null).await.fails(405, "invalid");
     })

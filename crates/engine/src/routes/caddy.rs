@@ -1,23 +1,28 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
 use bollard::{
-    API_DEFAULT_VERSION, Docker,
-    models::{EndpointSettings, NetworkConnectRequest},
+    Docker,
+    models::{EndpointSettings, NetworkConnectRequest, NetworkDisconnectRequest},
 };
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
+use podnest_actions::areas::spread::NAME;
 use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
-use tokio::{net::UnixStream, sync::Mutex, time::timeout};
+use tokio::{
+    net::UnixStream,
+    sync::Mutex,
+    time::{sleep, timeout},
+};
 
 use super::{
-    Site, Tls,
-    config::{self, config},
+    Certificate, Cloudflare, Site, Tls,
+    config::{self, Places, WEB, config},
     targets,
 };
-use crate::network::network_name;
+use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
 #[derive(Clone, Debug)]
@@ -28,19 +33,61 @@ pub struct Caddy {
     changing: Arc<Mutex<()>>,
     /// Empty means the Docker of this server.
     docker: Option<PathBuf>,
+    /// What it answers to the check whether a name leads here.
+    here: String,
+    /// Where the login gate asks. Empty means `web` itself.
+    web: Option<String>,
+    cloudflare: Option<Cloudflare>,
+    /// The apps that run on several servers.
+    shares: Shares,
+    http3: bool,
 }
 
+/// Long enough for the next request on every busy connection.
+const CLOSING_TIME: Duration = Duration::from_secs(1);
+
 /// In seconds.
-const DOCKER_TIMEOUT: u64 = 60;
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Its whole config can hold thousands of sites.
+const LARGEST_ANSWER: usize = 64 * 1024 * 1024;
+/// For small questions that are asked every minute, also on servers of others.
+const MOST_SAID: usize = 1024 * 1024;
+const SHORT: Duration = Duration::from_secs(10);
+
+/// What Caddy says about one address that it passes requests on to.
+#[derive(serde::Deserialize)]
+struct Upstream {
+    address: String,
+    num_requests: u64,
+}
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
-        Self { socket, container: "podnest-caddy".into(), changing: Arc::default(), docker: None }
+        Self {
+            socket,
+            container: "podnest-caddy".into(),
+            changing: Arc::default(),
+            docker: None,
+            here: String::new(),
+            web: None,
+            cloudflare: None,
+            shares: Shares::default(),
+            http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
+        }
     }
 
     /// For a Caddy whose container has another name.
     pub fn with_container(self, name: impl Into<String>) -> Self {
         Self { container: name.into(), ..self }
+    }
+
+    pub(crate) fn with_here(self, here: impl Into<String>) -> Self {
+        Self { here: here.into(), ..self }
+    }
+
+    pub(crate) fn here(&self) -> &str {
+        &self.here
     }
 
     pub(crate) fn container(&self) -> &str {
@@ -52,19 +99,116 @@ impl Caddy {
         Self { docker: Some(socket), ..self }
     }
 
+    /// For a Caddy that cannot reach `web` by its name. `dial` is what Caddy connects to.
+    pub fn with_web(self, dial: String) -> Self {
+        Self { web: Some(dial), ..self }
+    }
+
+    /// Believes what comes from these networks about the visitors of these names. Each name must
+    /// lead to Cloudflare and nowhere else, or others can make up an address there.
+    #[must_use]
+    pub fn with_cloudflare(self, from: Vec<String>, hosts: Vec<String>) -> Self {
+        let cloudflare = (!hosts.is_empty()).then_some(Cloudflare { from, hosts });
+        Self { cloudflare, ..self }
+    }
+
+    /// For a server with apps that run on several servers.
+    #[must_use]
+    pub fn with_shares(self, shares: Shares) -> Self {
+        Self { shares, ..self }
+    }
+
+    /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
+    /// through, so it is off unless `PODNEST_HTTP3` is `on`.
+    #[must_use]
+    pub fn with_http3(self, http3: bool) -> Self {
+        Self { http3, ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
-    /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
-    /// the same millisecond.
+    /// site or header, replaces Caddy's config. Caddy then closes the connections that wait for
+    /// their next HTTP/1.1 request, and drops one that arrives in that moment. So the busy ones are
+    /// closed before it, each together with an answer. At 1000 requests a second, that leaves about
+    /// one lost request in four changes. Downloads, uploads and WebSockets go on.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let (config, targets) = (config(sites, tls)?, config::targets(sites));
+        self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
+    }
+
+    /// The same with certificates that Caddy does not get itself. One that Caddy refuses is left out, so that
+    /// it does not hold up every change of every app. Returns the IDs of those.
+    pub async fn apply_with(
+        &self,
+        sites: &[Site],
+        tls: &Tls,
+        mut certificates: Vec<Certificate>,
+    ) -> Result<Vec<String>> {
         let docker = self.docker()?;
+        let ask = sites.iter().any(|site| asks_for_address(&site.rules));
+        let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let new = |certificates: &[Certificate]| {
+            let places = Places {
+                web: self.web.as_deref().unwrap_or(WEB),
+                here: &self.here,
+                unknown: &unknown,
+                cloudflare: self.cloudflare.as_ref(),
+                certificates,
+                shares: &self.shares,
+                http3: self.http3,
+            };
+            config(sites, tls, &places)
+        };
+        // Servers with copies know each other by this name, so nobody else may bring one for it.
+        let mut left_out: Vec<String> =
+            certificates.extract_if(.., |own| own.facts.covers(NAME)).map(|own| own.id).collect();
+        let mut config = new(&certificates)?;
+        let targets = config::targets(sites);
+        let sleepers = targets::Sleepers::of(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
-        self.load(&config).await?;
-        targets::replace(&docker, &self.container, &targets).await
+        let current = self.current().await;
+        let mut closing = false;
+        while current.as_ref() != Some(&config) {
+            if !closing && current.as_ref().is_some_and(targets::can_close) {
+                targets::close_connections(&docker, &self.container).await?;
+                closing = true;
+                sleep(CLOSING_TIME).await;
+            }
+            let Err(error) = self.load(&config).await else { break };
+            if let Some(number) = refused_pair(&error).filter(|number| *number < certificates.len())
+            {
+                let id = certificates.remove(number).id;
+                tracing::error!("Caddy refuses the certificate {id}");
+                left_out.push(id);
+                config = new(&certificates)?;
+                continue;
+            }
+            // The first error is the one that helps.
+            if closing && let Err(also) = targets::keep_connections(&docker, &self.container).await
+            {
+                tracing::warn!("Caddy still closes each connection after an answer: {also}");
+            }
+            return Err(error);
+        }
+        targets::replace(&docker, &self.container, &targets, &sleepers).await?;
+        Ok(left_out)
+    }
+
+    /// The config that Caddy has now.
+    async fn current(&self) -> Option<Value> {
+        let ask = Request::get("/config/").header("Host", "localhost").body(Full::default());
+        let answer = timeout(Duration::from_secs(10), self.ask(ask.ok()?)).await.ok()?.ok()?;
+        serde_json::from_slice(&answer).ok()
+    }
+
+    /// The names it has a certificate for, and for how long if it is one of `wanted`.
+    pub async fn certificates(
+        &self,
+        wanted: impl IntoIterator<Item = String>,
+    ) -> Result<HashMap<String, Option<targets::Life>>> {
+        targets::certificates(&self.docker()?, &self.container, wanted).await
     }
 
     /// Replaces Caddy's whole config, unless it is the same. Use `apply`; this is public for its
@@ -79,20 +223,29 @@ impl Caddy {
     }
 
     async fn post_load(&self, config: String) -> anyhow::Result<()> {
-        let stream = UnixStream::connect(&self.socket).await?;
-        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-        tokio::spawn(connection);
         let request = Request::post("/load")
             .header("Host", "localhost")
             .header("Content-Type", "application/json")
             .body(Full::new(Bytes::from(config)))?;
+        self.ask(request).await.map(drop)
+    }
+
+    async fn ask(&self, request: Request<Full<Bytes>>) -> anyhow::Result<Bytes> {
+        self.ask_up_to(LARGEST_ANSWER, request).await
+    }
+
+    async fn ask_up_to(&self, most: usize, request: Request<Full<Bytes>>) -> anyhow::Result<Bytes> {
+        let stream = UnixStream::connect(&self.socket).await?;
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+        tokio::spawn(connection);
         let answer = sender.send_request(request).await?;
         let status = answer.status();
+        let body = Limited::new(answer.into_body(), most).collect().await;
+        let body = body.map_err(|error| anyhow!(error))?.to_bytes();
         if status != StatusCode::OK {
-            let body = answer.into_body().collect().await?.to_bytes();
             return Err(anyhow!("{status}: {}", String::from_utf8_lossy(&body).trim()));
         }
-        Ok(())
+        Ok(body)
     }
 
     /// Lets Caddy reach the apps of an environment. Doing it again changes nothing.
@@ -120,7 +273,58 @@ impl Caddy {
         })
     }
 
-    fn docker(&self) -> Result<Docker> {
+    /// Takes Caddy out of an environment that is gone, and removes its network. `false` if other
+    /// containers still run in it. Doing it again changes nothing.
+    pub async fn leave(&self, environment_id: &str) -> Result<bool> {
+        let docker = self.docker()?;
+        let network = network_name(environment_id);
+        let status = |error: &bollard::errors::Error| match error {
+            bollard::errors::Error::DockerResponseServerError { status_code, .. } => *status_code,
+            _ => 0,
+        };
+        let request =
+            NetworkDisconnectRequest { container: self.container.clone(), force: Some(true) };
+        // Being in no such network is what this is for, so only removing it has to work.
+        docker.disconnect_network(&network, request).await.ok();
+        match docker.remove_network(&network).await {
+            Ok(()) => Ok(true),
+            Err(error) if status(&error) == 404 => Ok(true),
+            Err(error) if status(&error) == 403 => Ok(false),
+            Err(error) => {
+                Err(Error::Internal(anyhow!(error).context(format!("removing {network}"))))
+            }
+        }
+    }
+
+    /// Runs a short command in Caddy's container. Returns its exit code and what it said, which the
+    /// owner of another server can make up.
+    pub(crate) async fn run(&self, command: Vec<String>) -> Result<(i64, String)> {
+        let docker = self.docker()?;
+        let most = (SHORT, MOST_SAID);
+        let run = targets::exec(&docker, &self.container, command, Vec::new(), most);
+        timeout(SHORT, run)
+            .await
+            .map_err(anyhow::Error::from)
+            .flatten()
+            .with_context(|| format!("a command in the container {}", self.container))
+            .internal()
+    }
+
+    /// How many requests go on right now for one of these addresses, such as a long download or an
+    /// open WebSocket.
+    pub(crate) async fn open_requests(&self, hosts: &[&str]) -> Result<u64> {
+        let ask = async {
+            let ask = Request::get("/reverse_proxy/upstreams").header("Host", "localhost");
+            let answer = self.ask_up_to(MOST_SAID, ask.body(Full::default())?);
+            let all: Vec<Upstream> = serde_json::from_slice(&timeout(SHORT, answer).await??)?;
+            let ours: Vec<String> = hosts.iter().map(|host| targets::placeholder(host)).collect();
+            let ours = all.iter().filter(|one| ours.iter().any(|name| one.address == **name));
+            anyhow::Ok(ours.fold(0, |sum, one| one.num_requests.saturating_add(sum)))
+        };
+        ask.await.context("asking Caddy for the open requests").internal()
+    }
+
+    pub(crate) fn docker(&self) -> Result<Docker> {
         let Some(socket) = &self.docker else {
             return Docker::connect_with_local_defaults().internal();
         };
@@ -128,19 +332,45 @@ impl Caddy {
             .to_str()
             .context("its path is not text")
             .and_then(|path| {
-                Ok(Docker::connect_with_unix(path, DOCKER_TIMEOUT, API_DEFAULT_VERSION)?)
+                // It names no version, because an older Docker refuses a newer one than its own.
+                let docker = Docker::connect_with_host(&format!("unix://{path}"))?;
+                Ok(docker.with_timeout(DOCKER_TIMEOUT))
             })
             .with_context(|| format!("Docker at {}", socket.display()))
             .internal()
     }
 
     async fn is_in(&self, docker: &Docker, network: &str) -> Result<bool> {
+        Ok(self.networks(docker).await?.contains_key(network))
+    }
+
+    /// The gateway of the network that its published ports lead through.
+    async fn gateways(&self, docker: &Docker) -> Result<Vec<String>> {
+        let networks = self.networks(docker).await?;
+        let first = networks.values().map(|network| network.gw_priority.unwrap_or(0)).max();
+        let used = networks.into_values().filter(|net| Some(net.gw_priority.unwrap_or(0)) == first);
+        let mut gateways: Vec<_> =
+            used.filter_map(|net| net.gateway).filter(|gateway| !gateway.is_empty()).collect();
+        // Always in the same order, so that the config stays the same.
+        gateways.sort();
+        Ok(gateways)
+    }
+
+    async fn networks(&self, docker: &Docker) -> Result<HashMap<String, EndpointSettings>> {
         let caddy = docker
             .inspect_container(&self.container, None)
             .await
             .with_context(|| format!("looking at the container {}", self.container))
             .internal()?;
         let networks = caddy.network_settings.and_then(|settings| settings.networks);
-        Ok(networks.is_some_and(|networks| networks.contains_key(network)))
+        Ok(networks.unwrap_or_default())
     }
+}
+
+/// Which of the certificates Caddy could not read. It counts them from 0.
+fn refused_pair(error: &Error) -> Option<usize> {
+    let Error::Internal(error) = error else { return None };
+    let text = format!("{error:#}");
+    let (_, after) = text.split_once("PEM pair ")?;
+    after.split_once(':')?.0.parse().ok()
 }

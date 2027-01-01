@@ -11,7 +11,7 @@
     "development"
   ],
   "docs": "https://dbxio.com/en/docs/getting-started",
-  "version": "-0.6.75}",
+  "version": "0.6.75",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/dbx.yaml",

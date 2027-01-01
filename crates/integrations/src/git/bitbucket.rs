@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
+    PullState, Push, PushTarget, Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -48,7 +49,10 @@ inventory::submit! {
             .optional(),
         ],
         open: |settings| {
-            Ok(Box::new(Bitbucket::new(settings, "https://api.bitbucket.org/2.0")?))
+            // Only set in tests, like in `new`.
+            let stand_in = settings.get("url").map(|url| format!("{}/2.0", url.expose()));
+            let api = stand_in.as_deref().unwrap_or("https://api.bitbucket.org/2.0");
+            Ok(Box::new(Bitbucket::new(settings, api)?))
         },
     }
 }
@@ -56,6 +60,7 @@ inventory::submit! {
 struct Bitbucket {
     http: Http,
     api: Url,
+    web: Url,
     email: Secret,
     token: Secret,
     hook_secret: Option<Secret>,
@@ -154,6 +159,13 @@ struct Pull {
     state: String,
     source: Side,
     destination: Side,
+    author: Option<Person>,
+    updated_on: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Person {
+    display_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -221,7 +233,14 @@ fn parts(repo: &str) -> Result<(&str, &str)> {
 
 impl Bitbucket {
     fn new(settings: Settings, api: &str) -> Result<Self> {
+        // Not a field, because there is only one Bitbucket Cloud. Tests use it for a stand-in.
+        let web = if settings.contains_key("url") {
+            settings.url("url")?
+        } else {
+            Url::parse("https://bitbucket.org").map_err(|e| Error::Internal(e.into()))?
+        };
         Ok(Self {
+            web,
             http: Http::new("Bitbucket", &settings)?,
             api: Url::parse(api).map_err(|error| Error::Internal(error.into()))?,
             email: settings.need("email")?,
@@ -270,7 +289,8 @@ impl Bitbucket {
     async fn read_pull_request(&self, message: PullMessage) -> Result<Option<HookEvent>> {
         let repo = message.repository.full_name;
         let pull = message.pullrequest;
-        let from_fork = pull.source.repository.is_none_or(|source| source.full_name != repo);
+        let from_repo = pull.source.repository.map(|source| source.full_name);
+        let from_fork = from_repo.as_ref() != Some(&repo);
         let short = pull.source.commit.ok_or_else(unclear)?.hash;
         // A fork is never built, and its commit may not be found in this repository.
         let commit = if from_fork { short } else { self.full_hash(&repo, &short).await? };
@@ -282,6 +302,9 @@ impl Bitbucket {
             into: pull.destination.branch.name,
             from_fork,
             open: pull.state == "OPEN",
+            author: pull.author.and_then(|author| author.display_name),
+            from_repo,
+            changed_at: moment(pull.updated_on.as_deref()),
             repo,
         })))
     }
@@ -314,8 +337,7 @@ impl GitHost for Bitbucket {
     async fn clone_url(&self, repo: &str) -> Result<Secret> {
         let (workspace, name) = parts(repo)?;
         let name = format!("{name}.git");
-        let base = Url::parse("https://bitbucket.org").map_err(|e| Error::Internal(e.into()))?;
-        let mut url = join(&base, [workspace, name.as_str()])?;
+        let mut url = join(&self.web, [workspace, name.as_str()])?;
         set_login(&mut url, "x-bitbucket-api-token-auth", &self.token)?;
         Ok(Secret::from(String::from(url)))
     }
@@ -361,6 +383,23 @@ impl GitHost for Bitbucket {
         });
         self.http.send(self.request(Method::POST, address).json(&body)).await.map(drop)
     }
+
+    async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
+        let url = self.repo_url(repo, &["pullrequests", &number.to_string()])?;
+        let request = self.request(Method::GET, url);
+        Ok(self.http.json::<PullAnswer>(request).await?.read())
+    }
+
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let number = comment.pull_request.to_string();
+        let mut path = vec!["pullrequests", &*number, "comments"];
+        path.extend(comment.id.as_deref());
+        let method = if comment.id.is_some() { Method::PUT } else { Method::POST };
+        let request = self.request(method, self.repo_url(&comment.repo, &path)?);
+        let body = json!({ "content": { "raw": comment.text } });
+        let written: Written = self.http.json(request.json(&body)).await?;
+        Ok(Some(written.id.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -369,6 +408,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::{comments, pulls};
     use crate::{open, signature::sign};
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -550,6 +590,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = MockServer::start().await;
+        let new = (
+            ("POST", "/2.0/repositories/acme/shop/pullrequests/7/comments".into()),
+            json!({ "content": { "raw": "Ready" } }),
+        );
+        let change = (
+            ("PUT", "/2.0/repositories/acme/shop/pullrequests/7/comments/11".into()),
+            json!({ "content": { "raw": "Removed" } }),
+        );
+        comments(&bitbucket(&server), &server, "acme/shop", [new, change]).await;
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_is_only_closed_if_it_says_so() {
+        let server = MockServer::start().await;
+        let place = "/2.0/repositories/acme/shop/pullrequests/7";
+        let git = bitbucket(&server);
+        pulls(&git, &server, "acme/shop", place, ["OPEN", "DECLINED"], "updated_on").await;
+    }
+
+    #[tokio::test]
     async fn a_push_is_read() {
         let server = MockServer::start().await;
         let body = push(json!({
@@ -589,6 +651,8 @@ mod tests {
         json!({
             "repository": {"full_name": "acme/shop"},
             "pullrequest": {
+                "author": { "display_name": "Ada" },
+                "updated_on": "2026-12-31T00:00:01.000000+00:00",
                 "id": 7,
                 "title": "New cart",
                 "state": state,
@@ -619,6 +683,9 @@ mod tests {
             into: "main".into(),
             from_fork: false,
             open: true,
+            author: Some("Ada".into()),
+            from_repo: Some("acme/shop".into()),
+            changed_at: Some(1_798_675_201_000),
         };
         let event = read(&server, "pullrequest:created", pull("OPEN", own.clone())).await;
         assert_eq!(event.unwrap(), Some(HookEvent::PullRequest(expected)));

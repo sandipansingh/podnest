@@ -11,32 +11,37 @@ use std::{
 
 use futures_util::{StreamExt, TryStreamExt};
 use podnest_actions::{
-    Cx, LOCAL_SERVER, Outcome,
-    areas::servers::{
-        AddServer, CheckServer, Credentials, OFFLINE, ONLINE, TrustNewKey, UpdateServer, WAITING,
-        fingerprint,
+    Actor, Cx, LOCAL_SERVER, Outcome,
+    areas::{
+        connections::CreateConnection,
+        servers::{
+            AddServer, CheckServer, Credentials, OFFLINE, ONLINE, TrustNewKey, UpdateServer,
+            WAITING,
+            cloud::{RentServer, SaveOrder, Step, Wanted},
+            fingerprint,
+        },
     },
     run,
     testing::Team,
 };
-use podnest_core::{ContainerSpec, Error, Mount, Secret, new_id};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, Mount, Secret, new_id};
 use podnest_db::{
     Db,
-    entities::{alerts, servers},
-    kinds::AlertState,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    entities::{alerts, jobs, servers},
+    kinds::{AlertState, ConnectionKind},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
     testing::both,
 };
 use podnest_engine::{
-    host::{ENVIRONMENT, Host, LocalHost, ServerUsage},
+    host::{ENVIRONMENT, Host, LocalHost, ServerUsage, Task},
     monitoring::{self, Watch},
-    network::next_subnet,
+    network::{Reach, network_name, next_subnet},
     routes::{Caddy, Site, SiteTarget, Tls},
     servers::{Login, Places, Servers, SshHost, first_contact},
 };
 use tokio::io::AsyncReadExt;
 
-use machine::{IMAGE, Machine, config, docker, there};
+use machine::{CADDY, IMAGE, Machine, config, docker, there};
 
 /// An environment on the second machine, removed at the end.
 struct Env(String);
@@ -45,7 +50,7 @@ impl Env {
     async fn new(host: &dyn Host) -> Self {
         let id = new_id("env");
         for _ in 0..200 {
-            match host.ensure_network(&id, &next_subnet(&taken()).unwrap()).await {
+            match host.ensure_network(&id, &next_subnet(&taken(), Reach::Internet).unwrap()).await {
                 Ok(()) => return Self(id),
                 // Another test took it in between.
                 Err(Error::Conflict { .. }) => {}
@@ -204,6 +209,33 @@ async fn a_server_that_goes_silent_does_not_hang_forever() {
     host.list().await.unwrap();
 }
 
+/// Needs `PODNEST_TEST_SECOND_DOCKER`, best one in a privileged container, which then is the server.
+/// It only reads there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a privileged container and a second Docker"]
+async fn a_scheduled_command_runs_on_the_other_server_itself() {
+    let machine = Machine::start(&[]).await;
+    let host = machine.host("root").await;
+    let command = ["/bin/sh", "-c", "hostname; id -u; echo end"].map(str::to_owned);
+    let mut said = String::new();
+    let mut output = host.run_on_server(Task::Job, &command).await.unwrap();
+    output.read_to_string(&mut said).await.unwrap();
+    let name = there(&["info", "-f", "{{.Name}}"]).unwrap();
+    assert_eq!(said, format!("{name}\n0\nend\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_says_too_much_is_given_up() {
+    let machine = Machine::start(&[]).await;
+    let host = machine.host("root").await;
+    host.disk().await.unwrap();
+    let endless = "printf '#!/bin/sh\nhead -c 100000000 /dev/zero\n' > /usr/local/bin/df; chmod +x \
+                   /usr/local/bin/df";
+    docker(&["exec", &machine.name, "sh", "-c", endless]);
+    let error = format!("{:?}", host.disk().await.unwrap_err());
+    assert!(error.contains("wrote too much"), "{error}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_log_that_nobody_reads_blocks_nothing() {
     let machine = Machine::start(&[]).await;
@@ -292,6 +324,7 @@ impl Install {
             hosts: &self.servers,
             tls: Tls::Internal,
             apps_domain: None,
+            dashboard_domain: None,
         };
         monitoring::check(&watch).await.unwrap();
         let rows = alerts::Entity::find()
@@ -334,6 +367,11 @@ async fn serves_an_app(install: Install) {
     assert_eq!((row.status.as_str(), row.last_seen_at.is_some()), (ONLINE, true));
     // Again, as after an update of the server.
     install.servers.check(&install.id).await.unwrap();
+    // Apps there cannot reach its private network.
+    let rules = docker(&["exec", &install.machine.name, "iptables", "-t", "mangle", "-S"]);
+    for hook in ["FORWARD -i podnest-+ -j PODNEST-OUT", "INPUT -i podnest-+ -j PODNEST-HOST"] {
+        assert_eq!(rules.matches(hook).count(), 1, "{rules}");
+    }
 
     let host = install.servers.host(&install.id).await.unwrap();
     let env = Env::new(&*host).await;
@@ -346,9 +384,13 @@ async fn serves_an_app(install: Install) {
     caddy.join(&env.0).await.unwrap();
     let site = Site {
         host: "shop.test".into(),
+        path: None,
         to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
         headers: BTreeMap::new(),
         gate: None,
+        log: None,
+        sleep: None,
+        rules: Default::default(),
     };
     caddy.apply(&[site], &Tls::Off).await.unwrap();
     let visit = [
@@ -375,6 +417,69 @@ async fn serves_an_app(install: Install) {
     assert_eq!(answer.unwrap(), "hi");
     // Networks with a container in them cannot be removed.
     there(&["rm", "-fv", &install.places.caddy]).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_gets_what_is_new_after_an_update_of_podnest() {
+    both(|db| async move {
+        let mut install = Install::new(db, "root").await;
+        let checks = async |install: &Install| {
+            let checks = jobs::Entity::find().filter(jobs::Column::ServerId.eq(&install.id));
+            checks.all(install.cx.db.read()).await.unwrap().len()
+        };
+        install.look().await;
+        assert_eq!(checks(&install).await, 0, "nobody had it checked yet");
+        install.servers.check(&install.id).await.unwrap();
+        install.look().await;
+        assert_eq!(checks(&install).await, 0, "it was just made ready");
+
+        let local = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &config()));
+        let caddy = Caddy::new("/nowhere".into());
+        install.servers = Servers::new(install.cx.clone(), config(), local, caddy)
+            .with_places(install.places.clone());
+        let rename = async |from: &str, to: &str| {
+            let tx = install.cx.db.begin_write().await.unwrap();
+            tx.execute_unprepared(&format!("ALTER TABLE {from} RENAME TO {to}")).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        rename("jobs", "jobs_away").await;
+        assert_eq!(install.look().await, ONLINE, "one job that cannot be saved stops nothing");
+        rename("jobs_away", "jobs").await;
+        install.look().await;
+        install.look().await;
+        assert_eq!(checks(&install).await, 1, "it was tried again, and then only once");
+
+        // The job failed, or was never done.
+        install.team.clock.advance(Duration::from_secs(3600));
+        install.look().await;
+        install.look().await;
+        assert_eq!(checks(&install).await, 2, "one more an hour later");
+        install.servers.check(&install.id).await.unwrap();
+        install.team.clock.advance(Duration::from_secs(3600));
+        install.look().await;
+        assert_eq!(checks(&install).await, 2, "it worked");
+
+        // It may have restarted, and without systemd the rules are gone then.
+        docker(&["pause", &install.machine.name]);
+        assert_eq!(install.look().await, ONLINE, "one miss is not lost yet");
+        docker(&["unpause", &install.machine.name]);
+        install.look().await;
+        install.look().await;
+        assert_eq!(checks(&install).await, 3, "it did not answer for a moment");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_its_firewall_gets_no_apps() {
+    let machine = Machine::start(&[]).await;
+    docker(&["exec", &machine.name, "sh", "-c", "rm $(command -v iptables-restore)"]);
+    let places =
+        Places { caddy: new_id("never"), check_ports: String::new(), ..Default::default() };
+    let host = SshHost::with_places(machine.login("root").await, &config(), places).unwrap();
+    let error = host.set_up().await.unwrap_err();
+    let message = error.public_message();
+    assert!(message.contains("firewall") && message.contains("not found"), "{message}");
 }
 
 /// The machine is a container on this computer, so only made-up numbers show where they are from.
@@ -426,9 +531,21 @@ async fn data_streams_in_and_out_of_a_container() {
     read.read_to_end(&mut back).await.unwrap();
     assert!(back == dump, "{} bytes came back", back.len());
 
+    let command = ContainerCommand::new(sh(r#"printf '%s ' "$KEY"; cat"#)).env("KEY", "o'n\"e $1");
+    assert_eq!(host.exec_with(&id, &command).await.unwrap().out, b"o'n\"e $1 ");
+    let input = Box::pin(std::io::Cursor::new(b"two".to_vec()));
+    let mut read = host.exec_stream_with(&id, &command, Some(input)).await.unwrap();
+    let mut both = String::new();
+    read.read_to_string(&mut both).await.unwrap();
+    assert_eq!(both, "o'n\"e $1 two");
+
+    assert_eq!(host.volumes(&env.0).await.unwrap(), std::slice::from_ref(&volume));
+    assert!(!host.images("busybox").await.unwrap().is_empty());
     host.remove(&id).await.unwrap();
     host.remove_volume(&volume).await.unwrap();
     assert!(there(&["volume", "inspect", &volume]).is_err());
+    host.remove_network(&env.0, "podnest-caddy").await.unwrap();
+    assert!(there(&["network", "inspect", &network_name(&env.0)]).is_err());
 }
 
 /// The rest of the dump is still on its way when SSH is lost, and the command itself ends well. Only
@@ -469,6 +586,26 @@ async fn half_a_dump_is_never_taken_for_a_whole_one() {
             assert!(format!("{error:?}").contains("broke off"), "{error:?}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn half_an_image_is_never_taken_for_a_whole_one() {
+    let machine = Machine::start(&[]).await;
+    if there(&["image", "inspect", CADDY]).is_err() {
+        there(&["pull", "-q", CADDY]).unwrap();
+    }
+    let host = machine.host("root").await;
+    let mut image = host.save_image(CADDY).await.unwrap();
+    image.read_exact(&mut [0; 1024]).await.unwrap();
+    machine.signal_connections("KILL");
+    let error = image.read_to_end(&mut Vec::new()).await.expect_err("half an image passed");
+    assert!(format!("{error:?}").contains("broke off"), "{error:?}");
+    // The next try is on a new connection.
+    let mut whole = Vec::new();
+    host.save_image(CADDY).await.unwrap().read_to_end(&mut whole).await.unwrap();
+    assert!(whole.len() > 10_000_000);
+    let missing = host.save_image("podnest-app/nothing:here").await.err().unwrap();
+    assert!(matches!(missing, Error::NotFound { .. }), "{missing:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -578,6 +715,62 @@ async fn the_local_server_is_looked_at_too() {
         }
         assert_eq!(status().await, OFFLINE);
         done(run(&cx, &team.owner, CheckServer { id: LOCAL_SERVER.into() }).await);
+    })
+    .await;
+}
+
+/// Its cloud says that it runs, but its SSH starts a little later.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rented_server_is_set_up_once_its_ssh_starts() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        let (cx, owner) = (&install.cx, &install.team.owner);
+        let token = [("api_token".to_owned(), Some(Secret::from("unused")))].into();
+        let cloud = CreateConnection::new(
+            install.team.id.clone(),
+            ConnectionKind::Cloud,
+            "hetzner".into(),
+            "Our cloud".into(),
+            token,
+        );
+        let Outcome::Done { value: cloud, .. } = run(cx, owner, cloud).await.unwrap() else {
+            panic!("it waits for approval")
+        };
+        let what = Wanted {
+            connection_id: cloud.id,
+            location: "fsn1".into(),
+            size: "cx23".into(),
+            image: "ubuntu-24.04".into(),
+            monthly_price: None,
+            order_key: new_id("order"),
+        };
+        let rent = RentServer::new(None, "Rented", what);
+        let rent = rent.unwrap();
+        let id = rent.id().to_owned();
+        done(run(cx, owner, rent).await);
+
+        // The order itself is tested in rent.rs. Here the cloud has just answered.
+        let address = Step::Address("localhost".into());
+        for step in [Step::Send, Step::Place("42".into()), address] {
+            done(run(cx, &Actor::system("engine"), SaveOrder { id: id.clone(), step }).await);
+        }
+        let port = Some(install.machine.port.into());
+        done(run(cx, owner, UpdateServer { id: id.clone(), port, ..Default::default() }).await);
+        let row = servers::Entity::find_by_id(&id).one(cx.db.read()).await.unwrap().unwrap();
+        let key = Credentials::open(&cx.secrets, &row).unwrap().public_key;
+        let machine = &install.machine.name;
+        let add = format!("echo '{key}' >>/root/.ssh/authorized_keys");
+        docker(&["exec", machine, "sh", "-c", &add]);
+        docker(&["stop", "-t", "1", machine]);
+
+        let start = async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            docker(&["start", machine]);
+        };
+        let (checked, ()) = tokio::join!(install.servers.check(&id), start);
+        checked.unwrap();
+        let row = servers::Entity::find_by_id(&id).one(cx.db.read()).await.unwrap().unwrap();
+        assert_eq!(row.status, ONLINE);
     })
     .await;
 }

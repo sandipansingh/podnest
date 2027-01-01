@@ -1,11 +1,12 @@
 mod common;
 
-use common::Web;
+use common::{Web, request};
 use podnest_actions::{LOCAL_SERVER, testing::Team};
+use podnest_api::guard;
 use podnest_db::{
-    entities::jobs,
+    entities::{api_keys, jobs, usage_samples},
     kinds::{JobKind, JobState},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, sea_query::Expr},
     testing::both,
 };
 use serde_json::{Value, json};
@@ -114,6 +115,57 @@ async fn a_new_key_can_be_trusted() {
     .await;
 }
 
+#[tokio::test]
+async fn usage_is_shown_newest_first_and_only_to_the_servers_team() {
+    both(|db| async move {
+        let (web, first) = Web::with_team(db).await;
+        let other = Team::add(&web.cx, "other").await;
+        let (owner, stranger) = (web.session(&first.owner).await, web.session(&other.owner).await);
+        for (server, at) in [(LOCAL_SERVER, 1), (LOCAL_SERVER, 2), ("srv_other", 3)] {
+            let sample = usage_samples::ActiveModel {
+                id: Set(format!("use_{at}")),
+                server_id: Set(Some(server.to_owned())),
+                service_id: Set(None),
+                at: Set(at),
+                cpu_milli: Set(at * 100),
+                memory_bytes: Set(5),
+                disk_bytes: Set(6),
+                net_in: Set(0),
+                net_out: Set(0),
+                // An older sample has no totals.
+                cpu_total_milli: Set((at == 2).then_some(4000)),
+                memory_total_bytes: Set((at == 2).then_some(50)),
+                disk_total_bytes: Set((at == 2).then_some(60)),
+            };
+            let insert = usage_samples::Entity::insert(sample);
+            insert.exec_without_returning(web.cx.db.usage()).await.unwrap();
+        }
+        let path = format!("GET /servers/{LOCAL_SERVER}/usage?limit=1");
+        let page = web.call(&owner, &path, Value::Null).await.is(200);
+        assert_eq!(
+            (&page["items"][0]["at"], &page["items"][0]["cpu_milli"]),
+            (&json!(2), &json!(200))
+        );
+        let totals = ["cpu_total_milli", "memory_total_bytes", "disk_total_bytes"];
+        assert_eq!(
+            totals.map(|name| &page["items"][0][name]),
+            [4000, 50, 60].map(Value::from).each_ref()
+        );
+        let next = format!("{path}&after={}", page["next"].as_str().unwrap());
+        let page = web.call(&owner, &next, Value::Null).await.is(200);
+        assert_eq!(page["items"][0]["memory_total_bytes"], Value::Null);
+        assert_eq!(
+            (page["items"].as_array().unwrap().len(), &page["items"][0]["at"]),
+            (1, &json!(1))
+        );
+
+        let refused = web.call(&stranger, &path, Value::Null).await;
+        assert!([403, 404].contains(&refused.status), "{}", refused.text);
+        web.call(&owner, "GET /servers/srv_none/usage", Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
 /// Everyone may put apps on a shared server, so they see it, but not how to reach it.
 #[tokio::test]
 async fn other_teams_see_only_the_name_of_a_shared_server() {
@@ -151,6 +203,69 @@ async fn other_teams_see_only_the_name_of_a_shared_server() {
         }
         let new = json!({ "name": "Mine", "host": "203.0.113.9" });
         assert!(web.call(&stranger, "POST /servers", new).await.status >= 400);
+    })
+    .await;
+}
+
+/// Nothing here reaches a cloud: that is tested with a stand-in in the engine.
+#[tokio::test]
+async fn a_purchase_needs_a_person() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let connect = json!({
+            "team_id": team.id, "kind": "cloud", "provider": "hetzner", "name": "Our cloud",
+            "settings": { "api_token": "secret-token" },
+        });
+        let cloud = web.call(&owner, "POST /connections", connect).await.is(200);
+        let new = json!({
+            "team_id": team.id, "name": "Paris", "connection_id": cloud["id"],
+            "location": "fsn1", "size": "cx23", "image": "ubuntu-24.04",
+            "monthly_price": "3.79 EUR", "order_key": "order-0001",
+        });
+        let line = "POST /servers/create-in-cloud";
+        let plan = web.call(&owner, &format!("{line}?plan=true"), new.clone()).await.is(200);
+        assert!(plan.to_string().contains("3.79 EUR a month"), "{plan}");
+
+        let tx = web.cx.db.begin_write().await.unwrap();
+        api_keys::Entity::update_many()
+            .col_expr(api_keys::Column::TokenHash, Expr::value(guard::hash_token("pod_secret")))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let with_key = |ai: bool| {
+            let mut request = request("", line, new.clone());
+            let headers = request.headers_mut();
+            headers.insert("authorization", "Bearer pod_secret".parse().unwrap());
+            if ai {
+                headers.insert("x-podnest-client", "mcp".parse().unwrap());
+            }
+            web.send(request)
+        };
+        with_key(false).await.fails(409, "conflict");
+        with_key(true).await.is(202);
+        // An Owner can't let an AI do this without asking.
+        let edit = json!({ "values": { "mcp.allowed_actions": ["servers.rent"] } });
+        let refused = web.call(&owner, "PATCH /settings", edit).await;
+        assert_ne!(refused.status, 200, "{}", refused.text);
+        assert!(jobs::Entity::find().one(web.cx.db.read()).await.unwrap().is_none());
+
+        let done = web.call(&owner, line, new).await.is(200);
+        let read = format!("GET /servers/{}", done["id"].as_str().unwrap());
+        let server = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(server["host"], Value::Null);
+        assert_eq!(
+            (&server["rented"]["order"], &server["checking"]),
+            (&json!("waiting"), &json!(true))
+        );
+        assert!(!server.to_string().contains("secret-token"));
+        let back = format!("POST /servers/{}/remove-from-cloud", done["id"].as_str().unwrap());
+        web.call(&owner, &back, Value::Null).await.fails(409, "conflict");
+
+        let member = web.session(&team.member).await;
+        let choices = format!("GET /connections/{}/servers-to-rent", cloud["id"].as_str().unwrap());
+        web.call(&member, &choices, Value::Null).await.fails(403, "forbidden");
     })
     .await;
 }

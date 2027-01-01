@@ -21,11 +21,31 @@ pub struct Step {
 pub const MAIN: &[Step] = &[
     Step { name: "m0001_base", sql: m0001_base::sql },
     Step { name: "m0002_invite_scope", sql: |_| include_str!("m0002_invite_scope.sql").to_owned() },
+    Step { name: "m0003_crons", sql: |_| include_str!("m0003_crons.sql").to_owned() },
+    Step { name: "m0004_failed_step", sql: |_| include_str!("m0004_failed_step.sql").to_owned() },
+    Step {
+        name: "m0005_domain_claims",
+        sql: |_| include_str!("m0005_domain_claims.sql").to_owned(),
+    },
+    Step { name: "m0006_sandboxes", sql: |_| include_str!("m0006_sandboxes.sql").to_owned() },
+    Step {
+        name: "m0007_env_from_stores",
+        sql: |_| include_str!("m0007_env_from_stores.sql").to_owned(),
+    },
+    Step {
+        name: "m0008_env_from_databases",
+        sql: |_| include_str!("m0008_env_from_databases.sql").to_owned(),
+    },
+    Step { name: "m0009_backup_parts", sql: |_| include_str!("m0009_backup_parts.sql").to_owned() },
+    Step { name: "m0010_command_runs", sql: |_| include_str!("m0010_command_runs.sql").to_owned() },
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.
-pub const USAGE: &[Step] =
-    &[Step { name: "u0001_usage", sql: |_| include_str!("u0001_usage.sql").to_owned() }];
+pub const USAGE: &[Step] = &[
+    Step { name: "u0001_usage", sql: |_| include_str!("u0001_usage.sql").to_owned() },
+    Step { name: "u0002_visitors", sql: |_| include_str!("u0002_visitors.sql").to_owned() },
+    Step { name: "u0003_usage_totals", sql: |_| include_str!("u0003_usage_totals.sql").to_owned() },
+];
 
 pub async fn run(tx: WriteTx, stores: &[&'static [Step]]) -> Result<WriteTx> {
     let backend = tx.get_database_backend();

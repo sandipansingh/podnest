@@ -1,7 +1,7 @@
 {
   "slug": "clickhouse",
   "name": "ClickHouse",
-  "description": "ClickHouse is a fast, open-source columnar database built for real-time analytics. Self-host it on your own server with Dokploy, which deploys ClickHouse as a Docker Compose service in a few clicks.",
+  "description": "ClickHouse is a fast, open-source columnar database built for real-time analytics.",
   "category": "self-hosted",
   "tags": [
     "self-hosted",

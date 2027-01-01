@@ -1,0 +1,11 @@
+{
+  "compose": {
+    "services": {
+      "metabase": {
+        "volumes": null,
+        "mem_limit": "2g",
+        "environment": { "JAVA_OPTS": "-XX:MaxRAMPercentage=70" }
+      }
+    }
+  }
+}

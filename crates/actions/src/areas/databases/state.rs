@@ -3,6 +3,8 @@
 use super::*;
 
 const LOST: &str = "Apps that use this database stop working until it is back.";
+const STILL_OPEN: &str = "An app that had its folder keeps using the file until the app's next \
+                          deploy or restart. What it writes there is lost, so restart it first.";
 
 #[derive(Serialize, Deserialize)]
 pub struct StopDatabase {
@@ -25,6 +27,7 @@ macro_rules! switch {
             const NAME: &'static str = $name;
             const PERMISSION: &'static str = "databases.update";
             const RISK: Risk = $risk;
+            const AI_MAY_BE_ALLOWED: bool = matches!($risk, Risk::Risky);
             type Output = Ref;
 
             async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -32,7 +35,10 @@ macro_rules! switch {
             }
 
             async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-                let service = find_active(&**tx, &self.id).await?.service;
+                let Found { service, database, .. } = find_active(&**tx, &self.id).await?;
+                if $stopped {
+                    folder::must_be_a_server(&database, "stopped. Stop its apps instead")?;
+                }
                 if Settings::read(&service)?.stopped == $stopped {
                     return Err(Error::conflict($already));
                 }
@@ -91,6 +97,7 @@ impl Action for RestartDatabase {
     // The same as for every other service.
     const PERMISSION: &'static str = "services.restart";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -129,6 +136,7 @@ impl Action for DeleteDatabase {
     const NAME: &'static str = "databases.delete";
     const PERMISSION: &'static str = "databases.delete";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -136,10 +144,17 @@ impl Action for DeleteDatabase {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let before = find_active(&**tx, &self.id).await?.describe();
+        let found = find_active(&**tx, &self.id).await?;
+        folder::check_unused(tx, &found).await?;
+        let before = found.describe();
         let mut after = before.clone();
         after["in_bin"] = json!(true);
-        Ok(Change { before, after, warnings: vec![LOST.to_owned()] })
+        let file = input::engine(&found.database.engine)?.is_file();
+        let warning = if file { STILL_OPEN } else { LOST };
+        let mut warnings = vec![warning.to_owned()];
+        let start = "These are connected to it, and cannot be deployed without it:";
+        warnings.extend(apps::warning(tx, &self.id, start).await?);
+        Ok(Change { before, after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -182,34 +197,35 @@ impl Action for RestoreDatabase {
         let before = found.describe();
         let mut after = before.clone();
         after["in_bin"] = json!(false);
-        Ok(Change { before, after, warnings: Vec::new() })
+        let warnings = found
+            .database
+            .public_port
+            .map(|port| format!("It was open to the internet, and will be again, on port {port}."));
+        Ok(Change { before, after, warnings: warnings.into_iter().collect() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let service = find(&**tx, &self.id).await?.service;
+        let environment_id = service.environment_id.clone();
         let expects = move_to(cx, tx, service, None).await?;
+        limits::hold(tx, &environment_id, Some(&self.id)).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: DeleteDatabase::NAME, args, expects };
         Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
-/// Moves it in or out of the bin, and describes it afterwards. A volume that was deleted before
-/// the database has another time, so it stays in the bin.
+/// Moves it in or out of the bin, and describes it afterwards. The volume from
+/// before an update stays in the bin.
 async fn move_to(
     cx: &Cx,
     tx: &WriteTx,
     service: services::Model,
     to: Option<i64>,
 ) -> Result<Value> {
-    let all = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
-    for volume in all.all(&**tx).await? {
-        if volume.deleted_at == service.deleted_at {
-            let mut volume = volume.into_active_model();
-            volume.deleted_at = Set(to);
-            volume.update(&**tx).await?;
-        }
-    }
+    let mut volume = volume_in_use(&**tx, &service).await?.into_active_model();
+    volume.deleted_at = Set(to);
+    volume.update(&**tx).await?;
     let mut row = service.into_active_model();
     row.deleted_at = Set(to);
     let service = row.update(&**tx).await?;

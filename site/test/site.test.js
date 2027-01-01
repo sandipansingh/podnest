@@ -38,25 +38,31 @@ test('a feature is called working only with proof', () => {
 });
 
 test('the pages exist', () => {
-  for (const path of ['', 'status', 'features', 'requirements', 'how-it-works', 'security', 'contributing']) {
+  for (const path of ['', 'docs', ...['status', 'features', 'requirements', 'how-it-works', 'security', 'contributing'].map((name) => `docs/${name}`)]) {
     assert.ok(existsSync(join(dist, path, 'index.html')), `missing page /${path}`);
   }
 });
 
-test('the home and status pages say there is nothing to install', () => {
-  for (const path of ['', 'status']) assert.match(text(page(path)), /nothing to install yet/i, `/${path}`);
+const installer = join(root, 'public/install.sh');
+
+test('the pages say the truth about installing', () => {
+  const home = text(page(''));
+  if (existsSync(installer)) {
+    assert.ok(home.includes('curl -fsSL https://podnest.dev/install.sh | sh'));
+    assert.match(home, /early preview/i);
+    assert.doesNotMatch(home, /nothing to install/i);
+    assert.equal(readFileSync(join(dist, 'install.sh'), 'utf8'), readFileSync(installer, 'utf8'));
+    assert.match(readFileSync(installer, 'utf8'), /^#!/);
+    return;
+  }
+  for (const path of ['', 'docs/status']) assert.match(text(page(path)), /nothing to install yet/i, `/${path}`);
+  assert.doesNotMatch(home, /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i);
 });
 
 test('the features page shows every feature with its status', () => {
-  const html = unescape(page('features'));
+  const html = unescape(page('docs/features'));
   const rows = [...html.matchAll(/<tr data-status="(\w+)"><td>([\s\S]*?)<\/td>/g)].map((m) => [m[2].trim(), m[1]]);
   assert.deepEqual(rows, all.map((f) => [f.name, f.status]));
-});
-
-test('no page tells people to run an installer', () => {
-  for (const file of htmlFiles()) {
-    assert.doesNotMatch(text(readFileSync(file, 'utf8')), /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i, relative(dist, file));
-  }
 });
 
 test('pages load nothing from other servers', () => {
@@ -105,7 +111,7 @@ test('colors come from the design tokens', () => {
 test('pages show the logo and browser icons', () => {
   const html = page('');
   assert.match(html, /<img[^>]*src="[^"]*logo-white[^"]*\.svg"/);
-  assert.match(html, /<link rel="shortcut icon" href="\/favicon\.svg"/);
+  assert.match(html, /<link rel="icon" href="\/favicon\.ico"/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/app-icon-180\.png"/);
   for (const name of ['favicon.svg', 'app-icon-180.png']) {
     assert.ok(readFileSync(join(dist, name)).equals(readFileSync(join(design, 'logo', name))), `${name} differs from dashboard/design`);
@@ -127,4 +133,100 @@ test('every file a page loads is there', () => {
       assert.ok(existsSync(join(dist, path)), `${relative(dist, file)}: ${path}`);
     }
   }
+});
+
+test('the home page has one title, its pictures have words, and its menu leads to parts that exist', () => {
+  const html = page('');
+  assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+  assert.equal(html.match(/<img\b(?![^>]*\salt="[^"]+")[^>]*>/g), null);
+  const links = [...html.matchAll(/<nav\b[\s\S]*?<\/nav>/g)].flatMap(([nav]) => [...nav.matchAll(/href="(\/[^"]*)"/g)].map((m) => m[1]));
+  assert.ok(links.length > 10);
+  for (const link of links) {
+    const [path, part] = link.split('#');
+    const target = readFileSync(join(dist, path, 'index.html'), 'utf8');
+    if (part) assert.ok(target.includes(`id="${part}"`), link);
+  }
+});
+
+test('the number of one-click services is the number that passed the test', () => {
+  const checks = join(root, '../templates/checks');
+  const passed = readdirSync(checks).filter((f) => f.endsWith('.json') && JSON.parse(readFileSync(join(checks, f), 'utf8')).ok === true);
+  assert.match(text(page('')), new RegExp(`\\b${passed.length} services, each started in a test`));
+});
+
+test('every docs page is there as Markdown, and llms.txt lists it', () => {
+  const list = readFileSync(join(dist, 'llms.txt'), 'utf8');
+  for (const file of htmlFiles()) {
+    const id = relative(dist, file).replace(/\/index\.html$/, '');
+    if (id !== 'docs' && !id.startsWith('docs/')) continue;
+    assert.match(readFileSync(join(dist, `${id}.md`), 'utf8'), /^# /, id);
+    assert.ok(list.includes(`(/${id}.md)`), id);
+  }
+});
+
+test('only services that passed the start test have a page, with their credit', () => {
+  const checks = join(root, '../templates/checks');
+  const pages = readdirSync(join(dist, 'templates'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  assert.ok(pages.length > 100);
+  for (const slug of pages) {
+    assert.equal(JSON.parse(readFileSync(join(checks, `${slug}.json`), 'utf8')).ok, true, slug);
+    assert.match(text(page(`templates/${slug}`)), /in the collection of (Dokploy|Coolify), under the (MIT|Apache 2\.0) license/, slug);
+  }
+});
+
+test('every page has one main title and a description', () => {
+  for (const file of htmlFiles()) {
+    const html = readFileSync(file, 'utf8');
+    assert.equal((html.match(/<h1\b/g) ?? []).length, 1, relative(dist, file));
+    if (!file.endsWith('404.html')) assert.match(html, /<meta name="description" content="[^"]+"/, relative(dist, file));
+  }
+});
+
+test('every page has the icons, a picture for links and one address', () => {
+  for (const name of ['favicon.ico', 'favicon.svg', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png', 'app-icon-maskable.png', 'link.png', 'robots.txt', 'site.webmanifest', 'sitemap-index.xml']) {
+    assert.ok(existsSync(join(dist, name)), `${name} is missing`);
+  }
+  for (const icon of JSON.parse(readFileSync(join(dist, 'site.webmanifest'), 'utf8')).icons) assert.ok(existsSync(join(dist, icon.src)), icon.src);
+  for (const file of htmlFiles()) {
+    const html = readFileSync(file, 'utf8');
+    const name = relative(dist, file);
+    for (const what of [/href="\/favicon\.ico"/, /href="\/site\.webmanifest"/, /property="og:image" content="https:\/\/podnest\.dev\/link\.png"/, /property="og:url"/, /name="twitter:card" content="summary_large_image"/]) {
+      assert.equal((html.match(new RegExp(what, 'g')) ?? []).length, 1, `${name}: ${what}`);
+    }
+    assert.match(html, name === '404.html' ? /name="robots" content="noindex"/ : /rel="canonical" href="https:\/\/podnest\.dev\//, name);
+  }
+});
+
+test('titles are not used twice', () => {
+  const titles = htmlFiles().map((file) => readFileSync(file, 'utf8').match(/<title>([^<]*)/)[1]);
+  assert.deepEqual(titles.filter((title, i) => titles.indexOf(title) !== i), []);
+});
+
+test('no bar at the side of notes, cards and menu entries', () => {
+  const css = readFileSync(join(root, 'src/styles/theme.css'), 'utf8');
+  assert.doesNotMatch(css, /border-(left|inline-start)/);
+});
+
+test('every script to install something is served as text', () => {
+  const headers = readFileSync(join(root, 'public/_headers'), 'utf8');
+  for (const name of ['install.sh', 'cli.sh', 'cli.ps1']) {
+    assert.ok(headers.includes(`/${name}\n  Content-Type: text/plain; charset=utf-8\n`), name);
+    assert.ok(readFileSync(join(dist, name)).equals(readFileSync(join(root, 'public', name))), name);
+  }
+});
+
+test('whoever asked for less motion gets none of the small movements', () => {
+  const css = readFileSync(join(root, 'src/styles/motion.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const outside = css.slice(0, css.indexOf('@media')) + css.slice(css.indexOf('\n}') + 2).replace(/@keyframes [^\n]*/g, '');
+  assert.equal(outside.trim(), '');
+});
+
+test('the build keeps the movement of the pictures readable for browsers', () => {
+  const css = walk(join(dist, '_astro')).filter((file) => file.endsWith('.css')).map((file) => readFileSync(file, 'utf8')).join('');
+  assert.match(css, /animation-timeline:\s*view\(inline\)[;}]/);
+  assert.doesNotMatch(css, /animation:[^;}]*view\(/);
+});
+
+test('every page offers favicon.ico as its only tab icon', () => {
+  for (const file of htmlFiles()) assert.doesNotMatch(readFileSync(file, 'utf8'), /<link[^>]*href="\/favicon\.svg/, relative(dist, file));
 });

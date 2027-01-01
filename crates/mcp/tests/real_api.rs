@@ -1,58 +1,94 @@
 //! The MCP server against Podnest's real API, on both databases.
+#![cfg(target_os = "linux")] // A whole Podnest runs in here.
 
 mod common;
 
-use common::{Ai, ai_key, data, serve, with_current_key};
+use common::{Ai, data, serve};
 use podnest_actions::testing::Team;
 use podnest_api::{EngineClient, app, guard};
-use podnest_core::Config;
+use podnest_core::{Config, new_id};
 use podnest_db::{
     Db,
-    entities::{api_keys, audit_events, plans, projects},
+    entities::{api_keys, audit_events, plans, projects, sessions},
     kinds::PlanState,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
+    sea_orm::{ActiveValue::Set, EntityTrait, QueryOrder},
     testing::both,
 };
+use podnest_mcp::Server;
 use reqwest::Method;
 use serde_json::{Value, json};
-
-const TOKEN: &str = "pod_test";
 
 struct Podnest {
     cx: podnest_actions::Cx,
     team: Team,
     ai: Ai,
+    key_id: String,
+    key: String,
+    /// Of the owner, signed in with a browser.
+    cookie: String,
     url: String,
 }
 
 impl Podnest {
     /// Calls the API like a program that the AI wrote, past the MCP server.
     async fn directly(&self, method: Method, path: &str, body: Value) -> (u16, Value) {
+        self.request(method, path, body, ("authorization", format!("Bearer {}", self.key))).await
+    }
+
+    /// Calls the API like the dashboard does for the owner.
+    async fn as_owner(&self, method: Method, path: &str, body: Value) -> (u16, Value) {
+        self.request(method, path, body, ("cookie", self.cookie.clone())).await
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+        (name, value): (&str, String),
+    ) -> (u16, Value) {
         let request = reqwest::Client::new()
             .request(method, format!("{}/api/v1{path}", self.url))
-            .bearer_auth(TOKEN)
+            .header(name, value)
             .json(&body);
         let answer = request.send().await.unwrap();
         (answer.status().as_u16(), answer.json().await.unwrap())
     }
 
+    /// The owner makes the key in the dashboard, and an AI app gets it.
     async fn start(db: Db) -> Self {
         let (cx, team) = Team::new(db).await;
+        let session = guard::new_token("").unwrap();
         let tx = cx.db.begin_write().await.unwrap();
-        let key = api_keys::Entity::find_by_id(&team.key.id).one(&*tx).await.unwrap().unwrap();
-        let mut key = key.into_active_model();
-        key.token_hash = Set(guard::hash_token(TOKEN));
-        key.for_ai = Set(true);
-        key.update(&*tx).await.unwrap();
+        sessions::Entity::insert(sessions::ActiveModel {
+            id: Set(new_id("ses")),
+            user_id: Set(team.owner.id.clone()),
+            token_hash: Set(guard::hash_token(&session)),
+            last_seen_at: Set(cx.clock.now_ms()),
+            expires_at: Set(cx.clock.now_ms() + 600_000),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
 
         let config = Config::default();
         let router = app(cx.clone(), EngineClient::new(&config.engine_socket), &config).0;
-        let mut current = ai_key();
-        current["team_id"] = json!(team.id);
-        let url = serve(with_current_key(router, current)).await;
-        let ai = Ai::connect(&url, TOKEN).await;
-        Self { cx, team, ai, url }
+        let url = serve(router).await;
+        let client = reqwest::Client::new();
+        let cookie = format!("{}={session}", guard::SESSION_COOKIE);
+        let made = client
+            .post(format!("{url}/api/v1/api-keys"))
+            .header("cookie", &cookie)
+            .json(&json!({
+                "team_id": team.id, "name": "AI", "permissions": ["*"], "for_ai": true }))
+            .send();
+        let made: Value = made.await.unwrap().json().await.unwrap();
+        let text = |name: &str| made[name].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        let (key_id, key) = (text("id"), text("token"));
+        let ai = Ai::connect(&url, &key).await;
+        Self { cx, team, ai, key_id, key, cookie, url }
     }
 
     async fn new_project(&self, name: &str) -> String {
@@ -70,9 +106,10 @@ impl Podnest {
     async fn id_after_approval(&self, answer: &str) -> String {
         let mut made = data(answer);
         if let Some(plan) = made["plan_id"].as_str() {
-            let done = podnest_actions::approve(&self.cx, &self.team.owner, plan).await.unwrap();
-            let podnest_actions::Outcome::Done { value, .. } = done else { panic!("{done:?}") };
-            made = value;
+            let path = format!("/plans/{plan}/approve");
+            let (status, done) = self.as_owner(Method::POST, &path, Value::Null).await;
+            assert_eq!(status, 200, "{done}");
+            made = done;
         }
         made["id"].as_str().unwrap().to_owned()
     }
@@ -142,7 +179,7 @@ async fn a_risky_change_waits_until_a_person_approves_it() {
         assert!(!podnest.is_deleted(&id).await);
 
         for tool in ["make_change", "preview_change", "read"] {
-            for verb in ["approve", "reject"] {
+            for verb in ["approve", "reject", "reveal"] {
                 let call = json!({
                     "operation": format!("POST /plans/{{id}}/{verb}"), "path": { "id": plan } });
                 podnest.ai.fails(tool, call).await;
@@ -152,7 +189,8 @@ async fn a_risky_change_waits_until_a_person_approves_it() {
         assert_eq!(data(&plans_left)["items"][0]["state"], "waiting");
         assert!(!podnest.is_deleted(&id).await);
 
-        podnest_actions::approve(&podnest.cx, &podnest.team.owner, &plan).await.unwrap();
+        let path = format!("/plans/{plan}/approve");
+        assert_eq!(podnest.as_owner(Method::POST, &path, Value::Null).await.0, 200);
         assert!(podnest.is_deleted(&id).await);
         let row = plans::Entity::find_by_id(&plan).one(podnest.cx.db.read()).await.unwrap();
         assert_eq!(row.unwrap().state, PlanState::Approved);
@@ -250,7 +288,7 @@ async fn an_ai_that_goes_past_the_mcp_server_needs_approval_too() {
             podnest.directly(Method::DELETE, &format!("/projects/{id}"), Value::Null).await;
         assert_eq!(status, 202, "{waiting}");
         let plan = waiting["plan_id"].as_str().unwrap();
-        for verb in ["approve", "reject"] {
+        for verb in ["approve", "reject", "reveal"] {
             let path = format!("/plans/{plan}/{verb}");
             assert_eq!(podnest.directly(Method::POST, &path, Value::Null).await.0, 403);
         }
@@ -297,6 +335,92 @@ async fn an_ai_sets_up_an_app_and_never_reads_its_secrets() {
         let delete = json!({ "operation": "DELETE /services/{id}", "path": { "id": service } });
         let waiting = ai.ok("make_change", delete).await;
         assert!(waiting.contains("Nothing was done yet"), "{waiting}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_key_that_is_not_for_an_ai_is_refused() {
+    both(|db| async move {
+        let podnest = Podnest::start(db).await;
+        let new = json!({ "team_id": podnest.team.id, "name": "CI", "permissions": ["*"] });
+        let (status, made) = podnest.as_owner(Method::POST, "/api-keys", new).await;
+        assert_eq!(status, 200, "{made}");
+        let key = made["token"].as_str().unwrap();
+        let error = Server::connect(&podnest.url, key.into()).await.err().expect("refused");
+        assert!(error.to_string().contains("for an AI"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ai_gets_no_other_key_and_no_wider_one() {
+    both(|db| async move {
+        let podnest = Podnest::start(db).await;
+        let own = format!("/api-keys/{}", podnest.key_id);
+        let new = |for_ai: bool| {
+            json!({ "team_id": podnest.team.id, "name": "More", "permissions": ["*"],
+                    "for_ai": for_ai })
+        };
+        for (method, path, body) in [
+            (Method::POST, "/api-keys", new(false)),
+            (Method::POST, "/api-keys", new(true)),
+            (Method::PATCH, &own, json!({ "permissions": ["*"] })),
+        ] {
+            let (status, answer) = podnest.directly(method, path, body).await;
+            assert_eq!(status, 409, "{answer}");
+        }
+        // Not even its owner can turn it into a normal key.
+        let normal = json!({ "for_ai": false });
+        for (status, answer) in [
+            podnest.directly(Method::PATCH, &own, normal.clone()).await,
+            podnest.as_owner(Method::PATCH, &own, normal).await,
+        ] {
+            assert!((400..500).contains(&status), "{status} {answer}");
+        }
+        for (operation, path) in [
+            ("POST /api-keys", json!({})),
+            ("PATCH /api-keys/{id}", json!({ "id": podnest.key_id })),
+        ] {
+            let body = if path == json!({}) { new(false) } else { json!({ "name": "x" }) };
+            let call = json!({ "operation": operation, "path": path, "body": body });
+            podnest.ai.fails("make_change", call).await;
+        }
+        let keys = api_keys::Entity::find().all(podnest.cx.db.read()).await.unwrap();
+        // The other one belongs to the test team.
+        assert_eq!(keys.len(), 2);
+        assert!(keys.iter().any(|key| key.id == podnest.key_id && key.for_ai));
+        assert_eq!(plans::Entity::find().all(podnest.cx.db.read()).await.unwrap(), []);
+    })
+    .await;
+}
+
+/// Whoever approves sees a new secret on request, and the AI that proposed the change never does.
+#[tokio::test]
+async fn a_hidden_value_in_a_plan_is_shown_to_the_person_only() {
+    both(|db| async move {
+        let podnest = Podnest::start(db).await;
+        podnest.new_project("Shop").await;
+        let environments = podnest.ai.ok("read", json!({ "operation": "GET /environments" })).await;
+        let environment = data(&environments)["items"][0]["id"].clone();
+        let service = json!({ "operation": "POST /services", "body": {
+            "environment_id": environment, "kind": "app", "name": "web",
+            "source": { "kind": "image", "repo": "nginx", "root_dir": "", "watch_paths": [] } } });
+        let made = podnest.ai.ok("make_change", service).await;
+        let service = podnest.id_after_approval(&made).await;
+        let variable = json!({
+            "operation": "POST /services/{id}/env-vars", "path": { "id": service },
+            "body": { "name": "NODE_OPTIONS", "value": "hunter2", "secret": true } });
+        let waiting = data(&podnest.ai.ok("make_change", variable).await);
+        let plan = waiting["plan_id"].as_str().expect("it waits").to_owned();
+
+        let read = json!({ "operation": "GET /plans/{id}", "path": { "id": plan } });
+        let text = podnest.ai.ok("read", read).await;
+        assert!(!text.contains("hunter2"), "{text}");
+        let path = format!("/plans/{plan}/reveal");
+        assert_eq!(podnest.directly(Method::POST, &path, Value::Null).await.0, 403);
+        let (status, shown) = podnest.as_owner(Method::POST, &path, Value::Null).await;
+        assert_eq!((status, &shown["values"]["value"]), (200, &json!("hunter2")), "{shown}");
     })
     .await;
 }

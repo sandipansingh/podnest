@@ -2,6 +2,7 @@
 @import '../design/tokens.css';
 @import '@fontsource-variable/inter-tight';
 @import '@fontsource-variable/jetbrains-mono';
+@import './ui/motion.css' layer(components);
 
 /* The names in design/tokens.css as classes: bg-panel, text-muted, border-line … */
 @theme inline {
@@ -9,6 +10,7 @@
   --color-transparent: transparent;
   --color-page: var(--page);
   --color-panel: var(--panel);
+  --color-raised: var(--raised);
   --color-selected: var(--selected);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
@@ -17,6 +19,12 @@
   --color-button: var(--button);
   --color-button-text: var(--button-text);
   --color-focus: var(--focus);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-warn: var(--warn);
+  --color-warn-text: var(--warn-text);
+  --color-go: var(--go);
+  --color-go-text: var(--go-text);
   --color-live: var(--live);
   --color-live-bg: var(--live-bg);
   --color-building: var(--building);
@@ -29,6 +37,57 @@
   --font-mono: 'JetBrains Mono Variable', var(--font-mono);
   --radius-sm: var(--radius-small);
   --radius-md: var(--radius);
+  --radius-lg: 12px;
+  --animate-flow: flow 900ms linear infinite;
+  --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 8px 24px -8px rgb(0 0 0 / 0.8);
+  --shadow-over: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 24px 80px -12px #000;
+
+  /* Dashes run along a line, in the direction of its arrow. */
+  @keyframes flow {
+    to {
+      stroke-dashoffset: -16;
+    }
+  }
+  /* The answer to a click, such as the check after copying. */
+  --animate-pop: pop 320ms cubic-bezier(0.3, 1.7, 0.5, 1);
+
+  @keyframes pop {
+    from {
+      transform: scale(0.3);
+    }
+  }
+  --ease-soft: var(--soft);
+  /* A message that comes in, such as what went wrong. */
+  --animate-rise: rise 200ms var(--soft);
+  /* `Loading…` shows only when it takes a moment, so that a quick answer does not flicker. */
+  --animate-late: appear 200ms ease-out 150ms backwards;
+  /* One ring around the dot of something that just went live. */
+  --animate-ring: ring 700ms var(--soft) both;
+
+  @keyframes ring {
+    from {
+      opacity: 0.7;
+    }
+    to {
+      opacity: 0;
+      transform: scale(4);
+    }
+  }
+  --animate-panel: panel 160ms ease-out;
+
+  @keyframes panel {
+    from {
+      opacity: 0;
+      transform: translateX(1rem);
+    }
+  }
+}
+
+/* The quiet ground of maps. */
+@utility bg-dots {
+  background-image: radial-gradient(#2c2c31 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-attachment: local;
 }
 
 @layer base {
@@ -37,10 +96,83 @@
     color: var(--text);
     font-size: 14px;
     line-height: 1.5;
+    letter-spacing: 0.004em;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button svg,
+  a svg {
+    flex-shrink: 0;
   }
 
   :focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
+  }
+}
+
+/*
+ * Browsers paint a field that they filled in themselves bright yellow or blue, with dark text, and
+ * let no page change that color. A shadow inside the field covers it. `:is` skips names that a
+ * browser does not know.
+ */
+input:is(
+  :autofill,
+  :-webkit-autofill-strong-password,
+  :-webkit-autofill-strong-password-viewable,
+  :-webkit-autofill-and-obscured
+) {
+  box-shadow: inset 0 0 0 100px var(--field, var(--page));
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+}
+
+/*
+ * iPhones zoom in when someone taps a field whose text is smaller than 16px. Not in a layer, so
+ * that no class on a field can make it smaller again.
+ */
+@media (any-pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/*
+ * A field in use gets no line around it, only a lighter ground. Not in a layer, so that no class can
+ * bring the line back. Buttons, links and tabs keep the line of `:focus-visible`.
+ */
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+select,
+textarea {
+  &:focus {
+    outline: none;
+    background-color: var(--raised);
+  }
+  &[aria-invalid='true'] {
+    border-color: var(--failed);
+  }
+}
+.dropdown-menu {
+  outline: none;
+}
+/* Chrome's clock looks like nothing else here. The time can be typed, and phones show their own. */
+input[type='time']::-webkit-calendar-picker-indicator {
+  display: none;
+}
+/* The field stays lighter while its menu is open. */
+div:has(> .dropdown-menu) > :is(select, input) {
+  background-color: var(--raised);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dropdown-menu {
+    animation: dropdown 140ms ease-out;
+  }
+  @keyframes dropdown {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
   }
 }

@@ -1,0 +1,95 @@
+import { expect, test } from 'vitest'
+import type { Server } from '../../api/schema'
+import {
+  addressOf,
+  canBuildFor,
+  commandFor,
+  editOf,
+  finds,
+  newServerOf,
+  stateOf,
+  workOf,
+} from './server'
+
+const server: Server = {
+  id: 'srv_1',
+  team_id: null,
+  name: 'Berlin',
+  kind: 'ssh',
+  host: '203.0.113.7',
+  port: 22,
+  username: 'root',
+  roles: ['run', 'build'],
+  builds_at_once: 1,
+  status: 'online',
+  last_seen_at: null,
+}
+
+test('each state has a word', () => {
+  expect(stateOf('online')).toEqual({ word: 'Online', look: 'live' })
+  expect(stateOf('ok').word).toBe('Online')
+  expect(stateOf('offline')).toEqual({ word: 'Offline', look: 'failed' })
+  expect(stateOf('waiting').word).toBe('Not checked')
+  expect(stateOf('offline', true).word).toBe('Checking')
+})
+
+test('the address shows the port only if it is unusual', () => {
+  expect(addressOf(server)).toBe('root@203.0.113.7')
+  expect(addressOf({ ...server, port: 2222, username: 'ubuntu' })).toBe('ubuntu@203.0.113.7:2222')
+  expect(addressOf({ ...server, host: '2001:db8::1', port: 2222 })).toBe('root@[2001:db8::1]:2222')
+  expect(addressOf({ ...server, host: null })).toBeUndefined()
+})
+
+test('empty fields of a new server are left to the server', () => {
+  const form = { name: 'Berlin', host: '203.0.113.7', port: '', username: '', private_key: '' }
+  expect(newServerOf(form, 'team_1')).toEqual({
+    team_id: 'team_1',
+    name: 'Berlin',
+    host: '203.0.113.7',
+    port: null,
+    username: null,
+    private_key: null,
+  })
+})
+
+test('a key ends with a new line, because trimming the form took it away', () => {
+  expect(newServerOf({ private_key: 'KEY' }, null).private_key).toBe('KEY\n')
+})
+
+test('only what changed is sent', () => {
+  const same = { name: 'Berlin', host: '203.0.113.7', port: '22', username: 'root' }
+  expect(editOf(server, same)).toBeUndefined()
+  expect(editOf(server, { ...same, port: '2222' })).toEqual({ port: 2222 })
+  expect(editOf(server, { ...same, builds_at_once: '1' })).toBeUndefined()
+  expect(editOf(server, { ...same, builds_at_once: '3' })).toEqual({ builds_at_once: 3 })
+  // Podnest's own server has only a name in the form.
+  expect(editOf({ ...server, host: null }, { name: 'Home' })).toEqual({ name: 'Home' })
+})
+
+test('the boxes for what a server does become its roles', () => {
+  const both = { name: 'Berlin', has_roles: '1', role_run: 'on', role_build: 'on' }
+  expect(editOf(server, both)).toBeUndefined()
+  expect(editOf({ ...server, roles: ['build', 'run'] }, both)).toBeUndefined()
+  expect(editOf(server, { ...both, role_run: undefined })).toEqual({ roles: ['build'] })
+  expect(workOf(server)).toBe('Runs and builds apps')
+  expect(workOf({ ...server, roles: ['build'] })).toBe('Builds apps')
+})
+
+test('an app is built on another server of its team', () => {
+  expect(canBuildFor(server, 'team_1', 'srv_local')).toBe(true)
+  expect(canBuildFor(server, 'team_1', 'srv_1')).toBe(false)
+  expect(canBuildFor({ ...server, team_id: 'team_2' }, 'team_1', 'srv_local')).toBe(false)
+  expect(canBuildFor({ ...server, roles: ['run'] }, 'team_1', 'srv_local')).toBe(false)
+  expect(canBuildFor({ ...server, kind: 'local' }, 'team_1', 'srv_2')).toBe(false)
+})
+
+test('the command keeps the key inside its quotes', () => {
+  expect(commandFor("ssh-ed25519 AAAA pod'nest\n")).toContain("echo 'ssh-ed25519 AAAA podnest' >>")
+})
+
+test('a server is found by its name or address', () => {
+  expect(finds(server, ' ber ')).toBe(true)
+  expect(finds(server, '113.7')).toBe(true)
+  expect(finds(server, '')).toBe(true)
+  expect(finds(server, 'paris')).toBe(false)
+})

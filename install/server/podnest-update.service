@@ -1,0 +1,12 @@
+[Unit]
+Description=Update Podnest, because the dashboard asked for it
+Documentation=https://github.com/sandipansingh/podnest
+Requires=docker.service
+After=docker.service podnest-recover.service
+# Otherwise systemd stops watching after 5 requests in 10 seconds, and the dashboard asks in vain from then on.
+StartLimitIntervalSec=10
+StartLimitBurst=50
+
+[Service]
+Type=oneshot
+ExecStart=/opt/podnest/podnest-admin requested-update

@@ -11,8 +11,7 @@ export function gitSource(written: string): SourceSpec {
 
   const web =
     /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+\/[^/\s]+)(?:\/tree\/([^/\s]+)(?:\/(\S+?))?)?\/?$/i
-  const ssh = /^git@github\.com:([^/\s]+\/[^/\s]+)$/i
-  const found = web.exec(text) ?? ssh.exec(text)
+  const found = web.exec(text)
   if (!found) return { kind: 'git', repo: text }
   const [, repo, branch, folder] = found
   return {
@@ -23,12 +22,19 @@ export function gitSource(written: string): SourceSpec {
   }
 }
 
+/** Whether only a deploy key opens it. A connection signs in on its own. */
+export function isOverSsh(source: SourceSpec | null | undefined): boolean {
+  if (source?.kind !== 'git' || source.connection_id) return false
+  return /^(ssh:\/\/|[^/:@\s]+@[^/:\s]+:)/.test(source.repo ?? '')
+}
+
 const withoutEnd = (repo: string) => repo.replace(/\.git$/, '')
 
 /** Where the code comes from, in a few words. */
 export function sourceName(source: SourceSpec | null | undefined): string {
   if (!source) return 'No code yet'
   if (source.kind === 'upload') return 'Uploaded from a computer'
+  if (source.kind === 'inline') return 'A pasted Dockerfile'
   return source.repo ?? 'No code yet'
 }
 

@@ -4,24 +4,32 @@
 //! be interrupted at any point and called again, so every change to a database is the same two
 //! steps: save it, then `apply`.
 
+pub(crate) mod download;
 mod jobs;
+mod place;
+mod port;
 pub mod tunnel;
 mod volume;
 
+pub(crate) use jobs::on;
+
 use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use anyhow::{Context, anyhow};
-use futures_util::{StreamExt, TryStreamExt, stream};
-use podnest_actions::areas::databases::{self as area, Settings, password_place};
-use podnest_core::{ContainerSpec, Error, OrInternal, Result, Secret, SecretBox};
+use futures_util::{StreamExt, stream};
+use podnest_actions::areas::{
+    databases::{self as area, Settings, password_place},
+    deploys::Hidden,
+};
+use podnest_core::{ContainerSpec, Error, OrInternal, Port, Result, Secret, SecretBox};
 use podnest_db::{
     Db,
-    entities::{databases, services, volumes},
-    kinds::{ServiceKind, VolumeKind},
+    entities::{certificates, databases, services, volumes},
+    kinds::ServiceKind,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     values::Sealed,
 };
@@ -35,12 +43,19 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use crate::host::{ContainerState, Host};
+use self::download::Image;
+use crate::host::{ContainerState, Host, logs::newest_lines};
 
 /// The service a container belongs to.
 const SERVICE: &str = "dev.podnest.service";
 /// What the container was made from. If it no longer fits, the container is replaced.
 const MADE_FROM: &str = "dev.podnest.made-from";
+
+/// The port that a container has open to the internet.
+const PUBLIC_PORT: &str = "dev.podnest.public-port";
+
+/// Whether that port uses TLS.
+const PUBLIC_TLS: &str = "dev.podnest.public-tls";
 
 /// Databases write their data to the disk before they stop, which can take a while.
 const GRACE: Duration = Duration::from_secs(60);
@@ -69,6 +84,8 @@ pub struct Databases {
     db: Db,
     secrets: Arc<SecretBox>,
     host: Arc<dyn Host>,
+    /// The server of `host`. A database that moved to another one is left alone.
+    server_id: Option<String>,
     /// How long a database may take until it answers.
     pub patience: Duration,
 }
@@ -78,6 +95,8 @@ struct Rows {
     service: services::Model,
     database: databases::Model,
     volume: volumes::Model,
+    /// Only while it is open to the internet with TLS.
+    certificate: Option<certificates::Model>,
     settings: Settings,
 }
 
@@ -107,7 +126,12 @@ impl Rows {
             (self.database.public_port, self.database.tls),
             (&limits.image, limits.memory_mb, limits.cpu_milli, restarted_at),
         );
-        Sha256::digest(format!("{parts:?}")).iter().map(|byte| format!("{byte:02x}")).collect()
+        let mut parts = format!("{parts:?}");
+        // Databases without any must not restart because of an update of Podnest.
+        if !limits.options.is_empty() {
+            parts.push_str(&format!("{:?}", limits.options));
+        }
+        Sha256::digest(parts).iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     /// Whether nothing needs to be done.
@@ -128,6 +152,15 @@ impl Rows {
         state.running && state.labels.get(MADE_FROM) == Some(&self.made_from())
     }
 
+    /// Whether the internet still reaches it in a way that nobody wants anymore. Also when it does not
+    /// run right now, because Docker keeps starting one that crashes.
+    fn is_too_open(&self, state: &ContainerState) -> bool {
+        let Some(port) = state.labels.get(PUBLIC_PORT) else { return false };
+        let wanted = self.database.public_port.map(|port| port.to_string());
+        let plain = state.labels.get(PUBLIC_TLS).is_none_or(|tls| tls != "true");
+        wanted.as_ref() != Some(port) || (self.database.tls && plain)
+    }
+
     /// Docker keeps trying to start it. Starting it from here would only throw its log away.
     fn keeps_crashing(&self, state: Option<&ContainerState>) -> bool {
         self.wanted() == Wanted::Running
@@ -141,7 +174,7 @@ impl Rows {
 
 impl Databases {
     pub fn new(db: Db, secrets: Arc<SecretBox>, host: Arc<dyn Host>) -> Self {
-        Self { db, secrets, host, patience: Duration::from_secs(180) }
+        Self { db, secrets, host, server_id: None, patience: Duration::from_secs(180) }
     }
 
     /// Makes Docker match what is saved about a database: starts, replaces, stops or removes its
@@ -150,6 +183,15 @@ impl Databases {
     /// Returns when the database answers. The error is written for the person who owns it.
     pub async fn apply(&self, service_id: &str) -> Result<()> {
         let _only_one = hold(service_id).await;
+        let now = self.rows(service_id).await?.service.server_id;
+        if self.server_id.as_ref().is_some_and(|server_id| *server_id != now) {
+            return Ok(());
+        }
+        self.apply_held(service_id).await
+    }
+
+    /// The same for whoever has `hold`. It does not ask on which server the database belongs.
+    pub(crate) async fn apply_held(&self, service_id: &str) -> Result<()> {
         let mut rows = self.rows(service_id).await?;
         let state = self.host.state(&rows.service.slug).await?;
         if let Some(state) = &state
@@ -161,10 +203,34 @@ impl Databases {
             )));
         }
         match (rows.wanted(), state) {
-            (Wanted::Gone, Some(state)) => self.remove(&state).await,
+            (Wanted::Gone, Some(state)) => match self.check_old(&rows, &state).await {
+                Ok(()) => self.remove(&state).await,
+                // It can still come back from the bin. Emptying the bin removes it.
+                Err(Error::Conflict { .. }) => self.host.stop(&state.id, GRACE).await,
+                Err(error) => Err(error),
+            },
             (Wanted::Stopped, Some(state)) => self.host.stop(&state.id, GRACE).await,
             (Wanted::Gone | Wanted::Stopped, None) => Ok(()),
             (Wanted::Running, state) => {
+                if let Some(old) = &state
+                    && !rows.is_current(old)
+                    && let Err(error) = self.check_old(&rows, old).await
+                {
+                    return self.keep(&rows, old, error).await;
+                }
+                // Such as after going back to a volume that knows only an older password. Nobody may use
+                // that one, so the change comes before the network.
+                let is_closed = match &state {
+                    Some(state) => !rows.is_current(state) && !rows.is_too_open(state),
+                    None => rows.volume.marker_id.is_some(),
+                };
+                let state = if rows.database.next_password_sealed.is_some() && is_closed {
+                    self.start_alone(service_id).await?;
+                    self.change_password(&mut rows).await?;
+                    self.host.state(&rows.service.slug).await?
+                } else {
+                    state
+                };
                 self.run(&mut rows, state).await?;
                 if rows.database.next_password_sealed.is_some() {
                     self.change_password(&mut rows).await?;
@@ -175,6 +241,91 @@ impl Databases {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// Downloads what it needs to run on this server.
+    pub(crate) async fn download(&self, service_id: &str) -> Result<()> {
+        let rows = self.rows(service_id).await?;
+        let (_, image) = Self::container(&rows, &self.open_rows(&rows)?)?;
+        download::image(&self.db, &*self.host, service_id, &image).await
+    }
+
+    /// Stops the database and removes its container, but not its data. The caller has `hold`.
+    pub(crate) async fn take_down(&self, service_id: &str) -> Result<()> {
+        let rows = self.rows(service_id).await?;
+        match self.host.state(&rows.service.slug).await? {
+            Some(state) if state.labels.get(SERVICE).is_some_and(|id| id == service_id) => {
+                self.check_old(&rows, &state).await?;
+                self.remove(&state).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Starts it again without a network, so that nobody changes its data any more. The container keeps
+    /// its name, so whatever happens, the next `apply` replaces it before anything else uses the
+    /// volume. The caller has `hold`.
+    pub(crate) async fn start_alone(&self, service_id: &str) -> Result<OpenDatabase> {
+        let rows = self.rows(service_id).await?;
+        let mut open = self.open_rows(&rows)?;
+        open.spec.tls = None;
+        let (mut spec, image) = Self::container(&rows, &open)?;
+        spec.offline = true;
+        spec.aliases.clear();
+        spec.ports.clear();
+        for label in [MADE_FROM, PUBLIC_PORT, PUBLIC_TLS] {
+            spec.labels.remove(label);
+        }
+        image.get(&*self.host).await?;
+        place::check_new(&*self.host, &*open.engine, &spec, &rows.volume.id).await?;
+        self.take_down(service_id).await?;
+        if let Some(marker) = &rows.volume.marker_id {
+            volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
+        }
+        image.start(&*self.host, &spec).await?;
+        let next = self.next(&rows, &open)?;
+        self.wait(&rows, &open, next.as_ref()).await?;
+        Ok(open)
+    }
+
+    pub(crate) async fn has_container(&self, service_id: &str) -> Result<bool> {
+        let slug = self.rows(service_id).await?.service.slug;
+        Ok(self.host.state(&slug).await?.is_some())
+    }
+
+    /// Whether it runs and answers, so that apps may have saved something in it.
+    pub(crate) async fn answers(&self, service_id: &str) -> Result<bool> {
+        let open = self.open(service_id).await?;
+        let Some(state) = self.host.state(&open.spec.name).await? else { return Ok(false) };
+        let ready = open.engine.ready(&open.spec);
+        Ok(state.running
+            && self.host.exec_with(&state.id, &ready).await.is_ok_and(|out| out.exit_code == 0))
+    }
+
+    /// Leaves a mark in the volume of a database that runs under this name, before it is used.
+    pub(crate) async fn mark(&self, open: &OpenDatabase, volume: &volumes::Model) -> Result<()> {
+        let spec = open.engine.container(&open.spec)?;
+        volume::mark(&self.db, &*self.host, &spec, volume).await?;
+        Ok(())
+    }
+
+    /// Fails if a new database that runs under this name keeps its data outside of its volume.
+    pub(crate) async fn check_place(&self, open: &OpenDatabase) -> Result<()> {
+        match place::check_old(&*self.host, &*open.engine, &open.spec.name).await {
+            Err(Error::Conflict { .. }) => Err(Error::conflict(
+                "The new image keeps its data in another folder than the new version, so the data \
+                 would be lost. Choose an image that is made for that version.",
+            )),
+            checked => checked,
+        }
+    }
+
+    /// Stops a container of a database and waits until its data is on the disk.
+    pub(crate) async fn stop_and_remove(&self, name: &str) -> Result<()> {
+        match self.host.state(name).await? {
+            Some(state) => self.remove(&state).await,
+            None => Ok(()),
         }
     }
 
@@ -213,7 +364,16 @@ impl Databases {
 
     async fn repair_one(&self, state: Option<&ContainerState>, id: &str) -> Result<bool> {
         let rows = self.rows(id).await?;
-        if rows.fits(state) || rows.keeps_crashing(state) {
+        let must_close = state.is_some_and(|state| rows.is_too_open(state));
+        let wait = rows.keeps_crashing(state) || (download::failed_lately(id) && !must_close);
+        if rows.fits(state) || wait || moving().contains(id) {
+            return Ok(false);
+        }
+        // Its container is all that holds the data, see `apply_held`.
+        if let (Wanted::Gone, Some(state)) = (rows.wanted(), state)
+            && !state.running
+            && matches!(self.check_old(&rows, state).await, Err(Error::Conflict { .. }))
+        {
             return Ok(false);
         }
         self.apply(id).await?;
@@ -236,25 +396,31 @@ impl Databases {
             .one(db)
             .await?
             .ok_or_else(missing)?;
-        let volume = volumes::Entity::find()
-            .filter(volumes::Column::ServiceId.eq(service_id))
-            .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
-            .one(db)
-            .await?
-            .with_context(|| format!("the database {service_id} has no volume"))?;
+        let volume = area::volume_in_use(db, &service).await?;
+        let certificate = match database.tls {
+            true => {
+                let row = area::certificate(db, service_id).await?;
+                Some(row.with_context(|| format!("the database {service_id} has no certificate"))?)
+            }
+            false => None,
+        };
         let settings = Settings::read(&service)?;
-        Ok(Rows { service, database, volume, settings })
+        Ok(Rows { service, database, volume, certificate, settings })
     }
 
     fn open_rows(&self, rows: &Rows) -> Result<OpenDatabase> {
-        let Rows { service, database, volume, settings: _ } = rows;
+        let Rows { service, database, volume, certificate, settings: _ } = rows;
         let engine = podnest_integrations::open::<dyn DatabaseEngine>(
             &database.engine,
             ProviderSettings::new(),
         )?;
         let place = password_place(&database.id);
         let password = self.unseal(database.password_sealed.as_ref(), &place)?;
-        let spec = area::spec(service, database, &volume.id, password)?;
+        let tls = certificate
+            .as_ref()
+            .map(|row| area::open_certificate(&self.secrets, row))
+            .transpose()?;
+        let spec = area::spec(service, database, &volume.id, password, tls)?;
         Ok(OpenDatabase { engine, spec })
     }
 
@@ -264,47 +430,106 @@ impl Databases {
         Ok(Secret::from(String::from_utf8(plain).internal()?))
     }
 
-    fn container(rows: &Rows, open: &OpenDatabase) -> Result<ContainerSpec> {
+    fn container(rows: &Rows, open: &OpenDatabase) -> Result<(ContainerSpec, Image)> {
         let mut spec = open.engine.container(&open.spec)?;
-        if let Some(image) = &rows.settings.limits.image {
-            spec.image.clone_from(image);
-        }
+        let image = Image::set(&mut spec, &rows.service.id, rows.settings.limits.image.clone());
         spec.labels.extend(BTreeMap::from([
             (SERVICE.to_owned(), rows.service.id.clone()),
             (MADE_FROM.to_owned(), rows.made_from()),
         ]));
-        Ok(spec)
+        if let Some(public) = rows.database.public_port {
+            let server = u16::try_from(public).internal()?;
+            let container = match open.spec.tls {
+                Some(_) => open.engine.tls_port(),
+                None => open.engine.port(),
+            };
+            spec.ports.push(Port { container, server, ..Port::default() });
+            spec.labels.insert(PUBLIC_PORT.to_owned(), server.to_string());
+            spec.labels.insert(PUBLIC_TLS.to_owned(), open.spec.tls.is_some().to_string());
+        }
+        Ok((spec, image))
     }
 
     /// Makes sure that the right container runs, and waits until the database answers.
     async fn run(&self, rows: &mut Rows, state: Option<ContainerState>) -> Result<()> {
         let open = self.open_rows(rows)?;
-        let spec = Self::container(rows, &open)?;
+        let (spec, image) = Self::container(rows, &open)?;
         let current = state.as_ref().is_some_and(|state| rows.is_current(state));
         if !current {
+            // Again, because a new password only counts from here on.
+            if let Some(old) = &state
+                && let Err(error) = self.check_old(rows, old).await
+            {
+                return self.keep(rows, old, error).await;
+            }
+            // Closing comes first and cannot fail because of the new container, such as when its image
+            // is missing. The database does not run then, because it would still be open.
+            let state = match state {
+                Some(state) if rows.is_too_open(&state) => {
+                    self.remove(&state).await?;
+                    None
+                }
+                state => state,
+            };
             // Two containers must never use the same data, so the old one goes first. Everything
             // that can fail before that is done while it still runs.
+            download::image(&self.db, &*self.host, &rows.service.id, &image).await?;
             crate::network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
+            place::check_new(&*self.host, &*open.engine, &spec, &rows.volume.id).await?;
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
             }
+            port::check(&*self.host, &spec, state.as_ref()).await?;
             if let Some(state) = &state {
                 self.remove(state).await?;
             }
-            self.host.start(&spec).await?;
+            image.start(&*self.host, &spec).await?;
         }
-        let next = match &rows.database.next_password_sealed {
-            Some(next) => {
-                let password = self.unseal(Some(next), &password_place(&rows.database.id))?;
-                Some(DbSpec { password, ..open.spec.clone() })
-            }
-            None => None,
-        };
-        self.wait(&open, next.as_ref()).await?;
+        let next = self.next(rows, &open)?;
+        self.wait(rows, &open, next.as_ref()).await?;
         if rows.volume.marker_id.is_none() {
             rows.volume = volume::mark(&self.db, &*self.host, &spec, &rows.volume).await?;
         }
+        if !current {
+            image.forget_others(&*self.host, &rows.service.id).await;
+        }
         Ok(())
+    }
+
+    /// The same with the next password, if there is one.
+    fn next(&self, rows: &Rows, open: &OpenDatabase) -> Result<Option<DbSpec>> {
+        let Some(next) = &rows.database.next_password_sealed else { return Ok(None) };
+        let password = self.unseal(Some(next), &password_place(&rows.database.id))?;
+        Ok(Some(DbSpec { password, ..open.spec.clone() }))
+    }
+
+    /// Fails if the data would go away together with this container.
+    async fn check_old(&self, rows: &Rows, state: &ContainerState) -> Result<()> {
+        let engine = podnest_integrations::open::<dyn DatabaseEngine>(
+            &rows.database.engine,
+            ProviderSettings::new(),
+        )?;
+        place::check_old(&*self.host, &*engine, &state.id).await
+    }
+
+    /// Leaves a container as it is, because its data would be lost without it. It runs, so that a
+    /// person can back it up, unless the internet could reach it in a way that nobody wants.
+    async fn keep(&self, rows: &Rows, state: &ContainerState, why: Error) -> Result<()> {
+        if rows.is_too_open(state) {
+            self.host.stop(&state.id, GRACE).await?;
+            return Err(Error::conflict(format!(
+                "{} It is stopped now, because the internet could still reach it in the old way. \
+                 To make the backup, set its public access as it was before.",
+                why.public_message()
+            )));
+        }
+        if !state.running {
+            self.host.restart(&state.id, GRACE).await?;
+            self.wait(rows, &self.open_rows(rows)?, None).await?;
+        }
+        // It was only stopped, and nothing else was asked for.
+        let same = state.labels.get(MADE_FROM) == Some(&rows.made_from());
+        if same { Ok(()) } else { Err(why) }
     }
 
     async fn remove(&self, state: &ContainerState) -> Result<()> {
@@ -316,8 +541,10 @@ impl Databases {
 
     /// `next` has the next password, if there is one. After an interrupted change, the database may
     /// already know only that one, and some databases need a password to say that they are ready.
-    async fn wait(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> Result<()> {
+    async fn wait(&self, rows: &Rows, open: &OpenDatabase, next: Option<&DbSpec>) -> Result<()> {
         let start = Instant::now();
+        // It also counts restarts that were wanted, such as those after a restored backup.
+        let mut before = None;
         let ready: Vec<_> = [Some(&open.spec), next]
             .into_iter()
             .flatten()
@@ -326,15 +553,16 @@ impl Databases {
         loop {
             let state = self.host.state(&open.spec.name).await?;
             let state = state.ok_or_else(|| Error::conflict("The database was removed."))?;
+            let before = *before.get_or_insert(state.restarts);
             // It may stop between the two questions, so an error here only means "not yet".
             for ready in ready.iter().filter(|_| state.running) {
-                if self.host.exec(&state.id, ready).await.is_ok_and(|out| out.exit_code == 0) {
+                if self.host.exec_with(&state.id, ready).await.is_ok_and(|out| out.exit_code == 0) {
                     return Ok(());
                 }
             }
             let why = if state.out_of_memory {
                 "It ran out of memory. Give it a higher memory limit."
-            } else if state.restarts >= MOST_CRASHES {
+            } else if state.restarts.saturating_sub(before) >= MOST_CRASHES {
                 "It keeps stopping by itself."
             } else if start.elapsed() >= self.patience {
                 "It takes too long to answer."
@@ -342,26 +570,20 @@ impl Databases {
                 sleep(ASK_EVERY).await;
                 continue;
             };
-            let lines = self.last_lines(open, next).await;
+            let lines = self.last_lines(rows).await?;
             return Err(Error::conflict(format!("The database does not start. {why}{lines}")));
         }
     }
 
     /// The end of the database's log, without its password.
-    async fn last_lines(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> String {
-        let lines = async {
-            let lines = self.host.logs(&open.spec.name, 0, false).await?;
-            lines.map_ok(|line| line.text).try_collect::<Vec<_>>().await
-        };
-        let lines = lines.await.unwrap_or_default();
-        let last = &lines[lines.len().saturating_sub(10)..];
+    async fn last_lines(&self, rows: &Rows) -> Result<String> {
+        let last = newest_lines(&*self.host, &rows.service.slug, 10).await;
         if last.is_empty() {
-            return String::new();
+            return Ok(String::new());
         }
-        let secrets: Vec<_> =
-            [Some(&open.spec), next].into_iter().flatten().map(|db| &db.password).collect();
-        let text = without(&last.join("\n"), &secrets);
-        format!(" Its last log lines:\n{text}")
+        let hidden = Hidden::new(area::in_logs(&self.secrets, &rows.service, &rows.database)?);
+        let text: Vec<_> = last.iter().map(|line| hidden.hide(&line.text)).collect();
+        Ok(format!(" Its last log lines:\n{}", text.join("\n")))
     }
 
     /// Gives the running database its next password and saves that it has it.
@@ -373,12 +595,12 @@ impl Databases {
         let next = self.unseal(sealed.as_ref(), &place)?;
 
         let command = open.engine.set_password(&open.spec, &next);
-        let first = self.host.exec(&open.spec.name, &command).await?;
+        let first = self.host.exec_with(&open.spec.name, &command).await?;
         if first.exit_code != 0 {
             // If engine was killed right after this step, the database has the new one already.
             let old = std::mem::replace(&mut open.spec.password, next.clone());
             let command = open.engine.set_password(&open.spec, &next);
-            let second = self.host.exec(&open.spec.name, &command).await?;
+            let second = self.host.exec_with(&open.spec.name, &command).await?;
             if second.exit_code != 0 {
                 let reason = without(&String::from_utf8_lossy(&first.err), &[&old, &next]);
                 return Err(Error::conflict(format!(
@@ -423,6 +645,32 @@ fn without(text: &str, secrets: &[&Secret]) -> String {
 /// `apply` for the same database meanwhile: it would wait forever.
 pub async fn hold(service_id: &str) -> OwnedMutexGuard<()> {
     lock_of(service_id).lock_owned().await
+}
+
+/// The databases that are on their way to another server.
+fn moving() -> MutexGuard<'static, HashSet<String>> {
+    static MOVING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+    MOVING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The same as `hold`, for a move. That can take hours, so the repair does not wait for it.
+pub(crate) struct Moving {
+    id: String,
+    _held: OwnedMutexGuard<()>,
+}
+
+impl Moving {
+    pub async fn new(service_id: &str) -> Self {
+        let _held = hold(service_id).await;
+        moving().insert(service_id.to_owned());
+        Self { id: service_id.to_owned(), _held }
+    }
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        moving().remove(&self.id);
+    }
 }
 
 /// Two changes to one database never overlap, no matter who asks for them.

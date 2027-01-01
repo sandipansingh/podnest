@@ -4,10 +4,10 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret};
 use reqwest::{Method, RequestBuilder};
 use serde::{Deserialize, de::IgnoredAny};
-use serde_json::json;
+use serde_json::{Value, json};
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     http::{Http, join},
@@ -18,12 +18,13 @@ inventory::submit! {
     Provider::<dyn DnsProvider> {
         id: "cloudflare",
         name: "Cloudflare",
-        label: Label::Experimental,
+        label: Label::Stable,
         fields: &[Field::secret(
             "api_token",
             "API token",
-            "Create one at dash.cloudflare.com under My Profile, API Tokens, with the template \
-             \"Edit zone DNS\".",
+            "Create one at dash.cloudflare.com under My Profile, API Tokens. Choose a custom \
+             token with these permissions: Zone, Zone: Read. Zone, DNS: Edit. Allow it only for \
+             this domain.",
         )],
         open: |settings| {
             Ok(Box::new(Cloudflare::new(settings, "https://api.cloudflare.com/client/v4")?))
@@ -115,6 +116,17 @@ fn is_same(found: &RecordAnswer, record: &Record) -> bool {
     }
 }
 
+/// What Cloudflare is told about a record.
+fn body(record: &Record) -> Value {
+    json!({
+        "type": record.kind.as_str(),
+        "name": record.name,
+        "content": content(record),
+        // 1 means automatic.
+        "ttl": record.ttl_seconds.unwrap_or(1),
+    })
+}
+
 #[async_trait]
 impl DnsProvider for Cloudflare {
     async fn zones(&self) -> Result<Vec<Zone>> {
@@ -132,23 +144,35 @@ impl DnsProvider for Cloudflare {
         Ok(zones)
     }
 
-    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
-        let mut existing = self.existing(zone, record).await?;
-        let same = existing.iter().position(|found| is_same(found, record));
-        // 1 means automatic.
-        let body = json!({
-            "type": record.kind.as_str(),
-            "name": record.name,
-            "content": content(record),
-            "ttl": record.ttl_seconds.unwrap_or(1),
-        });
-        let records = ["zones", &zone.id, "dns_records"];
-        if record.kind == RecordKind::Txt {
-            if same.is_none() {
-                self.change(self.request(Method::POST, &records)?.json(&body)).await?;
-            }
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        for record in Record::leading(name) {
+            let found = self.existing(zone, &record).await?;
+            all.extend(found.iter().map(|one| describe(record.kind.as_str(), name, &one.content)));
+        }
+        Ok(all)
+    }
+
+    async fn has(&self, zone: &Zone, record: &Record) -> Result<bool> {
+        Ok(self.existing(zone, record).await?.iter().any(|found| is_same(found, record)))
+    }
+
+    async fn add(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if self.has(zone, record).await? {
             return Ok(());
         }
+        let request = self.request(Method::POST, &["zones", &zone.id, "dns_records"])?;
+        self.change(request.json(&body(record))).await
+    }
+
+    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if record.kind == RecordKind::Txt {
+            return self.add(zone, record).await;
+        }
+        let mut existing = self.existing(zone, record).await?;
+        let same = existing.iter().position(|found| is_same(found, record));
+        let body = body(record);
+        let records = ["zones", &zone.id, "dns_records"];
         // The new value is there before an old one goes, so the name always leads somewhere.
         if let Some(same) = same {
             existing.remove(same);
@@ -328,5 +352,30 @@ mod tests {
         let error = cloudflare(&server).zones().await.unwrap_err();
         assert!(error.public_message().contains("Cloudflare"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = MockServer::start().await;
+        existing(&server, "A", json!([{ "id": "r1", "content": "1.1.1.1" }])).await;
+        existing(&server, "AAAA", json!([])).await;
+        existing(&server, "CNAME", json!([{ "id": "r2", "content": "a.test" }])).await;
+        let found = cloudflare(&server).found_at(&zone(), "x.example.com").await.unwrap();
+        assert_eq!(found, ["A x.example.com 1.1.1.1", "CNAME x.example.com a.test"]);
+        assert!(changes(&server).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_added_address_leaves_the_others_alone() {
+        let server = MockServer::start().await;
+        existing(&server, "A", json!([{ "id": "r1", "content": "1.1.1.1" }])).await;
+        accept_changes(&server).await;
+        let (old, new) = (record(RecordKind::A, "1.1.1.1"), record(RecordKind::A, "2.2.2.2"));
+        assert!(cloudflare(&server).has(&zone(), &old).await.unwrap());
+        cloudflare(&server).add(&zone(), &old).await.unwrap();
+        cloudflare(&server).add(&zone(), &new).await.unwrap();
+        let changes = changes(&server).await;
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert_eq!((&*changes[0].0, &changes[0].2["content"]), ("POST", &json!("2.2.2.2")));
     }
 }

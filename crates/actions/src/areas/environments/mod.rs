@@ -16,7 +16,10 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::projects::{move_services, same_time, services_in},
+    areas::{
+        projects::{move_services, same_time, services_in},
+        teams::limits,
+    },
     register_action,
 };
 
@@ -171,6 +174,7 @@ impl Action for DeleteEnvironment {
     const NAME: &'static str = "environments.delete";
     const PERMISSION: &'static str = "environments.delete";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -233,7 +237,9 @@ impl Action for RestoreEnvironment {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(cx, tx, &self.id, None, DeleteEnvironment::NAME).await
+        let done = move_to(cx, tx, &self.id, None, DeleteEnvironment::NAME).await?;
+        limits::hold(tx, &self.id, None).await?;
+        Ok(done)
     }
 }
 
@@ -254,7 +260,7 @@ async fn move_to(
     Ok((Ref { id: id.to_owned() }, undo))
 }
 
-async fn describe(tx: &WriteTx, place: &Place) -> Result<Value> {
+pub(crate) async fn describe(tx: &WriteTx, place: &Place) -> Result<Value> {
     let services = services::Entity::find()
         .filter(services::Column::EnvironmentId.eq(&*place.environment.id))
         .filter(same_time(services::Column::DeletedAt, place.environment.deleted_at))
@@ -265,7 +271,12 @@ async fn describe(tx: &WriteTx, place: &Place) -> Result<Value> {
 }
 
 /// Checks the name. Capitals do not make it different, because people would mix them up.
-async fn free_name(tx: &WriteTx, project_id: &str, name: &str, own_id: &str) -> Result<String> {
+pub(crate) async fn free_name(
+    tx: &WriteTx,
+    project_id: &str,
+    name: &str,
+    own_id: &str,
+) -> Result<String> {
     let name = clean_name(name)?;
     let others = environments::Entity::find()
         .filter(environments::Column::ProjectId.eq(project_id))

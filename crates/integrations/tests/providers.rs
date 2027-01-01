@@ -57,6 +57,8 @@ fn every_kind_has_its_example() {
         (Kind::BackupStores, "local"),
         (Kind::Clouds, "hetzner"),
         (Kind::SignIn, "oidc"),
+        (Kind::Registries, "plain"),
+        (Kind::Ai, "compatible"),
     ] {
         assert!(found.contains(&example), "{example:?} is missing");
     }
@@ -67,7 +69,7 @@ fn a_provider_is_described_as_json() {
     let info = all().into_iter().find(|info| info.id == "cloudflare").unwrap();
     let json = serde_json::to_value(info).unwrap();
     assert_eq!(json["kind"], "dns");
-    assert_eq!(json["label"], "experimental");
+    assert_eq!(json["label"], "stable");
     assert_eq!(json["fields"][0]["id"], "api_token");
     assert_eq!(json["fields"][0]["secret"], true);
     assert_eq!(json["fields"][0]["required"], true);

@@ -1,0 +1,67 @@
+import type { Deploy, Preview, Service, SourceSpec } from '../../api/schema'
+import { type Look, statusOf } from '../deploys/words'
+
+/** The same as `MOST_OPEN` on the server. */
+export const MOST = 10
+
+/**
+ * Whether a Git host can tell Podnest about pull requests of this code. A public repo on GitHub needs
+ * no connection of its own, because any GitHub connection of the team hears about it.
+ */
+export const canHear = (source: SourceSpec | null | undefined) =>
+  source?.kind === 'github' || (source?.kind === 'git' && Boolean(source.connection_id))
+
+/** `newest` is the newest deploy of the copy. */
+export function stateOf(preview: Preview, newest?: Deploy): { word: string; look: Look } {
+  if (preview.needs_approval) return { word: 'Needs approval', look: 'building' }
+  if (preview.data?.state === 'waiting') return { word: 'Copying data', look: 'building' }
+  if (preview.data?.state === 'failed') return { word: 'No data', look: 'failed' }
+  return newest ? statusOf(newest) : { word: 'Waiting', look: 'asleep' }
+}
+
+/** Whether it belongs to a branch without a pull request. */
+export const isBranch = ({ pull_request }: Preview) => typeof pull_request !== 'number'
+
+/** What a person calls it. */
+export const nameOf = (preview: Preview) =>
+  isBranch(preview) ? `branch ${preview.branch}` : `pull request ${preview.pull_request}`
+
+/** The branch names of a form, one in each line. */
+export const linesOf = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+const HIDEABLE = ['postgres', 'mysql', 'mariadb']
+
+/** The databases of a project whose data the previews of this app can get. */
+export const sourcesFor = (app: Service, services: Service[]) =>
+  services.filter(
+    ({ kind, database, server_id, environment_id }) =>
+      kind === 'database' &&
+      HIDEABLE.includes(database?.engine ?? '') &&
+      server_id === app.server_id &&
+      environment_id === app.environment_id,
+  )
+
+/** Whose change it is. The names come from the Git host, and not every host gives them. */
+export function originOf({ author, from_fork, from_repo }: Preview): string {
+  const by = author ? `By ${author}` : undefined
+  const from = from_fork ? `from ${from_repo ?? 'another repository'}` : undefined
+  const text = [by, from].filter(Boolean).join(', ')
+  return text && text[0]!.toUpperCase() + text.slice(1)
+}
+
+/** What a person calls the original of a preview. */
+export const thingOf = ({ kind }: Service) => (kind === 'compose' ? 'project' : 'app')
+
+/** Why previews can change live data although they are copies. */
+export const liveData = ({ kind }: Service) =>
+  kind === 'compose'
+    ? 'Databases in the file start empty. But if an env var holds the address of a database elsewhere, a preview can change its live data.'
+    : 'This can change live data, because a preview gets the same database address.'
+
+/** Where a preview answers. A Compose project can have several pages. */
+export const urlsOf = ({ url, pages }: Preview) =>
+  pages.length > 0 ? pages.map((page) => page.url) : url ? [url] : []

@@ -6,7 +6,7 @@ use podnest_core::{OrInternal, Result, Secret};
 use podnest_db::WriteTx;
 use serde_json::Value;
 
-use crate::{Action, Change, Cx, Risk, Target, Undo};
+use crate::{Action, Change, Cx, Feature, Risk, Target, Undo};
 
 /// One registered action. `register_action!` makes it.
 #[derive(Clone, Copy)]
@@ -14,12 +14,20 @@ pub struct Entry {
     pub name: &'static str,
     pub permission: &'static str,
     pub risk: Risk,
+    /// Whether the setting `mcp.allowed_actions` may name it.
+    pub ai_may_be_allowed: bool,
     parse: fn(Value) -> Result<Box<dyn AnyAction>>,
 }
 
 impl Entry {
     pub const fn of<A: Action>() -> Self {
-        Self { name: A::NAME, permission: A::PERMISSION, risk: A::RISK, parse: parse::<A> }
+        Self {
+            name: A::NAME,
+            permission: A::PERMISSION,
+            risk: A::RISK,
+            ai_may_be_allowed: A::AI_MAY_BE_ALLOWED,
+            parse: parse::<A>,
+        }
     }
 }
 
@@ -77,6 +85,7 @@ pub(crate) trait AnyAction: Send + Sync {
     fn args(&self) -> Result<Value>;
     async fn find_target(&self, tx: &WriteTx) -> Result<Target>;
     async fn find_needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>>;
+    async fn find_features(&self, tx: &WriteTx) -> Result<Vec<Feature>>;
     async fn show(&self, tx: &WriteTx) -> Result<Change>;
     fn hidden_values(&self) -> Vec<(&'static str, Secret)>;
     fn actual_risk(&self) -> Risk;
@@ -99,6 +108,10 @@ impl<A: Action> AnyAction for A {
 
     async fn find_needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         self.needs(tx).await
+    }
+
+    async fn find_features(&self, tx: &WriteTx) -> Result<Vec<Feature>> {
+        self.needs_feature(tx).await
     }
 
     async fn show(&self, tx: &WriteTx) -> Result<Change> {

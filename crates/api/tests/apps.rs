@@ -84,6 +84,39 @@ async fn secret_values_never_come_back() {
 }
 
 #[tokio::test]
+async fn a_value_can_stay_in_a_secret_store() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let (_, id) = app(&web, &owner, &team).await;
+        let connection = json!({
+            "team_id": team.id, "kind": "secrets", "provider": "vault", "name": "Safe",
+            "settings": { "url": "https://vault.example.com", "token": "hunter2" },
+        });
+        let connection = web.call(&owner, "POST /connections", connection).await.is(200);
+        let path = format!("/services/{id}/env-vars");
+        let store = json!({ "connection_id": connection["id"], "path": "shop/live#KEY" });
+        let new = json!({ "name": "KEY", "store": store });
+        let made = web.call(&owner, &format!("POST {path}"), new).await.is(200);
+        let one = format!("{path}/{}", made["id"].as_str().unwrap());
+        let read = async || web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
+        let var = read().await;
+        assert_eq!((&var["store"], &var["secret"]), (&store, &json!(true)));
+        assert_eq!(var["value"], Value::Null);
+
+        let change = json!({ "value": "typed" });
+        web.call(&owner, &format!("PATCH {one}"), change).await.is(200);
+        assert_eq!(read().await.get("store"), None);
+        web.call(&owner, &format!("PATCH {one}"), json!({ "store": store })).await.is(200);
+        assert_eq!(read().await["store"], store);
+
+        let neither = web.call(&owner, &format!("POST {path}"), json!({ "name": "X" })).await;
+        neither.fails(400, "invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn another_team_sees_none_of_it() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
@@ -108,9 +141,15 @@ async fn another_team_sees_none_of_it() {
             (format!("GET /deploys/{deploy}"), Value::Null),
             (format!("POST /deploys/{deploy}/cancel"), Value::Null),
             (format!("POST /deploys/{deploy}/rollback"), json!({})),
+            (format!("POST /deploys/{deploy}/rollback"), json!({ "with_database": true })),
         ] {
             web.call(&stranger, &line, body).await.fails(404, "not_found");
         }
+        // Its own team is told why it cannot go back yet.
+        let line = format!("POST /deploys/{deploy}/rollback");
+        let back = web.call(&owner, &line, json!({ "with_database": true })).await;
+        let message = back.fails(409, "conflict");
+        assert!(message.contains("was ready"), "{message}");
     })
     .await;
 }

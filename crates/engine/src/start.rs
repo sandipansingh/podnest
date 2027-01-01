@@ -8,10 +8,7 @@ use std::{
     io::ErrorKind,
     os::unix::fs::PermissionsExt,
     path::Path as FilePath,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 
@@ -26,6 +23,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, future::BoxFuture};
+use podnest_actions::areas::system::OwnDomains;
 use podnest_core::{Config, Error, LogLine, Result, SystemClock};
 use podnest_db::{Db, entities::servers, queue, sea_orm::EntityTrait};
 use serde::Deserialize;
@@ -35,9 +33,12 @@ use tokio::{
     sync::Notify,
     time::{Instant, sleep, timeout},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{databases::tunnel, host::Host};
+use crate::{
+    backups::download, compose, databases::tunnel, deploy::SERVICE, host::Host, inspect,
+    monitoring::Hosts, swarm,
+};
 
 /// A lost wake-up delays a job by this much at most.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -45,6 +46,8 @@ const RECOVER_EVERY: Duration = Duration::from_secs(10);
 const RETRY_DATABASE: Duration = Duration::from_secs(2);
 /// Somebody waits for the answer, so a Docker that hangs counts as unreachable.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Docker kills engine 10 seconds after it asked it to stop.
+const TERMINALS_END_WITHIN: Duration = Duration::from_secs(8);
 
 /// Looks for waiting jobs and starts them. Interrupted ones were already put back. It must not wait for a job to finish, because only one
 /// look runs at a time. It is called once the database is open, then every 3 seconds and right
@@ -53,15 +56,28 @@ pub type Look = Arc<dyn Fn(Db) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
 struct Engine {
     host: Arc<dyn Host>,
+    servers: Arc<dyn Hosts>,
     wake: Notify,
-    database: AtomicBool,
+    /// Empty until it opens.
+    database: Arc<OnceLock<Db>>,
+    /// Why the database does not open, if a person can do something about it.
+    problem: Mutex<Option<String>>,
     stop: CancellationToken,
 }
 
+impl Engine {
+    fn problem(&self) -> MutexGuard<'_, Option<String>> {
+        self.problem.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// `host` is the server Podnest runs on, and `servers` finds all of them by ID.
+///
 /// Runs until `stop` is canceled. Fails only if the socket cannot be opened.
 pub async fn run(
     config: &Config,
     host: Arc<dyn Host>,
+    servers: Arc<dyn Hosts>,
     look: Look,
     stop: CancellationToken,
 ) -> Result<()> {
@@ -69,29 +85,50 @@ pub async fn run(
     let listener = listen(socket)
         .await
         .with_context(|| format!("could not open the socket {}", socket.display()))?;
-    let tunnels = tunnel::routes(host.clone(), stop.clone());
+    let tunnels = tunnel::routes(servers.clone(), stop.clone());
+    let addresses = crate::tunnel::addresses::routes(servers.clone());
+    let compose = compose::routes(servers.clone());
+    let swarm = swarm::routes(servers.clone(), stop.clone());
+    let downloads = download::routes(servers.clone(), stop.clone());
+    let (database, terminals) = (Arc::new(OnceLock::new()), TaskTracker::new());
+    let inspect =
+        inspect::routes(servers.clone(), database.clone(), terminals.clone(), stop.clone());
     let engine = Arc::new(Engine {
         host,
+        servers,
         wake: Notify::new(),
-        database: AtomicBool::new(false),
+        database,
+        problem: Mutex::default(),
         stop: stop.clone(),
     });
     let app = Router::new()
         .route("/health", get(health))
-        .route("/containers/{id}/logs", get(logs))
+        .route("/servers/{server}/containers/{id}/logs", get(logs))
+        .route("/own-names", get(own_names))
         .route("/wake", post(wake))
         .with_state(engine.clone())
-        .merge(tunnels);
+        .merge(tunnels)
+        .merge(addresses)
+        .merge(compose)
+        .merge(swarm)
+        .merge(inspect)
+        .merge(downloads);
 
     tracing::info!("engine listens on {}", socket.display());
     let jobs = async {
         tokio::select! {
             () = stop.cancelled() => {}
             () = look_for_jobs(&engine, &config.database_url, look) => {}
+            () = inspect::end_lost_shells(&*engine.host) => {}
         }
     };
     let serve = axum::serve(listener, app).with_graceful_shutdown(stop.clone().cancelled_owned());
     let (served, ()) = tokio::join!(serve.into_future(), jobs);
+    // Otherwise the shells in open terminals would go on without engine.
+    terminals.close();
+    if timeout(TERMINALS_END_WITHIN, terminals.wait()).await.is_err() {
+        tracing::warn!("some terminals did not end in time");
+    }
     std::fs::remove_file(socket).ok();
     Ok(served?)
 }
@@ -119,6 +156,8 @@ async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
         match open(database_url).await {
             Ok(db) => break db,
             Err(error) => {
+                *engine.problem() =
+                    matches!(error, Error::Conflict { .. }).then(|| error.public_message());
                 // The same reason is logged once, not every two seconds.
                 let reason = error.to_string();
                 if reason != said {
@@ -129,7 +168,7 @@ async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
         }
         sleep(RETRY_DATABASE).await;
     };
-    engine.database.store(true, Ordering::Relaxed);
+    engine.database.set(db.clone()).ok();
     let mut recovered: Option<Instant> = None;
     loop {
         if recovered.is_none_or(|last| last.elapsed() >= RECOVER_EVERY) {
@@ -166,6 +205,14 @@ async fn recover(db: &Db) -> Result<()> {
     Ok(())
 }
 
+/// `GET /own-names?dashboard=&apps=`. `web` has checked them and who asks.
+async fn own_names(
+    State(engine): State<Arc<Engine>>,
+    Query(names): Query<OwnDomains>,
+) -> Result<Response, inspect::Refusal> {
+    Ok(Json(engine.servers.own_names(&names).await?).into_response())
+}
+
 /// 200 when engine can do its work. A full disk is still 200, because only builds wait for it.
 async fn health(State(engine): State<Arc<Engine>>) -> Response {
     let disk = timeout(HEALTH_TIMEOUT, engine.host.disk()).await;
@@ -175,8 +222,10 @@ async fn health(State(engine): State<Arc<Engine>>) -> Response {
             tracing::warn!("Docker cannot be reached: {error}");
             (503, "docker_unreachable", Some("Docker does not answer. Is it running?".into()))
         }
-        _ if !engine.database.load(Ordering::Relaxed) => {
-            (503, "database_unreachable", Some("Podnest's database does not open.".into()))
+        _ if engine.database.get().is_none() => {
+            let problem = engine.problem().clone();
+            let message = problem.unwrap_or_else(|| "Podnest's database does not open.".into());
+            (503, "database_unreachable", Some(message))
         }
         Ok(disk) => match disk.check_room_for_build() {
             Err(error) => (200, "disk_full", Some(error.public_message())),
@@ -198,15 +247,36 @@ struct LogQuery {
     since_ms: i64,
     #[serde(default)]
     follow: bool,
+    /// Only this many of the newest lines. The other two then do not count.
+    last: Option<u32>,
+    /// Only if the container belongs to this service. For a name that a person chose, because another
+    /// container can have it already.
+    service_id: Option<String>,
 }
 
 /// One `LogLine` as JSON per line. If reading fails halfway, the answer is cut off.
 async fn logs(
     State(engine): State<Arc<Engine>>,
-    Path(id): Path<String>,
+    Path((server, id)): Path<(String, String)>,
     Query(query): Query<LogQuery>,
 ) -> Response {
-    let lines = match engine.host.logs(&id, query.since_ms, query.follow).await {
+    let lines = async {
+        let host = engine.servers.host(&server).await?;
+        let id = match &query.service_id {
+            None => id,
+            Some(service_id) => host
+                .state(&id)
+                .await?
+                .filter(|state| state.labels.get(SERVICE) == Some(service_id))
+                .map(|state| state.id)
+                .ok_or_else(|| Error::not_found("container"))?,
+        };
+        match query.last {
+            Some(last) => host.last_logs(&id, last).await,
+            None => host.logs(&id, query.since_ms, query.follow).await,
+        }
+    };
+    let lines = match lines.await {
         Ok(lines) => lines,
         Err(error) => return refusal(&error),
     };
@@ -215,14 +285,14 @@ async fn logs(
     ([(header::CONTENT_TYPE, "application/x-ndjson")], Body::from_stream(body)).into_response()
 }
 
-fn to_json(line: Result<LogLine>) -> anyhow::Result<Bytes> {
+pub(crate) fn to_json(line: Result<LogLine>) -> anyhow::Result<Bytes> {
     let mut json = serde_json::to_vec(&line?)?;
     json.push(b'\n');
     Ok(json.into())
 }
 
 /// The same shape as the errors of the public API.
-fn refusal(error: &Error) -> Response {
+pub(crate) fn refusal(error: &Error) -> Response {
     if let Error::Internal(cause) = error {
         tracing::error!("{cause:#}");
     }

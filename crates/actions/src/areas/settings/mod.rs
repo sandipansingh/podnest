@@ -2,7 +2,7 @@
 
 mod logo;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
@@ -18,7 +18,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, register_action};
+use crate::{Action, Change, Cx, Entry, Risk, Target, Undo, instance_team, register_action};
 
 pub use logo::Logo;
 
@@ -26,10 +26,14 @@ pub use logo::Logo;
 const KNOWN: &[(&str, Kind)] = &[
     // Own colors in the dashboard, such as `{ "button": "#ff5500" }`.
     ("colors", Kind::Colors),
+    // Whether a deploy stops if its image has a critical hole that a newer version closes. Off when
+    // missing.
+    ("images.block_risky", Kind::Switch),
     // Own logo in the dashboard and on the sign-in page.
     ("logo", Kind::Logo),
-    // The risky actions an AI may do without approval.
-    ("mcp.allowed_actions", Kind::Texts),
+    // The risky actions an AI may do without approval. Each action says itself whether it can be
+    // on this list. Whoever shows it should say that a deleted database is gone after 7 days.
+    ("mcp.allowed_actions", Kind::AiActions),
     // Whether the /metrics page for Prometheus answers. Off when missing.
     ("metrics.enabled", Kind::Switch),
     // Whether usage of servers and services is measured. Off when missing.
@@ -46,11 +50,11 @@ const COLORS: &[&str] = &["button", "button_text", "focus"];
 
 #[derive(Clone, Copy)]
 enum Kind {
+    AiActions,
     Colors,
     Logo,
     Name,
     Switch,
-    Texts,
 }
 
 impl Kind {
@@ -58,6 +62,26 @@ impl Kind {
     fn check(self, name: &str, value: &Value) -> Result<Value> {
         let wrong = |message: String| Err(Error::invalid(name, message));
         let fits = match self {
+            Self::AiActions => {
+                let Some(names) = value.as_array() else {
+                    return wrong(format!("The setting {name} must be a list of actions."));
+                };
+                let possible: Vec<_> = inventory::iter::<Entry>()
+                    .filter(|entry| entry.ai_may_be_allowed)
+                    .map(|entry| entry.name)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                for action in names {
+                    if !action.as_str().is_some_and(|action| possible.contains(&action)) {
+                        return wrong(format!(
+                            "{action} cannot be allowed for an AI. Possible are: {}.",
+                            possible.join(", ")
+                        ));
+                    }
+                }
+                true
+            }
             Self::Colors => {
                 let Some(colors) = value.as_object() else {
                     return wrong(format!("The setting {name} must hold names and colors."));
@@ -79,7 +103,6 @@ impl Kind {
                 None => false,
             },
             Self::Switch => value.is_boolean(),
-            Self::Texts => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
         };
         if fits {
             Ok(value.clone())

@@ -2,23 +2,32 @@
 //! is finished and a broken tunnel is repaired.
 
 use podnest_actions::{
-    Cx,
-    areas::tunnel::{Login, Problem, STATUS, Status, TunnelState, status, wanted},
+    Cx, LOCAL_SERVER,
+    areas::{
+        notifications,
+        tunnel::{
+            Login, Problem, STATUS, Status, TunnelState, describe, opens_when_away, status, wanted,
+        },
+    },
     instance_team,
 };
 use podnest_core::{Config, Error, OrInternal, Result, Secret, new_id};
 use podnest_db::{
-    entities::{domains, environments, projects, services, settings},
+    WriteTx,
+    entities::{alerts, domains, environments, projects, services, settings},
+    kinds::AlertState,
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, JoinType, QueryFilter,
         QueryOrder, QuerySelect, sea_query::OnConflict,
     },
     values::{Json, Sealed},
 };
+use podnest_integrations::notifications::{Level, Notice};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use super::{Cloudflare, NewTunnel, Tunnel};
+use crate::routes::Tls;
 
 /// What Podnest made at Cloudflare, sealed, so that it can be removed again.
 const MADE: &str = "tunnel.made";
@@ -26,9 +35,78 @@ const MADE: &str = "tunnel.made";
 /// How often everything at Cloudflare is compared again, in case somebody changed it there.
 const CHECK_EVERY_MS: i64 = 60 * 60 * 1000;
 
+/// The alert and the message to the team.
+const LOST: &str = "tunnel.lost";
+
+/// A shorter interruption changes nothing, and nobody is told about it.
+const AWAY_AFTER_MS: i64 = 2 * 60 * 1000;
+
 /// Of the domains of other teams, only so many are looked up and shown. Other teams can add as many
 /// as they want, and Cloudflare limits how often it may be asked.
 const MOST_FOREIGN: usize = 20;
+
+/// Who may visit the server now. `new` already has the state and the mark.
+fn usage(old: &Status, new: Status, may_open: bool, now: i64) -> Status {
+    if new.state == TunnelState::Connected {
+        return Status { is_used: true, is_proven: true, ..new };
+    }
+    let is_same = old.mark == new.mark;
+    let is_proven = is_same && old.is_proven;
+    // It never connected, so nothing is closed yet.
+    if !old.is_used && old.lost_at.is_none() {
+        return Status { is_proven, ..new };
+    }
+    // Another token gets its own time to connect.
+    let lost_at = old.lost_at.filter(|_| is_same).unwrap_or(now);
+    let is_away = now - lost_at >= AWAY_AFTER_MS;
+    let is_used = match (is_proven && !may_open, is_away) {
+        (true, _) => true,
+        (false, true) => false,
+        (false, false) => old.is_used,
+    };
+    let mut new = Status {
+        is_used,
+        is_proven,
+        lost_at: Some(lost_at),
+        is_told: old.is_told || is_away,
+        ..new
+    };
+    if is_away {
+        let message = format!("The tunnel is away. {}", who_gets_in(is_used));
+        new.problems.push(Problem { host: None, message });
+    }
+    new
+}
+
+fn who_gets_in(is_used: bool) -> &'static str {
+    if is_used {
+        "Nobody can reach the sites and the dashboard until it is back. Podnest keeps trying."
+    } else {
+        "Visitors can reach the server directly until it is back. Podnest keeps trying."
+    }
+}
+
+/// What the team hears about the change, if anything.
+fn notice(old: &Status, new: &Status, now: i64) -> Option<Notice> {
+    let (event, level, title, text) = if new.is_told && (!old.is_told || old.is_used != new.is_used)
+    {
+        let text = who_gets_in(new.is_used);
+        (LOST, Level::Error, "The Cloudflare Tunnel is away", text)
+    } else if old.is_told && new.state == TunnelState::Connected {
+        ("tunnel.back", Level::Success, "The Cloudflare Tunnel is back", "")
+    } else {
+        return None;
+    };
+    Some(Notice {
+        event: event.to_owned(),
+        level,
+        title: title.to_owned(),
+        text: text.to_owned(),
+        facts: Vec::new(),
+        url: None,
+        at_ms: now,
+    })
+}
 
 fn problem(host: Option<&str>, error: &Error) -> Problem {
     if let Error::Internal(cause) = error {
@@ -96,6 +174,16 @@ impl Follower {
         Self { api: Some(address.to_owned()), ..self }
     }
 
+    /// How Caddy has to serve while visitors come through the tunnel.
+    pub fn tls(&self) -> Tls {
+        self.tunnel.tls()
+    }
+
+    /// Whether the program is connected now. Asks only this server.
+    pub async fn state(&self) -> Result<TunnelState> {
+        self.tunnel.state().await
+    }
+
     /// Compares what a person wants with what is there, and corrects it. What Cloudflare refuses
     /// is in the status, and is tried again at the next look.
     pub async fn look(&self, cx: &Cx) -> Result<Status> {
@@ -109,7 +197,7 @@ impl Follower {
         // Saved first, so that switching off is not forgotten if engine is stopped halfway.
         if wanted.is_some() && old == Status::default() {
             let started = Status { state: TunnelState::Connecting, ..Default::default() };
-            save_status(cx, &started).await?;
+            save_status(cx, &old, &started).await?;
         }
         let mut problems = Vec::new();
         let switched = match &wanted {
@@ -129,10 +217,20 @@ impl Follower {
         if let Err(error) = switched {
             problems.insert(0, problem(None, &error));
         }
-        let new = Status { state: self.tunnel.state().await?, problems };
+        let state = self.tunnel.state().await?;
+        let now = cx.clock.now_ms();
+        let new = Status { state, problems, ..Status::default() };
+        let new = match &wanted {
+            Some(_) => {
+                let mark = describe(cx.db.read()).await?["mark"].as_str().map(str::to_owned);
+                let may_open = opens_when_away(cx.db.read()).await?;
+                usage(&old, Status { mark, ..new }, may_open, now)
+            }
+            None => new,
+        };
         // Not written again every minute if nothing has changed.
         if status(cx.db.read()).await? != new {
-            save_status(cx, &new).await?;
+            save_status(cx, &old, &new).await?;
         }
         Ok(new)
     }
@@ -322,6 +420,13 @@ impl Follower {
         }
     }
 
+    /// The ones of all teams, those of the install first.
+    pub(super) async fn all_hosts(&self, cx: &Cx) -> Result<Vec<String>> {
+        let Hosts { mut ours, foreign } = self.hosts(cx).await?;
+        ours.extend(foreign.into_iter().take(MOST_FOREIGN));
+        Ok(ours)
+    }
+
     /// Every address that visitors use.
     async fn hosts(&self, cx: &Cx) -> Result<Hosts> {
         let db = cx.db.read();
@@ -375,8 +480,7 @@ async fn row(db: &impl ConnectionTrait, key: &str) -> Result<Option<settings::Mo
     Ok(settings::Entity::find().filter(settings::Column::Key.eq(key)).one(db).await?)
 }
 
-async fn save(cx: &Cx, key: &str, value: Option<Json>, sealed: Option<Sealed>) -> Result<()> {
-    let tx = cx.db.begin_write().await?;
+async fn save(tx: &WriteTx, key: &str, value: Option<Json>, sealed: Option<Sealed>) -> Result<()> {
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
         key: Set(key.to_owned()),
@@ -388,13 +492,46 @@ async fn save(cx: &Cx, key: &str, value: Option<Json>, sealed: Option<Sealed>) -
             .update_columns([settings::Column::Value, settings::Column::ValueSealed])
             .to_owned(),
     )
-    .exec_without_returning(&*tx)
+    .exec_without_returning(&**tx)
     .await?;
-    tx.commit().await
+    Ok(())
 }
 
-async fn save_status(cx: &Cx, status: &Status) -> Result<()> {
-    save(cx, STATUS, Some(Json(serde_json::to_value(status).internal()?)), None).await
+/// Also tells the team what it has to know, once.
+async fn save_status(cx: &Cx, old: &Status, new: &Status) -> Result<()> {
+    let now = cx.clock.now_ms();
+    let tx = cx.db.begin_write().await?;
+    save(&tx, STATUS, Some(Json(serde_json::to_value(new).internal()?)), None).await?;
+    let team_id = instance_team(&*tx).await?;
+    if new.is_told && !old.is_told {
+        alerts::Entity::insert(alerts::ActiveModel {
+            id: Set(new_id("alr")),
+            team_id: Set(team_id.clone()),
+            service_id: Set(None),
+            server_id: Set(Some(LOCAL_SERVER.to_owned())),
+            rule: Set(LOST.to_owned()),
+            state: Set(AlertState::Open),
+            opened_at: Set(now),
+            closed_at: Set(None),
+        })
+        .exec_without_returning(&*tx)
+        .await?;
+    } else if old.is_told && !new.is_told {
+        alerts::Entity::update_many()
+            .set(alerts::ActiveModel {
+                state: Set(AlertState::Closed),
+                closed_at: Set(Some(now)),
+                ..Default::default()
+            })
+            .filter(alerts::Column::Rule.eq(LOST))
+            .filter(alerts::Column::State.eq(AlertState::Open))
+            .exec(&*tx)
+            .await?;
+    }
+    if let Some(notice) = notice(old, new, now) {
+        notifications::send(&tx, &*cx.clock, &team_id, &notice).await?;
+    }
+    tx.commit().await
 }
 
 fn place() -> String {
@@ -415,5 +552,34 @@ async fn save_made(cx: &Cx, made: Option<&Made>) -> Result<()> {
         }
         None => None,
     };
-    save(cx, MADE, None, sealed).await
+    let tx = cx.db.begin_write().await?;
+    save(&tx, MADE, None, sealed).await?;
+    tx.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_team_hears_it_when_a_wrong_new_token_opens_the_server() {
+        let away = |mark: &str| Status {
+            state: TunnelState::Connecting,
+            mark: Some(mark.into()),
+            ..Status::default()
+        };
+        let connected = Status { state: TunnelState::Connected, ..away("good") };
+        let connected = usage(&Status::default(), connected, false, 0);
+        let lost = usage(&connected, away("good"), false, 0);
+        let closed = usage(&lost, away("good"), false, AWAY_AFTER_MS);
+        assert!(closed.is_used && notice(&lost, &closed, 0).unwrap().text.contains("Nobody"));
+
+        let changed = usage(&closed, away("wrong"), false, AWAY_AFTER_MS);
+        assert!(changed.is_used && notice(&closed, &changed, 0).is_none());
+        let open = usage(&changed, away("wrong"), false, 2 * AWAY_AFTER_MS);
+        assert!(!open.is_used);
+        assert!(notice(&changed, &open, 0).unwrap().text.contains("directly"));
+        let later = usage(&open, away("wrong"), false, 3 * AWAY_AFTER_MS);
+        assert!(notice(&open, &later, 0).is_none());
+    }
 }

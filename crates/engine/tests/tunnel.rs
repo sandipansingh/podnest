@@ -11,27 +11,30 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use podnest_actions::{
     Cx, LOCAL_SERVER, Outcome,
     areas::{
         projects::CreateProject,
-        tunnel::{self, Login, Status, SwitchTunnelOff, SwitchTunnelOn, TunnelState},
+        tunnel::{self, Login, OpenWhenAway, Status, SwitchTunnelOff, SwitchTunnelOn, TunnelState},
     },
     run,
     testing::Team,
 };
 use podnest_core::{Config, Secret, new_id};
 use podnest_db::{
-    entities::{domains, environments, services},
-    kinds::ServiceKind,
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    entities::{alerts, domains, environments, jobs, notification_targets, services},
+    kinds::{AlertState, JobState, ServiceKind},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
 };
 use podnest_engine::{
+    Engine,
+    build::{Builder, IDLE},
     host::LocalHost,
     routes::{Caddy, Site, SiteTarget},
     tunnel::{Follower, Tunnel},
+    work::Work,
 };
 use tokio::time::sleep;
 
@@ -84,7 +87,9 @@ impl World {
         let count = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
         let id = format!("tn{}x{count}", std::process::id());
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("run")).unwrap();
+        for name in ["run", "config"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
         let start = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"}}"#;
         std::fs::write(dir.path().join("caddy.json"), start).unwrap();
 
@@ -133,6 +138,8 @@ impl World {
             "-v",
             &mount("run", "/run/caddy"),
             "-v",
+            &mount("config", "/config"),
+            "-v",
             &mount("caddy.json", "/caddy.json:ro"),
             CADDY,
             "caddy",
@@ -172,6 +179,7 @@ impl World {
     async fn serve_sites(&self) {
         let site = Site {
             host: "shop.test".into(),
+            path: None,
             to: SiteTarget::App {
                 environment_id: format!("{}-env", self.id),
                 container: format!("{}-app", self.id),
@@ -179,6 +187,9 @@ impl World {
             },
             headers: BTreeMap::new(),
             gate: None,
+            log: None,
+            sleep: None,
+            rules: Default::default(),
         };
         let start = Instant::now();
         while let Err(error) =
@@ -202,6 +213,25 @@ impl World {
 
     fn container(&self) -> String {
         format!("podnest-{}", self.id)
+    }
+
+    /// Whether Caddy still serves HTTPS itself, for visitors who come without the tunnel.
+    fn redirects_itself(&self, host: &str) -> bool {
+        let config = self.config();
+        assert!(config.contains(host), "{config}");
+        config.contains(":443")
+    }
+
+    /// What Caddy uses now.
+    fn config(&self) -> String {
+        let socket = self.dir.path().join("run/admin.sock");
+        let out = Command::new("curl")
+            .args(["-sS", "http://caddy/config/", "-H", "Host;", "--unix-socket"])
+            .arg(socket)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
     }
 
     /// The IDs of the tunnel's containers and networks.
@@ -583,6 +613,218 @@ async fn changes_made_at_cloudflare_are_seen_within_an_hour() {
         let status = follower.look(&cx).await.unwrap();
         assert_eq!(account.hosts(), ["*.apps.shop.test", "panel.shop.test"]);
         assert_eq!(hosts(&status), nowhere);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_new_token_locks_nobody_out() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let follower = Follower::new(world.tunnel.clone(), &Config::default());
+        let use_token = async |secret: &str| {
+            let login = Login::Tunnel { token: token(secret) };
+            run(&cx, &team.owner, SwitchTunnelOn::new(LOCAL_SERVER, login)).await.unwrap();
+        };
+        use_token("good").await;
+        assert!(follow_until_connected(&follower, &cx).await.is_used);
+
+        world.edge.refuse(Some(b"wrong"));
+        use_token("wrong").await;
+        // It may only be a short interruption.
+        let status = follower.look(&cx).await.unwrap();
+        assert!(status.is_used && status.state == TunnelState::Connecting, "{status:?}");
+        team.clock.advance(Duration::from_secs(60));
+        assert!(follower.look(&cx).await.unwrap().is_used);
+        team.clock.advance(Duration::from_secs(60));
+        assert!(!follower.look(&cx).await.unwrap().is_used);
+        // It stays so until the tunnel is connected again, also with another wrong token.
+        assert!(!follower.look(&cx).await.unwrap().is_used);
+        use_token("wrong").await;
+        assert!(!follower.look(&cx).await.unwrap().is_used);
+        use_token("good").await;
+        assert!(follow_until_connected(&follower, &cx).await.is_used);
+    })
+    .await;
+}
+
+/// The tunnel may be there to hide the server, so only a person opens it for direct visits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_tunnel_opens_the_server_only_if_the_owner_allows_it() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        add_notification_target(&cx, &team).await;
+        let follower = Follower::new(world.tunnel.clone(), &Config::default());
+        let allow = async |allowed| {
+            let action = OpenWhenAway { server_id: LOCAL_SERVER.into(), allowed };
+            run(&cx, &team.owner, action).await.unwrap();
+        };
+        let login = Login::Tunnel { token: token("good") };
+        run(&cx, &team.owner, SwitchTunnelOn::new(LOCAL_SERVER, login)).await.unwrap();
+        follow_until_connected(&follower, &cx).await;
+
+        // For example because somebody removed it at Cloudflare.
+        world.edge.refuse(Some(b"good"));
+        docker(&["restart", &world.container()]);
+        assert!(follower.look(&cx).await.unwrap().is_used);
+        assert_eq!(told(&cx).await, [""; 0]);
+        for _ in 0..3 {
+            team.clock.advance(Duration::from_secs(120));
+            assert!(follower.look(&cx).await.unwrap().is_used);
+        }
+        let problems = tunnel::status(cx.db.read()).await.unwrap().problems;
+        assert!(problems[0].message.contains("Nobody can reach"), "{problems:?}");
+        // Once, not at every look.
+        assert_eq!(told(&cx).await, ["tunnel.lost"]);
+        assert_eq!(open_alerts(&cx).await, 1);
+
+        allow(true).await;
+        let open = follower.look(&cx).await.unwrap();
+        assert!(!open.is_used && open.problems[0].message.contains("directly"), "{open:?}");
+        allow(false).await;
+        assert!(follower.look(&cx).await.unwrap().is_used);
+
+        world.edge.refuse(None);
+        docker(&["restart", &world.container()]);
+        assert!(follow_until_connected(&follower, &cx).await.is_used);
+        // Each time it opened or closed, the team heard about it.
+        let all = ["tunnel.lost", "tunnel.lost", "tunnel.lost", "tunnel.back"];
+        assert_eq!(told(&cx).await, all);
+        assert_eq!(open_alerts(&cx).await, 0);
+    })
+    .await;
+}
+
+async fn add_notification_target(cx: &Cx, team: &Team) {
+    let tx = cx.db.begin_write().await.unwrap();
+    notification_targets::Entity::insert(notification_targets::ActiveModel {
+        id: Set("ntf_1".into()),
+        team_id: Set(team.id.clone()),
+        name: Set("Chat".into()),
+        provider: Set("webhook".into()),
+        settings_sealed: Set(String::from("not read here").into()),
+        events: Set(podnest_db::values::Json(serde_json::json!(["*"]))),
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// The messages that wait to be sent to the team.
+async fn told(cx: &Cx) -> Vec<String> {
+    let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id).all(cx.db.read()).await.unwrap();
+    let notices = jobs.iter().filter(|job| job.payload.0["handler"] == "notify");
+    notices.map(|job| job.payload.0["notice"]["event"].as_str().unwrap().to_owned()).collect()
+}
+
+async fn open_alerts(cx: &Cx) -> usize {
+    let open = alerts::Entity::find().filter(alerts::Column::State.eq(AlertState::Open));
+    open.all(cx.db.read()).await.unwrap().len()
+}
+
+async fn until(wanted: TunnelState, state: &impl AsyncFn() -> TunnelState) {
+    let start = Instant::now();
+    while state().await != wanted {
+        assert!(start.elapsed() < Duration::from_secs(30), "it is not {wanted:?}");
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The whole program: a person switches the tunnel, and visitors come through it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_program_starts_and_stops_the_tunnel() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let account = Account::start(token("one").expose()).await;
+        let config = Config {
+            dashboard_domain: Some("panel.shop.test".into()),
+            tls_internal: true,
+            data_dir: world.dir.path().join("podnest"),
+            ..Config::default()
+        };
+        let follower = Follower::new(world.tunnel.clone(), &config).with_api(&account.address());
+        let host = Arc::new(LocalHost::from_env(&config).unwrap());
+        let builder = Arc::new(Builder::new(&format!("{}-none", world.id), IDLE).unwrap());
+        let engine = Engine::new(cx.clone(), config, host, world.caddy.clone(), builder);
+        let engine = Arc::new(engine.with_tunnel(follower));
+        // The world starts with the tunnel's settings in Caddy, which this install never had.
+        engine.apply_routes(LOCAL_SERVER).await.unwrap();
+        let work = Work::new(engine.clone());
+        let finish = async || {
+            for _ in 0..300 {
+                work.look().await.unwrap();
+                let open = jobs::Entity::find()
+                    .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+                    .all(cx.db.read())
+                    .await
+                    .unwrap();
+                if open.is_empty() {
+                    return;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            panic!("the job does not end");
+        };
+
+        // A wrong token must not lock out people who reach this server directly.
+        switch_on(&cx, &team, "wrong").await;
+        finish().await;
+        assert!(!tunnel::status(cx.db.read()).await.unwrap().is_used);
+        assert!(world.redirects_itself("panel.shop.test"));
+
+        switch_on(&cx, &team, "hunter2").await;
+        finish().await;
+        let status = tunnel::status(cx.db.read()).await.unwrap();
+        assert!(status.is_used && status.state == TunnelState::Connected, "{status:?}");
+        // No dashboard runs here, so Caddy's answer is that it cannot reach it.
+        assert_eq!(world.edge.visit("panel.shop.test", "/", &[]).await.status, 502);
+
+        // It loses its connection. Podnest says soon that it is back.
+        world.edge.refuse(Some(b"one"));
+        docker(&["restart", "-t", "0", &world.container()]);
+        let later = Work::new(engine.clone());
+        later.look().await.unwrap();
+        let state = async || tunnel::status(cx.db.read()).await.unwrap().state;
+        until(TunnelState::Connecting, &state).await;
+        world.edge.refuse(None);
+        docker(&["restart", "-t", "0", &world.container()]);
+        until(TunnelState::Connected, &state).await;
+        later.kill();
+
+        // A new token that is wrong changes nothing for the visitors.
+        switch_on(&cx, &team, "wrong").await;
+        finish().await;
+        assert!(tunnel::status(cx.db.read()).await.unwrap().is_used);
+        assert_eq!(world.edge.visit("panel.shop.test", "/", &[]).await.status, 502);
+
+        // It is lost. The server opens only when the owner allows it.
+        world.edge.refuse(Some(b"one"));
+        docker(&["restart", &world.container()]);
+        let allow = async |allowed| {
+            let action = OpenWhenAway { server_id: LOCAL_SERVER.into(), allowed };
+            run(&cx, &team.owner, action).await.unwrap();
+            finish().await;
+        };
+        allow(false).await;
+        team.clock.advance(Duration::from_secs(120));
+        allow(false).await;
+        assert!(!world.redirects_itself("panel.shop.test"));
+        allow(true).await;
+        assert!(!tunnel::status(cx.db.read()).await.unwrap().is_used);
+        assert!(world.redirects_itself("panel.shop.test"));
+
+        // Switching off opens it too. `podnest-admin tunnel-off` relies on that.
+        allow(false).await;
+        assert!(!world.redirects_itself("panel.shop.test"));
+        switch_off(&cx, &team).await;
+        finish().await;
+        assert_eq!(tunnel::status(cx.db.read()).await.unwrap(), Status::default());
+        assert_eq!(world.left(), "");
+        assert!(world.redirects_itself("panel.shop.test"));
     })
     .await;
 }

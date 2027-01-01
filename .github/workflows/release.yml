@@ -1,0 +1,100 @@
+name: release
+
+# Builds and tests the images for Intel and ARM. It never starts by itself, and it only publishes
+# when a person ticks "publish". That needs the owner's go-ahead.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this version for everyone. Leave it off to only build and test
+        type: boolean
+        default: false
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/podnest
+  SAML_IMAGE: ghcr.io/${{ github.repository_owner }}/podnest-saml
+
+jobs:
+  build:
+    if: ${{ !inputs.publish || github.ref == 'refs/heads/main' }}
+    strategy:
+      fail-fast: false # so that only the failed half runs again
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write # only used when publishing
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      # Some of GitHub's machines run a proxy of their own on port 443, which Podnest needs. Then "Re-run
+      # failed jobs" gets another machine. Without this it shows only after the long build.
+      - name: Ports 80 and 443 are free on this machine
+        run: |
+          taken=$(sudo ss -Hltnp '( sport = :80 or sport = :443 )')
+          [ -z "$taken" ] || { echo "::error::Not Podnest's fault, run the failed jobs again: $taken"; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          full=$(install/image/build.sh "$IMAGE" --load | tail -n 1)
+          version=${full##*:}
+          docker buildx build --load -t "$SAML_IMAGE:$version" \
+            --label org.opencontainers.image.version="$version" \
+            --label org.opencontainers.image.source=https://github.com/sandipansingh/podnest helpers/saml
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+      - name: Install, update, go back and uninstall with this image
+        run: sudo PODNEST_THROWAWAY=yes PODNEST_BUILD_ARGS=--load install/image/test.sh
+      - name: Upload this half, without the version tag
+        if: inputs.publish
+        env:
+          TOKEN: ${{ github.token }}
+          USER: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$USER" --password-stdin
+          for image in "$IMAGE" "$SAML_IMAGE"; do
+            if docker buildx imagetools inspect "$image:$VERSION" >/dev/null 2>&1; then
+              echo "$image:$VERSION is already published. Raise the version in Cargo.toml." >&2
+              exit 1
+            fi
+            docker tag "$image:$VERSION" "$image:$VERSION-$ARCH"
+            docker push "$image:$VERSION-$ARCH"
+          done
+
+  # Both halves passed. Only now can servers find the version.
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+          USER: ${{ github.actor }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          echo "$TOKEN" | docker login ghcr.io -u "$USER" --password-stdin
+          # The helper goes first, because Podnest downloads the one with its own version.
+          for image in "$SAML_IMAGE" "$IMAGE"; do
+            docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+              "$image:$version-amd64" "$image:$version-arm64"
+          done

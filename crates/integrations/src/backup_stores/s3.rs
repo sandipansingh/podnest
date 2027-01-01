@@ -247,7 +247,7 @@ impl Bucket {
             // The server may put a very large file together before it answers.
             let request = self.request(method.clone(), key, query, body.clone())?;
             let answer = self.http.send(request.timeout(Duration::from_secs(600))).await?;
-            answer.text().await.map_err(|error| self.http.failed(error))
+            self.http.text(answer).await
         })
         .await
     }
@@ -355,7 +355,7 @@ impl Bucket {
             if answer.content_length().is_some_and(|size| size != to - from) {
                 return Err(self.http.error("sent another part of the backup than asked for."));
             }
-            let bytes = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+            let bytes = self.http.up_to(answer, (to - from) as usize).await?;
             if bytes.len() as u64 != to - from {
                 return Err(self.http.error("sent only a part of the backup."));
             }
@@ -456,6 +456,7 @@ impl BackupStore for S3 {
         let bucket = &self.0;
         let mut files = Vec::new();
         let mut next: Option<String> = None;
+        let mut pages = 0;
         loop {
             let mut query = vec![("list-type", "2"), ("prefix", bucket.folder.as_str())];
             if let Some(token) = &next {
@@ -479,6 +480,8 @@ impl BackupStore for S3 {
             }
             // Without the rest, good backups would look as if they were gone.
             next = Some(page.next_continuation_token.ok_or_else(|| bucket.strange())?);
+            pages += 1;
+            bucket.http.check_length(pages, files.len())?;
         }
     }
 }
@@ -795,6 +798,14 @@ mod tests {
         let file =
             |name: &str| StoredFile { name: name.into(), size: 5, modified_ms: 1_799_031_600_250 };
         assert_eq!(files, [file("1"), file("b/2")]);
+    }
+
+    #[tokio::test]
+    async fn a_list_without_an_end_is_an_error() {
+        let server = MockServer::start().await;
+        Mock::given(any()).respond_with(page(&["1"], MORE)).mount(&server).await;
+        let error = store(&server.uri(), 4).list().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
     }
 
     #[tokio::test]

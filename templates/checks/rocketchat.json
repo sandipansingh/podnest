@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "9.0.0",
-  "checked_at": "2026-12-30T22:55:40.830Z",
-  "seconds": 0,
-  "reason": "not tested: this machine's network blocks registry.rocket.chat"
+  "checked_at": "2027-01-01T06:11:30.844Z",
+  "seconds": 72
 }

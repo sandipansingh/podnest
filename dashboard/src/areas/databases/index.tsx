@@ -1,15 +1,19 @@
+import { Database } from 'lucide-react'
+import { lazy } from 'react'
 import type { Area } from '..'
-import { Planned, Screen } from '../../ui'
+
+const Page = lazy(() => import('./Database'))
 
 export const area: Area = {
   path: '/databases',
   title: 'Databases',
   nav: 'main',
+  icon: Database,
   order: 3,
-  // The screen is still to come.
-  Component: () => (
-    <Screen title="Databases">
-      <Planned />
-    </Screen>
-  ),
+  Component: lazy(() => import('./Databases')),
+  pages: [
+    { path: '/databases/new', Component: lazy(() => import('./NewDatabase')) },
+    { path: '/databases/$serviceId', Component: Page },
+    { path: '/databases/$serviceId/$tab', Component: Page },
+  ],
 }

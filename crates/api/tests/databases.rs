@@ -10,7 +10,7 @@ use common::Web;
 use futures_util::{SinkExt, StreamExt};
 use podnest_actions::{
     Outcome,
-    areas::databases::{CreateDatabase, NewDatabase},
+    areas::databases::{CreateDatabase, NewDatabase, Upgrade},
     run,
     testing::Team,
 };
@@ -18,6 +18,7 @@ use podnest_api::guard;
 use podnest_db::{
     Db,
     entities::*,
+    kinds::JobState,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -72,7 +73,21 @@ async fn the_connection_shows_everything_but_the_password() {
                 "port": 5432,
                 "public_host": null,
                 "public_port": null,
+                "tls": false,
+                "tls_only": false,
+                "certificate": null,
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
+                "is_file": false,
+                "folders": [],
+                "variables": [
+                    { "name": "DATABASE_URL", "part": "url" },
+                    { "name": "DATABASE_HOST", "part": "host" },
+                    { "name": "DATABASE_PORT", "part": "port" },
+                    { "name": "DATABASE_USERNAME", "part": "username" },
+                    { "name": "DATABASE_PASSWORD", "part": "password" },
+                    { "name": "DATABASE_NAME", "part": "name" },
+                ],
+                "apps": [],
             })
         );
 
@@ -87,6 +102,109 @@ async fn the_connection_shows_everything_but_the_password() {
 }
 
 #[tokio::test]
+async fn an_app_is_connected_in_one_step() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let admin = web.session(&team.admin).await;
+        let member = web.session(&team.member).await;
+        let environment =
+            environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap().id;
+        let app = json!({ "environment_id": environment, "kind": "app", "name": "Web" });
+        let app = web.call(&admin, "POST /services", app).await.is(200)["id"].clone();
+        let app = app.as_str().unwrap();
+        let connect = format!("POST /databases/{id}/apps");
+        let body = json!({ "service_id": app });
+        web.call(&member, &connect, body.clone()).await.fails(403, "forbidden");
+        let plan = web.call(&admin, &format!("{connect}?plan=true"), body.clone()).await.is(200);
+        let after = json!({ "app": "Web", "database": "Shop DB", "env_vars": [
+            { "name": "DATABASE_URL", "part": "url", "build_time": false },
+        ] });
+        assert_eq!(plan["change"]["after"], after);
+        web.call(&admin, &connect, body.clone()).await.is(200);
+        web.call(&admin, &connect, body).await.fails(409, "conflict");
+        let more = json!({ "service_id": app, "build_time": true,
+            "variables": [{ "name": "PGHOST", "part": "host" }] });
+        web.call(&admin, &connect, more).await.is(200);
+
+        let path = format!("/services/{app}/env-vars");
+        let list = web.call(&admin, &format!("GET {path}"), Value::Null).await.is(200);
+        let from = |part: &str| json!({ "database_id": id, "part": part });
+        let seen = |at: usize| {
+            let var = &list["items"][at];
+            [&var["name"], &var["value"], &var["database"], &var["secret"], &var["build_time"]]
+                .map(Clone::clone)
+        };
+        assert_eq!(
+            seen(0),
+            [json!("DATABASE_URL"), json!(null), from("url"), true.into(), false.into()]
+        );
+        assert_eq!(
+            seen(1),
+            [json!("PGHOST"), json!(null), from("host"), false.into(), true.into()]
+        );
+        let look = format!("GET /databases/{id}/connection");
+        let apps = json!([{
+            "service_id": app, "app": "Web", "env_vars": ["DATABASE_URL", "PGHOST"],
+        }]);
+        assert_eq!(web.call(&admin, &look, Value::Null).await.is(200)["apps"], apps);
+
+        web.call(&admin, &format!("DELETE /databases/{id}/apps/{app}"), Value::Null).await.is(200);
+        let list = web.call(&admin, &format!("GET {path}"), Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]));
+
+        // One by one, as with every other env var.
+        let new = json!({ "name": "PASS", "database": from("password") });
+        let one = web.call(&admin, &format!("POST {path}"), new).await.is(200)["id"].clone();
+        let one = format!("{path}/{}", one.as_str().unwrap());
+        web.call(&admin, &format!("PATCH {one}"), json!({ "value": "typed" })).await.is(200);
+        let change = json!({ "database": from("host") });
+        web.call(&admin, &format!("PATCH {one}"), change).await.is(200);
+        let var = web.call(&admin, &format!("GET {one}"), Value::Null).await.is(200);
+        assert_eq!((&var["database"], &var["secret"]), (&from("host"), &json!(false)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_gets_the_folder_of_a_file() {
+    both(|db| async move {
+        let (web, team, _) = with_database(db).await;
+        let admin = web.session(&team.admin).await;
+        let member = web.session(&team.member).await;
+        let environment =
+            environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap().id;
+        let new = json!({
+            "environment_id": environment, "kind": "database", "name": "Orders",
+            "database": { "engine": "sqlite" },
+        });
+        let made = web.call(&admin, "POST /services", new).await.is(200);
+        assert_eq!(made["connection_url"], "file:/data/app.db");
+        let id = made["id"].as_str().unwrap();
+        let app = json!({ "environment_id": environment, "kind": "app", "name": "Web" });
+        let app = web.call(&admin, "POST /services", app).await.is(200)["id"].clone();
+
+        let connect = format!("POST /databases/{id}/folders");
+        let body = json!({ "service_id": app });
+        web.call(&member, &connect, body.clone()).await.fails(403, "forbidden");
+        let volume = web.call(&admin, &connect, body).await.is(200)["id"].clone();
+        let look = format!("GET /databases/{id}/connection");
+        let shown = web.call(&member, &look, Value::Null).await.is(200);
+        assert_eq!((&shown["is_file"], &shown["host"]), (&json!(true), &json!("")));
+        let folder = json!([{
+            "volume_id": volume, "service_id": app, "app": "Web", "mount_path": "/data",
+            "file": "/data/app.db",
+        }]);
+        assert_eq!(shown["folders"], folder);
+
+        let volume = volume.as_str().unwrap();
+        let away = format!("DELETE /services/{}/volumes/{volume}", app.as_str().unwrap());
+        web.call(&admin, &away, Value::Null).await.is(200);
+        web.call(&admin, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn only_a_random_password_is_shown_and_only_once() {
     both(|db| async move {
         let (web, team, id) = with_database(db).await;
@@ -95,7 +213,10 @@ async fn only_a_random_password_is_shown_and_only_once() {
 
         let done = web.call(&admin, &line, json!({})).await.is(200);
         assert_eq!(done["id"], json!(id));
-        assert_eq!(done["password"].as_str().unwrap().len(), 48);
+        let password = done["password"].as_str().unwrap();
+        assert_eq!(password.len(), 48);
+        let url = format!("postgres://app:{password}@shop-db:5432/app");
+        assert_eq!(done["connection_url"], json!(url));
 
         // Taking it back must not show the older one.
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
@@ -147,6 +268,28 @@ async fn a_database_is_a_service() {
         assert_eq!(service["kind"], "database");
         assert_eq!(service["settings"]["memory_mb"], 512);
         assert_eq!(service["url"], Value::Null);
+        let shown = |state: &str, problem: Value| {
+            json!({ "engine": "postgres", "engine_name": "PostgreSQL", "version": "17", "is_file": false,
+                "state": state, "problem": problem })
+        };
+        assert_eq!(service["database"], shown("starting", Value::Null));
+        let end = async |state, error: Option<&str>| {
+            let tx = web.cx.db.begin_write().await.unwrap();
+            let all = jobs::Entity::find().all(&*tx).await.unwrap();
+            for job in all.into_iter().filter(|job| job.group_key.as_deref() == Some(id)) {
+                let mut job = job.into_active_model();
+                job.state = Set(state);
+                job.error = Set(error.map(Into::into));
+                job.update(&*tx).await.unwrap();
+            }
+            tx.commit().await.unwrap();
+        };
+        end(JobState::Failed, Some("It ran out of memory.")).await;
+        let failed = shown("failed", json!("It ran out of memory."));
+        assert_eq!(read().await.is(200)["database"], failed);
+        end(JobState::Done, None).await;
+        let list = web.call(&owner, "GET /services", Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["database"], shown("running", Value::Null));
         let connection = format!("GET /databases/{id}/connection");
         let connection = web.call(&owner, &connection, Value::Null).await.is(200);
         assert_eq!(connection["url_without_password"], "postgres://app:PASSWORD@shop-db:5432/shop");
@@ -163,7 +306,9 @@ async fn a_database_is_a_service() {
 
         web.call(&owner, &line("POST", "/restart"), Value::Null).await.is(200);
         web.call(&owner, &line("POST", "/stop"), Value::Null).await.is(200);
-        assert_eq!(read().await.is(200)["settings"]["stopped"], true);
+        let service = read().await.is(200);
+        assert_eq!(service["settings"]["stopped"], true);
+        assert_eq!(service["database"]["state"], "stopped");
         web.call(&owner, &line("POST", "/restart"), Value::Null).await.fails(409, "conflict");
         web.call(&owner, &line("POST", "/start"), Value::Null).await.is(200);
 
@@ -326,7 +471,7 @@ async fn a_tunnel_carries_bytes_both_ways() {
         let environment =
             environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap();
         let expected = format!(
-            "GET /databases/{id}/tunnel?name=shop-db&environment_id={}&port=5432 HTTP/1.1",
+            "GET /servers/srv_local/databases/{id}/tunnel?name=shop-db&environment_id={}&port=5432 HTTP/1.1",
             environment.id
         );
         assert_eq!(*asked.lock().unwrap(), [expected]);
@@ -406,6 +551,11 @@ async fn a_tunnel_closes_when_its_owner_loses_access() {
         let mut by_key =
             tunnel(&web, &id, &[("authorization", "Bearer pod_secret")]).await.unwrap();
         let mut by_session = tunnel(&web, &id, &[("cookie", &admin)]).await.unwrap();
+        // They only watch the clock once they carry bytes, which can take a while on a busy machine.
+        for socket in [&mut stays, &mut by_key, &mut by_session] {
+            socket.send(Message::binary("hello")).await.unwrap();
+            assert_eq!(socket.next().await.unwrap().unwrap(), Message::binary("hello"));
+        }
         let tx = web.cx.db.begin_write().await.unwrap();
         api_keys::Entity::delete_by_id(&team.key.id).exec(&*tx).await.unwrap();
         sessions::Entity::delete_many()
@@ -459,6 +609,133 @@ async fn a_tunnel_says_why_it_cannot_connect() {
         assert_eq!(status, 409, "{text}");
         assert!(text.contains("This database is not running."), "{text}");
         assert!(opened(&web).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_is_opened_to_the_internet() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let owner = web.session(&team.owner).await;
+        let line = format!("POST /databases/{id}/public-access");
+        web.call(&owner, &line, json!({ "enabled": true, "port": 80 })).await.fails(400, "invalid");
+        let answer = web.call(&owner, &line, json!({ "enabled": true, "port": 15432 })).await;
+        assert!(!answer.text.contains("PRIVATE KEY"));
+        answer.is(200);
+        let connection = format!("GET /databases/{id}/connection");
+        let open = web.call(&owner, &connection, Value::Null).await.is(200);
+        assert_eq!(open["public_port"], 15432);
+        let certificate = open["certificate"].as_str().unwrap();
+        assert!(certificate.contains("BEGIN CERTIFICATE") && !certificate.contains("PRIVATE"));
+
+        web.call(&owner, &line, json!({ "enabled": false })).await.is(200);
+        let closed = web.call(&owner, &connection, Value::Null).await.is(200);
+        assert_eq!((&closed["public_port"], &closed["certificate"]), (&Value::Null, &Value::Null));
+
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, json!({ "enabled": true })).await.fails(403, "forbidden");
+    })
+    .await;
+}
+
+/// The rules are tested with the actions, and the copying with `engine`.
+#[tokio::test]
+async fn a_database_shows_newer_versions_and_the_way_back() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let owner = web.session(&team.owner).await;
+        let line = format!("GET /databases/{id}/versions");
+        let read = async || web.call(&owner, &line, Value::Null).await.is(200);
+        let now = read().await;
+        assert_eq!((&now["version"], &now["way_back"]), (&json!("17"), &Value::Null));
+        assert_eq!(now["newer"][0], "18");
+
+        let store = json!({
+            "team_id": team.id, "kind": "local", "name": "Here", "settings": { "folder": "/backups" }
+        });
+        let store = web.call(&owner, "POST /backup-stores", store).await.is(200)["id"].clone();
+        let update = format!("POST /databases/{id}/version");
+        let body = |version: &str| json!({ "version": version, "store_id": store });
+        web.call(&owner, &update, body("16")).await.fails(400, "invalid");
+        web.call(&owner, &update, body("18")).await.is(200);
+        let shown = web.call(&owner, &format!("GET /services/{id}"), Value::Null).await.is(200);
+        assert_eq!(shown["database"]["state"], "updating");
+
+        // What `engine` does.
+        let cx = &web.cx;
+        let tx = cx.db.begin_write().await.unwrap();
+        let all = jobs::Entity::find().all(&*tx).await.unwrap();
+        let job = all.into_iter().find(|job| job.payload.0["version"] == "18").unwrap();
+        let upgrade: Upgrade = serde_json::from_value(job.payload.0).unwrap();
+        upgrade.save_volume(cx, &tx).await.unwrap();
+        upgrade.finish(cx, &tx).await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let now = read().await;
+        assert_eq!((&now["version"], &now["way_back"]["version"]), (&json!("18"), &json!("17")));
+        // It comes back here, not from the bin.
+        assert_eq!(web.call(&owner, "GET /bin", Value::Null).await.is(200)["items"], json!([]));
+        let back = json!({ "volume_id": now["way_back"]["volume_id"] });
+        let line = format!("POST /databases/{id}/go-back");
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, back.clone()).await.fails(403, "forbidden");
+        web.call(&owner, &line, back).await.is(200);
+        let now = read().await;
+        assert_eq!((&now["version"], &now["way_back"]["version"]), (&json!("17"), &json!("18")));
+
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let line = format!("GET /databases/{id}/versions");
+        web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_form_knows_every_kind_of_database() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let member = web.session(&team.member).await;
+        let all = web.call(&member, "GET /databases/engines", Value::Null).await.is(200);
+        let kind = |id: &str| {
+            let all = all["items"].as_array().unwrap();
+            all.iter().find(|kind| kind["id"] == id).unwrap().clone()
+        };
+        let postgres = kind("postgres");
+        assert_eq!(postgres["name"], "PostgreSQL");
+        assert!(postgres["versions"][0].is_string());
+        for field in ["tls", "has_username", "has_database_name"] {
+            assert_eq!(postgres[field], true, "{field}");
+        }
+        assert_eq!((&kind("dragonfly")["least_memory_mb"]), &json!(320));
+        assert_eq!(kind("libsql")["has_username"], false);
+        assert_eq!(
+            (&postgres["tls_only"], &kind("mysql")["tls_only"]),
+            (&json!(true), &json!(false))
+        );
+        assert_eq!(kind("redis")["has_database_name"], false);
+        web.call("", "GET /databases/engines", Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+/// Its address holds a token that only the server can make, so it is shown once.
+#[tokio::test]
+async fn a_database_with_a_token_shows_its_address_once() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let own = json!({ "engine": "libsql", "password": "correct horse" });
+        let new = json!({ "kind": "database", "name": "Edge", "database": own });
+        let made = new_service(&web, &owner, &team, new).await;
+        assert!(!made.text.contains("correct horse"));
+        let made = made.is(200);
+        let url = made["connection_url"].as_str().unwrap();
+        assert!(url.starts_with("http://edge:8080/?authToken="), "{url}");
+        let line = format!("GET /databases/{}/connection", made["id"].as_str().unwrap());
+        let shown = web.call(&owner, &line, Value::Null).await.is(200);
+        assert_eq!(shown["url_without_password"], "http://edge:8080/");
     })
     .await;
 }

@@ -6,6 +6,7 @@ mod repository;
 
 use std::{
     fs::{self, File},
+    net::{IpAddr, UdpSocket},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -26,10 +27,29 @@ use podnest_db::{
 use repository::{SITE, commit, git, serve_git};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::{interval, sleep};
+use tokio::time::{interval, sleep, timeout};
 
+/// The container `podnest-web`, which passes everything on to the program of this test.
+const WEB: &str = "podnest-test-web";
+const PASS_ON: &str = r#"
+import socket, sys, threading
+def copy(a, b):
+    try:
+        while data := a.recv(65536): b.sendall(data)
+        b.shutdown(socket.SHUT_WR)
+    except OSError: pass
+server = socket.create_server(("0.0.0.0", 3000))
+while True:
+    a, _ = server.accept()
+    try: b = socket.create_connection(("host.docker.internal", int(sys.argv[1])))
+    except OSError:
+        a.close()
+        continue
+    for pair in ((a, b), (b, a)): threading.Thread(target=copy, args=pair, daemon=True).start()
+"#;
 const CADDY: &str = "podnest-caddy";
 const SITE_HOST: &str = "my-shop.apps.test";
+const OTHER_HOST: &str = "other.apps.test";
 const SECRET: &str = "hunter2";
 
 #[tokio::test(flavor = "multi_thread")]
@@ -42,7 +62,7 @@ async fn from_git_to_live_and_back() {
         git(&code, &["init", "-q", "-b", "main"]);
         let push = |text: &str| commit(&code, &[("Dockerfile", SITE), ("www/index.html", text)]);
         let first = push("version one");
-        let address = serve_git(folder.path().join("code")).await;
+        let address = serve_git(folder.path().join("code"), own_address()).await;
         let mut podnest = Podnest::start(folder.path(), &database).await;
 
         // A new owner, a project and an app.
@@ -67,10 +87,15 @@ async fn from_git_to_live_and_back() {
 
         let one = podnest.deploy(&app).await;
         assert_eq!(one["commit_sha"], *first);
-        assert_eq!(podnest.visit().await.unwrap(), "version one");
+        podnest.shows(&podnest.site, "version one").await;
         let one = text(&one["id"]);
         let inside = docker(&["exec", &one, "printenv", "SHOP_KEY"]);
         assert_eq!(inside, SECRET);
+        let built = podnest.live_log(&format!("/deploys/{one}/logs"), "This version is live").await;
+        assert!(built.contains("COPY . /app") && built.contains("event: end"), "{built}");
+        docker(&["exec", &one, "sh", "-c", "echo hello, the key is $SHOP_KEY > /proc/1/fd/1"]);
+        let log = podnest.live_log(&format!("/services/{app}/logs"), "hello, the key is ***").await;
+        assert!(!log.contains(SECRET), "{log}");
 
         // A new version, while visitors use the site.
         push("version two");
@@ -80,6 +105,39 @@ async fn from_git_to_live_and_back() {
         sleep(Duration::from_secs(2)).await;
         visitors.stop("version two").await;
         let two = text(&two["id"]);
+
+        let other = json!({
+            "environment_id": environments["items"][0]["id"],
+            "kind": "app",
+            "name": "Other",
+            "source": { "kind": "git", "repo": format!("http://{address}/my-shop/.git") },
+        });
+        let other = text(&podnest.post("/services", other).await["id"]);
+        // Live before the visitors come: a new site replaces Caddy's whole config, which can drop a
+        // request of any site (see `Caddy::apply`). This step is about the kill, not about that.
+        podnest.deploy(&other).await;
+        podnest.shows(&podnest.site.replace(SITE_HOST, OTHER_HOST), "version two").await;
+
+        // Podnest is killed in the middle of a build, while another deploy waits. The site stays,
+        // and both deploys go on by themselves.
+        // The folder's name is new each time, so the step does not come from the cache.
+        let step = format!("\nRUN sleep 6 # {}\n", folder.path().display());
+        let slow = SITE.replacen('\n', &step, 1);
+        commit(&code, &[("Dockerfile", &slow), ("www/index.html", "version three")]);
+        let visitors = Visitors::start(&podnest);
+        let three = podnest.start_deploy(&app).await;
+        let waits = podnest.start_deploy(&other).await;
+        while podnest.get(&format!("/deploys/{three}")).await["state"] != "building" {
+            sleep(Duration::from_millis(50)).await;
+        }
+        sleep(Duration::from_secs(2)).await;
+        podnest.kill();
+        assert_eq!(podnest.visit().await.unwrap(), "version two");
+        podnest.run().await;
+        podnest.is_live(&three).await;
+        podnest.is_live(&waits).await;
+        sleep(Duration::from_secs(1)).await;
+        visitors.stop("version three").await;
 
         // Back to the first one, without a build.
         let lines = podnest.log_lines().await;
@@ -98,15 +156,36 @@ async fn from_git_to_live_and_back() {
         // Podnest may go away. The sites stay.
         let line = format!("/services/{app}");
         let before = podnest.get(&line).await;
+        let visitors = Visitors::start(&podnest);
         podnest.kill();
-        for _ in 0..20 {
-            assert_eq!(podnest.visit().await.unwrap(), "version one");
-        }
+        sleep(Duration::from_secs(1)).await;
         podnest.run().await;
         sleep(Duration::from_secs(5)).await;
+        visitors.stop("version one").await;
         assert_eq!(podnest.get(&line).await, before);
         assert_eq!(text(&podnest.get(&format!("/deploys/{two}")).await["state"]), "ready");
         assert_eq!(podnest.visit().await.unwrap(), "version one");
+
+        // An old version sleeps until someone opens its own address.
+        docker(&["stop", "-t", "1", &two]);
+        let url = text(&podnest.get(&format!("/deploys/{two}")).await["url"]);
+        let visitors = Visitors::start(&podnest);
+        let (status, page, robots) = podnest.open(&url).await;
+        assert_eq!((status, &*robots), (503, "noindex"), "{page}");
+        assert!(page.contains("Waking up"), "{page}");
+        let start = Instant::now();
+        while podnest.open(&url).await != (200, "version two".into(), "noindex".into()) {
+            assert!(start.elapsed() < Duration::from_secs(15), "{}", podnest.log());
+            sleep(Duration::from_millis(100)).await;
+        }
+        eprintln!("awake after {} ms", start.elapsed().as_millis());
+        sleep(Duration::from_secs(1)).await;
+        visitors.stop("version one").await;
+        let url = text(&podnest.get(&format!("/deploys/{one}")).await["url"]);
+        assert_eq!(podnest.open(&url).await.1, "version one");
+        let (status, page, _) = podnest.open("https://my-shop-aaaaaaaaaa.apps.test").await;
+        assert_eq!(status, 404);
+        assert!(page.contains("Nothing here"), "{page}");
 
         // Everything is on record, and the secret nowhere.
         let audit = podnest.get("/audit-events").await;
@@ -117,6 +196,10 @@ async fn from_git_to_live_and_back() {
             "projects.create",
             "services.create",
             "env_vars.create",
+            "deploys.create",
+            "deploys.create",
+            "services.create",
+            "deploys.create",
             "deploys.create",
             "deploys.create",
             "deploys.rollback",
@@ -175,6 +258,7 @@ impl Podnest {
         let browser = Client::builder()
             .no_proxy()
             .resolve(SITE_HOST, site)
+            .resolve(OTHER_HOST, site)
             .danger_accept_invalid_certs(true)
             // The version of HTTP that loses requests most easily.
             .http1_only()
@@ -203,7 +287,7 @@ impl Podnest {
                 .arg(mode)
                 .env("PODNEST_DATA_DIR", self.folder.join("data"))
                 .env("PODNEST_DATABASE_URL", &self.database)
-                .env("PODNEST_WEB_ADDR", format!("127.0.0.1:{port}"))
+                .env("PODNEST_WEB_ADDR", format!("0.0.0.0:{port}"))
                 .env("PODNEST_ENGINE_SOCKET", self.folder.join("run/engine.sock"))
                 .env("PODNEST_CADDY_SOCKET", self.folder.join("run/caddy/admin.sock"))
                 .env("PODNEST_APPS_DOMAIN", "apps.test")
@@ -215,6 +299,13 @@ impl Podnest {
             self.programs.push(program);
         }
         self.api = format!("http://127.0.0.1:{port}/api/v1");
+        Command::new("docker").args(["rm", "-f", WEB]).output().unwrap();
+        #[rustfmt::skip]
+        docker(&[
+            "run", "-d", "--name", WEB, "--network", "podnest", "--network-alias", "podnest-web",
+            "--add-host", "host.docker.internal:host-gateway",
+            "python:3.14-alpine", "python", "-c", PASS_ON, &port.to_string(),
+        ]);
         for _ in 0..100 {
             if self.browser.get(format!("{}/health", self.api)).send().await.is_ok() {
                 return;
@@ -271,10 +362,50 @@ impl Podnest {
         serde_json::from_str(&text).unwrap()
     }
 
+    /// Reads a live log until this text comes, and what follows at once.
+    async fn live_log(&self, path: &str, wanted: &str) -> String {
+        let request = self.browser.get(format!("{}{path}", self.api));
+        let mut answer = request.header("cookie", &self.cookie).send().await.unwrap();
+        assert_eq!(answer.headers()["content-type"], "text/event-stream", "{path}");
+        let mut seen = String::new();
+        let wait = |seen: &str| Duration::from_secs(if seen.contains(wanted) { 2 } else { 10 });
+        while let Ok(Ok(Some(part))) = timeout(wait(&seen), answer.chunk()).await {
+            seen.push_str(std::str::from_utf8(&part).unwrap());
+        }
+        assert!(seen.contains(wanted), "{path}: {seen}\n{}", self.log());
+        seen
+    }
+
+    /// What a visitor gets at an address of an app: status, text and the word for search engines.
+    async fn open(&self, url: &str) -> (u16, String, String) {
+        let site = self.site.trim_end_matches('/').rsplit_once(':').unwrap().1;
+        let host = url.strip_prefix("https://").unwrap();
+        let caddy = format!("127.0.0.1:{site}").parse().unwrap();
+        let browser = Client::builder()
+            .no_proxy()
+            .resolve(host, caddy)
+            .danger_accept_invalid_certs(true)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let answer = browser.get(format!("{url}:{site}/")).send().await.unwrap();
+        let robots = answer.headers().get("x-robots-tag").map(|robots| robots.to_str().unwrap());
+        let robots = robots.unwrap_or_default().to_owned();
+        (answer.status().as_u16(), answer.text().await.unwrap(), robots)
+    }
+
     /// Deploys the newest commit and waits until it is live.
     async fn deploy(&self, app: &str) -> Value {
-        let made = self.post(&format!("/services/{app}/deploys"), json!({})).await;
-        let line = format!("/deploys/{}", text(&made["id"]));
+        let id = self.start_deploy(app).await;
+        self.is_live(&id).await
+    }
+
+    async fn start_deploy(&self, app: &str) -> String {
+        text(&self.post(&format!("/services/{app}/deploys"), json!({})).await["id"])
+    }
+
+    async fn is_live(&self, id: &str) -> Value {
+        let line = format!("/deploys/{id}");
         let start = Instant::now();
         loop {
             let deploy = self.get(&line).await;
@@ -294,6 +425,19 @@ impl Podnest {
 
     async fn visit(&self) -> Result<String, String> {
         visit(&self.browser, &self.site).await
+    }
+
+    /// Waits for a new address, which goes to Caddy about a second later, see `Caddy::apply`.
+    async fn shows(&self, site: &str, page: &str) {
+        let start = Instant::now();
+        loop {
+            let seen = visit(&self.browser, site).await;
+            if seen.as_deref() == Ok(page) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{site}: {seen:?}");
+            sleep(Duration::from_millis(100)).await;
+        }
     }
 
     async fn log_lines(&self) -> usize {
@@ -331,6 +475,7 @@ impl Drop for Podnest {
             String::from_utf8_lossy(&out.stdout).split_whitespace().map(str::to_owned).collect()
         };
         docker(&["rm", "-f", "-v", CADDY]);
+        Command::new("docker").args(["rm", "-f", WEB]).output().ok();
         let apps: Vec<String> = docker(&["ps", "-aq", "--filter", "label=dev.podnest.deploy"]);
         for id in apps {
             docker(&["rm", "-f", "-v", &id]);
@@ -349,6 +494,7 @@ impl Drop for Podnest {
 /// People who open the site 50 times a second.
 struct Visitors {
     stop: Arc<AtomicBool>,
+    configs: usize,
     seen: tokio::task::JoinHandle<Vec<Result<String, String>>>,
 }
 
@@ -371,7 +517,7 @@ impl Visitors {
             }
             seen
         });
-        Self { stop, seen }
+        Self { stop, configs: configs(), seen }
     }
 
     /// Everybody got a page, and the last ones got this one.
@@ -381,9 +527,19 @@ impl Visitors {
         let failed: Vec<_> = seen.iter().filter(|page| page.is_err()).collect();
         eprintln!("{} visits, {} failed", seen.len(), failed.len());
         assert!(failed.is_empty(), "{failed:?}");
+        // Each new config can cost a request, even if it did not this time.
+        assert_eq!(configs(), self.configs, "Caddy got a new config meanwhile");
         assert!(seen.len() > 50, "only {} visits", seen.len());
         assert_eq!(seen.last().unwrap().as_deref(), Ok(last));
     }
+}
+
+/// How many configs Caddy has taken so far.
+fn configs() -> usize {
+    let out = Command::new("docker").args(["logs", CADDY]).output().unwrap();
+    assert!(out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    log.lines().filter(|line| line.contains("load complete")).count()
 }
 
 async fn visit(browser: &Client, site: &str) -> Result<String, String> {
@@ -391,6 +547,13 @@ async fn visit(browser: &Client, site: &str) -> Result<String, String> {
     let status = answer.status();
     let text = answer.text().await.map_err(|error| format!("{error:?}"))?;
     if status == StatusCode::OK { Ok(text) } else { Err(format!("{status} {text}")) }
+}
+
+/// The address of this machine in its network. Nothing is sent to find it.
+fn own_address() -> IpAddr {
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.connect("192.0.2.1:9").unwrap();
+    socket.local_addr().unwrap().ip()
 }
 
 fn text(value: &Value) -> String {

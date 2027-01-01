@@ -4,75 +4,93 @@
     "features": [
       {
         "name": "Deploy from GitHub when you push, with the result shown on the commit",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Builds with Railpack, a Dockerfile, a static site or Nixpacks",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; sample builds on x86-64 and ARM64"
       },
       {
         "name": "Build on your server or on GitHub's machines",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "App settings for root folder, start command and port",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Stop a running build, and restart an app",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Switch to a new version without dropped requests",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "One-click rollback without rebuilding",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "A separate address for every deploy, asleep when idle",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "Automatic HTTPS, custom domains and redirects",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; HTTPS and an own domain tried on the real internet"
       },
       {
         "name": "Wildcard addresses through Cloudflare",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Tried with a real Cloudflare account and Let's Encrypt; renewal not tried"
       },
       {
         "name": "Encrypted environment variables",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Live build and app logs",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Owner, Admin and Member roles",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Two-factor sign-in codes and audit records",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Reset sign-in details from the server's terminal",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Uninstall, update and go back a version",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Full-disk protection",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Recovery after a restart or crash",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       }
     ]
   },
@@ -81,51 +99,63 @@
     "features": [
       {
         "name": "Company sign-in with OIDC and SAML, forced SSO and SCIM",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "A sign-in gate in front of any app",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Custom roles, access per project and several teams",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Sign in with Google, GitHub, GitLab, Microsoft and others",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Passkeys, session list and ownership handover",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Audit log screen with search and export",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Resource limits that members cannot raise",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Your own name, logo and colors",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "API keys and generated API docs",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Deploy hooks",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Deploys that undo themselves when errors jump",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Undo for settings changes, and a 7-day bin for deleted items",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       }
     ]
   },
@@ -134,63 +164,83 @@
     "features": [
       {
         "name": "PostgreSQL, MySQL, MariaDB, MongoDB, Redis and libSQL",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Valkey, KeyDB, Dragonfly, ClickHouse and SQLite",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Encrypted database connections and password change",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "File storage that works like S3",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "The one-click service MinIO passes its start test (templates/checks/minio.json)"
       },
       {
         "name": "Volumes, mounts, ports and private networks",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "A command that runs before a deploy goes live, such as a migration",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Database saved before a deploy changes it, with rollback that can include it",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Scheduled, encrypted backups to S3-type storage, SFTP and WebDAV",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
+      },
+      {
+        "name": "Backups to Azure Blob Storage and Google Drive",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried with a real account"
       },
       {
         "name": "Every backup restored and checked automatically",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Docker Compose from Git or pasted in",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "One-click services that update safely",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Environments such as production and staging, with access per environment",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Shared variables and tags",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Move in from Dokploy or Coolify",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Export a project as plain Docker Compose files",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       }
     ]
   },
@@ -199,71 +249,98 @@
     "features": [
       {
         "name": "GitLab, Gitea, Forgejo, Bitbucket, Azure DevOps and any Git address",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Deploy a Docker image, an uploaded file or a Git tag",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Private image registries",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried with a real registry account"
       },
       {
         "name": "Heroku and Paketo buildpacks",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; sample builds on x86-64 and ARM64"
       },
       {
-        "name": "A preview for every pull request or branch, with a masked copy of the database",
-        "status": "planned"
+        "name": "A preview for every pull request or branch",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Several servers over SSH and a separate build server",
-        "status": "planned"
+        "name": "A masked copy of the database for previews",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
+      },
+      {
+        "name": "Several servers over SSH",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
+      },
+      {
+        "name": "A separate build server",
+        "status": "experimental",
+        "proof": "Automatic tests; tried with two Dockers on one machine, not on real servers"
       },
       {
         "name": "Create servers at Hetzner, DigitalOcean, Vultr or Hostinger",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "One app on several servers with shared traffic",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "PostgreSQL as Podnest's own database",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Cloudflare Tunnel for servers with no public address",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Tried with a real Cloudflare account; not yet on a server without a public address"
       },
       {
         "name": "Cron jobs",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Usage graphs, request logs, visitor analytics, uptime checks and alerts",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Container and file browser, and a web terminal",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "One page with every deploy, and a map of each project",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Own certificates, password protection, header, path and IP rules",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Maintenance page and your own error pages",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Email, Slack, Discord, Telegram and webhook notifications",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       }
     ]
   },
@@ -272,55 +349,73 @@
     "features": [
       {
         "name": "MCP server, where a person approves what an AI wants to change",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Command line tool",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Settings as a file in your repository",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "AI assistant that uses your own key",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests with a stand-in provider; never tried with a real one"
       },
       {
-        "name": "Secrets from Vault, OpenBao, AWS, Azure and other stores",
-        "status": "planned"
+        "name": "Secrets from Vault, OpenBao, 1Password, AWS, Azure and other stores",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Log and metric export, such as OpenTelemetry, Loki and Prometheus",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Server safety: firewall, Fail2ban, updates, CrowdSec and image scans",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
-        "name": "DNS records at Cloudflare, Route 53 and other providers",
-        "status": "planned"
+        "name": "DNS records at Cloudflare, Route 53, Hetzner, Hostinger and other providers",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Teams, Mattermost, Ntfy, Gotify, Pushover, Lark and Resend notifications",
-        "status": "planned"
+        "name": "Teams, Google Chat, Mattermost, Ntfy, Gotify, Pushover, Lark and Resend notifications",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "TypeScript SDK and API-only mode",
-        "status": "planned"
+        "name": "TypeScript SDK",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
+      },
+      {
+        "name": "API-only mode",
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on a real server"
       },
       {
         "name": "Move an app between servers",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "File patches at build time",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Sandboxes",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Docker Swarm and high availability",
@@ -328,15 +423,18 @@
       },
       {
         "name": "Terraform, OpenTofu and Pulumi",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "GPU apps",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; never tried with a real card"
       },
       {
         "name": "GitHub Actions jobs on your own servers",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       }
     ]
   }

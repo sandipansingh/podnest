@@ -1,6 +1,12 @@
 //! Environments, services, env vars and deploys.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
+};
 
 use podnest_actions::{
     Action, Actor, ActorKind, Cx, Outcome, approve,
@@ -16,13 +22,14 @@ use podnest_actions::{
     testing::Team,
     undo,
 };
-use podnest_core::Secret;
+use podnest_core::{Clock, Secret};
 use podnest_db::{
     Db,
     entities::*,
     kinds::{
         ConnectionKind, DeployState, DeployTrigger, JobState, ScopeType, ServiceKind, SourceKind,
     },
+    queue::{self, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
@@ -197,6 +204,9 @@ async fn wrong_settings_and_sources_are_refused() {
             ("port", json!(0)),
             ("port", json!("3000")),
             ("health_path", json!("health")),
+            ("before_live_command", json!(" ")),
+            ("patch", json!("\n")),
+            ("patch", json!("+".repeat(65 * 1024))),
             ("memory_mb", json!(1)),
             ("build", json!({ "method": "magic" })),
         ] {
@@ -218,20 +228,44 @@ async fn wrong_settings_and_sources_are_refused() {
             branch: Some("--upload-pack=x".into()),
             ..git("https://git.example/shop.git")
         };
+        let watch = |place: &str| SourceSpec {
+            watch_paths: vec![place.into()],
+            ..git("https://git.example/shop.git")
+        };
         for source in [
             git("file:///etc"),
             git("ext::sh -c id"),
             git("--upload-pack=x"),
             git("https://user:token@git.example/shop.git"),
+            git("ssh://git:token@git.example/shop.git"),
+            git("ssh://git:p@ss@git.example:22/shop.git"),
+            git("ssh://git:pass@git.example:team/shop.git"),
+            git("ssh://git:pa#ss@git.example/shop.git"),
+            git("ssh://git:pa/ss@git.example/shop.git"),
+            git("https://user:pa/ss@git.example/shop.git"),
             github("only-a-name"),
             folder("../other"),
             folder("/etc"),
+            watch("../other"),
+            watch("!../other"),
             branch,
             SourceSpec::of(SourceKind::Image),
         ] {
             let mut edit = ChangeService::new(&id);
             edit.source = Some(source.clone());
             assert_eq!(shop.refused(edit).await.0, "invalid", "{source:?}");
+        }
+        for repo in
+            ["ssh://git@git.example:22/shop@2.git", "https://git.example:8443/@acme/shop.git"]
+        {
+            let mut edit = ChangeService::new(&id);
+            edit.source = Some(git(repo));
+            shop.go(edit).await;
+        }
+        for place in ["/www", "!www/notes", "apps/*/src"] {
+            let mut edit = ChangeService::new(&id);
+            edit.source = Some(watch(place));
+            shop.go(edit).await;
         }
     })
     .await;
@@ -300,6 +334,29 @@ async fn what_went_into_the_bin_together_comes_back_together() {
 
         shop.go(DeleteProject { id: shop.project.clone() }).await;
         assert_eq!(shop.refused(RestoreEnvironment { id: staging }).await.0, "conflict");
+    })
+    .await;
+}
+
+/// The time moves while a project goes into the bin.
+struct Ticking(AtomicI64);
+
+impl Clock for Ticking {
+    fn now_ms(&self) -> i64 {
+        self.0.fetch_add(1, Ordering::Relaxed)
+    }
+}
+
+#[tokio::test]
+async fn a_project_comes_back_with_everything_in_it() {
+    both(|db| async move {
+        let mut shop = Shop::new(db).await;
+        let web = shop.app("Web").await;
+        shop.cx.clock = Arc::new(Ticking(AtomicI64::new(shop.cx.clock.now_ms())));
+        shop.go(DeleteProject { id: shop.project.clone() }).await;
+        assert!(shop.service(&web).await.deleted_at.is_some());
+        shop.go(RestoreProject { id: shop.project.clone() }).await;
+        assert!(shop.service(&web).await.deleted_at.is_none());
     })
     .await;
 }
@@ -414,6 +471,16 @@ async fn a_deploy_keeps_the_values_of_its_time() {
         shop.go(DeleteEnvVar { id: own }).await;
         let second = shop.go(CreateDeploy::new(&app, None)).await.0.id;
 
+        let db = shop.cx.db.read();
+        assert!(!deploys::is_without_cache(db, &shop.deploy(&second).await).await.unwrap());
+        let mut fresh = CreateDeploy::new(&app, None);
+        fresh.no_cache = true;
+        let fresh = shop.go(fresh).await.0.id;
+        assert!(deploys::is_without_cache(db, &shop.deploy(&fresh).await).await.unwrap());
+        // The newer deploy ends the job of this one, as a wait for a build server does.
+        shop.go(CreateDeploy::new(&app, None)).await;
+        assert!(deploys::is_without_cache(db, &shop.deploy(&fresh).await).await.unwrap());
+
         let env = deploys::open_env(&shop.cx, &shop.deploy(&first).await).unwrap();
         assert_eq!(env["WHERE"].value.expose(), "service");
         assert_eq!(env["ONLY_TEAM"].value.expose(), tricky);
@@ -429,9 +496,12 @@ async fn a_newer_deploy_cancels_the_ones_that_wait() {
         let shop = Shop::new(db).await;
         let app = shop.app("Web").await;
         let other = shop.app("Other").await;
-        let elsewhere = shop.go(CreateDeploy::new(&other, None)).await.0.id;
         let first = shop.go(CreateDeploy::new(&app, None)).await.0.id;
+        let (clock, server) = (&*shop.cx.clock, shop.service(&app).await.server_id);
+        let job = queue::claim(&shop.db, clock, "worker", &server, JobKind::Deploy, 1).await;
+        assert!(job.unwrap().is_some());
         shop.set_state(&first, DeployState::Building).await;
+        let elsewhere = shop.go(CreateDeploy::new(&other, None)).await.0.id;
         let second = shop.go(CreateDeploy::new(&app, None)).await.0.id;
         let third = shop.go(CreateDeploy::new(&app, None)).await.0.id;
 
@@ -482,6 +552,11 @@ async fn going_back_pauses_new_deploys_until_someone_resumes() {
 
         let new = shop.go(CreateDeploy::new(&app, None)).await.0.id;
         shop.set_state(&new, DeployState::Ready).await;
+        // Resuming alone is enough: the next deploy, which an AI may start, would go live.
+        for publish_newest in [true, false] {
+            let resume = ResumeDeploys { service_id: app.clone(), publish_newest };
+            shop.ai(resume).await.expect("a person went back, so a person has to resume");
+        }
         shop.go(ResumeDeploys { service_id: app.clone(), publish_newest: true }).await;
         assert!(shop.service(&app).await.auto_deploy_paused_at.is_none());
         let last = shop.jobs().await.pop().unwrap();
@@ -604,10 +679,10 @@ async fn a_key_of_a_script_needs_no_approval_and_an_ai_can_be_allowed() {
         let (var, _) = done(run(&shop.cx, key, var).await.unwrap());
         done(run(&shop.cx, key, new_value(&var.id, "2")).await.unwrap());
 
-        let allowed = [("mcp.allowed_actions".to_owned(), json!(["services.change"]))];
+        let allowed = [("mcp.allowed_actions".to_owned(), json!(["services.delete"]))];
         shop.go(ChangeSettings { values: allowed.into() }).await;
-        assert_eq!(shop.ai(start_with(&app, "npm start")).await, None);
-        shop.ai(shop.new_app("third")).await.expect("only one was allowed");
+        assert_eq!(shop.ai(DeleteService { id: made.id }).await, None);
+        shop.ai(start_with(&app, "npm start")).await.expect("only one was allowed");
     })
     .await;
 }

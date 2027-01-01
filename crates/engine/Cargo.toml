@@ -17,8 +17,11 @@ bollard = "0.22"
 bytes = "1"
 flate2 = "1"
 futures-util = "0.3"
+getrandom = "0.4"
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
 http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1"] }
+hyper = { version = "1", features = ["client", "http1", "server"] }
+instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "rcgen"] }
 inventory = "0.3"
 hyper-util = { version = "0.1", features = ["tokio"] }
 podnest-actions = { path = "../actions" }
@@ -33,19 +36,33 @@ serde_json = "1"
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
-time = { version = "0.3", features = ["parsing"] }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["io", "io-util", "rt"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 tracing = "0.1"
+ulid = "3"
 url = "2"
+uuid = { version = "1", features = ["serde"] }
+x509-parser = "0.18"
+aes-gcm = "0.11"
+
+[build-dependencies]
+serde_json = "1"
 
 [dev-dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 h2 = "0.4"
+hex = "0.4"
+hmac = "0.13"
 http = "1"
 inventory = "0.3"
 podnest-api = { path = "../api" }
+podnest-integrations = { path = "../integrations", features = ["testing"] }
 rcgen = "0.14"
+regex = "1"
 reqwest = { version = "0.13", features = ["stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
 tokio-rustls = "0.26"
+tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"

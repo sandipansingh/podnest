@@ -7,8 +7,15 @@ app=/opt/podnest
 data=/var/lib/podnest
 copies=$data/updates
 marker=$copies/in-progress # exists only while an update runs. Says what to do if it is cut off
-unit=/etc/systemd/system/podnest-recover.service
+units=/etc/systemd/system
+request=$data/run/engine/update-request # written by engine, when someone presses "Update"
+answer=$data/run/engine/update-status.json # our answer to it
+domains_request=$data/run/engine/domains-request # the same two files, for other domains
+saved=$app/domains-before # the domains that "change-domain --back" uses again
+domains_answer=$data/run/engine/domains-status.json
+version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
 swapfile=/swapfile.podnest
+firewall=/usr/local/lib/podnest/podnest-firewall # not in $app, because it stays as long as hosted apps do
 user=10001 # web, engine and Caddy run as this user, see compose.yml
 
 usage() {
@@ -20,7 +27,26 @@ Usage: podnest-admin <command>
          [--with-caddy]        Also update Caddy. Sites pause for a few seconds
   back [--to COPY]             Go back to the version before the last update
   recover                      Finish an update that was cut off
-  uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data]
+  use-postgres                 Move Podnest's own data from SQLite to PostgreSQL
+  restore-database [--from COPY]
+                               Put back a good copy of Podnest's own database after damage
+  recovery-file [FILE]         Print what brings Podnest back on another server, or save it in FILE.
+                               It opens all your backups: keep it secret, and away from this server
+  restore-server FILE          Fill this new, empty Podnest from its backups
+  uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data] [--remove-backups]
+
+  reset-password [EMAIL]       Give someone a new password
+  reset-two-factor [EMAIL]     Switch off someone's two-factor codes
+  change-email OLD NEW         Change the address someone signs in with
+  change-domain [--domain NAME] [--apps-domain NAME] [--tls public|internal] [--without-certificates]
+                               Give the dashboard, or the free addresses of apps, another domain. It gets
+                               the new certificates first, and changes nothing if that fails
+         [--or-go-back]        Use the old domains again if the dashboard does not answer at the new one
+  change-domain --back         Use the domains from before again
+  stop-sites                   Stop Caddy, so that nobody can open a site or the dashboard. It stays
+                               stopped until "start-sites", also after a restart or an update
+  start-sites                  Let visitors in again
+  tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
 T
@@ -40,15 +66,50 @@ ask() {
 }
 confirm() { [ "$yes" = 1 ] || ask "$1" || fail "Nothing was changed. Add --yes to continue without a question."; }
 
-setting() { sed -n "s/^$1=//p" "$app/.env" | tail -n 1; }
+setting() { sed -n "s/^$1=//p" "$app/.env" 2>/dev/null | tail -n 1; }
 save_setting() {
   { grep -v "^$1=" "$app/.env" || true; echo "$1=$2"; } >"$app/.env.new"
   chmod 600 "$app/.env.new"
   mv "$app/.env.new" "$app/.env"
 }
 
+# An empty image name means "every image" to Docker, so never work with damaged settings.
+check_settings() { # command
+  local name names
+  [ -s "$app/.env" ] || fail "Podnest is not installed here."
+  names="PODNEST_IMAGE PODNEST_VERSION PODNEST_CADDY_IMAGE PODNEST_POSTGRES_IMAGE PODNEST_DASHBOARD_DOMAIN PODNEST_APPS_DOMAIN PODNEST_DATABASE_URL PODNEST_POSTGRES_PASSWORD"
+  [ "$1" = start ] || names+=" PODNEST_DOCKER_GROUP" # "start" writes this one
+  for name in $names; do
+    [[ $(setting "$name") =~ ^[A-Za-z0-9][A-Za-z0-9./:@_-]*$ ]] || damaged "$name"
+  done
+  case $(setting PODNEST_DATABASE) in sqlite | postgres) ;; *) damaged PODNEST_DATABASE ;; esac
+  case $1 in
+    update | back | uninstall | use-postgres | restore-database | restore-server | change-domain)
+      compose --profile postgres config -q 2>/dev/null || fail "Docker cannot read $app/compose.yml with $app/.env. Nothing was changed."
+      ;;
+  esac
+}
+damaged() { fail "$1 is missing or wrong in $app/.env. Nothing was changed. Put it back, then run this again."; }
+# Removes these images by name and without force. So other names of the same image stay, and so do
+# images that something still uses.
+remove_images() { # image without a version
+  [ -n "$1" ] || fail "No image was named."
+  docker images --format '{{.Repository}}:{{.Tag}}' "$1" | grep -v ':<none>$' | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
+}
+
 compose() { docker compose --project-directory "$app" -f "$app/compose.yml" "$@"; }
 uses_postgres() { [ "$(setting PODNEST_DATABASE)" = postgres ]; }
+use_database() { # sqlite or postgres
+  local url=sqlite://$data/data/podnest.db
+  [ "$1" = sqlite ] || url=postgres://podnest:$(setting PODNEST_POSTGRES_PASSWORD)@podnest-postgres:5432/podnest
+  save_setting PODNEST_DATABASE_URL "$url"
+  save_setting PODNEST_DATABASE "$1"
+}
+start_empty_postgres() {
+  compose --progress quiet --profile postgres up -d --no-recreate --wait postgres &&
+    docker exec podnest-postgres dropdb -U podnest --if-exists --force podnest &&
+    docker exec podnest-postgres createdb -U podnest podnest
+}
 free_kb() { df -Pk "$1" | awk 'NR == 2 { print $4 }'; }
 
 only_one() { # command. Two updates at once would ruin each other
@@ -68,11 +129,11 @@ only_one() { # command. Two updates at once would ruin each other
 start() {
   local issuer='{ "module": "acme" }'
   [ "$(setting PODNEST_TLS)" != internal ] || issuer='{ "module": "internal" }'
-  mkdir -p "$data/data" "$data/caddy/data" "$data/caddy/config" "$copies" "$data/run/engine" "$data/run/caddy"
-  chmod 700 "$data" "$data/data" "$copies" "$data/run/engine" "$data/run/caddy"
+  mkdir -p "$data/data" "$data/caddy/data" "$data/caddy/config" "$copies" "$data/backups" "$data/run/engine" "$data/run/caddy"
+  chmod 700 "$data" "$data/data" "$copies" "$data/backups" "$data/run/engine" "$data/run/caddy"
   # The folder above them is open to root only, so no other user of the server gets in.
-  chown "$user:$user" "$data/data" "$data/run/engine" "$data/run/caddy"
-  find "$data/data" -maxdepth 1 -type f -exec chown "$user:$user" {} +
+  chown "$user:$user" "$data/data" "$data/backups" "$data/run/engine" "$data/run/caddy"
+  find "$data/data" -maxdepth 1 -type f -exec chown -h "$user:$user" {} +
   chown -R "$user:$user" "$data/caddy"
   save_setting PODNEST_DOCKER_GROUP "$(stat -c %g /var/run/docker.sock)"
 
@@ -80,18 +141,32 @@ start() {
     "$app/files/caddy.json" >"$app/caddy.json"
   chmod 644 "$app/caddy.json"
   ln -sfn "$app/podnest-admin" /usr/local/bin/podnest-admin
+  # Before any app starts, because these rules keep apps out of the server's private network.
+  install -D -m 755 "$app/files/podnest-firewall" "$firewall"
+  "$firewall" find-old || fail "The firewall rules that keep apps out of this server's private network could not be set. Podnest needs iptables, which comes with Docker."
+  if [ -e "$domains_request" ] || [ -L "$domains_request" ]; then # nothing here took it, and it must not start weeks later
+    rm -rf "$domains_request"
+    report "$domains_answer" "" failed "The server did not take the request in time. Nothing was changed. Ask again."
+  fi
   if [ -d /run/systemd/system ]; then
-    cp "$app/files/podnest-recover.service" "$unit"
+    cp "$app"/files/podnest-*.service "$app"/files/podnest-*.path "$app"/files/podnest-*.timer "$units/"
     systemctl daemon-reload
-    systemctl -q enable podnest-recover.service
+    systemctl -q enable podnest-recover.service podnest-firewall.service podnest-room-boot.service
+    systemctl -q enable --now podnest-firewall.path podnest-firewall.timer podnest-room.timer
+    systemctl -q enable --now podnest-update.path podnest-domains.path
   fi
 
   if uses_postgres; then
     compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
   fi
-  compose --progress quiet up -d --no-recreate caddy
+  sites_stay_stopped || compose --progress quiet up -d --no-recreate caddy
   compose --progress quiet up -d --no-deps web engine
-  wait_until_healthy
+  wait_until_healthy || return 1
+  # Its database may be older than the last change of the domains. No app may get the dashboard's old name.
+  if [ -s "$saved" ]; then
+    pass_on remember-address "$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved")" </dev/null >/dev/null ||
+      say "Warning: Podnest could not note the dashboard's old domain. Do not give it to an app."
+  fi
 }
 
 answers() { curl -fsS -m 3 -o /dev/null "$@" 2>/dev/null; }
@@ -103,6 +178,21 @@ healthy() {
   [ $ok = 0 ] && answers --noproxy localhost --unix-socket "$data/run/engine/engine.sock" http://localhost/health
 }
 restarts() { docker inspect -f '{{.RestartCount}}' podnest-web podnest-engine 2>/dev/null | awk '{ n += $1 } END { print n + 0 }'; }
+# Without its restart rule, Docker and engine both leave a stopped Caddy alone.
+sites_stay_stopped() {
+  [ "$(docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' podnest-caddy 2>/dev/null)" = "false no" ]
+}
+stop_sites() {
+  confirm "Stop all sites and the dashboard now? Nobody can open them until: podnest-admin start-sites"
+  docker update --restart no podnest-caddy >/dev/null && docker stop podnest-caddy >/dev/null || fail "Caddy could not be stopped."
+  say "All sites are stopped. To let visitors in again, run: podnest-admin start-sites"
+}
+start_sites() {
+  local said
+  said=$({ docker update --restart unless-stopped podnest-caddy && docker start podnest-caddy; } 2>&1 >/dev/null) || fail "Caddy could not start: $said"
+  say "Visitors can open the sites again."
+}
+
 wait_until_healthy() {
   local until=$((SECONDS + ${PODNEST_HEALTH_SECONDS:-180})) before
   before=$(restarts)
@@ -123,10 +213,11 @@ show_why() {
   done
 }
 
-# --- Copies, made before each update ---------------------------------------------------------
+# --- Copies, made before each change ---------------------------------------------------------
 
 # A copy is a folder with the program files, the version and the database. "Program files" are the
-# scripts and settings of that version; its image stays in Docker.
+# scripts and settings of that version; its image stays in Docker. A copy with podnest.dump was made
+# while Podnest used PostgreSQL, and one without it while Podnest used SQLite.
 make_copy() { # name. web and engine must be stopped
   local dir=$copies/$1
   mkdir -p "$dir/data"
@@ -141,12 +232,15 @@ make_copy() { # name. web and engine must be stopped
 put_copy_back() { # name
   local dir=$copies/$1
   [ -s "$dir/version" ] || fail "The copy $dir is not complete."
+  rm -rf "$domains_request" # an older version may not know it
   compose stop -t 30 web engine >/dev/null 2>&1 || true
-  if uses_postgres; then
-    compose --progress quiet --profile postgres up -d --no-recreate --wait postgres
-    docker exec podnest-postgres dropdb -U podnest --if-exists --force podnest
-    docker exec podnest-postgres createdb -U podnest podnest
+  if [ -e "$dir/podnest.dump" ]; then
+    use_database postgres
+    start_empty_postgres
     docker exec -i podnest-postgres pg_restore -U podnest -d podnest --exit-on-error <"$dir/podnest.dump"
+  else
+    use_database sqlite
+    compose --progress quiet --profile postgres rm -sf postgres >/dev/null
   fi
   find "$data/data" -maxdepth 1 -name '*.db*' -delete
   cp -a "$dir/data/." "$data/data/"
@@ -164,11 +258,15 @@ use_files() { # folder. Moves, never writes over: this script may be running
 }
 newest_copy() { find "$copies" -maxdepth 1 -name "*_$1" 2>/dev/null | sort | tail -n 1; }
 copy_name() { echo "$(date -u +%Y%m%dT%H%M%S)_$(setting PODNEST_VERSION)_$1"; }
-clean_up_copies() { # keeps 3 updates and 1 undone, and only the images they need
+clean_up_copies() { # keeps 3 updates, 1 undone and 1 from before PostgreSQL, and only their images
   local image tag
+  find "$copies" -maxdepth 1 -name '*_sqlite' | sort | head -n -1 | xargs -r rm -rf
   find "$copies" -maxdepth 1 -name '*_update' | sort | head -n -3 | xargs -r rm -rf
   find "$copies" -maxdepth 1 -name '*_undone' | sort | head -n -1 | xargs -r rm -rf
   image=$(setting PODNEST_IMAGE)
+  # Those of the SAML helper that are in use stay, because Docker refuses. engine replaces the helper.
+  docker images --format '{{.Repository}}:{{.Tag}}' "$image-saml" | grep -v ":$(setting PODNEST_VERSION)$" |
+    xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
   docker images --format '{{.Tag}}' "$image" | while read -r tag; do
     [ "$tag" = "$(setting PODNEST_VERSION)" ] || grep -qsxF "$tag" "$copies"/*/version ||
       docker rmi "$image:$tag" >/dev/null 2>&1 || true
@@ -183,7 +281,8 @@ fetch() { # version, folder. Downloads the image, sets $found to its version, co
   image=$(setting PODNEST_IMAGE) from=$1
   docker pull -q "$image:$from" >/dev/null || fail "Could not download $image:$from. Nothing was changed."
   found=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image:$from")
-  [[ $found =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$ ]] || fail "The image $image:$from does not say which version it is."
+  [[ $found =~ $version_pattern ]] || fail "The image $image:$from does not say which version it is."
+  echo "$found" >"$app/.found"
   [ "$found" = "$from" ] || docker tag "$image:$from" "$image:$found"
   container=$(docker create "$image:$found")
   rm -rf "$2"
@@ -191,8 +290,21 @@ fetch() { # version, folder. Downloads the image, sets $found to its version, co
   docker rm "$container" >/dev/null
 }
 
+# Is version $1 older than $2? A beta comes before its final release: "sort" does that for "~".
+is_older() {
+  local one=${1/-/"~"} two=${2/-/"~"}
+  [ "$one" != "$two" ] && [ "$(printf '%s\n' "$one" "$two" | sort -V | head -n 1)" = "$one" ]
+}
+
+need_space() { # for two copies of the database and 1 GB more. Saved logs are not copied.
+  local size
+  size=$(du -sk --exclude=secret.key --exclude="$data/data/old-logs" "$data/data" | cut -f 1)
+  ! uses_postgres || size=$((size + $(du -sk "$data/postgres" | cut -f 1)))
+  [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
+}
+
 update() {
-  local version=latest with_caddy=0 now name why size
+  local version=latest with_caddy=0 now name why
   while [ $# -gt 0 ]; do
     case $1 in
       --version) version=${2:?--version needs a version}; shift ;;
@@ -208,12 +320,10 @@ update() {
 
   if [ "$found" = "$now" ]; then
     say "Podnest is already on version $now."
-  elif [ "$(printf '%s\n' "$found" "$now" | sort -V | tail -n 1)" = "$now" ]; then
+  elif is_older "$found" "$now"; then
     fail "$found is older than $now. To go back, run: podnest-admin back"
   else
-    size=$(du -sk --exclude=secret.key "$data/data" | cut -f 1)
-    ! uses_postgres || size=$((size + $(du -sk "$data/postgres" | cut -f 1)))
-    [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
+    need_space
 
     say "Updating from $now to $found. Hosted sites keep running."
     name=$(copy_name update)
@@ -247,15 +357,22 @@ update() {
 
 # Replacing Caddy cuts off visitors for a few seconds, so it never happens by itself.
 update_caddy() {
-  local wanted now network networks
+  local wanted now new networks
   wanted=$(sed -n 's/^CADDY_IMAGE=//p' "$app/files/versions.env")
   now=$(setting PODNEST_CADDY_IMAGE)
-  [ "$wanted" != "$now" ] || return 0
+  if [ "$wanted" != "$now" ]; then
+    new="A newer Caddy is ready ($now -> $wanted)."
+  elif [ "$(compose config --hash caddy | cut -d ' ' -f 2)" != "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' podnest-caddy)" ]; then
+    new="This version starts Caddy in a better way."
+  else
+    return 0
+  fi
   if [ "$1" = 0 ]; then
-    say "A newer Caddy is ready ($now -> $wanted). Installing it pauses all sites for a few seconds."
+    say "$new Installing it pauses all sites for a few seconds."
     say "When that suits you, run: podnest-admin update --with-caddy"
     return 0
   fi
+  ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
   docker pull -q "$wanted" >/dev/null || fail "Could not download $wanted. Caddy was not changed."
   confirm "Replace Caddy now? All sites pause for a few seconds."
   networks=$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' podnest-caddy)
@@ -278,6 +395,307 @@ replace_caddy() { # image, networks to join
   return 1
 }
 
+# Tells the dashboard how an update goes. engine and web read this file. "version" is the installed
+# one. "tried" is the one to install, and empty while it is not known, such as after a failed download.
+tell() { report "$answer" "$(cat "$app/.found" 2>/dev/null)" "$@"; }
+report() { # file, tried, state, one sentence
+  local file=$1 tried=$2 text new
+  shift 2
+  text=$(printf '%s' "$2" | tr -d '\000-\037"\\')
+  new=$(mktemp "$data/status.XXXXXX")
+  printf '{"state":"%s","version":"%s","tried":"%s","message":"%s","at":%s}\n' "$1" "$(setting PODNEST_VERSION)" "$tried" "$text" "$(date +%s)" >"$new"
+  chown "$user:$user" "$new"
+  mv -T "$new" "$file"
+}
+
+# Runs when engine has written a request. engine is an ordinary user, so do not trust the text.
+requested_update() {
+  local version output
+  [ -e "$request" ] || return 0
+  version=$(head -c 100 "$request" | head -n 1) || version=
+  # Before anything can fail. A request that stays would make systemd start this again and again.
+  rm -f "$request" "$app/.found"
+  if ! output=$(check_settings update 2>&1); then
+    tell failed "${output#Error: }"
+    return 1
+  fi
+  if [ "$version" != latest ] && [[ ! $version =~ $version_pattern ]]; then
+    tell failed "The update was not started, because the request is not a version."
+    return 1
+  fi
+  tell running "The update to $version is running."
+  if output=$("$app/podnest-admin" update --version "$version" 2>&1); then
+    tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
+    say "$output"
+  else
+    say "$output"
+    output=$(printf '%s\n' "$output" | sed -n 's/^Error: //p' | tail -n 1)
+    tell failed "${output:-The update stopped without a reason. See: journalctl -u podnest-update}"
+    return 1
+  fi
+}
+
+# The same for other domains. Whoever asked may have no terminal, so nothing may lock them out: the
+# certificates come first, and the old domains come back if the dashboard does not answer in the end.
+requested_domains() {
+  local text='' domain='' apps='' output
+  [ -e "$domains_request" ] || [ -L "$domains_request" ] || return 0
+  # Never through a link, and at most two names long.
+  if [ -f "$domains_request" ] && [ ! -L "$domains_request" ]; then
+    text=$(timeout 5 head -c 500 "$domains_request" | tr -d '\000') || text=
+  fi
+  rm -rf "$domains_request"
+  { read -r domain; read -r apps; } <<<"$text" || true
+  if ! valid_domain "$domain" || ! valid_domain "$apps"; then
+    report "$domains_answer" "" failed "Nothing was changed, because the request does not hold two domains."
+    return 1
+  fi
+  if ! output=$(check_settings change-domain 2>&1); then
+    report "$domains_answer" "$domain" failed "${output#Error: }"
+    return 1
+  fi
+  # Podnest has no HTTPS of its own then, and only Cloudflare could tell whether the new address works.
+  if behind_tunnel; then
+    report "$domains_answer" "$domain" failed "Nothing was changed. Behind a Cloudflare Tunnel, run on the server: podnest-admin change-domain --domain $domain --apps-domain $apps"
+    return 1
+  fi
+  report "$domains_answer" "$domain" running "Getting the certificates for the new addresses. Until then everything stays as it is."
+  if output=$("$app/podnest-admin" change-domain --domain "$domain" --apps-domain "$apps" --or-go-back --yes 2>&1); then
+    report "$domains_answer" "$domain" "done" "Podnest is at https://$domain."
+    say "$output"
+  else
+    say "$output"
+    # The reason stands in the lines before the error.
+    output=$(printf '%s\n' "$output" | sed -n 's/^Error: //p; /^No certificate for:/p; /^Most often /p' | tail -n 3 | sed 's/\([^.:]\)$/\1./' | tr '\n' ' ')
+    report "$domains_answer" "$domain" failed "${output:-The change stopped without a reason. See: journalctl -u podnest-domains}"
+    return 1
+  fi
+}
+
+# Commands about people belong to the program itself. These only reach it.
+pass_on() {
+  local terminal=()
+  if [ "$(docker inspect -f '{{.State.Running}}' podnest-web 2>/dev/null)" = true ]; then
+    [ ! -t 0 ] || terminal=(-t)
+    docker exec -i "${terminal[@]}" podnest-web podnest-server admin "$@"
+  else
+    [ -t 0 ] || terminal=(-T)
+    compose --progress quiet run --rm --no-deps "${terminal[@]}" web admin "$@"
+  fi
+}
+
+recovery_file() { # [file]
+  # Half way, the key and the database may not belong together, and the file would open nothing.
+  [ ! -e "$marker" ] || fail "An update was cut off. Run: podnest-admin recover. Then ask for the recovery file again."
+  if [ $# = 0 ]; then pass_on recovery-file; return; fi
+  # In one step, so that nobody can put a file or a link there in between.
+  (set -o noclobber && : >"$1") 2>/dev/null || fail "$1 already exists or cannot be written. Nothing was changed."
+  # Without a terminal, which would change the ends of the lines.
+  if ! pass_on recovery-file </dev/null >"$1"; then
+    rm -f "$1"
+    fail "No recovery file was made."
+  fi
+  say "Saved in $1. Whoever has it can open all your backups, so move it to a safe place away from this server."
+}
+
+# The program checks everything first and changes nothing if it says no. engine then brings back the
+# databases and the apps by itself.
+restore_server() { # file
+  [ $# = 1 ] && [ -s "$1" ] && [ -r "$1" ] || fail "Use: podnest-admin restore-server FILE. The file is the one that recovery-file made."
+  ! uses_postgres || fail "This works only with SQLite. Install Podnest without PostgreSQL, restore, then run: podnest-admin use-postgres"
+  recover quiet
+  say "This fills this new Podnest with the projects, settings and people from the backup."
+  confirm "Continue?"
+  trap '' HUP INT TERM
+  compose stop -t 30 web engine >/dev/null 2>&1
+  # It has no Docker. It sees local backups too, for a disk that moved here from the old server.
+  if ! compose --progress quiet run --rm --no-deps -T -v "$data/backups:$data/backups:ro" web admin restore-server <"$1"; then
+    "$app/podnest-admin" start || true
+    fail "Nothing was restored."
+  fi
+  "$app/podnest-admin" start || fail "The backup is in place, but Podnest did not start. See: docker logs podnest-web"
+  say "Podnest is back. It now restores the databases and starts the apps, which can take a while. The dashboard shows how far it is."
+  say "The recovery file is still on this server. Keep it in a safe place elsewhere, and delete $1 here."
+}
+
+# --- Domains -----------------------------------------------------------------------------------
+
+valid_domain() { [[ ${#1} -le 200 && $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; }
+domains_of_now() { grep -E '^PODNEST_(DASHBOARD_DOMAIN|APPS_DOMAIN|TLS)=' "$app/.env"; }
+use_domains() { # what domains_of_now printed. All at once, so a cut in between leaves no mix
+  { grep -vE '^PODNEST_(DASHBOARD_DOMAIN|APPS_DOMAIN|TLS)=' "$app/.env"; echo "$1"; } >"$app/.env.new"
+  chmod 600 "$app/.env.new"
+  mv "$app/.env.new" "$app/.env"
+}
+dashboard_answers() { # as a browser sees it: with a certificate that it trusts
+  local domain trust=()
+  domain=$(setting PODNEST_DASHBOARD_DOMAIN)
+  [ "$(setting PODNEST_TLS)" != internal ] || trust=(-k)
+  # Caddy says 200 with nothing in it for a name that it does not know yet.
+  [[ $(curl -fsS -m 3 "${trust[@]}" --noproxy "$domain" --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/system/health" 2>/dev/null) == "{"* ]]
+}
+
+caddy_api() { # method, path under the apps in its config. Reads the new value from standard input
+  curl -fsS -m 20 --noproxy localhost --unix-socket "$data/run/caddy/admin.sock" -H 'Content-Type: application/json' \
+    -X "$1" --data-binary @- "http://localhost/config/apps/$2" 2>/dev/null
+}
+behind_tunnel() { # Caddy then has no HTTPS of its own, and this server needs no certificates
+  local ports
+  ports=$(caddy_api GET http/servers/main/listen </dev/null) && [[ $ports != *:443* ]]
+}
+has_certificate() { # name, tls
+  local trust=()
+  [ "$2" != internal ] || trust=(-k)
+  curl -sS -m 5 "${trust[@]}" -o /dev/null --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1/" 2>/dev/null
+}
+
+# Without this, every site would be away for the seconds that Let's Encrypt needs. It asks Caddy for the
+# certificates while the old names are still in use, and leaves its config as it was if one is missing.
+get_certificates() { # tls, names...
+  local tls=$1 issuer='{"module":"acme"}' names before='' now part missing name until
+  shift
+  [ "$tls" != internal ] || issuer='{"module":"internal"}'
+  names=$(printf ',"%s"' "$@") names="[${names#,}]"
+  until=$((SECONDS + ${PODNEST_CERTIFICATE_SECONDS:-120}))
+  while true; do
+    # engine may have put its own config back in the meantime. The old one can hold keys, so it is never shown.
+    if ! caddy_api GET tls/certificates/automate </dev/null | grep -F "$names" >/dev/null; then
+      now=$(caddy_api GET tls </dev/null) || now=null
+      [[ $now == *"$names"* ]] || before=$now # not what a try that got only half way left there
+      part="{\"subjects\":$names,\"issuers\":[$issuer]}"
+      if [ "${before:-null}" = null ]; then
+        caddy_api PUT tls <<<"{\"automation\":{\"policies\":[$part]},\"certificates\":{\"automate\":$names}}" || true
+      else
+        caddy_api PUT tls/automation/policies/0 <<<"$part" || caddy_api PUT tls/automation <<<"{\"policies\":[$part]}" || true
+        caddy_api PUT tls/certificates/automate <<<"$names" || caddy_api PUT tls/certificates <<<"{\"automate\":$names}" || true
+      fi
+    fi
+    missing=
+    for name in "$@"; do has_certificate "$name" "$tls" || missing+=" $name"; done
+    [ -n "$missing" ] || return 0
+    [ $SECONDS -lt $until ] || break
+    sleep 2
+  done
+  if [ "${before:-null}" = null ]; then caddy_api DELETE tls </dev/null; else caddy_api PATCH tls <<<"$before"; fi || true
+  say "No certificate for:$missing"
+  return 1
+}
+
+change_domain() {
+  local domain apps tls new_tls='' before wanted name names site until check=() skip=0 tunnel=0 or_back=0 last=''
+  ! sites_stay_stopped || fail "The sites are stopped on purpose. Run this first: podnest-admin start-sites"
+  before=$(domains_of_now)
+  domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN) tls=$(setting PODNEST_TLS)
+  if [ "${1:-}" = --back ]; then
+    [ $# = 1 ] || fail "--back takes no other options."
+    check=(--back) skip=1 # whatever is wrong with the new ones, going back must work
+    [ -s "$saved" ] || fail "The domains were not changed before."
+    domain=$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved") apps=$(sed -n 's/^PODNEST_APPS_DOMAIN=//p' "$saved")
+    tls=$(sed -n 's/^PODNEST_TLS=//p' "$saved")
+  else
+    [ $# -gt 0 ] || fail "Use: podnest-admin change-domain --domain deploy.example.com --apps-domain apps.example.com"
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --without-certificates) skip=1; shift; continue ;;
+        --or-go-back) or_back=1; shift; continue ;;
+      esac
+      [ $# -ge 2 ] || fail "$1 needs a value."
+      name=${2,,} name=${name#http*://} name=${name%/} name=${name#\*.}
+      case $1 in
+        --domain) domain=$name ;;
+        --apps-domain) apps=$name ;;
+        --tls) new_tls=$name ;;
+        *) fail "Unknown option for change-domain: $1" ;;
+      esac
+      shift 2
+    done
+    # A free address may have got no real certificate. That says nothing about a domain of your own.
+    if [[ $(setting PODNEST_DASHBOARD_DOMAIN) == *.sslip.io && $domain != *.sslip.io ]]; then tls=public; fi
+    tls=${new_tls:-$tls}
+  fi
+  tls=${tls:-public}
+  for name in "$domain" "$apps"; do valid_domain "$name" || fail "\"$name\" is not a domain name. It should look like deploy.example.com"; done
+  case $tls in public | internal) ;; *) fail "--tls must be public or internal." ;; esac
+  # An app next to the dashboard could otherwise take its address, or read its sign-in cookies.
+  [ "$domain" != "$apps" ] && [[ $domain != *".$apps" ]] ||
+    fail "The dashboard cannot be the apps domain or under it. Use something like deploy.example.com and apps.example.com."
+  wanted=$(printf 'PODNEST_DASHBOARD_DOMAIN=%s\nPODNEST_APPS_DOMAIN=%s\nPODNEST_TLS=%s' "$domain" "$apps" "$tls")
+  if [ "$(sort <<<"$wanted")" = "$(sort <<<"$before")" ]; then
+    say "Podnest already uses these domains."
+    return 0
+  fi
+  recover quiet
+  pass_on check-domains "${check[@]}" "$domain" "$apps" </dev/null || fail "Nothing was changed."
+
+  if behind_tunnel; then tunnel=1; fi
+  name=$(setting PODNEST_APPS_DOMAIN) names=("$domain")
+  for site in $(caddy_api GET http/servers/main/routes </dev/null | grep -oE "\"[a-z0-9-]+\.${name//./\\.}\"" | tr -d '"' | cut -d . -f 1 | sort -u); do
+    names+=("$site.$apps")
+  done
+
+  say "The dashboard moves to https://$domain, and apps to addresses under $apps."
+  say "The old addresses stop working at once, without leading to the new ones. So these need the new address:"
+  say "  links you gave to others, invitations that are still open, and services that call Podnest, such as GitHub"
+  say "  passkeys: sign in with your password afterwards, and add new ones"
+  say "Own domains of apps stay as they are."
+  for name in "$domain" "podnest-check.$apps"; do
+    [ $tunnel = 1 ] || getent ahosts "$name" >/dev/null || say "Warning: ${name/#podnest-check./*.} has no DNS record yet. Add one of the type A that points to this server."
+  done
+  if [ $tunnel$skip = 00 ] && [ "$tls" = public ] && [ ${#names[@]} -ge 30 ]; then
+    say "Warning: this needs ${#names[@]} certificates, and Let's Encrypt gives 50 a week for one domain."
+  fi
+  confirm "Continue?"
+  if [ $tunnel$skip = 00 ]; then
+    say "Getting the certificates for the new addresses. Until then everything stays as it is..."
+    if ! get_certificates "$tls" "${names[@]}"; then
+      say "Most often a DNS record is missing or new, or port 80 or 443 is closed."
+      fail "Nothing was changed. Try again later, or add --without-certificates to change the domains anyway."
+    fi
+  fi
+  trap '' HUP INT TERM
+  [ ! -s "$saved" ] || last=$(cat "$saved")
+  (umask 077; echo "$before" >"$saved.new") && mv "$saved.new" "$saved"
+  use_domains "$wanted"
+  if ! "$app/podnest-admin" start; then
+    say "Podnest did not start with the new domains. Going back..."
+    use_domains "$before"
+    rm -f "$saved"
+    "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-web"
+    fail "The domains were not changed."
+  fi
+  if [ $tunnel = 1 ]; then # "start" has checked that Podnest runs, and the way in is not on this server
+    sign_everybody_out "$before"
+    say "Podnest is now at https://$domain, through the tunnel. To use the old domains again: podnest-admin change-domain --back"
+    return 0
+  fi
+  say "Waiting for the dashboard and its certificate..."
+  until=$((SECONDS + ${PODNEST_CERTIFICATE_SECONDS:-120}))
+  until dashboard_answers; do
+    if [ $SECONDS -ge $until ]; then
+      if [ $or_back = 1 ]; then
+        say "https://$domain does not answer. Going back..."
+        use_domains "$before"
+        if [ -n "$last" ]; then (umask 077; echo "$last" >"$saved"); else rm -f "$saved"; fi
+        "$app/podnest-admin" start || fail "Podnest did not start again. See: docker logs podnest-web"
+        fail "The dashboard did not answer at https://$domain, so the old domains are back."
+      fi
+      sign_everybody_out "$before"
+      say "https://$domain does not work yet. Most often its DNS record is missing or new, or port 80 or 443 is closed."
+      say "Podnest tries again by itself. To use the old domains again, run: podnest-admin change-domain --back"
+      fail "The domains are changed, but the dashboard cannot be reached there yet."
+    fi
+    sleep 2
+  done
+  sign_everybody_out "$before"
+  say "Podnest is now at https://$domain. To use the old domains again: podnest-admin change-domain --back"
+}
+
+# Browsers may still send their sessions to the old address of the dashboard. They count at the new one too.
+sign_everybody_out() { # the domains of before
+  ! grep -qxF "PODNEST_DASHBOARD_DOMAIN=$(setting PODNEST_DASHBOARD_DOMAIN)" <<<"$1" || return 0
+  pass_on sign-everybody-out </dev/null >/dev/null || say "Warning: the sessions from the old address did not end."
+}
+
 back() {
   local dir name now old undone
   recover quiet
@@ -294,7 +712,7 @@ back() {
     docker pull -q "$(setting PODNEST_IMAGE):$old" >/dev/null || fail "Could not download version $old. Nothing was changed."
 
   say "This goes back from $now to $old, with Podnest's database as it was at ${name%%_*} (UTC)."
-  say "Deploys and settings made in Podnest since then are undone. Files and databases of your apps are not touched."
+  say "Deploys and settings made in Podnest since then are undone, and apps made since then go offline. Files and databases of your apps are not touched."
   confirm "Continue?"
   trap '' HUP INT TERM
   undone=$(copy_name undone)
@@ -315,24 +733,141 @@ back() {
   say "Podnest is on version $old. To undo this: podnest-admin back --to $undone"
 }
 
-# After a power cut or a killed update: back to the version and database from before it.
-recover() {
-  local step name
-  if [ ! -e "$marker" ]; then
-    [ "${1:-}" = quiet ] || say "Nothing to repair."
+# The program copies the data itself, because only it knows its tables. It fails unless everything
+# arrived. The copy of the SQLite database stays, so this can be undone.
+use_postgres() {
+  local name why ok=0
+  recover quiet
+  if uses_postgres; then
+    say "Podnest already uses PostgreSQL."
     return 0
   fi
-  read -r step name <"$marker"
-  [[ $name =~ ^[0-9A-Za-z._-]+$ ]] || fail "$marker is damaged. The copies are in $copies"
+  need_space
+  say "This moves Podnest's own data from SQLite to PostgreSQL, which then uses more memory."
+  say "The dashboard is away until it is done. Hosted sites keep running."
+  confirm "Continue?"
+  docker pull -q "$(setting PODNEST_POSTGRES_IMAGE)" >/dev/null || fail "Could not download PostgreSQL. Nothing was changed."
+  name=$(copy_name sqlite) why=$copies/failed-postgres.log
   trap '' HUP INT TERM
-  say "An update was cut off. Putting back the version from before it..."
+  mark copying "$name"
+  compose stop -t 30 web engine >/dev/null 2>&1
+  make_copy "$name"
+  mark switching "$name"
+  if start_empty_postgres && copy_to_postgres >"$why" 2>&1; then
+    use_database postgres
+    if "$app/podnest-admin" start; then ok=1; else show_why >"$why"; fi
+  fi
+  if [ $ok = 0 ]; then
+    [ ! -s "$why" ] || cat "$why"
+    say "Going back to SQLite..."
+    put_copy_back "$name"
+    "$app/podnest-admin" start || fail "Podnest did not start again. Its copy is in $copies/$name. See: docker logs podnest-web"
+    rm -rf "$marker" "${copies:?}/$name"
+    fail "The move to PostgreSQL failed. Podnest still uses SQLite, with all its data."
+  fi
+  rm -f "$marker" "$why" "$data"/data/podnest.db*
+  clean_up_copies
+  say "Podnest now uses PostgreSQL. To go back to SQLite, as it was before this: podnest-admin back --to $name"
+}
+copy_to_postgres() {
+  local password output result=0
+  password=$(setting PODNEST_POSTGRES_PASSWORD)
+  # Given by name only, so that the list of running programs does not show the password.
+  export PODNEST_NEW_DATABASE_URL=postgres://podnest:$password@podnest-postgres:5432/podnest
+  output=$(compose --progress quiet run --rm --no-deps -T -e PODNEST_NEW_DATABASE_URL web admin copy-database 2>&1 </dev/null) || result=1
+  unset PODNEST_NEW_DATABASE_URL
+  printf '%s\n' "${output//"$password"/***}"
+  return $result
+}
+
+# Podnest checks its SQLite database when it starts, and stops if the file is damaged. engine copies
+# it every 6 hours. The damaged files are only moved, so a person can still try to save more.
+restore_database() {
+  local db=$data/data/podnest.db now copy aside why=$copies/failed-restore.log from=()
+  [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --from ] && [ -s "$2" ]; } || fail "Use: podnest-admin restore-database [--from COPY]"
+  ! uses_postgres || fail "Podnest uses PostgreSQL here, so there is no database file to put back. Restore a backup instead."
+  recover quiet
+  now=$(setting PODNEST_VERSION)
+  if [ $# = 2 ]; then from=("$2"); else mapfile -t from < <(good_copies "$now"); fi
+  [ ${#from[@]} -gt 0 ] || fail "There is no copy of the database on this server. Nothing was changed. Restore a backup instead."
+  say "This puts Podnest's database back as it was at $(date -u -r "${from[0]}" '+%Y-%m-%d %H:%M') (UTC)."
+  say "Deploys and settings made in Podnest since then are undone. Hosted sites keep running, and the"
+  say "files and databases of your apps are not touched. The database of now is kept next to it."
+  # Before Podnest is stopped, because without space for it nothing can be put back.
+  [ "$(free_kb "$data")" -gt $(($(du -k "${from[0]}" | cut -f 1) * 2 + 65536)) ] || fail "The disk is full. Nothing was changed. Free some space, then run this again. \"docker system df\" shows what Docker uses."
+  confirm "Continue?"
+  trap '' HUP INT TERM
+  aside=$data/data/damaged-$(date -u +%Y%m%dT%H%M%S)
+  compose stop -t 30 web engine >/dev/null 2>&1
+  mkdir "$aside"
+  # If this is cut off, Podnest finds no database but copies of it, and asks for this command again.
+  move_database "$aside"
+  for copy in "${from[@]}"; do
+    say "Trying $copy"
+    cp "$copy" "$data/data/restore.new"
+    sync
+    mv "$data/data/restore.new" "$db"
+    if "$app/podnest-admin" start; then
+      rm -f "$why"
+      say "Podnest runs again. Its database from before this is in $aside"
+      return 0
+    fi
+    show_why >"$why"
+    compose stop -t 30 web engine >/dev/null 2>&1
+    rm -f "$db" "$db-wal" "$db-shm"
+  done
+  find "$aside" -type f -exec mv {} "$data/data/" \;
+  rmdir "$aside"
+  "$app/podnest-admin" start >/dev/null 2>&1 || true
+  cat "$why"
+  fail "Podnest did not start with any copy. Its database is as it was before. The reason is in $why"
+}
+move_database() { find "$data/data" -maxdepth 1 -type f -name 'podnest.db*' ! -name '*-start' -exec mv {} "$1/" \;; }
+# The newest first. After them, those from before updates. Never one from a newer version, because
+# this one cannot read it.
+good_copies() { # version
+  local file version
+  { find "$data/data/copies" -maxdepth 1 -name 'podnest-*_*.db' 2>/dev/null | sort -r
+    find "$copies" -maxdepth 3 -path '*/data/podnest.db' 2>/dev/null | sort -r
+  } | while read -r file; do
+    case $file in
+      "$copies"/*) version=$(cat "${file%/data/podnest.db}/version" 2>/dev/null) || continue ;;
+      *) version=${file##*_} version=${version%.db} ;;
+    esac
+    [ -s "$file" ] && ! is_older "$1" "$version" || continue
+    # Only a whole file can be put back. A copy with a "-wal" next to it was not closed well.
+    [ ! -s "$file-wal" ] || continue
+    printf '%s\n' "$file"
+  done
+}
+
+# Puts back what was there before an update that was cut off. Sets $name to its copy.
+put_back_cut_off() {
+  local step
+  read -r step name <"$marker"
+  [[ $name =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || fail "$marker is damaged. The copies are in $copies"
   case $step in
     copying) ;; # nothing was changed yet, and the copy may be half
     switching) put_copy_back "$name" ;;
     *) fail "$marker is damaged. The copies are in $copies" ;;
   esac
+}
+
+# After a power cut or a killed update: back to the version and database from before it.
+recover() {
+  local name
+  if [ ! -e "$marker" ]; then
+    [ "${1:-}" = quiet ] || say "Nothing to repair."
+    return 0
+  fi
+  trap '' HUP INT TERM
+  say "An update was cut off. Putting back the version from before it..."
+  put_back_cut_off
   "$app/podnest-admin" start || fail "Podnest did not start. The copy is in $copies/$name"
   rm -rf "$marker" "${copies:?}/$name"
+  if grep -qs '"state":"running"' "$answer"; then
+    tell failed "The update was cut off. Podnest is back on version $(setting PODNEST_VERSION)."
+  fi
   trap - HUP INT TERM
   say "Podnest is on version $(setting PODNEST_VERSION)."
 }
@@ -340,20 +875,22 @@ recover() {
 status() {
   local part
   say "Podnest $(setting PODNEST_VERSION), https://$(setting PODNEST_DASHBOARD_DOMAIN)"
-  docker ps -a --filter name=^podnest- --filter label=com.docker.compose.project=podnest --format '  {{.Names}}: {{.Status}}'
-  for part in $(find "$copies" -maxdepth 1 \( -name '*_update' -o -name '*_undone' \) 2>/dev/null | sort); do
+  docker ps -a --filter name=^podnest- --filter label=com.docker.compose.project=podnest-system --format '  {{.Names}}: {{.Status}}'
+  for part in $(find "$copies" -maxdepth 1 \( -name '*_update' -o -name '*_undone' -o -name '*_sqlite' \) 2>/dev/null | sort); do
     say "  copy to go back to: $(basename "$part")"
   done
+  ! sites_stay_stopped || say "  All sites are stopped on purpose. To start them, run: podnest-admin start-sites"
   [ ! -e "$marker" ] || say "  An update was cut off. Run: podnest-admin recover"
 }
 
 uninstall() {
-  local apps=0 app_data=0 own_data=0 image images caddy postgres
+  local apps=0 app_data=0 own_data=0 backups=0 image images caddy postgres name kept=""
   while [ $# -gt 0 ]; do
     case $1 in
       --remove-apps) apps=1 ;;
       --remove-app-data) app_data=1 ;;
       --remove-podnest-data) own_data=1 ;;
+      --remove-backups) backups=1 ;;
       *) fail "Unknown option for uninstall: $1" ;;
     esac
     shift
@@ -364,31 +901,65 @@ uninstall() {
     [ $apps = 1 ] || ! ask "Also remove the hosted apps and databases? If not, they keep running, but without Caddy nobody can visit them." || apps=1
     [ $apps = 0 ] || [ $app_data = 1 ] || ! ask "Also delete the files and databases of those apps? This cannot be undone." || app_data=1
     [ $own_data = 1 ] || ! ask "Also delete Podnest's own data: projects, settings, the key file and certificates? This cannot be undone." || own_data=1
+    [ $backups = 1 ] || [ -z "$(ls -A "$data/backups" 2>/dev/null)" ] || ! ask "Also delete the backups in $data/backups? This cannot be undone." || backups=1
+  fi
+
+  if [ $own_data = 0 ] && [ -e "$marker" ]; then
+    # If the note stayed, the next install would go back to this old copy one day.
+    say "An update was cut off. Putting back the database from before it, so that the right one is kept..."
+    put_back_cut_off
+    rm -rf "$marker" "${copies:?}/$name"
   fi
 
   image=$(setting PODNEST_IMAGE) caddy=$(setting PODNEST_CADDY_IMAGE) postgres=$(setting PODNEST_POSTGRES_IMAGE)
   trap '' HUP INT TERM
-  managed() { docker "$1" ls -q --filter label=dev.podnest.managed; }
+  remove_unused() { # network or volume, label. Docker refuses those that another program uses
+    local item
+    for item in $(docker "$1" ls --format '{{.Name}}' --filter "label=$2"); do
+      docker "$1" rm "$item" >/dev/null 2>&1 || kept+=" $item"
+    done
+  }
+  # engine stops first, or it would start its helpers again.
+  compose stop -t 30 web engine >/dev/null 2>&1 || true
   # Helpers such as BuildKit, and their volumes. Those hold only caches, never data of apps.
-  docker ps -aq --filter label=dev.podnest.part | xargs -r docker rm -f >/dev/null
-  docker volume ls -q --filter label=dev.podnest.part | xargs -r docker volume rm >/dev/null
-  compose --progress quiet --profile postgres down --remove-orphans -t 30
+  docker ps -aq --filter label=dev.podnest.part | xargs -r docker rm -fv >/dev/null
+  remove_unused volume dev.podnest.part
+  remove_unused network dev.podnest.part
+  # This fails when another program joined one of our networks. Our containers must be gone, though.
+  if ! compose --progress quiet --profile postgres down -t 30; then
+    [ -z "$(docker ps -aq --filter label=com.docker.compose.project=podnest-system --filter name=^podnest-)" ] ||
+      fail "Docker could not remove Podnest's containers. Its settings and data are still here."
+  fi
+  kept+=$(docker network ls --filter label=com.docker.compose.project=podnest-system --format '{{.Name}}' | sed 's|^| |' | tr -d '\n')
   if [ $apps = 1 ]; then
     # Images that were built here have no label, so ask the containers which ones they use.
     images=$(docker ps -aq --filter label=dev.podnest.managed | xargs -r docker inspect -f '{{.Config.Image}}' | sort -u)
+    # Volumes without a name go only together with the apps' data.
+    [ $app_data = 0 ] || docker ps -aq --filter label=dev.podnest.managed | xargs -r docker rm -fv >/dev/null
     docker ps -aq --filter label=dev.podnest.managed | xargs -r docker rm -f >/dev/null
-    managed network | xargs -r docker network rm >/dev/null
+    remove_unused network dev.podnest.managed
     # Without force, Docker keeps an image that something else still uses.
-    { echo "$images"; managed image; } | sort -u | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
+    { echo "$images"; docker images -q --filter label=dev.podnest.managed; } | sort -u | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
   fi
-  if [ $app_data = 1 ]; then managed volume | xargs -r docker volume rm >/dev/null; fi
-  docker images -q "$image" | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
+  [ $app_data = 0 ] || remove_unused volume dev.podnest.managed
+  remove_images "$image"
+  remove_images "$image-saml"
   docker rmi "$caddy" "$postgres" >/dev/null 2>&1 || true # refused if something else uses them
 
-  if [ -e "$unit" ]; then
-    systemctl -q disable podnest-recover.service || true
-    rm -f "$unit"
+  if [ -d /run/systemd/system ]; then
+    systemctl -q disable --now podnest-update.path podnest-domains.path podnest-room.timer || true
+    systemctl -q disable podnest-recover.service podnest-room-boot.service || true
+    # Otherwise systemd keeps listing one that failed, even without its file.
+    systemctl reset-failed podnest-recover.service podnest-update.service podnest-update.path podnest-domains.service podnest-domains.path podnest-room.service 2>/dev/null || true
+    rm -f "$units"/podnest-recover.service "$units"/podnest-update.service "$units"/podnest-update.path
+    rm -f "$units"/podnest-domains.service "$units"/podnest-domains.path
+    rm -f "$units"/podnest-room-boot.service "$units"/podnest-room.service "$units"/podnest-room.timer
     systemctl daemon-reload
+  fi
+  # The rules stay as long as an app may run.
+  if [ $apps = 1 ]; then
+    [ ! -x "$firewall" ] || "$firewall" remove || kept+=" firewall rules, in chains named PODNEST-"
+    rm -rf /usr/local/lib/podnest
   fi
   if [ -e $swapfile ]; then
     if ! grep -q "^$swapfile " /proc/swaps || swapoff $swapfile; then
@@ -399,37 +970,59 @@ uninstall() {
     fi
   fi
   if [ $own_data = 1 ]; then
-    rm -rf "$data"
+    find "$data" -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +
   else
     install -m 600 "$app/.env" "$data/settings.env" # so that installing again finds everything
   fi
+  [ $backups = 0 ] || rm -rf /var/lib/podnest/backups
+  rm -f /var/lib/podnest/spare-room
+  # These two go only when they are empty.
+  rmdir "$data/backups" "$data" 2>/dev/null || true
   # Written out, so that no empty variable can ever turn this into another folder.
   rm -rf /opt/podnest /var/lib/podnest/run /usr/local/bin/podnest-admin
 
   say "Podnest is removed. Docker stays, because other programs may use it."
+  [ -z "$kept" ] || say "Kept, because another program uses them:$kept"
   [ $apps = 1 ] || say "Hosted apps still run. List them with: docker ps --filter label=dev.podnest.managed"
+  [ $apps = 1 ] || say "The firewall rules that keep them out of this server's private network stay too. When no app is left, remove them with: $firewall remove"
   [ $apps = 0 ] || [ $app_data = 1 ] || say "The apps' data is kept. List it with: docker volume ls --filter label=dev.podnest.managed"
+  [ ! -d "$data/backups" ] || say "The backups are kept in $data/backups."
+  # Taking away a firewall or allowing passwords for SSH again would make the server less safe.
+  [ ! -e /var/lib/podnest-safety ] || say "What \"server safety\" changed on this server stays: /etc/podnest-safety and the systemd units podnest-safety-*."
   [ $own_data = 1 ] || say "Podnest's own data is kept in $data. Installing again picks it up."
 }
 
 main() {
-  local args=() command=${1:-help} arg
+  local args=() command=${1:-help} arg everything
   yes=0
   [ $# = 0 ] || shift
+  everything=("$@")
   for arg in "$@"; do
     if [ "$arg" = --yes ]; then yes=1; else args+=("$arg"); fi
   done
   set -- "${args[@]}"
   case $command in help | -h | --help) usage; exit 0 ;; esac
   [ "$(id -u)" = 0 ] || fail "Run this as root: sudo podnest-admin $command"
-  [ -s "$app/.env" ] || fail "Podnest is not installed here."
+  case $command in
+    requested-update | requested-domains) ;; # checks by itself, after taking the request away
+    status) [ -s "$app/.env" ] || fail "Podnest is not installed here." ;;
+    *) check_settings "$command" ;;
+  esac
   umask 077
   case $command in
     status) status ;;
+    reset-password | reset-two-factor | change-email | tunnel-off) pass_on "$command" "${everything[@]}" ;;
+    requested-update) requested_update ;;
+    requested-domains) requested_domains ;;
     start | update | back | recover | uninstall)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "$command" "$@"
+      ;;
+    change-domain | stop-sites | start-sites | recovery-file | use-postgres | restore-database | restore-server)
+      docker info >/dev/null 2>&1 || fail "Docker is not running."
+      only_one "$command"
+      "${command//-/_}" "$@"
       ;;
     *) usage; exit 1 ;;
   esac

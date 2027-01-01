@@ -10,7 +10,7 @@ type Stand = {
   connections: { response: ServerResponse; lastId: string | undefined }[]
 }
 
-/** Stands in for the live logs until their route is built. */
+/** Stands in for the live logs, so that a test decides what comes and when. */
 const test = base.extend<{ stand: Stand }>({
   stand: async ({}, use) => {
     const connections: Stand['connections'] = []
@@ -58,25 +58,32 @@ async function createApp(page: Page, podnest: Podnest) {
   const project = await send('/projects', { team_id: me.teams[0].id, name: 'My Shop' })
   const { items } = await get(`/environments?project_id=${project.id}`)
   const source = { kind: 'image', repo: 'nginx' }
-  return send('/services', { environment_id: items[0].id, name: 'Shop', kind: 'app', source })
+  const app = await send('/services', {
+    environment_id: items[0].id,
+    name: 'Shop',
+    kind: 'app',
+    source,
+  })
+  return `${podnest.url}/projects/${project.id}/apps/${app.id}/logs`
 }
 
 async function openLogs(page: Page, podnest: Podnest, stand: Stand) {
   await setUp(page, podnest)
-  const app = await createApp(page, podnest)
+  const logs = await createApp(page, podnest)
   await page.route('**/api/v1/services/*/logs', (route) => route.continue({ url: stand.url }))
-  await page.goto(`${podnest.url}/logs/${app.id}`)
-  await expect(page.getByRole('heading', { name: 'Logs of Shop' })).toBeVisible()
+  await page.goto(logs)
+  await expect(page.getByRole('heading', { name: 'Shop' })).toBeVisible()
   await expect.poll(() => stand.connections.length).toBeGreaterThan(0)
   await expect(page.getByRole('main').getByRole('status')).toContainText('Live')
 }
 const send = (stand: Stand, text: string) => stand.connections.at(-1)?.response.write(text)
 
-test('logs that are not built yet say so', async ({ page, podnest }) => {
+test('an app that never ran has an empty log', async ({ page, podnest }) => {
   await setUp(page, podnest)
-  const app = await createApp(page, podnest)
-  await page.goto(`${podnest.url}/logs/${app.id}`)
-  await expect(page.getByText('Planned')).toBeVisible()
+  const logs = await createApp(page, podnest)
+  await page.goto(logs)
+  await expect(page.getByText('Nothing was written yet')).toBeVisible()
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Live')
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
@@ -92,7 +99,7 @@ test('follows new lines, and shows HTML and colors as plain text', async ({
   await expect(log.getByText(attack)).toBeVisible()
   await expect(log.getByText('red word', { exact: true })).toBeVisible()
   await expect(log.locator('img, script')).toHaveCount(0)
-  await expect(page).toHaveTitle('Logs of Shop · Podnest')
+  await expect(page).toHaveTitle('Shop · Podnest')
 
   send(stand, lines(3, 503))
   await expect(log.getByText('line 502', { exact: true })).toBeInViewport()
@@ -144,6 +151,26 @@ test('searches, filters, pauses and downloads', async ({ page, podnest, stand })
   await expect(log.getByRole('listitem')).toHaveCount(5)
 })
 
+test('a search says from when on there are lines', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  send(stand, lines(0, 1000))
+  await expect(page.getByText('1,000 lines')).toBeVisible()
+  const note = page.getByText(/^The lines here start at 31 Dec, /)
+  await expect(note).toBeHidden()
+  await page.getByLabel('Search').fill('line 7')
+  await expect(note).toBeVisible()
+  await page.getByLabel('Search').fill('')
+  await page.getByLabel('Time').selectOption('Last 24 hours')
+  await expect(note).toBeHidden()
+})
+
+test('what Podnest writes itself is marked once', async ({ page, podnest, stand }) => {
+  await openLogs(page, podnest, stand)
+  send(stand, line(1) + line(2, 'Ready', { source: 'podnest', stream: 'podnest' }))
+  const log = page.getByRole('region', { name: 'Log lines' })
+  await expect(log.getByRole('listitem').last()).toHaveText(/^[\d:]+podnestReady$/)
+})
+
 test('connects again after a lost connection, without lines twice', async ({
   page,
   podnest,
@@ -164,13 +191,13 @@ test('connects again after a lost connection, without lines twice', async ({
 
 test('says why it was refused, and tries again when asked', async ({ page, podnest, stand }) => {
   await setUp(page, podnest)
-  const app = await createApp(page, podnest)
+  const logs = await createApp(page, podnest)
   const error = { code: 'forbidden', message: 'You need the permission logs.read.', field: null }
   let allowed = false
   await page.route('**/api/v1/services/*/logs', (route) =>
     allowed ? route.continue({ url: stand.url }) : route.fulfill({ status: 403, json: { error } }),
   )
-  await page.goto(`${podnest.url}/logs/${app.id}`)
+  await page.goto(logs)
   await expect(page.getByRole('alert')).toHaveText(error.message)
   allowed = true
   await page.getByRole('button', { name: 'Try again' }).click()
@@ -206,4 +233,93 @@ test('works on a phone', async ({ page, podnest, stand }) => {
   await expect(page.getByText('100 lines')).toBeVisible()
   const wide = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(wide).toBeLessThanOrEqual(375)
+})
+
+test('a database has a log, but not one that is only a file', async ({ page, podnest, stand }) => {
+  await setUp(page, podnest)
+  await createApp(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const { items } = await (await page.request.get(`${api}/environments`)).json()
+  const create = async (name: string, engine: string) => {
+    const answer = await page.request.post(`${api}/services`, {
+      data: { environment_id: items[0].id, name, kind: 'database', database: { engine } },
+      headers: { origin: podnest.url },
+    })
+    expect(answer.ok(), await answer.text()).toBe(true)
+    return `${podnest.url}/databases/${(await answer.json()).id}`
+  }
+  const parts = page.getByRole('navigation', { name: 'Parts' })
+  await page.goto(await create('Notes', 'sqlite'))
+  await expect(parts.getByRole('link', { name: 'Settings' })).toBeVisible()
+  await expect(parts.getByRole('link', { name: 'Logs' })).toHaveCount(0)
+
+  await page.goto(await create('Orders', 'postgres'))
+  await page.route('**/api/v1/services/*/logs', (route) => route.continue({ url: stand.url }))
+  await parts.getByRole('link', { name: 'Logs' }).click()
+  await expect.poll(() => stand.connections.length).toBe(1)
+  send(stand, line(1, 'database system is ready') + line(2, 'STATEMENT: select 1'))
+  await expect(page.getByText('database system is ready')).toBeVisible()
+  await page.getByLabel('Search').fill('statement')
+  await expect(page.getByText('database system is ready')).toHaveCount(0)
+  const waiting = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download' }).click()
+  const file = await waiting
+  expect(file.suggestedFilename()).toMatch(/^orders-.*\.txt$/)
+  expect(await readFile(await file.path(), 'utf8')).toContain('STATEMENT: select 1')
+})
+
+test('a member learns why the log of a database is closed', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await createApp(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const { items } = await (await page.request.get(`${api}/environments`)).json()
+  const answer = await page.request.post(`${api}/services`, {
+    data: {
+      environment_id: items[0].id,
+      name: 'Orders',
+      kind: 'database',
+      database: { engine: 'postgres' },
+    },
+    headers: { origin: podnest.url },
+  })
+  const { id } = await answer.json()
+  await page.route('**/api/v1/me', async (route) => {
+    const me = await (await route.fetch()).json()
+    for (const team of me.teams) team.permissions = ['*.read']
+    await route.fulfill({ json: me })
+  })
+  await page.goto(`${podnest.url}/databases/${id}/logs`)
+  await expect(page.getByText('only people who may change the database can read it')).toBeVisible()
+})
+
+test('an app with several copies has a log for each', async ({ page, podnest, stand }) => {
+  let copies = 3
+  await page.route('**/api/v1/services/*/copies-now', (route) =>
+    route.fulfill({ json: { copies, problem: null } }),
+  )
+  const asked: string[] = []
+  await page.route('**/api/v1/services/*/logs?copy=*', (route) => {
+    asked.push(new URL(route.request().url()).search)
+    return route.continue({ url: stand.url })
+  })
+  await openLogs(page, podnest, stand)
+  send(stand, line(1, 'from the first'))
+  const log = page.getByRole('region', { name: 'Log lines' })
+  await expect(log.getByText('from the first')).toBeVisible()
+
+  const choice = page.getByRole('combobox', { name: 'Copy' })
+  await expect(choice.getByRole('option')).toHaveText(['Copy 1', 'Copy 2', 'Copy 3'])
+  const before = stand.connections.length
+  await choice.selectOption('Copy 3')
+  await expect.poll(() => stand.connections.length).toBeGreaterThan(before)
+  expect(asked.at(-1)).toBe('?copy=3')
+  send(stand, line(1, 'from the third'))
+  await expect(log.getByText('from the third')).toBeVisible()
+  await expect(log.getByText('from the first')).toHaveCount(0)
+
+  // It is quiet, so only one is left.
+  copies = 1
+  await page.reload()
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Live')
+  await expect(choice).toHaveCount(0)
 })

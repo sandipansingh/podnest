@@ -1,0 +1,9 @@
+{
+  "notSecret": [
+    "instance-admin-",
+    "jwt-signature-secret",
+    "dataplane-client-",
+    "CriticalAddonsOnly",
+    "node-role."
+  ]
+}

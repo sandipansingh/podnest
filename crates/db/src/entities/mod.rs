@@ -11,7 +11,9 @@ pub mod backup_stores;
 pub mod backups;
 pub mod build_logs;
 pub mod certificates;
+pub mod command_runs;
 pub mod connections;
+pub mod cron_runs;
 pub mod crons;
 pub mod databases;
 pub mod deploy_hooks;
@@ -31,6 +33,8 @@ pub mod previews;
 pub mod projects;
 pub mod request_logs;
 pub mod roles;
+pub mod sandbox_runs;
+pub mod sandboxes;
 pub mod scim_group_members;
 pub mod scim_groups;
 pub mod scim_tokens;
@@ -50,6 +54,9 @@ pub mod undo_steps;
 pub mod uptime_checks;
 pub mod usage_samples;
 pub mod users;
+pub mod visitor_counts;
+pub mod visitor_salts;
+pub mod visitors_seen;
 pub mod volumes;
 
 /// Calls a macro with every table of the main database, and then of the usage store.
@@ -57,7 +64,7 @@ pub mod volumes;
 #[macro_export]
 macro_rules! each_table {
     ($call:ident) => {
-        $call!(main: alerts, api_keys, audit_events, backup_plans, backup_stores, backups, build_logs, certificates, connections, crons, databases, deploy_hooks, deploys, domains, env_vars, environments, invites, jobs, limits, linked_accounts, members, notification_targets, passkeys, plans, previews, projects, roles, scim_group_members, scim_groups, scim_tokens, scim_users, servers, service_servers, service_tags, services, sessions, settings, sources, sso_connections, tags, teams, templates, undo_steps, users, volumes);
-        $call!(usage: request_logs, uptime_checks, usage_samples);
+        $call!(main: alerts, api_keys, audit_events, backup_plans, backup_stores, backups, build_logs, certificates, command_runs, connections, cron_runs, crons, databases, deploy_hooks, deploys, domains, env_vars, environments, invites, jobs, limits, linked_accounts, members, notification_targets, passkeys, plans, previews, projects, roles, sandbox_runs, sandboxes, scim_group_members, scim_groups, scim_tokens, scim_users, servers, service_servers, service_tags, services, sessions, settings, sources, sso_connections, tags, teams, templates, undo_steps, users, volumes);
+        $call!(usage: request_logs, uptime_checks, usage_samples, visitor_counts, visitor_salts, visitors_seen);
     };
 }

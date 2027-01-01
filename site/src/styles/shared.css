@@ -1,0 +1,30 @@
+/* Small movements that the website and the docs share. */
+.arrow { flex: none; overflow: visible; }
+.arrow.back { transform: scaleX(-1); }
+.arrow .stem { transform: scaleX(0); transform-origin: 3px 8px; opacity: 0; }
+.arrow path { transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s; }
+:is(a, button, .sl-link-card):is(:hover, :focus-visible) :is(.arrow) .stem, .sl-link-card:hover .arrow .stem { transform: none; opacity: 1; }
+:is(a, button, .sl-link-card):is(:hover, :focus-visible) :is(.arrow) .tip, .sl-link-card:hover .arrow .tip { transform: translateX(2.5px); }
+
+.copy-icon { position: relative; display: grid; flex: none; place-items: center; }
+.copy-icon > svg { grid-area: 1 / 1; transition: transform 0.3s cubic-bezier(0.3, 1.6, 0.5, 1), opacity 0.15s; }
+.copy-icon > svg:last-child { transform: scale(0.3) rotate(-30deg); opacity: 0; stroke-width: 2.5; }
+.copy-icon > svg:last-child path { stroke-dasharray: 24; stroke-dashoffset: 24; }
+[data-done='yes'] .copy-icon > svg:first-child { transform: scale(0.5); opacity: 0; }
+[data-done='yes'] .copy-icon > svg:last-child { transform: none; opacity: 1; }
+[data-done='yes'] .copy-icon > svg:last-child path { stroke-dashoffset: 0; transition: stroke-dashoffset 0.35s 0.08s ease-out; }
+button[data-done='yes'], button[data-done='yes']:hover { border-color: color-mix(in srgb, var(--live) 45%, transparent) !important; background: var(--live-bg) !important; color: var(--live) !important; }
+button[data-done='no'], button[data-done='no']:hover { border-color: color-mix(in srgb, var(--failed) 45%, transparent) !important; color: var(--failed) !important; }
+
+/* Questions and other parts that open do it smoothly, and pages change into each other. */
+:root { interpolate-size: allow-keywords; }
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  ::view-transition-group(root) { animation-duration: 0.18s; }
+  details::details-content { height: 0; overflow: clip; opacity: 0; transition: height 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s, content-visibility 0.3s allow-discrete; }
+  details[open]::details-content { height: auto; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .arrow path, .copy-icon > svg, .copy-icon path { transition: none !important; } }
+
+/* iPhones zoom into the page when a field with smaller text is tapped. Pinching stays possible. */
+@media (any-pointer: coarse) { input, select, textarea { font-size: max(16px, 1em) !important; } }

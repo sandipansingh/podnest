@@ -93,6 +93,7 @@ impl Install {
             disk_bytes: Set(2000),
             net_in: Set(3000),
             net_out: Set(4000),
+            ..Default::default()
         })
         .exec_without_returning(self.web.cx.db.usage())
         .await
@@ -157,7 +158,6 @@ async fn a_team_reads_the_newest_numbers_of_its_own_apps() {
             "# TYPE podnest_service_cpu_cores gauge".to_owned(),
             format!("podnest_service_cpu_cores{labels} 0.25"),
             format!("podnest_service_memory_bytes{labels} 1000"),
-            format!("podnest_service_disk_bytes{labels} 2000"),
             "# TYPE podnest_service_network_receive_bytes_total counter".to_owned(),
             format!("podnest_service_network_receive_bytes_total{labels} 3000"),
             format!("podnest_service_network_transmit_bytes_total{labels} 4000"),
@@ -181,6 +181,9 @@ async fn only_the_first_team_sees_the_shared_server() {
         assert!(
             text.contains(&format!("podnest_server_cpu_cores{{server_id=\"{}\"", install.server))
         );
+        assert!(text.contains("podnest_server_disk_bytes{"));
+        // Not measured, and a 0 would look like a real number.
+        assert!(!text.contains("podnest_server_network") && !text.contains("service_disk"));
         let theirs = install.key(&install.other, json!(["*"])).await;
         let reply = install.metrics(&theirs).await;
         assert_eq!((reply.status, reply.text.contains("podnest_server")), (200, false));

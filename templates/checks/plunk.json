@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.18.0",
+  "checked_at": "2026-12-31T05:22:59.221Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for AWS_SES_REGION, AWS_SES_ACCESS_KEY_ID, AWS_SES_SECRET_ACCESS_KEY"
+}

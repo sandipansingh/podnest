@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, areas::services::Found, register_action,
+    Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
+    areas::{ports, previews::open_copies, services::Found},
+    register_action,
 };
 
 /// The name of the job's handler in `engine`, which builds the routes again from the database. The
@@ -79,6 +81,20 @@ pub struct SetLoginGate {
     pub on: bool,
 }
 
+/// Has `engine` build the routes again, after something changed who may open a service.
+pub(in crate::areas) async fn apply_routes(cx: &Cx, tx: &WriteTx, service_id: &str) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": APPLY, "service_id": service_id }),
+        // Caddy runs here, also for apps on other servers.
+        server_id: LOCAL_SERVER.to_owned(),
+        group_key: None,
+        run_at_ms: cx.clock.now_ms(),
+    };
+    enqueue(tx, job).await?;
+    Ok(())
+}
+
 register_action!(SetLoginGate);
 
 #[async_trait]
@@ -104,10 +120,14 @@ impl Action for SetLoginGate {
             (false, true) => Some("Visitors have to sign in, and so do other programs."),
             _ => None,
         };
+        let mut warnings: Vec<String> = warning.map(str::to_owned).into_iter().collect();
+        if self.on {
+            warnings.extend(ports::unguarded(&**tx, &service.id).await?);
+        }
         Ok(Change {
             before: json!({ "login_gate": before }),
             after: json!({ "login_gate": self.on }),
-            warnings: warning.map(str::to_owned).into_iter().collect(),
+            warnings,
         })
     }
 
@@ -119,15 +139,13 @@ impl Action for SetLoginGate {
             expects: json!({ "login_gate": self.on }),
         };
         save(tx, &self.service_id, self.on).await?;
-        let job = NewJob {
-            kind: JobKind::Update,
-            payload: json!({ "handler": APPLY, "service_id": self.service_id }),
-            // Caddy runs here, also for apps on other servers.
-            server_id: LOCAL_SERVER.to_owned(),
-            group_key: None,
-            run_at_ms: cx.clock.now_ms(),
-        };
-        enqueue(tx, job).await?;
+        if self.on {
+            // They show the same app. Off is up to a person, for each of them.
+            for copy in open_copies(&**tx, &self.service_id).await? {
+                save(tx, &copy, true).await?;
+            }
+        }
+        apply_routes(cx, tx, &self.service_id).await?;
         Ok((GateState { on: self.on }, undo))
     }
 }

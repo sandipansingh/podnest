@@ -14,7 +14,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
+    PullState, Push, PushTarget, Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -132,6 +133,8 @@ struct MergeRequest {
     last_commit: Commit,
     /// Only there when new commits arrived.
     oldrev: Option<String>,
+    source: Option<HookProject>,
+    updated_at: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -195,6 +198,10 @@ fn read_merge_request(message: MergeMessage) -> Result<Option<HookEvent>> {
         // A deleted fork has no id any more.
         from_fork: request.source_project_id != Some(request.target_project_id),
         open: request.state == "opened",
+        // The message only names the person who did the last step.
+        author: None,
+        from_repo: request.source.map(|source| source.path_with_namespace),
+        changed_at: moment(request.updated_at.as_deref()),
     })))
 }
 
@@ -228,6 +235,7 @@ impl GitLab {
     ) -> Result<Vec<T>> {
         let mut all = Vec::new();
         let mut page = String::from("1");
+        let mut pages = 0;
         while !page.is_empty() {
             let request = self
                 .api(Method::GET, repo, rest)?
@@ -236,10 +244,12 @@ impl GitLab {
             let answer = self.http.send(request).await?;
             let next = answer.headers().get("x-next-page").and_then(|value| value.to_str().ok());
             page = next.unwrap_or_default().to_owned();
-            let body = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+            let body = self.http.body(answer).await?;
             let items: Vec<T> = serde_json::from_slice(&body)
                 .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
             all.extend(items);
+            pages += 1;
+            self.http.check_length(pages, all.len())?;
         }
         Ok(all)
     }
@@ -309,6 +319,26 @@ impl GitHost for GitLab {
             answer => answer.map(drop),
         }
     }
+
+    async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
+        let request = self.api(Method::GET, repo, &["merge_requests", &number.to_string()])?;
+        Ok(self.http.json::<PullAnswer>(request).await?.read())
+    }
+
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let number = comment.pull_request.to_string();
+        let notes = ["merge_requests", &*number, "notes"];
+        let request = match &comment.id {
+            Some(id) => {
+                let path = [notes[0], notes[1], notes[2], &**id];
+                self.api(Method::PUT, &comment.repo, &path)?
+            }
+            None => self.api(Method::POST, &comment.repo, &notes)?,
+        };
+        let written: Written =
+            self.http.json(request.json(&json!({ "body": comment.text }))).await?;
+        Ok(Some(written.id.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -317,6 +347,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::{comments, pulls};
     use crate::open;
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -343,6 +374,16 @@ mod tests {
             description: "Deploying".into(),
             url: Some("https://podnest.test/d/1".into()),
         }
+    }
+
+    #[tokio::test]
+    async fn a_list_without_an_end_is_an_error() {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(200).insert_header("x-next-page", "2");
+        Mock::given(any()).respond_with(answer.set_body_json(json!([]))).mount(&server).await;
+        let gitlab = GitLab::new(settings(&server.uri())).unwrap();
+        let error = gitlab.list::<Value>("acme/web", &[], &[]).await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
     }
 
     #[tokio::test]
@@ -471,6 +512,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = MockServer::start().await;
+        let new = (
+            ("POST", "/api/v4/projects/acme%2Fweb%2Fshop/merge_requests/7/notes".into()),
+            json!({ "body": "Ready" }),
+        );
+        let change = (
+            ("PUT", "/api/v4/projects/acme%2Fweb%2Fshop/merge_requests/7/notes/11".into()),
+            json!({ "body": "Removed" }),
+        );
+        comments(&*gitlab(&server.uri()), &server, "acme/web/shop", [new, change]).await;
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_is_only_closed_if_it_says_so() {
+        let server = MockServer::start().await;
+        let place = "/api/v4/projects/acme%2Fweb%2Fshop/merge_requests/7";
+        let git = gitlab(&server.uri());
+        pulls(&*git, &server, "acme/web/shop", place, ["opened", "merged"], "updated_at").await;
+    }
+
+    #[tokio::test]
     async fn a_push_is_read() {
         let event = read(push("push", "refs/heads/feature/next", NEXT, json!(NEXT))).await;
         let expected = Push {
@@ -515,6 +578,8 @@ mod tests {
                 "source_project_id": source,
                 "target_project_id": 1,
                 "last_commit": {"id": NEXT},
+                "source": {"path_with_namespace": "acme/web/shop"},
+                "updated_at": "2026-12-31 00:00:01 UTC",
             },
             "changes": {},
         })
@@ -531,6 +596,9 @@ mod tests {
             into: "main".into(),
             from_fork: false,
             open: true,
+            author: None,
+            from_repo: Some("acme/web/shop".into()),
+            changed_at: Some(1_798_675_201_000),
         };
         assert_eq!(
             read(merge("open", "opened", 1)).await.unwrap(),

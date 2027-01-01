@@ -17,6 +17,9 @@ pub enum Error {
     TooMany,
     #[error("not built yet")]
     NotBuiltYet,
+    /// It is built, but this version leaves it out. `what` starts the sentence "… is planned."
+    #[error("{what} is planned")]
+    Planned { what: String },
     #[error("{0:#}")]
     Internal(#[from] anyhow::Error),
 }
@@ -46,6 +49,7 @@ impl Error {
             Self::Conflict { .. } => "conflict",
             Self::TooMany => "too_many",
             Self::NotBuiltYet => "not_built_yet",
+            Self::Planned { .. } => "planned",
             Self::Internal(_) => "internal",
         }
     }
@@ -58,7 +62,7 @@ impl Error {
             Self::NotFound { .. } => 404,
             Self::Conflict { .. } => 409,
             Self::TooMany => 429,
-            Self::NotBuiltYet => 501,
+            Self::NotBuiltYet | Self::Planned { .. } => 501,
             Self::Internal(_) => 500,
         }
     }
@@ -72,11 +76,29 @@ impl Error {
             Self::NotFound { what } => format!("This {what} was not found."),
             Self::TooMany => "Too many tries. Please wait and try again.".into(),
             Self::NotBuiltYet => "This is planned, but not built yet.".into(),
+            Self::Planned { what } => {
+                format!("{what} is planned. It is not ready in this version of Podnest.")
+            }
+            Self::Internal(error) if is_disk_full(error) => {
+                "A disk of the server is full, so this could not be saved. Free some space and try \
+                 again."
+                    .into()
+            }
             Self::Internal(_) => {
                 "Something went wrong. The details are in Podnest's log.".to_owned()
             }
         }
     }
+}
+
+/// How Linux, SQLite and PostgreSQL say it. By its text, because it may come out of Docker or a
+/// container, too.
+fn is_disk_full(error: &anyhow::Error) -> bool {
+    let says = ["no space left on device", "database or disk is full"];
+    error.chain().any(|cause| {
+        let text = cause.to_string().to_lowercase();
+        says.iter().any(|full| text.contains(full))
+    })
 }
 
 /// Turns the error of another library into `Error::Internal`: `read(path).internal()?`.
@@ -119,6 +141,7 @@ mod tests {
             (Error::conflict("It was changed since."), "conflict", 409),
             (Error::TooMany, "too_many", 429),
             (Error::NotBuiltYet, "not_built_yet", 501),
+            (Error::Planned { what: "Moving an app".into() }, "planned", 501),
             (Error::Internal(anyhow!("x")), "internal", 500),
         ];
         for (error, code, status) in table {
@@ -141,6 +164,16 @@ mod tests {
             error.public_message(),
             "Something went wrong. The details are in Podnest's log."
         );
+    }
+
+    #[test]
+    fn a_full_disk_is_named() {
+        let linux = std::io::Error::from_raw_os_error(28);
+        let sqlite = anyhow!("(code: 13) database or disk is full").context("database");
+        for error in [linux.into(), Error::Internal(sqlite)] {
+            assert_eq!(error.code(), "internal", "{error}");
+            assert!(error.public_message().contains("full"), "{error}");
+        }
     }
 
     #[test]

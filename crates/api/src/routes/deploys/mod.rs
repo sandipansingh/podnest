@@ -1,22 +1,31 @@
 //! Deploys, their logs, and going back to an earlier one.
 
+mod all;
+mod logs;
+pub(super) mod upload;
+mod waits;
+
+use std::collections::HashMap;
+
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::{
     ActorKind, Ref,
     areas::{
-        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback},
+        backups::GoBackWithDatabase,
+        deploys::{
+            Addresses, CancelDeploy, CreateDeploy, DeployAll, ResumeDeploys, Rollback, UploadDeploy,
+        },
         services::Found,
     },
 };
-use podnest_core::{Error, LogLine, created_at_ms};
+use podnest_core::{Error, created_at_ms};
 use podnest_db::{
     entities::{deploys, services},
     kinds::{DeployState, DeployTrigger},
-    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -25,7 +34,7 @@ use utoipa_axum::routes;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
-    later::{self, Id},
+    later::Id,
     list::{Order, PageQuery},
 };
 
@@ -39,21 +48,34 @@ pub struct Deploy {
     pub live: bool,
     /// Why it failed
     pub reason: Option<String>,
+    /// The state it was in when it failed: `queued`, `building`, `starting` or `checking`
+    pub failed_step: Option<DeployState>,
+    /// What it waits for while it is `queued`, such as `Waits for My Blog, deploy 2`
+    #[serde(default)]
+    pub waits_for: Option<String>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,
+    /// Whether it was made from a pasted Dockerfile. `POST /services/{id}/dockerfile/show` shows it
+    #[serde(default)]
+    pub pasted: bool,
     pub trigger: DeployTrigger,
     pub actor_id: Option<String>,
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub ready_at: Option<i64>,
     pub live_at: Option<i64>,
+    /// Its own address, such as `https://shop-k3x9q2mf7a.apps.example.com`. Empty without a
+    /// certificate for all addresses of the apps domain, and once its image is removed
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewDeploy {
     /// Empty means the newest one of the branch
     pub commit_sha: Option<String>,
+    /// Build everything again, instead of using what earlier builds left
+    pub no_cache: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -64,7 +86,8 @@ pub struct Resume {
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct GoBack {
-    /// Not built yet
+    /// Give the app's database the data from the time of this version too. What was saved since is
+    /// taken out, and kept as a backup for 7 days
     pub with_database: Option<bool>,
 }
 
@@ -72,26 +95,35 @@ pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(list))
         .read(routes!(read))
+        .read(routes!(logs::logs))
         .change::<CreateDeploy>(routes!(create))
+        .change::<DeployAll>(routes!(all::create_all))
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))
-        .planned([
-            later::live::<LogLine>("/deploys/{id}/logs", "The build log as it is written"),
-            later::act::<Id>(Method::POST, "/services/{id}/upload", "Deploy files from a computer"),
-        ])
+        .change::<UploadDeploy>(routes!(upload::upload))
 }
 
 impl Deploy {
-    fn new(row: deploys::Model, live: bool) -> Self {
+    fn new(
+        addresses: &Addresses,
+        row: deploys::Model,
+        service: &services::Model,
+        waits_for: Option<String>,
+    ) -> Self {
         Self {
+            live: service.live_deploy_id.as_ref() == Some(&row.id),
+            url: addresses.of(service, &row).map(|host| format!("https://{host}")),
+            // Those of a Compose project are not called this.
+            pasted: row.settings.0["dockerfile"].is_string(),
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             id: row.id,
             service_id: row.service_id,
             number: row.number,
             state: row.state,
-            live,
             reason: row.reason,
+            failed_step: row.failed_step,
+            waits_for,
             commit_sha: row.commit_sha,
             commit_message: row.commit_message,
             branch: row.branch,
@@ -102,18 +134,6 @@ impl Deploy {
             live_at: row.live_at,
         }
     }
-}
-
-/// Which of these deploys are live.
-async fn live_ones(
-    db: &impl ConnectionTrait,
-    ids: impl IntoIterator<Item = &str>,
-) -> podnest_core::Result<Vec<String>> {
-    let live = services::Entity::find()
-        .select_only()
-        .column(services::Column::LiveDeployId)
-        .filter(services::Column::LiveDeployId.is_in(ids));
-    Ok(live.into_tuple().all(db).await?)
 }
 
 /// Only the deploys of one service.
@@ -141,10 +161,18 @@ async fn list(
     }
     let id_of = |row: &deploys::Model| row.id.clone();
     let page = page.read(db, rows, deploys::Column::Id, Order::NewestFirst, id_of, Some).await?;
-    let live = live_ones(db, page.items.iter().map(|row| &*row.id)).await?;
-    let items = page.items.into_iter().map(|row| {
-        let live = live.contains(&row.id);
-        Deploy::new(row, live)
+    let ids = page.items.iter().map(|row| &*row.service_id);
+    let services = services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
+    let services: HashMap<&str, _> = services.iter().map(|row| (&*row.id, row)).collect();
+    let addresses =
+        Addresses::load(db, &state.config, state.cx.clock.now_ms(), services.keys().copied())
+            .await?;
+    let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &page.items).await?;
+    // One that is gone since the first question is left out.
+    let items = page.items.into_iter().filter_map(|row| {
+        let service = services.get(&*row.service_id)?;
+        let waits_for = waits.remove(&row.id);
+        Some(Deploy::new(&addresses, row, service, waits_for))
     });
     Ok(Json(Page { items: items.collect(), next: page.next }))
 }
@@ -162,8 +190,13 @@ async fn read(
     let deploy = deploys::Entity::find_by_id(&id).one(db).await?.ok_or_else(missing)?;
     let found = Found::find_active(db, &deploy.service_id).await.map_err(|_| missing())?;
     caller.require("deploys.read", &found.place.target("deploy", &id))?;
-    let live = found.service.live_deploy_id == Some(id);
-    Ok(Json(Deploy::new(deploy, live)))
+    let addresses =
+        Addresses::load(db, &state.config, state.cx.clock.now_ms(), [&*deploy.service_id]).await?;
+    let rows = [deploy];
+    let mut waits = waits::texts(db, state.cx.clock.now_ms(), &caller.access, &rows).await?;
+    let [deploy] = rows;
+    let waits_for = waits.remove(&id);
+    Ok(Json(Deploy::new(&addresses, deploy, &found.service, waits_for)))
 }
 
 /// Deploy a service
@@ -178,6 +211,7 @@ async fn create(
     Body(new): Body<NewDeploy>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = CreateDeploy::new(id, new.commit_sha);
+    action.no_cache = new.no_cache.unwrap_or_default();
     action.actor_id = Some(caller.actor.id.clone());
     if caller.actor.kind != ActorKind::Person {
         action.trigger = DeployTrigger::Api;
@@ -199,7 +233,8 @@ async fn cancel(
 
 /// Go back to this deploy
 #[utoipa::path(post, path = "/deploys/{id}/rollback", operation_id = "rollback",
-    params(("id" = String, Path)), request_body = GoBack,
+    params(("id" = String, Path),
+        ("plan" = Option<bool>, Query, description = "Only shows what would happen")), request_body = GoBack,
     responses((status = 200, body = Changed<Id>)))]
 async fn go_back(
     State(state): State<AppState>,
@@ -209,7 +244,7 @@ async fn go_back(
     Body(how): Body<GoBack>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     if how.with_database == Some(true) {
-        return Err(Error::NotBuiltYet.into());
+        return caller.change(&state, plan, GoBackWithDatabase::new(id)).await;
     }
     caller.change(&state, plan, Rollback { deploy_id: id }).await
 }

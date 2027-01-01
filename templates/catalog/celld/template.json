@@ -13,7 +13,7 @@
     "serverless"
   ],
   "docs": "https://celld.dev/docs",
-  "version": "-v0.6.3}",
+  "version": "v0.6.3",
   "source": {
     "collection": "coolify",
     "path": "templates/compose/celld.yaml",

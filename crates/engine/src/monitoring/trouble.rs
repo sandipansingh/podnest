@@ -1,16 +1,17 @@
 //! What a team was already told, so that it hears about each trouble once.
 
-use podnest_actions::areas::notifications;
-use podnest_core::{Result, new_id};
+use podnest_actions::areas::{environments::Place, notifications, services::Found};
+use podnest_core::{Clock, Error, Result, new_id};
 use podnest_db::{
+    Db, WriteTx,
     entities::{alerts, servers, teams},
-    kinds::AlertState,
+    kinds::{AlertState, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
     },
 };
-use podnest_integrations::notifications::{Level, Notice};
+use podnest_integrations::notifications::{Fact, Level, Notice};
 
 use super::Watch;
 
@@ -20,7 +21,7 @@ pub enum Subject {
 }
 
 impl Subject {
-    fn is(&self, alert: &alerts::Model) -> bool {
+    pub fn is(&self, alert: &alerts::Model) -> bool {
         match self {
             Self::Service(id) => alert.service_id.as_ref() == Some(id),
             Self::Server(id) => alert.server_id.as_ref() == Some(id),
@@ -44,8 +45,13 @@ impl Known {
         Ok(Self { rule, open })
     }
 
-    fn has(&self, subject: &Subject) -> bool {
+    pub fn has(&self, subject: &Subject) -> bool {
         self.open.iter().any(|alert| subject.is(alert))
+    }
+
+    /// The services that have one.
+    pub fn services(&self) -> impl Iterator<Item = &str> {
+        self.open.iter().filter_map(|alert| alert.service_id.as_deref())
     }
 
     /// Opens an alert and tells the team, unless it knows already.
@@ -59,31 +65,13 @@ impl Known {
         if self.has(&subject) {
             return Ok(());
         }
-        let (service_id, server_id) = match subject {
-            Subject::Service(id) => (Some(id), None),
-            Subject::Server(id) => (None, Some(id)),
-        };
-        let tx = watch.db.begin_write().await?;
-        alerts::Entity::insert(alerts::ActiveModel {
-            id: Set(new_id("alr")),
-            team_id: Set(team_id.to_owned()),
-            service_id: Set(service_id),
-            server_id: Set(server_id),
-            rule: Set(self.rule.to_owned()),
-            state: Set(AlertState::Open),
-            opened_at: Set(watch.clock.now_ms()),
-            closed_at: Set(None),
-        })
-        .exec_without_returning(&*tx)
-        .await?;
-        notifications::send(&tx, watch.clock, team_id, &notice).await?;
-        tx.commit().await
+        open(watch.db, watch.clock, watch.dashboard(), team_id, self.rule, subject, &notice).await
     }
 
     /// Closes the alert if there is one, and tells the team that it is over.
     pub async fn close(&self, watch: &Watch<'_>, subject: &Subject, notice: Notice) -> Result<()> {
         for alert in self.open.iter().filter(|alert| subject.is(alert)) {
-            close(watch, alert, Some(&notice)).await?;
+            close(watch.db, watch.clock, watch.dashboard(), alert, Some(&notice)).await?;
         }
         Ok(())
     }
@@ -95,22 +83,117 @@ impl Known {
         over: impl Fn(&alerts::Model) -> bool,
     ) -> Result<()> {
         for alert in self.open.iter().filter(|alert| over(alert)) {
-            close(watch, alert, None).await?;
+            close(watch.db, watch.clock, watch.dashboard(), alert, None).await?;
         }
         Ok(())
     }
 }
 
-async fn close(watch: &Watch<'_>, alert: &alerts::Model, notice: Option<&Notice>) -> Result<()> {
-    let tx = watch.db.begin_write().await?;
+/// Saves an alert and tells the team. The caller knows that there is none yet.
+pub async fn open(
+    db: &Db,
+    clock: &dyn Clock,
+    dashboard: Option<&str>,
+    team_id: &str,
+    rule: &str,
+    subject: Subject,
+    notice: &Notice,
+) -> Result<()> {
+    let (service_id, server_id) = match subject {
+        Subject::Service(id) => (Some(id), None),
+        Subject::Server(id) => (None, Some(id)),
+    };
+    let about = [service_id.clone(), server_id.clone()];
+    let tx = db.begin_write().await?;
+    alerts::Entity::insert(alerts::ActiveModel {
+        id: Set(new_id("alr")),
+        team_id: Set(team_id.to_owned()),
+        service_id: Set(service_id),
+        server_id: Set(server_id),
+        rule: Set(rule.to_owned()),
+        state: Set(AlertState::Open),
+        opened_at: Set(clock.now_ms()),
+        closed_at: Set(None),
+    })
+    .exec_without_returning(&*tx)
+    .await?;
+    let [service_id, server_id] = about.each_ref().map(Option::as_deref);
+    tell(&tx, clock, dashboard, team_id, (service_id, server_id), notice).await?;
+    tx.commit().await
+}
+
+/// Without a notice, the team is not told.
+pub async fn close(
+    db: &Db,
+    clock: &dyn Clock,
+    dashboard: Option<&str>,
+    alert: &alerts::Model,
+    notice: Option<&Notice>,
+) -> Result<()> {
+    let tx = db.begin_write().await?;
     let mut row = alert.clone().into_active_model();
     row.state = Set(AlertState::Closed);
-    row.closed_at = Set(Some(watch.clock.now_ms()));
+    row.closed_at = Set(Some(clock.now_ms()));
     row.update(&*tx).await?;
     if let Some(notice) = notice {
-        notifications::send(&tx, watch.clock, &alert.team_id, notice).await?;
+        let about = (alert.service_id.as_deref(), alert.server_id.as_deref());
+        tell(&tx, clock, dashboard, &alert.team_id, about, notice).await?;
     }
     tx.commit().await
+}
+
+/// Sends the message with where the service is and a link to its page, or to that of the server.
+/// Names are not unique, so without this nobody knows which one is meant. `about` is the ID of the
+/// service or of the server.
+pub async fn tell(
+    tx: &WriteTx,
+    clock: &dyn Clock,
+    dashboard: Option<&str>,
+    team_id: &str,
+    about: (Option<&str>, Option<&str>),
+    notice: &Notice,
+) -> Result<()> {
+    let mut notice = notice.clone();
+    let page = match about {
+        (Some(id), _) => {
+            match Found::find(&**tx, id).await {
+                Ok(found) if found.place.project.team_id == team_id => {
+                    let Place { project, environment, .. } = &found.place;
+                    let names = [("Project", &project.name), ("Environment", &environment.name)];
+                    let facts = names
+                        .map(|(name, value)| Fact { name: name.to_owned(), value: value.clone() });
+                    notice.facts.splice(0..0, facts);
+                    Some(page_of(&found, &notice.event))
+                }
+                // It is gone for good or belongs to another team now. The message still goes out.
+                Ok(_) | Err(Error::NotFound { .. }) => None,
+                Err(error) => return Err(error),
+            }
+        }
+        (None, Some(id)) => Some(format!("servers/{id}")),
+        // Podnest's own backup.
+        (None, None) if notice.event.starts_with("backup.") => Some("backups".to_owned()),
+        (None, None) => None,
+    };
+    notice.url = dashboard.zip(page).map(|(domain, page)| format!("https://{domain}/{page}"));
+    notifications::send_about(tx, clock, team_id, about.0, &notice).await
+}
+
+fn page_of(Found { service, place }: &Found, event: &str) -> String {
+    let id = &service.id;
+    let tabs = [
+        ("app.memory_", "/usage"),
+        ("app.cpu_", "/usage"),
+        ("backup.", "/backups"),
+        ("domain.", "/domains"),
+    ];
+    let tab = tabs.iter().find(|(start, _)| event.starts_with(start)).map_or("", |(_, tab)| *tab);
+    match service.kind {
+        ServiceKind::App => format!("projects/{}/apps/{id}{tab}", place.project.id),
+        ServiceKind::Database => format!("databases/{id}{tab}"),
+        ServiceKind::Compose => format!("compose/{id}"),
+        ServiceKind::Template => format!("templates/installed/{id}"),
+    }
 }
 
 pub fn notice(watch: &Watch<'_>, event: &str, level: Level, title: String, text: String) -> Notice {

@@ -1,0 +1,11 @@
+---
+import Bay from './Bay.astro';
+import Go from './Go.astro';
+import { BETA, INSTALLS, RELEASED, REPO } from '../../data/site';
+---
+<section class="part cta"><div class="wrap"><div class="cabinet invite" data-in data-mood="look" data-cheer>
+  <div>  <h2 class="title">{INSTALLS ? 'Ready when you are' : 'Almost there'}</h2>
+  <p class="lead">{RELEASED ? 'One command on a fresh server, and you are ready for the first deploy.' : INSTALLS ? `One command on a fresh server. This is an early preview, and the public beta comes on ${BETA}.` : `Nothing to install yet. The public beta comes on ${BETA}.`}</p></div>
+  <div class="actions"><a class="btn solid" href={INSTALLS ? '/docs/get-started/install/' : REPO}>{INSTALLS ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a><a class="btn line" href="/docs/">Read the docs</a></div>
+  <Bay color="green" tag="your app" />
+</div></div></section>

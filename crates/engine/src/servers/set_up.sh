@@ -36,6 +36,26 @@ install_docker() {
   $apt install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin >/dev/null
 }
 
+# Keeps apps away from this server's private network and its own programs. "set -e" does not work in
+# a function whose result is asked for.
+set_firewall() {
+  folder=/usr/local/lib/podnest units=/etc/systemd/system
+  mkdir -p "$folder" &&
+    printf %s "$FIREWALL" >"$folder/podnest-firewall.new" &&
+    chmod 755 "$folder/podnest-firewall.new" &&
+    mv "$folder/podnest-firewall.new" "$folder/podnest-firewall" || return 1
+  if [ -d /run/systemd/system ]; then
+    # So that the rules are there after a restart, before any app starts.
+    printf %s "$FIREWALL_SERVICE" >"$units/podnest-firewall.service" &&
+      printf %s "$FIREWALL_PATH" >"$units/podnest-firewall.path" &&
+      printf %s "$FIREWALL_TIMER" >"$units/podnest-firewall.timer" &&
+      systemctl daemon-reload &&
+      systemctl -q enable podnest-firewall.service &&
+      systemctl -q enable --now podnest-firewall.path podnest-firewall.timer || return 1
+  fi
+  "$folder/podnest-firewall" find-old
+}
+
 command -v docker >/dev/null || install_docker
 if [ -d /run/systemd/system ]; then systemctl -q enable --now docker || true; fi
 case $(readlink -f "$(command -v docker)") in
@@ -45,24 +65,35 @@ version=$(docker version -f '{{.Server.Version}}' 2>/dev/null) || fail "Docker i
 [ "${version%%.*}" -ge 28 ] || fail "This server has Docker $version. Podnest needs 28 or newer."
 [ -z "$(docker ps -q --filter name='^podnest-engine$')" ] || fail "Podnest itself is installed on this server. Add a server without it."
 
+said=$(set_firewall 2>&1) || fail "The firewall that protects your private network from apps could not start on this server: $(echo "$said" | tail -1)"
+
 if ! docker inspect "$CADDY" >/dev/null 2>&1; then
   for port in $CHECK_PORTS; do
     ! port_in_use "$port" || fail "Port $port on this server is already used by another program, such as nginx or Apache. Stop it, then check the server again."
   done
   docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q "$IMAGE" >/dev/null || fail "This server could not download $IMAGE. Does it have access to the internet?"
   docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create --label dev.podnest.part=caddy "$NETWORK" >/dev/null
-  mkdir -p "$RUN" "$DATA/data" "$DATA/config"
+  mkdir -p "$RUN" "$GATE" "$DATA/data" "$DATA/config"
   chmod 700 "$RUN" "$DATA"
   # The same as the Caddy that the installer starts on the main server. PORTS is a list of options.
   # shellcheck disable=SC2086
   docker create --name "$CADDY" --label dev.podnest.part=caddy --restart unless-stopped \
     --stop-timeout 35 --network "name=$NETWORK,gw-priority=100" $PORTS \
     -v "$DATA/data:/data" -v "$DATA/config:/config" -v "$RUN:/run/caddy" \
+    -v "$GATE:$GATE_INSIDE:ro" \
     --cap-drop ALL --cap-add NET_BIND_SERVICE \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
     -e "START=$START" "$IMAGE" \
-    sh -c 'printf %s "$START" >/tmp/start.json; exec caddy run --config /tmp/start.json --resume' >/dev/null
+    sh -c 'printf %s "$START" >/tmp/start.json
+      saved=/config/caddy/autosave.json
+      if [ -e $saved ] && ! caddy validate --config $saved >/dev/null 2>&1; then
+        echo "The saved config is damaged. It is put aside as $saved.damaged"
+        mv $saved $saved.damaged
+      fi
+      exec caddy run --config /tmp/start.json --resume' >/dev/null
 fi
+# Whoever took its restart rule away wants it to stay stopped, see front_watch in engine.
+[ "$(docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' "$CADDY")" != "false no" ] || exit 0
 said=$(docker start "$CADDY" 2>&1 >/dev/null) || {
   docker rm -f "$CADDY" >/dev/null 2>&1 || true
   fail "The part that receives visitors could not start on this server: $(echo "$said" | head -1)"

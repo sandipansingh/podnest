@@ -1,15 +1,20 @@
+import { SlidersHorizontal } from 'lucide-react'
+import { lazy } from 'react'
 import type { Area } from '..'
-import { Planned, Screen } from '../../ui'
 
 export const area: Area = {
   path: '/settings',
-  title: 'Settings',
+  // The menu it is in has the name Settings already.
+  title: 'General',
   nav: 'settings',
-  order: 2,
-  // The screen is still to come.
-  Component: () => (
-    <Screen title="Settings">
-      <Planned />
-    </Screen>
-  ),
+  group: 'This Podnest',
+  icon: SlidersHorizontal,
+  order: 6,
+  Component: lazy(() => import('./General')),
+  pages: [
+    { path: '/settings/domains', Component: lazy(() => import('./OwnDomains')) },
+    { path: '/settings/sign-in', Component: lazy(() => import('./SignInProviders')) },
+    { path: '/settings/disk', Component: lazy(() => import('../make-room/Disk')) },
+    { path: '/settings/updates', Component: lazy(() => import('./Updates')) },
+  ],
 }

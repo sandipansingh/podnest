@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "93b5d75ac8e5a4cd0740bfe1a46b5663674767fb",
+  "checked_at": "2026-12-31T09:40:51.847Z",
+  "seconds": 1,
+  "reason": "an image could not be pulled: Error response from daemon: Head \"https://ghcr.io/v2/keyzori/keyzori/manifests/93b5d75ac8e5a4cd0740bfe1a46b5663674767fb\": denied"
+}

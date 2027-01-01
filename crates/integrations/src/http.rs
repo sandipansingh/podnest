@@ -2,36 +2,51 @@
 
 use std::time::Duration;
 
+use bytes::{Bytes, BytesMut};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use podnest_core::{Error, Result, Secret};
 use reqwest::{Client, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::Settings;
+use crate::{
+    Settings,
+    network::{Reach, Unreachable},
+};
+
+/// The longest answer that is read, in bytes, unless a caller sets another limit.
+const MOST: usize = 16 * 1024 * 1024;
+
+/// The longest list, in pages and in items.
+const MOST_PAGES: usize = 5_000;
+const MOST_ITEMS: usize = 500_000;
 
 /// Sends requests for one provider. Every error names the provider, and none holds a setting.
+///
+/// It connects only where the owner of the settings may, see `network`. For that, send each request
+/// with a method of this type and not with `RequestBuilder::send`.
 pub(crate) struct Http {
     provider: &'static str,
     client: Client,
     settings: Vec<Secret>,
+    reach: Reach,
 }
 
 impl Http {
     pub(crate) fn new(provider: &'static str, settings: &Settings) -> Result<Self> {
+        let reach = settings.reach;
         let client = Client::builder()
             .user_agent(concat!("Podnest/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             // For the whole answer. A large upload sets its own with `RequestBuilder::timeout`.
             .timeout(Duration::from_secs(30))
-            // Following one could hand a token to somebody else.
-            .redirect(Policy::none())
-            .build()
-            .map_err(|error| Error::Internal(error.into()))?;
+            // Following one could hand a token to somebody else, or lead into this network.
+            .redirect(Policy::none());
+        let client = reach.guard(client).build().map_err(|error| Error::Internal(error.into()))?;
         let mut settings: Vec<_> = settings.values().cloned().collect();
         // The longest first, in case one is a part of another.
         settings.sort_by_key(|value| std::cmp::Reverse(value.expose().len()));
-        Ok(Self { provider, client, settings })
+        Ok(Self { provider, client, settings, reach })
     }
 
     pub(crate) fn get(&self, url: impl IntoUrl) -> RequestBuilder {
@@ -52,8 +67,18 @@ impl Http {
         self.execute(request).await
     }
 
+    /// Any answer is fine, also one that is an error.
+    pub(crate) async fn ask(&self, request: reqwest::Request) -> Result<Response> {
+        if let Err(error) = self.reach.check_url(request.url())
+            && let Some(refusal) = error.refusal(self.provider)
+        {
+            return Err(refusal);
+        }
+        self.client.execute(request).await.map_err(|error| self.failed(error))
+    }
+
     pub(crate) async fn execute(&self, request: reqwest::Request) -> Result<Response> {
-        let answer = self.client.execute(request).await.map_err(|error| self.failed(error))?;
+        let answer = self.ask(request).await?;
         let status = answer.status();
         if status.is_success() {
             return Ok(answer);
@@ -71,19 +96,67 @@ impl Http {
             _ if status.is_redirection() => {
                 self.error("sent Podnest to another address. Enter the final address instead.")
             }
-            _ => match self.explanation(answer).await {
-                Some(text) => self.error(&format!("answered: {text}")),
-                None => self.error(&format!("answered with the error {}.", status.as_u16())),
-            },
+            _ => {
+                let text = self.explanation(answer).await.unwrap_or_default();
+                self.answered(status, &text)
+            }
         })
     }
 
     pub(crate) async fn json<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
         let answer = self.send(request).await?;
-        let bytes = answer.bytes().await.map_err(|error| self.failed(error))?;
+        let bytes = self.body(answer).await?;
         // The error of serde can quote the answer, so it is left out.
         serde_json::from_slice(&bytes)
             .map_err(|_| self.error("gave an answer that Podnest does not understand."))
+    }
+
+    /// The whole answer, if it is not longer than usual.
+    pub(crate) async fn body(&self, answer: Response) -> Result<Bytes> {
+        self.up_to(answer, MOST).await
+    }
+
+    /// The whole answer, if it has at most `most` bytes. Use this, `body`, `text` or `json` of `Http`
+    /// for every answer, never those of `Response`.
+    pub(crate) async fn up_to(&self, mut answer: Response, most: usize) -> Result<Bytes> {
+        let mut body = BytesMut::new();
+        while let Some(piece) = answer.chunk().await.map_err(|error| self.failed(error))? {
+            if body.len() + piece.len() > most {
+                return Err(self.error("gave an answer that is too long."));
+            }
+            body.extend_from_slice(&piece);
+        }
+        Ok(body.freeze())
+    }
+
+    /// Like `body`, for an answer in XML.
+    pub(crate) async fn text(&self, answer: Response) -> Result<String> {
+        let body = self.body(answer).await?;
+        // Some start with a mark that says it is UTF-8.
+        Ok(String::from_utf8_lossy(&body).trim_start_matches('\u{feff}').to_owned())
+    }
+
+    /// Call it after each page of a list, with all pages and items so far.
+    pub(crate) fn check_length(&self, pages: usize, items: usize) -> Result<()> {
+        if pages > MOST_PAGES || items > MOST_ITEMS {
+            return Err(self.error("gave a list that is too long."));
+        }
+        Ok(())
+    }
+
+    /// The provider's own words, but only for the first team. Any other could use them to read
+    /// what Podnest can reach and they cannot. Take secrets out of `text` first.
+    pub(crate) fn answered(&self, status: StatusCode, text: &str) -> Error {
+        if text.is_empty() || !self.reach.first_team {
+            self.error(&format!("answered with the error {}.", status.as_u16()))
+        } else {
+            self.error(&format!("answered: {text}"))
+        }
+    }
+
+    /// Whether errors may repeat what the provider said.
+    pub(crate) fn may_quote(&self) -> bool {
+        self.reach.first_team
     }
 
     /// An error that a person can read: the provider's name, then `text`.
@@ -93,7 +166,11 @@ impl Http {
 
     /// The address is left out, because it can hold a token.
     pub(crate) fn failed(&self, error: reqwest::Error) -> Error {
-        if error.is_timeout() {
+        if let Some(refusal) =
+            Unreachable::within(&error).and_then(|error| error.refusal(self.provider))
+        {
+            refusal
+        } else if error.is_timeout() {
             self.error("did not answer in time.")
         } else if error.is_connect() {
             self.error("could not be reached. Check the address and the network.")
@@ -120,6 +197,7 @@ impl Http {
                 "/message",
                 "/messages/0",
                 "/error",
+                "/description",
             ]
             .iter()
             .find_map(|place| json.pointer(place)?.as_str().map(str::to_owned))?,
@@ -174,6 +252,7 @@ pub(crate) fn set_login(url: &mut Url, username: &str, password: &Secret) -> Res
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
     use super::*;
@@ -210,6 +289,7 @@ mod tests {
             (r#"{"error":{"message":"name is taken"}}"#, "name is taken"),
             (r#"{"errors":["disk is full"]}"#, "disk is full"),
             (r#"{"message":"wrong size"}"#, "wrong size"),
+            (r#"{"ok":false,"description":"chat not found"}"#, "chat not found"),
             (r#"{"error":"invalid_grant","error_description":"code expired"}"#, "code expired"),
             (r#"{"messages":["no such project"],"success":false}"#, "no such project"),
             ("entry too far behind", "entry too far behind"),
@@ -238,6 +318,42 @@ mod tests {
         assert!(answer(500, &"ä".repeat(100_000)).await.public_message().len() < 1_000);
     }
 
+    /// A provider that answers with `size` bytes, without saying before how many there are.
+    async fn endless(size: usize) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let _ = socket.read(&mut [0; 4096]).await.unwrap();
+                    let start = b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n";
+                    socket.write_all(start).await.unwrap();
+                    for _ in 0..size / 1024 {
+                        if socket.write_all(&[b' '; 1024]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://{address}")
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_read_only_up_to_its_limit() {
+        let http = http();
+        let url = endless(64 * 1024).await;
+        let answer = http.send(http.get(&url)).await.unwrap();
+        assert_eq!(http.up_to(answer, 64 * 1024).await.unwrap().len(), 64 * 1024);
+        let answer = http.send(http.get(&url)).await.unwrap();
+        let error = http.up_to(answer, 64 * 1024 - 1).await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+
+        let url = endless(MOST + 1024).await;
+        let error = http.json::<serde_json::Value>(http.get(&url)).await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+    }
+
     #[tokio::test]
     async fn missing_and_moved_things_are_told_apart() {
         assert_eq!(answer(404, "").await.code(), "not_found");
@@ -254,6 +370,89 @@ mod tests {
         let error = http.send(http.get("http://127.0.0.1:1/bot-hunter2/send")).await.err().unwrap();
         assert!(error.public_message().contains("Acme DNS"));
         assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+    }
+
+    /// `Http` as in the real program, and a stand-in on this machine that must hear nothing.
+    async fn real(first_team: bool) -> (Http, MockServer) {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(500).set_body_string("inside");
+        Mock::given(any()).respond_with(answer).mount(&server).await;
+        let settings = Settings::from([("token".into(), Secret::from("hunter2"))]);
+        (Http::new("Acme DNS", &settings.real(first_team)).unwrap(), server)
+    }
+
+    #[tokio::test]
+    async fn this_server_is_never_asked_however_its_address_is_written() {
+        for first_team in [true, false] {
+            let (http, server) = real(first_team).await;
+            let port = server.address().port();
+            for host in [
+                "127.0.0.1",
+                "localhost",
+                "LOCALHOST",
+                "127.1",
+                "0x7f.1",
+                "2130706433",
+                "0.0.0.0",
+                "[::1]",
+                "[::]",
+                "[::ffff:127.0.0.1]",
+                "[::ffff:7f00:1]",
+            ] {
+                let url = format!("http://{host}:{port}/hunter2");
+                let error = http.send(http.get(&url)).await.err().unwrap();
+                let text = error.public_message();
+                assert!(text.contains("Acme DNS") && text.contains("itself"), "{host}: {error}");
+                assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+            }
+            assert!(server.received_requests().await.unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_private_network_is_only_for_the_first_team() {
+        let (http, _server) = real(false).await;
+        for url in ["http://10.0.0.5", "https://192.168.1.1:8443/x", "http://[fd12::1]"] {
+            let error = http.send(http.get(url)).await.err().unwrap();
+            assert!(error.public_message().contains("private network"), "{url}: {error}");
+        }
+        // Nobody answers there, but it was tried.
+        let (http, _server) = real(true).await;
+        let request = http.get("http://10.255.255.1").timeout(Duration::from_millis(200));
+        let error = http.send(request).await.err().unwrap();
+        assert!(!error.public_message().contains("private network"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_leads_nowhere() {
+        let inside = MockServer::start().await;
+        let outside = MockServer::start().await;
+        let answer = ResponseTemplate::new(302).insert_header("location", inside.uri());
+        Mock::given(any()).respond_with(answer).mount(&outside).await;
+        let http = http();
+        let error = http.send(http.get(outside.uri())).await.err().unwrap();
+        assert!(error.public_message().contains("another address"), "{error}");
+        assert!(inside.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn other_teams_do_not_see_what_was_answered() {
+        for (body, status) in [("inside", 500), (r#"{"message":"inside"}"#, 400)] {
+            let server = MockServer::start().await;
+            let answer = ResponseTemplate::new(status).set_body_string(body);
+            Mock::given(any()).respond_with(answer).mount(&server).await;
+            let error = |first_team| {
+                let mut settings = Settings::new();
+                settings.reach.first_team = first_team;
+                let http = Http::new("Acme DNS", &settings).unwrap();
+                let request = http.get(server.uri());
+                async move { http.send(request).await.err().unwrap() }
+            };
+            assert!(error(true).await.public_message().contains("inside"));
+            let error = error(false).await;
+            assert!(!format!("{error:?}").contains("inside"), "{error:?}");
+            assert!(error.public_message().contains(&status.to_string()), "{error}");
+        }
     }
 
     #[test]

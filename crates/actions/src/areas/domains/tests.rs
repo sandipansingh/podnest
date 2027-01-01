@@ -1,0 +1,506 @@
+use podnest_core::Secret;
+use podnest_db::{
+    Db,
+    entities::{environments, jobs, members},
+    kinds::ConnectionKind,
+    sea_orm::QueryOrder,
+    testing::both,
+};
+
+use super::*;
+use crate::{
+    Actor, ActorKind, Outcome,
+    areas::{
+        connections::{CreateConnection, DeleteConnection},
+        projects::CreateProject,
+        services::{CreateService, DeleteService},
+        teams::{members::ChangeMember, roles::CreateRole},
+    },
+    preview, run,
+    testing::Team,
+    undo,
+};
+
+async fn act<A: Action>(cx: &Cx, actor: &Actor, action: A) -> (A::Output, String) {
+    match run(cx, actor, action).await.unwrap() {
+        Outcome::Done { value, audit_event_id } => (value, audit_event_id),
+        Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+async fn app(cx: &Cx, team: &Team, name: &str) -> String {
+    let project = act(cx, &team.owner, CreateProject::new(&team.id, name)).await.0;
+    let environment = environments::Entity::find()
+        .filter(environments::Column::ProjectId.eq(project.id))
+        .one(cx.db.read())
+        .await
+        .unwrap()
+        .unwrap();
+    act(cx, &team.owner, CreateService::new(environment.id, ServiceKind::App, name)).await.0.id
+}
+
+async fn rows(db: &Db) -> Vec<domains::Model> {
+    let rows = domains::Entity::find().order_by_asc(domains::Column::Host);
+    rows.all(db.read()).await.unwrap()
+}
+
+fn headers(all: &[(&str, &str)]) -> BTreeMap<String, String> {
+    all.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()
+}
+
+/// As if `engine` had looked and it leads here.
+async fn activate(db: &Db, id: &str) {
+    let tx = db.begin_write().await.unwrap();
+    let mut row = find(&tx, id).await.unwrap().into_active_model();
+    row.status = Set(ACTIVE.to_owned());
+    row.update(&*tx).await.unwrap();
+    save(&tx, id, &Check { ready: true, ..Default::default() }).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_new_domain_waits_until_engine_looked() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let (made, event) = act(&cx, &team.admin, CreateDomain::new(&app, " WWW.Shop.com. ")).await;
+        let row = &rows(&db).await[0];
+        assert_eq!((&*row.id, &*row.host, &*row.path), (&*made.id, "www.shop.com", "/"));
+        assert_eq!(row.status, WAITING);
+        let jobs = jobs::Entity::find().all(db.read()).await.unwrap();
+        assert_eq!(jobs[0].payload.0, json!({ "handler": LOOK, "service_id": app }));
+
+        undo(&cx, &team.admin, &event).await.unwrap();
+        assert!(rows(&db).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn one_name_has_one_owner() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (shop, blog) = (app(&cx, &team, "shop").await, app(&cx, &team, "blog").await);
+        let other = Team::add(&cx, "other").await;
+        let theirs = app(&cx, &other, "theirs").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        activate(&db, &id).await;
+
+        let again = |service: &str| CreateDomain::new(service, "SHOP.com");
+        let said = run(&cx, &team.owner, again(&shop)).await.unwrap_err().public_message();
+        assert!(said.contains("This app"), "{said}");
+        let said = run(&cx, &team.owner, again(&blog)).await.unwrap_err().public_message();
+        assert!(said.contains("belongs to shop"), "{said}");
+        // Another team learns nothing about the app.
+        let said = run(&cx, &other.owner, again(&theirs)).await.unwrap_err().public_message();
+        assert!(said.contains("in use") && !said.contains("belongs"), "{said}");
+
+        act(&cx, &team.owner, DeleteService { id: shop }).await;
+        let said = run(&cx, &team.owner, again(&blog)).await.unwrap_err().public_message();
+        assert!(said.contains("bin"), "{said}");
+        assert_eq!(rows(&db).await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_name_that_only_waits_does_not_stand_in_the_way_of_another_team() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        assert!(!needs_proof(db.read()).await.unwrap(), "there is nobody else");
+        let other = Team::add(&cx, "other").await;
+        assert!(needs_proof(db.read()).await.unwrap());
+        let (shop, theirs) = (app(&cx, &team, "shop").await, app(&cx, &other, "theirs").await);
+        act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await;
+        act(&cx, &other.owner, CreateDomain::new(&theirs, "shop.com")).await;
+        let both = rows(&db).await;
+        assert_eq!(both.len(), 2);
+        // Only one of them can get the visitors.
+        activate(&db, &both[0].id).await;
+        let tx = db.begin_write().await.unwrap();
+        let mut second = both[1].clone().into_active_model();
+        second.status = Set(ACTIVE.to_owned());
+        assert!(second.update(&*tx).await.is_err());
+        assert_ne!(proof_value(&team.id), proof_value(&other.id));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_keeps_what_it_does_not_name() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let mut new = CreateDomain::new(&app, "shop.com");
+        new.port = Some(4000);
+        new.redirect_to = Some("Shop.example.".into());
+        let id = act(&cx, &team.owner, new).await.0.id;
+        activate(&db, &id).await;
+
+        let mut change = ChangeDomain::new(&id);
+        change.redirect_to = Some(None);
+        change.headers = Some(headers(&[("X-Frame-Options", "DENY")]));
+        let event = act(&cx, &team.admin, change).await.1;
+        let row = &rows(&db).await[0];
+        assert_eq!((row.port, &row.redirect_to), (Some(4000), &None));
+        assert_eq!(row.headers.0, json!({ "X-Frame-Options": "DENY" }));
+        assert_eq!(row.status, ACTIVE, "it still leads here");
+        let jobs = jobs::Entity::find().order_by_desc(jobs::Column::Id).all(db.read()).await;
+        assert!(jobs.unwrap().iter().any(|job| job.payload.0["handler"] == APPLY));
+
+        undo(&cx, &team.admin, &event).await.unwrap();
+        let row = &rows(&db).await[0];
+        assert_eq!(row.redirect_to.as_deref(), Some("shop.example"));
+        assert_eq!(row.headers.0, json!({}));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_removed_domain_comes_back_as_it_was() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let mut new = CreateDomain::new(&app, "shop.com");
+        new.headers = headers(&[("X-A", "1")]);
+        new.path = "/shop".into();
+        let id = act(&cx, &team.owner, new).await.0.id;
+        activate(&db, &id).await;
+        let before = rows(&db).await;
+        assert_eq!(checks(db.read(), [&*id]).await.unwrap().len(), 1);
+
+        let event = act(&cx, &team.owner, DeleteDomain { id: id.clone() }).await.1;
+        assert!(rows(&db).await.is_empty());
+        assert!(checks(db.read(), [&*id]).await.unwrap().is_empty());
+
+        undo(&cx, &team.owner, &event).await.unwrap();
+        // It may lead elsewhere by now, so engine looks again first.
+        let expected = domains::Model { status: WAITING.into(), ..before[0].clone() };
+        assert_eq!(rows(&db).await, [expected]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_makes_no_sense_is_refused_with_its_field() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let mut old = CreateDomain::new(&app, "old.com");
+        old.redirect_to = Some("shop.com".into());
+        let old = act(&cx, &team.owner, old).await.0.id;
+        activate(&db, &old).await;
+
+        type Edit = fn(&mut CreateDomain);
+        let cases: [(&str, Edit); 7] = [
+            ("host", |new| new.host = "10.0.0.1".into()),
+            ("path", |new| new.path = "shop".into()),
+            ("port", |new| new.port = Some(0)),
+            ("port", |new| new.port = Some(70000)),
+            ("redirect_to", |new| new.redirect_to = Some("shop.com".into())),
+            // Visitors would go round in circles.
+            ("redirect_to", |new| new.redirect_to = Some("old.com".into())),
+            ("headers", |new| new.headers = headers(&[("X", "a\nb")])),
+        ];
+        for (field, edit) in cases {
+            let mut new = CreateDomain::new(&app, "shop.com");
+            edit(&mut new);
+            match run(&cx, &team.owner, new).await {
+                Err(Error::Invalid { field: found, .. }) => assert_eq!(found, field),
+                other => panic!("{field}: {other:?}"),
+            }
+        }
+        assert_eq!(rows(&db).await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn members_strangers_and_an_ai_cannot_do_it_alone() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&app, "shop.com")).await.0.id;
+        let new = || CreateDomain::new(&app, "new.com");
+        let refused = run(&cx, &team.member, new()).await.unwrap_err();
+        assert!(matches!(refused, Error::Forbidden { .. }), "{refused:?}");
+        let stranger = Team::add(&cx, "other").await.owner;
+        let refused = run(&cx, &stranger, new()).await.unwrap_err();
+        assert!(matches!(refused, Error::NotFound { .. }), "{refused:?}");
+        let refused = run(&cx, &stranger, DeleteDomain { id: id.clone() }).await.unwrap_err();
+        assert!(matches!(refused, Error::NotFound { .. }), "{refused:?}");
+
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        assert!(matches!(run(&cx, &ai, new()).await.unwrap(), Outcome::Waiting { .. }));
+        let mut away = ChangeDomain::new(&id);
+        away.redirect_to = Some(Some("evil.example".into()));
+        assert!(matches!(run(&cx, &ai, away).await.unwrap(), Outcome::Waiting { .. }));
+        let gone = run(&cx, &ai, DeleteDomain { id }).await.unwrap();
+        assert!(matches!(gone, Outcome::Waiting { .. }));
+        assert_eq!(rows(&db).await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn compose_projects_have_domains_and_databases_do_not() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        for (kind, works) in [
+            (ServiceKind::Compose, true),
+            (ServiceKind::Template, true),
+            (ServiceKind::Database, false),
+        ] {
+            let name = format!("{kind:?}").to_lowercase();
+            let id = app(&cx, &team, &name).await;
+            let tx = db.begin_write().await.unwrap();
+            let mut row = Found::find(&*tx, &id).await.unwrap().service.into_active_model();
+            row.kind = Set(kind);
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let done = run(&cx, &team.owner, CreateDomain::new(id, format!("{name}.com"))).await;
+            assert_eq!(done.is_ok(), works, "{name}");
+        }
+    })
+    .await;
+}
+
+/// As if `engine` had looked: the name leads nowhere, and an account of the team holds it.
+async fn offer(db: &Db, id: &str) {
+    let account = DnsAccount {
+        connection_id: "con_1".into(),
+        name: "Our DNS".into(),
+        zone_id: "z1".into(),
+        zone: "shop.com".into(),
+    };
+    let check = Check { record: Some("A shop.com 203.0.113.7".into()), ..Default::default() };
+    let tx = db.begin_write().await.unwrap();
+    save(&tx, id, &check).await.unwrap();
+    let row = domains::Entity::find_by_id(id).one(&*tx).await.unwrap().unwrap();
+    let team_id = Found::find(&*tx, &row.service_id).await.unwrap().place.project.team_id;
+    let records = Records { team_id, account: Some(account), ..Default::default() };
+    save_records(&tx, id, &records).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn known(db: &Db, id: &str) -> Records {
+    records(db.read(), [id]).await.unwrap().remove(id).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_dns_record_is_only_made_when_a_person_chooses_it() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&app, "shop.com")).await.0.id;
+        let create = || CreateRecords { id: id.clone() };
+        let refused = async || run(&cx, &team.owner, create()).await.unwrap_err().public_message();
+        assert!(refused().await.contains("No DNS record is missing"), "nobody looked yet");
+        offer(&db, &id).await;
+        assert!(known(&db, &id).await.wanted.is_empty());
+
+        let (_, event) = act(&cx, &team.owner, create()).await;
+        assert_eq!(known(&db, &id).await.wanted, ["A shop.com 203.0.113.7"]);
+        undo(&cx, &team.owner, &event).await.unwrap();
+        let after = known(&db, &id).await;
+        assert!(after.wanted.is_empty() && after.remove);
+
+        // It leads here already, whoever made the record.
+        let tx = db.begin_write().await.unwrap();
+        let here = Check {
+            record: Some("A shop.com 203.0.113.7".into()),
+            leads_here: true,
+            ..Default::default()
+        };
+        save(&tx, &id, &here).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(refused().await.contains("No DNS record is missing"));
+
+        // An AI needs a person for it, and another team does not see it.
+        offer(&db, &id).await;
+        let mcp = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let waits = run(&cx, &mcp, create()).await.unwrap();
+        assert!(matches!(waits, Outcome::Waiting { .. }));
+        let other = Team::add(&cx, "other").await;
+        assert!(matches!(run(&cx, &other.owner, create()).await, Err(Error::NotFound { .. })));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_domain_without_an_account_says_what_to_do() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&app, "shop.com")).await.0.id;
+        let tx = db.begin_write().await.unwrap();
+        let check = Check { record: Some("A shop.com 203.0.113.7".into()), ..Default::default() };
+        save(&tx, &id, &check).await.unwrap();
+        tx.commit().await.unwrap();
+        let said = run(&cx, &team.owner, CreateRecords { id: id.clone() }).await.unwrap_err();
+        assert!(said.public_message().contains("No DNS account of this team holds shop.com"));
+        let said = run(&cx, &team.owner, RemoveRecords { id }).await.unwrap_err();
+        assert!(said.public_message().contains("made no DNS record"));
+    })
+    .await;
+}
+
+#[test]
+fn a_record_is_missing_until_the_name_leads_here() {
+    let check = Check { record: Some("A shop.com 203.0.113.8".into()), ..Default::default() };
+    let proof = "TXT _podnest.shop.com podnest-team=1f".to_owned();
+    let mut records = Records::default();
+    assert_eq!(records.missing(&check), ["A shop.com 203.0.113.8"]);
+    let here = Check { leads_here: true, proof: Some(proof.clone()), ..check.clone() };
+    assert_eq!(records.missing(&here), [proof]);
+    let account = DnsAccount {
+        connection_id: "con_1".into(),
+        name: "Our DNS".into(),
+        zone_id: "z1".into(),
+        zone: "shop.com".into(),
+    };
+    // It was made a moment ago, and the DNS does not say it yet.
+    records.made.push(MadeRecord { record: "A shop.com 203.0.113.8".into(), account, sure: true });
+    assert!(records.missing(&check).is_empty());
+}
+
+/// The account holds a domain of the whole team.
+#[tokio::test]
+async fn whoever_may_only_change_projects_does_not_write_into_the_teams_dns() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&app, "shop.com")).await.0.id;
+        offer(&db, &id).await;
+        let member = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        let member = member.one(db.read()).await.unwrap().unwrap();
+        let give = async |name: &str, permissions: &[&str]| {
+            let permissions = permissions.iter().map(ToString::to_string).collect();
+            let role = CreateRole::new(&team.id, name, permissions);
+            let role_id = Some(act(&cx, &team.owner, role).await.0.id);
+            let change = ChangeMember { role_id, ..ChangeMember::new(&member.id) };
+            act(&cx, &team.owner, change).await;
+        };
+        let create = || CreateRecords { id: id.clone() };
+        let remove = || RemoveRecords { id: id.clone() };
+        let domains = ["projects.*", "services.*", "domains.*"];
+        give("Builders", &domains).await;
+        assert_eq!(run(&cx, &team.member, create()).await.unwrap_err().code(), "forbidden");
+        act(&cx, &team.owner, create()).await;
+        assert_eq!(run(&cx, &team.member, remove()).await.unwrap_err().code(), "forbidden");
+        give("Keepers", &[&domains[..], &["connections.read"]].concat()).await;
+        act(&cx, &team.member, remove()).await;
+        offer(&db, &id).await;
+        act(&cx, &team.member, create()).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_star_needs_a_name_that_no_other_team_uses_below_it() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (shop, blog) = (app(&cx, &team, "shop").await, app(&cx, &team, "blog").await);
+        let other = Team::add(&cx, "other").await;
+        let theirs = app(&cx, &other, "theirs").await;
+        let star = || CreateDomain::new(&theirs, "*.shop.com");
+
+        let exact = act(&cx, &team.owner, CreateDomain::new(&shop, "www.shop.com")).await.0.id;
+        // One that only waits says nothing about the name.
+        let made = act(&cx, &other.owner, star()).await.0.id;
+        act(&cx, &other.owner, DeleteDomain { id: made }).await;
+        activate(&db, &exact).await;
+        let said = run(&cx, &other.owner, star()).await.unwrap_err().public_message();
+        assert!(said.contains("Another team") && !said.contains("www"), "{said}");
+        for fine in ["*.other.com", "*.a.shop.com"] {
+            act(&cx, &other.owner, CreateDomain::new(&theirs, fine)).await;
+        }
+        // The same team may have both, also for two apps.
+        act(&cx, &team.owner, CreateDomain::new(&blog, "*.shop.com")).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_star_does_not_lead_in_a_circle() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let shop = app(&cx, &team, "shop").await;
+        let star = |to: &str| CreateDomain {
+            redirect_to: Some(to.to_owned()),
+            ..CreateDomain::new(&shop, "*.shop.com")
+        };
+        let said = run(&cx, &team.owner, star("www.shop.com")).await.unwrap_err().public_message();
+        assert!(said.contains("circle"), "{said}");
+        run(&cx, &team.owner, star("*.other.com")).await.unwrap_err();
+        let www = act(&cx, &team.owner, CreateDomain::new(&shop, "www.shop.com")).await.0.id;
+        activate(&db, &www).await;
+        act(&cx, &team.owner, star("www.shop.com")).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_certificate_of_a_star_waits_for_a_person() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let shop = app(&cx, &team, "shop").await;
+        let single = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        let id = act(&cx, &team.owner, CreateDomain::new(&shop, "*.shop.com")).await.0.id;
+        let get = |id: &str| GetCertificate { id: id.to_owned() };
+        let refused =
+            async |id: &str| run(&cx, &team.owner, get(id)).await.unwrap_err().public_message();
+        assert!(refused(&id).await.contains("No DNS account of this team holds shop.com"));
+        offer(&db, &single).await;
+        assert!(refused(&single).await.contains("by itself"));
+        offer(&db, &id).await;
+        assert!(star_accounts(db.read()).await.unwrap().is_empty());
+
+        // The account belongs to the team, so a right to the app alone is not enough.
+        let needs = get(&id).needs(&db.begin_write().await.unwrap()).await.unwrap();
+        assert_eq!(needs[0].0, "connections.read");
+
+        // Just after a transfer, the old team's account is still noted.
+        let ours = known(&db, &id).await;
+        let old = Records { team_id: "team_old".into(), ..ours.clone() };
+        for (records, says) in [(old, Some("No DNS account of this team")), (ours, None)] {
+            let tx = db.begin_write().await.unwrap();
+            save_records(&tx, &id, &records).await.unwrap();
+            tx.commit().await.unwrap();
+            if let Some(says) = says {
+                assert!(refused(&id).await.contains(says));
+            }
+        }
+
+        let (_, event) = act(&cx, &team.owner, get(&id)).await;
+        let chosen = star_accounts(db.read()).await.unwrap().remove(&id).unwrap();
+        assert_eq!((&*chosen.team_id, &*chosen.account.connection_id), (&*team.id, "con_1"));
+        assert!(refused(&id).await.contains("already"));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert!(star_accounts(db.read()).await.unwrap().is_empty());
+        run(&cx, &team.owner, StopCertificate { id: id.clone() }).await.unwrap_err();
+
+        // Whoever deletes the account learns that the certificate ends.
+        let settings = [("api_token".to_owned(), Some(Secret::from("secret-token".to_owned())))];
+        let (kind, provider) = (ConnectionKind::Dns, "cloudflare".to_owned());
+        let new = CreateConnection::new(
+            team.id.clone(),
+            kind,
+            provider,
+            "Our DNS".into(),
+            settings.into(),
+        );
+        let connection = act(&cx, &team.owner, new).await.0.id;
+        let mut records = known(&db, &id).await;
+        records.account.as_mut().unwrap().connection_id.clone_from(&connection);
+        let tx = db.begin_write().await.unwrap();
+        save_records(&tx, &id, &records).await.unwrap();
+        tx.commit().await.unwrap();
+        let delete = || DeleteConnection { id: connection.clone() };
+        assert!(preview(&cx, &team.owner, delete()).await.unwrap().warnings.is_empty());
+        act(&cx, &team.owner, get(&id)).await;
+        let said = preview(&cx, &team.owner, delete()).await.unwrap().warnings;
+        assert!(said[0].contains("the certificate of *.shop.com"), "{said:?}");
+    })
+    .await;
+}

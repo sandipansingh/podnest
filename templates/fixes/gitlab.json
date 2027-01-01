@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "gitlab": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

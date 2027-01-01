@@ -14,8 +14,8 @@ use podnest_db::{
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    Access, Actor, ActorKind, Change, Registry, Target, Undo, audit::record_at, plan,
-    registry::AnyAction,
+    Access, Actor, ActorKind, Change, Feature, Features, Registry, Target, Undo, audit::record_at,
+    plan, registry::AnyAction,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +38,11 @@ pub trait Action: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// Such as `projects.update`.
     const PERMISSION: &'static str;
     const RISK: Risk;
+    /// Whether an Owner may let an AI do this without approval, with the setting
+    /// `mcp.allowed_actions`. Only for a risky action that a person can take back. Never for one
+    /// that shows or changes a secret, decides what code runs, gives anyone access or changes what
+    /// an AI may do.
+    const AI_MAY_BE_ALLOWED: bool = false;
     type Output: Serialize + Send;
 
     /// Only for an action whose risk depends on what it was given. It may be higher than `RISK`,
@@ -55,6 +60,12 @@ pub trait Action: Serialize + DeserializeOwned + Send + Sync + 'static {
     ///
     /// Undo and approving a plan check them again, so do not check them in a route instead.
     async fn needs(&self, _tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(Vec::new())
+    }
+
+    /// The features it cannot do without, for what it was given. One of them has to be on. Empty if
+    /// it works in every version, which goes for every way out: stopping, taking back, removing.
+    async fn needs_feature(&self, _tx: &WriteTx) -> Result<Vec<Feature>> {
         Ok(Vec::new())
     }
 
@@ -93,6 +104,7 @@ pub struct Cx {
     pub secrets: Arc<SecretBox>,
     pub clock: Arc<dyn Clock>,
     pub registry: Arc<Registry>,
+    pub features: Features,
 }
 
 /// Makes a change: checks the permission, does it, and writes the record and the undo step, all in
@@ -165,6 +177,7 @@ pub(crate) async fn check(
     for (permission, target) in action.find_needs(tx).await? {
         require(&access, &permission, entry.name, &target)?;
     }
+    cx.features.check(&action.find_features(tx).await?)?;
     let change = action.show(tx).await?;
     Ok((target, change))
 }
@@ -199,6 +212,10 @@ pub(crate) async fn needs_approval(
     let entry = action.entry();
     if actor.kind != ActorKind::Mcp || action.actual_risk() == Risk::Safe {
         return Ok(false);
+    }
+    // Checked here too, because the setting may come from an older version or be written by hand.
+    if !entry.ai_may_be_allowed {
+        return Ok(true);
     }
     let setting = settings::Entity::find()
         .filter(settings::Column::Key.eq("mcp.allowed_actions"))

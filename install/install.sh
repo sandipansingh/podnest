@@ -1,12 +1,21 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Installs Podnest on Ubuntu 22.04, Ubuntu 24.04 or Debian 12:
 #
-#   curl -fsSL https://podnest.dev/install.sh | sudo bash
+#   curl -fsSL https://podnest.dev/install.sh | sh
 #
-# To see the options: curl -fsSL https://podnest.dev/install.sh | bash -s -- --help
+# With your own domains, instead of a free address:
+#
+#   curl -fsSL https://podnest.dev/install.sh | sh -s -- --domain deploy.example.com --apps-domain apps.example.com
+#
+# To see all options: curl -fsSL https://podnest.dev/install.sh | sh -s -- --help
 #
 # It is safe to run again: it continues where it stopped, and never replaces an installed version.
 # This file only prepares the server. The scripts that belong to a version are inside its image.
+
+# "sh" is a smaller shell than bash on these systems, so everything below goes to bash.
+as_root=
+if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then as_root=sudo; fi
+exec $as_root bash -s -- "$@" <<'END_OF_INSTALLER'
 set -euo pipefail
 
 app=/opt/podnest
@@ -20,12 +29,15 @@ Usage: install.sh [options]
 
   --domain NAME        Address of the dashboard, such as deploy.example.com
   --apps-domain NAME   Apps get addresses under it, such as apps.example.com
+                       Without these two, Podnest starts on a free address from sslip.io
   --database KIND      sqlite (the default) or postgres, for Podnest's own data
   --version X          Install this version instead of the newest one
   --server-ip IP       Public address of this server, if it cannot be found
   --tls internal       Certificates that browsers do not trust. For tests only
+  --no-dashboard       Only the API, for the podnest program and scripts
   --image NAME         Use another image
-  --yes                Ask nothing. Needs --domain and --apps-domain
+  --restore FILE       Fill the new Podnest from the backups of a lost server. FILE is its recovery file
+  --yes                Do not wait for DNS records
 T
 }
 
@@ -92,6 +104,13 @@ ask_domain() { # variable, option, prompt
   printf -v "$1" '%s' "$value"
 }
 
+# sslip.io answers every name that holds an IP address with that address, so nobody has to add DNS records.
+free_addresses() {
+  find_ip
+  [[ $server_ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || fail "The public address of this server could not be found. Add --server-ip with it, or --domain and --apps-domain."
+  domain=podnest.${server_ip//./-}.sslip.io apps_domain=apps.${server_ip//./-}.sslip.io
+}
+
 ask_domains() {
   ask_domain domain --domain "Dashboard domain:  "
   ask_domain apps_domain --apps-domain "Apps domain:       "
@@ -102,9 +121,9 @@ ask_domains() {
 
 # --- The server ------------------------------------------------------------------------------
 
-# Never stops to ask. A changed config file, such as one left by an earlier containerd, is kept.
+# Never stops to ask, and never restarts other programs of the server, such as SSH. A changed config file, such as one left by an earlier containerd, is kept.
 apt() {
-  DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+  DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
     apt-get -qq -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" >/dev/null
 }
 
@@ -200,6 +219,8 @@ old_setting() { # reads an answer from an unfinished or removed install
 read_old_answers() {
   : "${domain:=$(old_setting PODNEST_DASHBOARD_DOMAIN)}" "${apps_domain:=$(old_setting PODNEST_APPS_DOMAIN)}"
   : "${image:=$(old_setting PODNEST_IMAGE)}" "${tls:=$(old_setting PODNEST_TLS)}"
+  : "${dashboard:=$(old_setting PODNEST_DASHBOARD)}"
+  : "${dashboard:=on}"
   local kept
   kept=$(old_setting PODNEST_DATABASE)
   [ -z "$kept" ] || [ -z "$database" ] || [ "$kept" = "$database" ] || fail "The data in $data uses $kept, so --database $database would not find it."
@@ -208,6 +229,7 @@ read_old_answers() {
   : "${image:=ghcr.io/sandipansingh/podnest}" "${tls:=public}"
   : "${password:=$(random_hex)}"
   case $database in sqlite | postgres) ;; *) fail "--database must be sqlite or postgres." ;; esac
+  case $dashboard in on | off) ;; *) fail "PODNEST_DASHBOARD in the kept settings must be on or off." ;; esac
   case $tls in public | internal) ;; *) fail "--tls must be public or internal." ;; esac
 }
 random_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
@@ -244,6 +266,7 @@ PODNEST_VERSION=$found
 PODNEST_DASHBOARD_DOMAIN=$domain
 PODNEST_APPS_DOMAIN=$apps_domain
 PODNEST_TLS=$tls
+PODNEST_DASHBOARD=$dashboard
 PODNEST_DATABASE=$database
 PODNEST_DATABASE_URL=$url
 PODNEST_POSTGRES_PASSWORD=$password
@@ -261,16 +284,31 @@ T
 }
 
 finish() {
-  local site=https://$domain ok=0
+  local site=https://$domain ok=0 until
   touch $app/installed
   if [ "$tls" = public ] && [ "$dns_ready" = 1 ]; then
     step "Getting a certificate..."
-    for _ in $(seq 30); do
-      if curl -fsS -m 5 -o /dev/null "$site/api/v1/system/health" 2>/dev/null; then ok=1; break; fi
+    until=$((SECONDS + ${PODNEST_CERTIFICATE_SECONDS:-60}))
+    while [ $SECONDS -lt $until ]; do
+      # Asked on this server, because many servers cannot reach their own public address.
+      if curl -fsS -m 5 -o /dev/null --noproxy '*' --resolve "$domain:443:127.0.0.1" "$site/api/v1/system/health" 2>/dev/null; then ok=1; break; fi
       sleep 2
     done
+    if [ $ok = 0 ] && [[ $domain == *.sslip.io ]]; then
+      # Better a warning in the browser than a page that does not open at all.
+      sed -i 's/^PODNEST_TLS=.*/PODNEST_TLS=internal/' $app/.env
+      $app/podnest-admin start || fail "Podnest did not start again. See: docker logs podnest-web"
+      tls=internal
+      say "No certificate came yet, so your browser will show a warning. You can go on past it."
+      say "Usually ports 80 and 443 are closed in your provider's firewall. Open them, then run:"
+      say "  podnest-admin change-domain --tls public"
+    fi
   fi
-  if [ -s $data/data/setup-token ]; then
+  if [ -s $data/data/setup-token ] && [ "$dashboard" = off ]; then
+    step "Ready, without the dashboard: $site/api/v1"
+    say "Nobody has an account yet. This code makes the first one, once: $(cat $data/data/setup-token)"
+    say "How to use it: https://podnest.dev/docs/operate/without-dashboard/"
+  elif [ -s $data/data/setup-token ]; then
     step "Ready: $site/setup?token=$(cat $data/data/setup-token)"
     say "This link works once. Open it to create your account."
   else
@@ -278,6 +316,16 @@ finish() {
   fi
   if [ "$tls" = public ] && [ $ok = 0 ]; then
     say "The address does not answer over HTTPS yet. It will, once DNS points here and ports 80 and 443 are open."
+    say "Many providers have a firewall of their own, where you open these two ports."
+  fi
+  if [[ $domain == *.sslip.io ]]; then
+    say
+    say "This free address from sslip.io is for trying Podnest out. If $server_ip is not this server, install with --server-ip."
+    say "Use your own domain before you put anything important here: podnest-admin change-domain"
+  fi
+  if [[ $found == *-preview* ]]; then
+    say
+    say "Version $found is an early preview, not the beta. Don't use it for anything important yet."
   fi
   say
   say "Save a copy of $key somewhere safe."
@@ -286,12 +334,13 @@ finish() {
 }
 
 main() {
-  domain='' apps_domain='' database='' version=latest server_ip='' tls='' image='' yes=0
+  domain='' apps_domain='' database='' version=latest server_ip='' tls='' image='' restore='' dashboard='' yes=0
   while [ $# -gt 0 ]; do
     case $1 in
       --yes) yes=1 ;;
+      --no-dashboard) dashboard=off ;;
       -h | --help) usage; exit 0 ;;
-      --domain | --apps-domain | --database | --version | --server-ip | --tls | --image)
+      --domain | --apps-domain | --database | --version | --server-ip | --tls | --image | --restore)
         [ $# -ge 2 ] || fail "$1 needs a value."
         case $1 in
           --domain) domain=$2 ;;
@@ -301,6 +350,7 @@ main() {
           --server-ip) server_ip=$2 ;;
           --tls) tls=$2 ;;
           --image) image=$2 ;;
+          --restore) restore=$2 ;;
         esac
         shift
         ;;
@@ -308,20 +358,30 @@ main() {
     esac
     shift
   done
-  [ "$(id -u)" = 0 ] || fail "Run this as root, for example with sudo."
+  [ "$(id -u)" = 0 ] || fail "Run this as root."
   if [ -e $app/installed ]; then
     say "Podnest is already installed. To update it, run: podnest-admin update"
+    say "To give it other domains, run: podnest-admin change-domain"
     exit 0
   fi
 
+  if [ -s $data/updates/in-progress ]; then
+    say "An update was cut off, and Podnest was removed before it was repaired."
+    say "The database in $data/data may be half changed. Copies from before each update are in $data/updates."
+    fail "Put the database you want in $data/data, remove $data/updates/in-progress, then run this again."
+  fi
+
+  [ -z "$restore" ] || { [ -s "$restore" ] && [ -r "$restore" ]; } || fail "The recovery file $restore is missing or empty."
   check_system
   check_ports
   read_old_answers
-  ask_domains
+  [ -z "$restore" ] || [ "$database" = sqlite ] || fail "--restore works only with SQLite. Move to PostgreSQL afterwards with: podnest-admin use-postgres"
+  [ -z "$domain$apps_domain" ] || ask_domains
   add_swap
   install_docker
+  if [ -z "$domain" ]; then free_addresses; fi
   find_ip
-  check_dns
+  if [[ $domain == *.sslip.io ]]; then dns_ready=1; else check_dns; fi
   download
   write_settings
   step "Starting Podnest..."
@@ -329,8 +389,16 @@ main() {
     docker logs --tail 15 podnest-web 2>&1 | sed 's/^/  /' || true
     fail "Podnest did not start. Its last lines are above. You can run this again after fixing the cause."
   fi
+  if [ -n "$restore" ]; then
+    step "Restoring from the backups..."
+    if ! $app/podnest-admin restore-server "$restore" --yes; then
+      touch $app/installed
+      fail "Podnest is installed, but still empty. After fixing the cause, run: podnest-admin restore-server $restore"
+    fi
+  fi
   finish
 }
 
-# On the last line, so that a download that stops half way runs nothing.
-main "$@"
+# On the last line and in brackets, so that a download that stops half way runs nothing.
+{ main "$@"; exit; }
+END_OF_INSTALLER

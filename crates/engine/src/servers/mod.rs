@@ -3,14 +3,18 @@
 //! `Servers` hands out the `Host` and the `Caddy` of a server by its ID, so the rest of `engine`
 //! does the same work on every server.
 
+mod answers;
 mod door;
+mod gate;
 mod host;
 mod link;
+pub(crate) mod processor;
+mod rent;
 mod set_up;
 mod work;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -19,8 +23,10 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::future::join_all;
 use podnest_actions::{
-    Actor, Cx,
-    areas::servers::{Credentials, OFFLINE, ONLINE, SaveHostKey, WAITING},
+    Action, Actor, Cx,
+    areas::servers::{
+        CheckServer, Credentials, OFFLINE, ONLINE, SaveHostKey, WAITING, enqueue_check,
+    },
     run,
 };
 use podnest_core::{Config, Error, Result};
@@ -33,6 +39,7 @@ use tokio::time::timeout;
 
 pub use host::SshHost;
 pub use link::{Login, first_contact};
+pub(crate) use link::{Shell, quote};
 #[doc(hidden)]
 pub use set_up::Places;
 
@@ -47,6 +54,10 @@ const MISSING_FOR_MS: i64 = 60_000;
 const LONGEST_LOOK: Duration = Duration::from_secs(60);
 /// `last_seen_at` is not worth writing more often than this.
 const SEEN_EVERY_MS: i64 = 5 * 60_000;
+/// When to try again if a server could not be given what is new.
+const REFRESH_AGAIN_MS: i64 = 60 * 60_000;
+/// The server has everything, so there is nothing to try again.
+const NEVER: i64 = i64::MAX;
 
 /// Every server of the install.
 pub struct Servers {
@@ -58,6 +69,8 @@ pub struct Servers {
     /// Connections that are kept, by the server's ID.
     open: Mutex<HashMap<String, Arc<SshHost>>>,
     misses: Mutex<HashMap<String, Missing>>,
+    /// When a server gets its next check by itself: `NEVER` once a check has worked.
+    next_check: Mutex<HashMap<String, i64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -83,6 +96,7 @@ impl Servers {
             places: Places::default(),
             open: Mutex::default(),
             misses: Mutex::default(),
+            next_check: Mutex::default(),
         }
     }
 
@@ -105,6 +119,45 @@ impl Servers {
             Some(host) => host.caddy(),
             None => self.local_caddy.clone(),
         })
+    }
+
+    /// Lets the Caddy of another server ask `web` who may open these apps. Podnest's own Caddy
+    /// reaches `web` by itself.
+    pub async fn let_ask(&self, server_id: &str, gated: HashSet<String>) -> Result<()> {
+        if let Some(host) = self.remote(&self.row(server_id).await?)? {
+            host.let_ask(gated);
+        }
+        Ok(())
+    }
+
+    /// Where the Caddy of another server answers for copies of apps.
+    pub(crate) fn front(&self, host: &str) -> String {
+        self.places.front(host)
+    }
+
+    /// The SSH side of a server, for what Docker cannot do. `None` for the server Podnest runs on.
+    pub(crate) async fn ssh(&self, server_id: &str) -> Result<Option<Arc<SshHost>>> {
+        self.remote(&self.row(server_id).await?)
+    }
+
+    /// After an update of Podnest, a server gets what is new for it, such as firewall rules. So does
+    /// one that did not answer for a moment: it may have restarted, and without systemd its rules
+    /// are gone then. If the job fails, the server shows why, and the next one comes in an hour.
+    async fn refresh(&self, row: &servers::Model) -> Result<()> {
+        let now = self.cx.clock.now_ms();
+        let next = lock(&self.next_check)?.get(&row.id).copied();
+        if row.kind == ServerKind::Local || next.is_some_and(|next| now < next) {
+            return Ok(());
+        }
+        let tx = self.cx.db.begin_write().await?;
+        enqueue_check(&self.cx, &tx, &row.id, CheckServer::NAME).await?;
+        // Before the job can start, or this would replace its `NEVER`.
+        lock(&self.next_check)?.insert(row.id.clone(), now + REFRESH_AGAIN_MS);
+        if let Err(error) = tx.commit().await {
+            lock(&self.next_check)?.remove(&row.id);
+            return Err(error);
+        }
+        Ok(())
     }
 
     async fn row(&self, server_id: &str) -> Result<servers::Model> {
@@ -142,9 +195,13 @@ impl Servers {
             self.local.disk().await?;
             return self.save(&row, ONLINE).await;
         }
-        if Credentials::open(&self.cx.secrets, &row)?.host_key.is_none() {
-            let (host, port) = address(&row)?;
-            let host_key = first_contact(host, port).await?;
+        if row.host.is_none() {
+            self.rent(server_id).await?;
+            row = self.row(server_id).await?;
+        }
+        let credentials = Credentials::open(&self.cx.secrets, &row)?;
+        if credentials.host_key.is_none() {
+            let host_key = self.contact(&row, credentials.rented.is_some()).await?;
             let save = SaveHostKey { id: row.id.clone(), host_key };
             run(&self.cx, &Actor::system("engine"), save).await?;
             let now = self.row(server_id).await?;
@@ -155,6 +212,7 @@ impl Servers {
         }
         let host = self.remote(&row)?.context("an SSH server")?;
         host.set_up().await?;
+        lock(&self.next_check)?.insert(row.id.clone(), NEVER);
         host.disk().await?;
         lock(&self.misses)?.remove(server_id);
         self.save(&row, ONLINE).await
@@ -167,6 +225,7 @@ impl Servers {
         let exists = |id: &String| rows.iter().any(|row| row.id == *id);
         lock(&self.open)?.retain(|id, _| exists(id));
         lock(&self.misses)?.retain(|id, _| exists(id));
+        lock(&self.next_check)?.retain(|id, _| exists(id));
 
         // Until a person had it checked, nobody expects an answer.
         let known = rows.iter().filter(|row| row.status != WAITING);
@@ -184,10 +243,14 @@ impl Servers {
             let status = match answer {
                 Ok(_) => {
                     lock(&self.misses)?.remove(&row.id);
+                    if let Err(error) = self.refresh(row).await {
+                        tracing::error!("the server {} waits for its check: {error}", row.name);
+                    }
                     ONLINE
                 }
                 Err(error) => {
                     tracing::warn!("the server {} does not answer: {error}", row.name);
+                    lock(&self.next_check)?.remove(&row.id);
                     if !self.is_lost(&row.id)? {
                         continue;
                     }

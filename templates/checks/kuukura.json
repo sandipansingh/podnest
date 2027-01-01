@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "2026.10.13",
+  "checked_at": "2026-12-31T09:46:43.392Z",
+  "seconds": 304,
+  "reason": "kuukura keeps restarting",
+  "log": "kuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\nkuukura-1  | ku-server: VAULT_OIDC_CLIENT_ID and VAULT_OIDC_CLIENT_SECRET are required.\n"
+}

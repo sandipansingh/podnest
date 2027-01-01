@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use http::HeaderValue;
 use podnest_core::{Error, OrInternal, Result, Secret};
-use reqwest::{Method, RequestBuilder};
+use reqwest::{Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use url::Url;
@@ -113,18 +113,19 @@ impl Aws {
         let request = self.request(target, body)?;
         // Not `Http::send`, because AWS says what is wrong in the body of a 400, under names that
         // `Http` does not read.
-        let answer = request.send().await.map_err(|error| self.http.failed(error))?;
+        let request = request.build().map_err(|error| self.http.failed(error))?;
+        let answer = self.http.ask(request).await?;
         let status = answer.status();
-        let bytes = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let bytes = self.http.body(answer).await?;
         if !status.is_success() {
-            return Err(self.refusal(status.as_u16(), &bytes));
+            return Err(self.refusal(status, &bytes));
         }
         // The error of serde can quote the answer, so it is left out.
         serde_json::from_slice(&bytes)
             .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))
     }
 
-    fn refusal(&self, status: u16, body: &[u8]) -> Error {
+    fn refusal(&self, status: StatusCode, body: &[u8]) -> Error {
         let body: Refusal = serde_json::from_slice(body).unwrap_or_default();
         // Some services put their own name in front: `com.amazon.coral#ExpiredTokenException`.
         let kind = body.kind.rsplit('#').next().unwrap_or_default();
@@ -140,9 +141,10 @@ impl Aws {
             "AccessDeniedException" | "UnrecognizedClientException" | "ExpiredTokenException" => {
                 self.sign_in(&said, "")
             }
-            _ if status == 401 || status == 403 => self.sign_in(&said, ""),
-            _ if said.is_empty() => self.http.error(&format!("answered with the error {status}.")),
-            _ => self.http.error(&format!("answered: {said}")),
+            _ if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
+                self.sign_in(&said, "")
+            }
+            _ => self.http.answered(status, &said),
         }
     }
 
@@ -152,7 +154,7 @@ impl Aws {
              read this secret.{advice}",
             self.name
         );
-        if !said.is_empty() {
+        if !said.is_empty() && self.http.may_quote() {
             message = format!("{message} AWS says: {said}");
         }
         Error::invalid("connection", message)

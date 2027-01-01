@@ -80,7 +80,7 @@ impl Install {
     }
 
     fn helper(&self, image: &str) -> Helper {
-        Helper::new(&self.name, image, &self.config()).unwrap()
+        Helper::new(&self.name, image, &self.config())
     }
 
     fn inspect(&self, format: &str) -> Option<String> {

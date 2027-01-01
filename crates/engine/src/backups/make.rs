@@ -1,0 +1,351 @@
+use std::{
+    io,
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
+    time::Duration,
+};
+
+use bytes::Bytes;
+use futures_util::TryStreamExt;
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::backups::{self as area, OWN_FOLDER},
+};
+use podnest_core::{Error, Result, created_at_ms};
+use podnest_db::{
+    entities::{backup_stores, backups, services},
+    kinds::{BackupReason, BackupState, StoreKind},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+};
+use podnest_integrations::backup_stores::BackupStore;
+use sha2::{Digest, Sha256};
+use tokio::time::timeout;
+use tokio_util::{
+    io::{ReaderStream, StreamReader},
+    sync::CancellationToken,
+};
+
+use super::{
+    Backups, BoxRead, Source,
+    feed::{Overdue, counted},
+    inside::InProject,
+    own,
+    project::{has_files, kind_name},
+    seal,
+};
+use crate::host::Host;
+
+/// How long a store may take to delete what is left of a backup.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// What was learned while a file went by.
+#[derive(Default)]
+struct Seen {
+    digest: Sha256,
+    /// Why reading it failed.
+    error: Option<String>,
+}
+
+/// What a backup is of, ready to be copied.
+enum Of {
+    Database(Source),
+    Files(services::Model),
+    /// With its folder in the store.
+    Part(String, Box<InProject>),
+    Podnest,
+}
+
+/// Why a backup is not in its store.
+pub(super) enum NotSaved {
+    /// Reading the data failed, for this reason.
+    Data(String),
+    Store(Error),
+}
+
+impl NotSaved {
+    pub(super) fn about(self, what: &str, clean: impl FnOnce(&str) -> String) -> Error {
+        match self {
+            Self::Data(reason) => {
+                Error::conflict(format!("The {what} could not be copied: {}", clean(&reason)))
+            }
+            Self::Store(error) => error,
+        }
+    }
+}
+
+/// Lets the data pass and looks at it.
+fn watch(data: BoxRead, seen: Arc<Mutex<Seen>>) -> BoxRead {
+    let (sum, failed) = (seen.clone(), seen);
+    let lock = |seen: &Mutex<Seen>, note: &dyn Fn(&mut Seen)| {
+        note(&mut seen.lock().unwrap_or_else(PoisonError::into_inner));
+    };
+    let data = ReaderStream::with_capacity(data, 64 * 1024)
+        .inspect_ok(move |bytes: &Bytes| lock(&sum, &|seen| seen.digest.update(bytes)))
+        .inspect_err(move |error: &io::Error| {
+            lock(&failed, &|seen| seen.error = Some(error.to_string()));
+        });
+    Box::pin(StreamReader::new(data))
+}
+
+/// Backups on the server itself must not fill its last space.
+pub(super) async fn check_room(host: &dyn Host) -> Result<()> {
+    if host.disk().await?.is_full() {
+        return Err(Error::conflict(
+            "The server's disk is almost full. Free some space and try again.",
+        ));
+    }
+    Ok(())
+}
+
+impl Backups<'_> {
+    /// Makes a backup whose row is already saved. It can be called again after it was interrupted.
+    /// If it fails, the row says so, and nothing is left in the store.
+    pub async fn make(&self, backup_id: &str, stop: &CancellationToken) -> Result<()> {
+        let row = self.find(backup_id).await?;
+        if row.state == BackupState::Done {
+            return Ok(());
+        }
+        let work = async {
+            let made = self.try_make(&row).await;
+            let made = match made {
+                Ok((size, checksum)) => {
+                    self.end(&row.id, BackupState::Done, Some((size, checksum))).await
+                }
+                Err(error) => {
+                    self.end(&row.id, BackupState::Failed, None).await?;
+                    if let Err(error) = self.check_soon(&row.store_id).await {
+                        tracing::warn!(
+                            "the place of the backup {} is not checked: {error}",
+                            row.id
+                        );
+                    }
+                    Err(error)
+                }
+            };
+            let failed = made.as_ref().err().map(Error::public_message);
+            if let Err(error) = self.tell(&row, failed.as_deref()).await {
+                tracing::warn!("nobody was told how the backup {} ended: {error}", row.id);
+            }
+            if let Err(error) = self.tidy().await {
+                tracing::warn!("old backups could not be tidied: {error}");
+            }
+            made
+        };
+        tokio::select! {
+            made = work => made,
+            // The row is left alone. `tidy` ends it, unless somebody else works on it.
+            () = stop.cancelled() => Err(Error::conflict("The backup was stopped.")),
+        }
+    }
+
+    /// A backup can fail because of its place or because of the data. A check tells which, so that
+    /// people see a place that does not work.
+    async fn check_soon(&self, store_id: &str) -> Result<()> {
+        let cx = &self.engine.cx;
+        let tx = cx.db.begin_write().await?;
+        if let Some(store) = backup_stores::Entity::find_by_id(store_id).one(&*tx).await? {
+            area::check_soon(cx, &tx, &store).await?;
+        }
+        tx.commit().await
+    }
+
+    /// Saves what a database in this container writes about itself.
+    async fn save_dump(
+        &self,
+        id: &str,
+        store: &dyn BackupStore,
+        name: &str,
+        (host, container): (&dyn Host, &str),
+        dump: impl Future<Output = Result<BoxRead>>,
+        clean: impl Fn(&str) -> String,
+    ) -> Result<(u64, String)> {
+        let moved = Arc::new(AtomicU64::new(0));
+        let work = async {
+            let data = counted(dump.await?, moved.clone());
+            let saved = self.save_file(id, store, name, data).await;
+            saved.map_err(|failed| failed.about("database", clean))
+        };
+        match self.limits.watch(host, container, &moved, work).await {
+            Ok(saved) => saved,
+            Err(Overdue { error, still }) => {
+                forget(store, name).await;
+                let why = match still {
+                    true => " An app may keep a table locked.",
+                    false => " The place for backups may be too slow.",
+                };
+                let error = error.public_message();
+                Err(Error::conflict(format!("The database could not be copied: {error}{why}")))
+            }
+        }
+    }
+
+    async fn try_make(&self, row: &backups::Model) -> Result<(u64, String)> {
+        let of = match &row.service_id {
+            Some(id) => {
+                let service = self.service(id).await?;
+                if let Some(part) = &row.part {
+                    let database = self.in_project(&service, part).await?;
+                    Of::Part(area::folder(&service.slug, Some(part)), Box::new(database))
+                } else if has_files(&service) {
+                    Of::Files(service)
+                } else {
+                    Of::Database(self.source(id).await?)
+                }
+            }
+            None if area::is_own(row) => Of::Podnest,
+            None => return Err(Error::not_found("service")),
+        };
+        let db = self.engine.cx.db.read();
+        let place = backup_stores::Entity::find_by_id(&row.store_id).one(db).await?;
+        let own = matches!(of, Of::Podnest);
+        if own || place.is_some_and(|place| place.kind == StoreKind::Local) {
+            let host = match &of {
+                Of::Database(source) => source.host.clone(),
+                Of::Files(service) => self.engine.host(&service.server_id).await?,
+                Of::Part(_, database) => database.host.clone(),
+                Of::Podnest => self.engine.host(LOCAL_SERVER).await?,
+            };
+            check_room(&*host).await?;
+        }
+        let store = self.store(&row.store_id).await?;
+        let folder = match &of {
+            Of::Database(source) => source.database.spec.name.clone(),
+            Of::Files(service) => service.slug.clone(),
+            Of::Part(folder, _) => folder.clone(),
+            Of::Podnest => OWN_FOLDER.to_owned(),
+        };
+        let name = format!("{folder}/{}.backup", file_name(&row.id));
+        self.start(&row.id, &name).await?;
+        // What an interrupted try may have left behind. Some stores keep half a file out of sight.
+        forget(&*store, &name).await;
+
+        match &of {
+            Of::Database(source) => {
+                let from = (&*source.host, &*source.database.spec.name);
+                let clean = |reason: &str| source.clean(reason);
+                self.save_dump(&row.id, &*store, &name, from, source.dump(), clean).await
+            }
+            Of::Part(_, database) => {
+                let from = (&*database.host, database.container());
+                self.save_dump(&row.id, &*store, &name, from, database.dump(), str::to_owned).await
+            }
+            Of::Podnest => {
+                let copy = own::copy(&self.engine.cx.db, &self.engine.config.data_dir).await?;
+                let data = Box::pin(tokio::fs::File::from_std(copy));
+                let saving = self.save_file(&row.id, &*store, &name, data);
+                let Ok(saved) = timeout(self.limits.longest, saving).await else {
+                    forget(&*store, &name).await;
+                    return Err(self.limits.too_long());
+                };
+                saved.map_err(|failed| failed.about("database", str::to_owned))
+            }
+            Of::Files(service) => {
+                let mut late = false;
+                let saved = async {
+                    let (copying, data) = self.copy_project(&service.id).await?;
+                    let saving = self.save_file(&row.id, &*store, &name, data);
+                    let saved = timeout(self.longest_rest, saving).await;
+                    copying.end().await?;
+                    let Ok(saved) = saved else {
+                        late = true;
+                        let minutes = self.longest_rest.as_secs() / 60;
+                        return Err(Error::conflict(format!(
+                            "Copying the files took more than {minutes} minutes, so it was ended and \
+                             the {} runs again. The place for backups may be too slow.",
+                            kind_name(service)
+                        )));
+                    };
+                    saved.map_err(|failed| failed.about(kind_name(service), str::to_owned))
+                }
+                .await;
+                // Before a restore it stays stopped: what it writes now would be lost.
+                if row.reason != BackupReason::BeforeRestore {
+                    self.wake(&service.id).await?;
+                }
+                // Last, because the store may take its time for this too.
+                if late {
+                    forget(&*store, &name).await;
+                }
+                saved
+            }
+        }
+    }
+
+    /// Encrypts data and puts it into a store. If that fails, nothing stays there.
+    pub(super) async fn save_file(
+        &self,
+        backup_id: &str,
+        store: &dyn BackupStore,
+        name: &str,
+        data: BoxRead,
+    ) -> Result<(u64, String), NotSaved> {
+        let (read, stored) = (Arc::default(), Arc::<Mutex<Seen>>::default());
+        let sealed = seal::seal(&self.engine.cx.secrets, backup_id, watch(data, Arc::clone(&read)));
+        let saved = store.put(name, watch(sealed.map_err(NotSaved::Store)?, stored.clone())).await;
+
+        let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
+        if saved.is_err() || failed.is_some() {
+            forget(store, name).await;
+        }
+        // The store only knows that its input broke off. The reason is with the data.
+        if let Some(reason) = failed {
+            return Err(NotSaved::Data(reason));
+        }
+        let size = saved.map_err(NotSaved::Store)?;
+        let digest = stored.lock().unwrap_or_else(PoisonError::into_inner).digest.clone();
+        let checksum = digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok((size, checksum))
+    }
+
+    pub(super) async fn start(&self, id: &str, name: &str) -> Result<()> {
+        let tx = self.engine.cx.db.begin_write().await?;
+        let row = backups::ActiveModel {
+            id: Set(id.to_owned()),
+            state: Set(BackupState::Running),
+            location: Set(Some(name.to_owned())),
+            ..Default::default()
+        };
+        row.update(&*tx).await?;
+        tx.commit().await
+    }
+
+    pub(super) async fn end(
+        &self,
+        id: &str,
+        state: BackupState,
+        file: Option<(u64, String)>,
+    ) -> Result<()> {
+        let tx = self.engine.cx.db.begin_write().await?;
+        let row = backups::Entity::find_by_id(id).one(&*tx).await?;
+        let mut row = row.ok_or_else(|| Error::not_found("backup"))?.into_active_model();
+        row.state = Set(state);
+        if let Some((size, checksum)) = file {
+            row.size_bytes = Set(Some(size.try_into().unwrap_or(i64::MAX)));
+            row.checksum = Set(Some(checksum));
+        }
+        row.update(&*tx).await?;
+        tx.commit().await
+    }
+}
+
+impl Source {
+    /// A full copy of the data. It must be read to the end.
+    pub async fn dump(&self) -> Result<BoxRead> {
+        let command = self.database.engine.dump(&self.database.spec);
+        self.host.exec_stream_with(&self.database.spec.name, &command, None).await
+    }
+}
+
+/// Removes what is left of a backup that failed. If the store does not answer, `tidy` and `remove`
+/// try again.
+pub(super) async fn forget(store: &dyn BackupStore, name: &str) {
+    timeout(PATIENCE, store.remove(name)).await.ok();
+}
+
+/// Starts with the time, so that people find the right file in their store.
+pub(super) fn file_name(backup_id: &str) -> String {
+    let at = created_at_ms(backup_id).unwrap_or_default();
+    let at = time::OffsetDateTime::from_unix_timestamp(at / 1000)
+        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    let (date, hour, minute) = (at.date(), at.hour(), at.minute());
+    format!("{date}T{hour:02}-{minute:02}Z-{backup_id}")
+}

@@ -29,8 +29,9 @@ use tokio::{
 
 pub const KEY: &str = "pn_test-key";
 
-/// Agreed with the threads that build them, but not in the API description yet.
-const ASKED_FOR: [&str; 2] = ["GET /databases/{id}/tunnel", "POST /system/doctor/{name}/fix"];
+/// Agreed with the threads that build them, but not in the API description yet. The description
+/// does not name its own address.
+const ASKED_FOR: [&str; 1] = ["GET /openapi.json"];
 
 #[derive(Clone, Debug)]
 pub struct Seen {
@@ -236,6 +237,12 @@ pub async fn podnest(folder: &Path, args: &[&str], env: &[(&str, &str)], input: 
         .current_dir(folder)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap())
+        // Without these, no program can use the network or temporary files on Windows.
+        .envs(
+            ["SystemRoot", "TEMP"]
+                .into_iter()
+                .filter_map(|name| Some((name, std::env::var(name).ok()?))),
+        )
         .env("PODNEST_CONFIG_DIR", folder.join(".podnest-config"))
         .envs(env.iter().copied())
         .stdin(Stdio::piped())

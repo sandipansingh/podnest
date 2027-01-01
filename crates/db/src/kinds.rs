@@ -27,16 +27,38 @@ kind!(ServerKind: Local Ssh);
 kind!(ConnectionKind: Git Dns Registry Secrets Logs Cloud Ai);
 kind!(ServiceKind: App Database Compose Template);
 kind!(SourceKind: Github Git Image Upload Inline);
-kind!(VolumeKind: Volume Folder File);
-kind!(StoreKind: S3 Sftp Webdav Local);
+kind!(
+    /// `Database` is the folder of a database that is a file, such as SQLite, in an app. The volume
+    /// belongs to the database.
+    VolumeKind: Volume Folder File Database
+);
+kind!(StoreKind: S3 Sftp Webdav AzureBlob GoogleDrive Local);
 kind!(BackupState: Queued Running Done Failed);
-kind!(BackupReason: Schedule Manual BeforeDeploy BeforeUpdate BeforeRestore);
+kind!(
+    /// `Upload` is a file from elsewhere that somebody sent. Its data may never have been in the service.
+    BackupReason: Schedule Manual BeforeDeploy BeforeUpdate BeforeRestore Upload
+);
 kind!(
     /// "Live" is not a state. It is the deploy that `services.live_deploy_id` points to.
     DeployState: Queued Building Starting Checking Ready Failed Canceled
 );
 kind!(DeployTrigger: Push Manual Rollback Api Schedule);
+kind!(
+    /// Why a scheduled job ran. `Missed` is a run that is made up for later.
+    CronReason: Schedule Missed Manual
+);
+kind!(CronState: Waiting Running Done Failed Skipped);
+kind!(
+    /// A command in a fresh copy of an app. `Stopping` until its container is gone.
+    CommandState: Waiting Running Stopping Done Failed Stopped
+);
 kind!(AlertState: Open Closed);
-kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check);
+kind!(
+    /// `Ending` until its container is gone for certain.
+    SandboxState: Waiting Running Ending Ended
+);
+kind!(SandboxRunKind: Command Write Read);
+kind!(SandboxRunState: Waiting Running Done Failed);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge Sandbox Command Wake Upgrade);
 kind!(JobState: Waiting Running Done Failed Canceled);
 kind!(PlanState: Waiting Approved Rejected Expired Failed);

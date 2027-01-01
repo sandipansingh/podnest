@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "8.3.1",
+  "checked_at": "2026-12-31T08:56:18.138Z",
+  "seconds": 314,
+  "reason": "unleash keeps restarting",
+  "log": "unleash-1  |     at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)\nunleash-1  |     at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)\nunleash-1  |     at node:internal/main/run_main_module:36:49 {\nunleash-1  |   code: 'MODULE_NOT_FOUND',\nunleash-1  |   requireStack: []\nunleash-1  | }\nunleash-1  | \nunleash-1  | Node.js v22.23.4\nunleash-1  | node:internal/modules/cjs/loader:1433\nunleash-1  |   throw err;\nunleash-1  |   ^\nunleash-1  | \nunleash-1  | Error: Cannot find module '/unleash/index.js'\nunleash-1  |     at Function._resolveFilename (node:internal/modules/cjs/loader:1430:15)\nunleash-1  |     at defaultResolveImpl (node:internal/modules/cjs/loader:1040:19)\nunleash-1  |     at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1045:22)\nunleash-1  |     at Function._load (node:internal/modules/cjs/loader:1216:25)\nunleash-1  |     at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)\nunleash-1  |     at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)\nunleash-1  |     at node:internal/main/run_main_module:36:49 {\nunleash-1  |   code: 'MODULE_NOT_FOUND',\nunleash-1  |   requireStack: []\nunleash-1  | }\nunleash-1  | \nunleash-1  | Node.js v22.23.4\n"
+}

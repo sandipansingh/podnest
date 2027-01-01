@@ -18,10 +18,11 @@ use std::{
 
 use anyhow::anyhow;
 use futures_util::future::BoxFuture;
-use podnest_core::Result;
+use podnest_actions::areas::deploys::turns;
+use podnest_core::{Error, Result};
 use podnest_db::{
     entities::servers,
-    queue::{self, HEARTBEAT_EVERY, Job, JobKind},
+    queue::{self, Beside, HEARTBEAT_EVERY, Job, JobKind},
     sea_orm::{EntityTrait, Iterable},
 };
 use tokio::{
@@ -30,7 +31,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::Engine;
+use crate::{Engine, repair};
 
 /// Works on one job. When `stop` is canceled, the job was canceled or given to another worker: end
 /// soon and change nothing more. An error becomes the job's `error`.
@@ -83,8 +84,19 @@ impl Work {
             for kind in JobKind::iter() {
                 let at_once = at_once(kind, server.builds_at_once);
                 let (cx, id) = (&engine.cx, &server.id);
+                if kind == JobKind::Deploy && !repair::may_build(engine, id).await? {
+                    continue;
+                }
+                let beside = match kind {
+                    JobKind::Deploy => {
+                        let checking = engine.checking.all();
+                        turns::beside(cx.db.read(), id, at_once as usize, &checking).await?
+                    }
+                    _ => Beside::default(),
+                };
+                let (clock, worker) = (&*cx.clock, &engine.worker);
                 while let Some(job) =
-                    queue::claim(&cx.db, &*cx.clock, &engine.worker, id, kind, at_once).await?
+                    queue::claim_beside(&cx.db, clock, worker, id, kind, at_once, &beside).await?
                 {
                     let work = self.clone();
                     self.spawn(async move { work.finish(job).await });
@@ -120,12 +132,16 @@ impl Work {
             drop(checks);
             let work = self.clone();
             self.spawn(async move {
-                // Its own task, so that a panic does not end the check for good.
-                let result = tokio::spawn((check.run)(work.0.engine.clone())).await;
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => tracing::error!("the check {}: {error}", check.name),
-                    Err(error) => tracing::error!("the check {} crashed: {error}", check.name),
+                // Its own task, so that a panic does not end the check for good. The set ends it
+                // together with this one.
+                let mut running = JoinSet::new();
+                running.spawn((check.run)(work.0.engine.clone()));
+                match running.join_next().await {
+                    None | Some(Ok(Ok(()))) => {}
+                    Some(Ok(Err(error))) => tracing::error!("the check {}: {error}", check.name),
+                    Some(Err(error)) => {
+                        tracing::error!("the check {} crashed: {error}", check.name)
+                    }
                 }
                 let due = Instant::now() + Duration::from_secs(check.seconds);
                 let checks = &work.0.checks;
@@ -137,7 +153,8 @@ impl Work {
     /// Runs a claimed job to its end.
     async fn finish(self, job: Job) {
         let engine = &self.0.engine;
-        let (cx, id, stop) = (&engine.cx, job.id.clone(), CancellationToken::new());
+        let (cx, id, tries, kind) = (&engine.cx, job.id.clone(), job.tries, job.kind);
+        let stop = CancellationToken::new();
         let what = format!("{} ({:?} {})", job.id, job.kind, job.payload["handler"]);
         let mut running = JoinSet::new();
         match handler(&job) {
@@ -149,7 +166,7 @@ impl Work {
             tokio::select! {
                 result = running.join_next() => break result,
                 _ = heartbeat.tick() => {
-                    match queue::heartbeat(&cx.db, &*cx.clock, &id, &engine.worker).await {
+                    match queue::heartbeat(&cx.db, &*cx.clock, &id, &engine.worker, tries).await {
                         Ok(true) => {}
                         Ok(false) => stop.cancel(),
                         Err(error) => tracing::warn!("no heartbeat for {what}: {error}"),
@@ -160,7 +177,16 @@ impl Work {
         let error = match result {
             None | Some(Ok(Ok(()))) => None,
             Some(Ok(Err(error))) => {
-                tracing::error!("{what} failed: {error}");
+                // A database repeats rows of its data in its errors.
+                let holds_data = matches!(
+                    kind,
+                    JobKind::Backup | JobKind::Restore | JobKind::Verify | JobKind::Upgrade
+                );
+                if holds_data && !matches!(error, Error::Internal(_)) {
+                    tracing::error!("{what} failed. The dashboard says why.");
+                } else {
+                    tracing::error!("{what} failed: {error}");
+                }
                 Some(error.public_message())
             }
             Some(Err(crash)) => {
@@ -168,7 +194,9 @@ impl Work {
                 Some("Something went wrong. The details are in Podnest's log.".to_owned())
             }
         };
-        if let Err(error) = queue::finish(&cx.db, &*cx.clock, &id, &engine.worker, error).await {
+        if let Err(error) =
+            queue::finish(&cx.db, &*cx.clock, &id, &engine.worker, tries, error).await
+        {
             tracing::error!("the end of {what} could not be saved: {error}");
         }
         // The next one of its group can start now.
@@ -189,9 +217,18 @@ fn handler(job: &Job) -> Option<&'static Handler> {
 fn at_once(kind: JobKind, builds: i64) -> u32 {
     match kind {
         JobKind::Deploy => builds.try_into().unwrap_or(1).max(1),
-        JobKind::Restore | JobKind::Verify => 1,
-        JobKind::Backup | JobKind::Update => 2,
-        JobKind::Switch | JobKind::Cron | JobKind::Check => 4,
+        JobKind::Restore | JobKind::Verify | JobKind::Purge => 1,
+        // An upgrade can take hours. A team has only one of them at a time on a server.
+        JobKind::Backup | JobKind::Update | JobKind::Upgrade => 2,
+        JobKind::Switch | JobKind::Check => 4,
+        // Each has a short time in all. One team can have 3 of them, see `may_wake`.
+        JobKind::Wake => 4,
+        // Mostly they wait for an app, and some for hours. They must not hold up the others.
+        JobKind::Cron => 20,
+        // Like those. A team has only a few at once.
+        JobKind::Command => 20,
+        // Each sandbox does one thing at a time, and there are 50 at most. The rest is for stopping.
+        JobKind::Sandbox => 60,
     }
 }
 
@@ -212,8 +249,13 @@ mod tests {
             (JobKind::Switch, "switch"),
             (JobKind::Switch, "rollback"),
             (JobKind::Switch, "sleep"),
+            (JobKind::Switch, "power"),
+            (JobKind::Wake, "wake"),
+            (JobKind::Wake, podnest_actions::areas::app_sleep::WAKE),
             (JobKind::Update, "repair"),
             (JobKind::Update, "routes.apply"),
+            (JobKind::Check, "servers.check"),
+            (JobKind::Check, podnest_actions::areas::servers::cloud::REMOVE),
         ] {
             assert!(seen.contains(&(kind, name)), "nobody does {name}");
         }

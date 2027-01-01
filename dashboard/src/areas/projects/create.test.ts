@@ -20,6 +20,9 @@ function steps(over: Partial<Steps> = {}) {
     setVar: async (id, { name }) => {
       log.push(`${id} ${name}`)
     },
+    makeKey: async (id) => {
+      log.push(`key ${id}`)
+    },
     deploy: async (id) => {
       log.push(`deploy ${id}`)
     },
@@ -32,6 +35,13 @@ test('the env vars are there before the first deploy', async () => {
   const { log, all } = steps()
   expect(await createApp(plan, all)).toEqual({ id: 'svc_1' })
   expect(log).toEqual(['create', 'svc_1 A', 'svc_1 B', 'deploy svc_1'])
+})
+
+test('an app over SSH gets a key, and a person adds it before the first deploy', async () => {
+  const { log, all } = steps()
+  const app = { ...plan.app, source: { kind: 'git' as const, repo: 'git@git.example:a.git' } }
+  expect(await createApp({ ...plan, app }, all)).toEqual({ id: 'svc_1', needsKey: true })
+  expect(log).toEqual(['create', 'svc_1 A', 'svc_1 B', 'key svc_1'])
 })
 
 test('without deploying', async () => {
@@ -53,6 +63,14 @@ test('if an env var fails, the app is not deployed and its ID is known', async (
   const { log, all } = steps({ setVar })
   expect(await createApp(plan, all)).toEqual({ id: 'svc_1', failed: 'the env var B', problem })
   expect(log).toEqual(['create'])
+})
+
+test('if the files do not arrive, the app is kept and the upload is named', async () => {
+  const problem = new Error('no')
+  const deploy = vi.fn().mockRejectedValue(problem)
+  const { all } = steps({ deploy })
+  const files = { ...plan, app: { ...plan.app, source: { kind: 'upload' as const } } }
+  expect(await createApp(files, all)).toEqual({ id: 'svc_1', failed: 'the upload', problem })
 })
 
 test('if the deploy fails to start, the app is kept', async () => {

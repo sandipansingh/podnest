@@ -33,15 +33,21 @@
     {
       "name": "SERVICE_HASH",
       "value": "${service_hash}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [
     {
       "service": "answer",
-      "port": 9080,
+      "port": 80,
       "domain": "main_domain",
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

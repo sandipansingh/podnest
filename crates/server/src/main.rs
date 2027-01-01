@@ -1,11 +1,15 @@
+mod admin;
 mod dashboard;
 mod engine;
+mod memory;
 mod web;
 
-use std::{io::IsTerminal, process::ExitCode};
+use std::{io::IsTerminal, process::ExitCode, sync::Arc};
 
 use clap::{Parser, Subcommand};
-use podnest_core::{Config, Result};
+use podnest_actions::{Cx, Features, Registry};
+use podnest_core::{Config, Error, Result, SecretBox, SystemClock};
+use podnest_db::Db;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 
@@ -24,24 +28,37 @@ enum Mode {
     /// Build, run and route apps with Docker.
     Engine,
     /// Look after this install from the server's command line.
-    Admin,
+    #[command(subcommand)]
+    Admin(admin::Command),
     /// Print the API description. Used by `make api`.
     #[command(hide = true)]
     ApiDescription,
 }
 
 fn main() -> ExitCode {
-    let name = match Args::parse().mode {
-        Mode::Web => return finish(web()),
+    match Args::parse().mode {
+        Mode::Web => finish(web()),
+        Mode::Engine => finish(engine()),
+        Mode::Admin(command) => match admin(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{}", said_at_the_terminal(&error));
+                ExitCode::FAILURE
+            }
+        },
         Mode::ApiDescription => {
             print!("{}", podnest_api::description_text());
-            return ExitCode::SUCCESS;
+            ExitCode::SUCCESS
         }
-        Mode::Engine => return finish(engine()),
-        Mode::Admin => "admin",
-    };
-    eprintln!("podnest-server {name}: not built yet");
-    ExitCode::FAILURE
+    }
+}
+
+/// Whoever is at the server's terminal may see everything, and there is no log to look in.
+fn said_at_the_terminal(error: &Error) -> String {
+    match error {
+        Error::Internal(cause) => format!("This did not work: {cause:#}"),
+        other => other.public_message(),
+    }
 }
 
 fn finish(result: Result<()>) -> ExitCode {
@@ -58,14 +75,32 @@ fn finish(result: Result<()>) -> ExitCode {
 #[tokio::main]
 async fn web() -> Result<()> {
     start_log();
+    memory::keep_small();
     web::run(&Config::from_env()?, stop_signal()?).await
+}
+
+#[tokio::main]
+async fn admin(command: admin::Command) -> Result<()> {
+    admin::main(&Config::from_env()?, command).await
 }
 
 #[tokio::main]
 async fn engine() -> Result<()> {
     start_log();
+    memory::keep_small();
     let config = Config::from_env()?;
     engine::run(&config, stop_signal()?).await
+}
+
+/// What every change needs, for all three modes.
+fn cx(config: &Config, db: Db) -> Result<Cx> {
+    Ok(Cx {
+        db,
+        secrets: Arc::new(SecretBox::load_or_create(&config.key_file())?),
+        clock: Arc::new(SystemClock),
+        registry: Arc::new(Registry::collect()),
+        features: Features::released(),
+    })
 }
 
 fn start_log() {

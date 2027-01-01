@@ -8,43 +8,68 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use bollard::{
     API_DEFAULT_VERSION, Docker,
+    auth::DockerCredentials,
     container::LogOutput,
     errors::Error as DockerError,
     exec::{CreateExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, ContainerInspectResponse, ContainerSummary, EndpointSettings,
-        HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType, NetworkCreateRequest,
-        NetworkingConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
+        HealthConfig, HealthStatusEnum, HostConfig, HostConfigLogConfig, Mount, MountType,
+        MountVolumeOptions, NetworkDisconnectRequest, NetworkingConfig, PortBinding,
+        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
-        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
-        InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ExportImageOptions,
+        ImportImageOptions, InspectImageOptions, InspectNetworkOptions,
+        ListContainersOptionsBuilder, ListImagesOptionsBuilder, ListVolumesOptionsBuilder,
         LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
-        StatsOptionsBuilder, StopContainerOptionsBuilder,
+        RenameContainerOptionsBuilder, RestartContainerOptionsBuilder, StatsOptionsBuilder,
+        StopContainerOptionsBuilder, TagImageOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
-use podnest_core::{Config, ContainerSpec, Error, LogLine, OrInternal, Port, Result, Stream};
+use podnest_actions::areas::gpu::ServerGpus;
+use podnest_core::{
+    Config, ContainerCommand, ContainerSpec, Error, Extras, HealthTest, LogLine, OrInternal, Port,
+    Result, Stream, VolumePart,
+};
+use podnest_integrations::registries::Login;
 use tokio::sync::OnceCell;
-use tokio_util::io::ReaderStream;
+use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
-    BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
-    ServerUsage, beside,
-    check::{check, check_labels},
+    Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
+    Files, Folders, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
+    check::{check, check_labels, check_name},
     exec::Running,
     logs::Lines,
+    on_server, registry, space,
     usage::{of_container, of_server},
 };
-use crate::network::network_name;
+use crate::{
+    build::{hidden, port_of},
+    gpu::look,
+    inspect::{Inside, OwnShell, ServerShell},
+    network::{self, network_name},
+};
 
+/// How often an image is taken again if others take the same one at the same moment.
+const TAKES: u32 = 20;
+
+/// Of `exec`, which keeps it in memory. The app decides which program answers, and it may be one
+/// that never stops.
+pub(crate) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// A registry that sends very slowly must not block a server's deploys.
+const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 /// Docker answers only after it has read a whole image.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Stops an app that starts processes without end. Real apps stay far below.
-const MOST_PROCESSES: i64 = 4096;
+pub(crate) const MOST_PROCESSES: i64 = 4096;
+/// Raw network access would let an app pretend to be its neighbour.
+pub(crate) const RIGHTS_NO_APP_HAS: [&str; 2] = ["NET_RAW", "MKNOD"];
 
 /// Docker on the server Podnest runs on.
 pub struct LocalHost {
@@ -52,6 +77,8 @@ pub struct LocalHost {
     data_dir: PathBuf,
     /// Folders no app may mount.
     private: Vec<PathBuf>,
+    /// The process that commands on the server step into.
+    first_process: u32,
     /// Connected on first use, because Docker may start after engine.
     docker: OnceCell<Docker>,
 }
@@ -63,7 +90,19 @@ impl LocalHost {
         for socket in [&config.engine_socket, &config.caddy_socket] {
             private.extend(socket.parent().map(PathBuf::from));
         }
-        Self { socket, data_dir: config.data_dir.clone(), private, docker: OnceCell::new() }
+        Self {
+            socket,
+            data_dir: config.data_dir.clone(),
+            private,
+            first_process: 1,
+            docker: OnceCell::new(),
+        }
+    }
+
+    /// Tests use a container as the server.
+    #[doc(hidden)]
+    pub fn with_first_process(self, first_process: u32) -> Self {
+        Self { first_process, ..self }
     }
 
     /// Docker's usual socket, or the one in `DOCKER_HOST`.
@@ -92,29 +131,44 @@ impl LocalHost {
             .with_context(|| format!("Docker does not answer at {}", self.socket.display()))?)
     }
 
-    /// Looks a container up and hides it if Podnest did not make it.
-    async fn find(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
+    /// Looks a container up by its name or whole ID, whoever made it. Docker itself also takes the
+    /// first characters of an ID.
+    async fn inspect(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
         if id.is_empty() {
             return Ok(None);
         }
         match self.docker().await?.inspect_container(id, None).await {
             Ok(found) => {
-                let labels = found.config.as_ref().and_then(|config| config.labels.as_ref());
-                Ok(is_managed(labels).then_some(found))
+                let name = found.name.as_deref().map(|name| name.trim_start_matches('/'));
+                let is_meant = name == Some(id) || found.id.as_deref() == Some(id);
+                Ok(is_meant.then_some(found))
             }
             Err(error) if status(&error) == Some(404) => Ok(None),
+            // Several IDs start like that, so no container has it as its name.
+            Err(error) if message(&error).contains("multiple IDs found") => Ok(None),
             Err(error) => Err(explain(error, "container")),
         }
     }
 
-    async fn run_command(&self, id: &str, command: &[String], input: bool) -> Result<Running> {
+    /// Looks a container up and hides it if Podnest did not make it.
+    async fn find(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
+        Ok(self.inspect(id).await?.filter(|found| is_managed(labels_of(found))))
+    }
+
+    async fn run_command(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: bool,
+    ) -> Result<Running> {
         let (id, _) = self.find_id(id).await?;
         let docker = self.docker().await?.clone();
         let options = CreateExecOptions {
             attach_stdin: Some(input),
             attach_stdout: Some(true),
             attach_stderr: Some(true),
-            cmd: Some(command.to_vec()),
+            cmd: Some(command.args.clone()),
+            env: Some(command.env.iter().map(|(k, v)| format!("{k}={}", v.expose())).collect()),
             ..Default::default()
         };
         let exec = docker.create_exec(&id, options).await.map_err(container_error)?;
@@ -137,19 +191,56 @@ impl LocalHost {
         self.docker().await?.list_containers(Some(options)).await.map_err(container_error)
     }
 
+    async fn read_logs(
+        &self,
+        id: &str,
+        options: LogsOptionsBuilder,
+        since_ms: i64,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        let (id, name) = self.find_id(id).await?;
+        let options = options.stdout(true).stderr(true).timestamps(true).build();
+        let docker = self.docker().await?.clone();
+        let messages = Box::pin(docker.logs(&id, Some(options)));
+        let state = Some((messages, Lines::new(name, since_ms)));
+        let lines = stream::try_unfold(state, async |state| {
+            let Some((mut messages, mut lines)) = state else { return Ok(None) };
+            let batch = match messages.next().await {
+                Some(Ok(output)) => {
+                    let stream = match output {
+                        LogOutput::StdErr { .. } => Stream::Err,
+                        _ => Stream::Out,
+                    };
+                    lines.add(stream, &output.into_bytes()).into_iter().collect()
+                }
+                Some(Err(error)) => return Err(explain(error, "container")),
+                None => return Ok(Some((lines.end(), None))),
+            };
+            Ok(Some((batch, Some((messages, lines)))))
+        });
+        Ok(lines.map_ok(|batch| stream::iter(batch.into_iter().map(Ok))).try_flatten().boxed())
+    }
+
     /// The full ID and the name.
     async fn find_id(&self, id: &str) -> Result<(String, String)> {
         let state = self.state(id).await?.ok_or_else(|| Error::not_found("container"))?;
         Ok((state.id, state.name))
     }
 
-    async fn ensure_volume(&self, name: &str, environment_id: &str) -> Result<()> {
+    /// `check` is the ID of the backup that the volume is for, if it is made to check one.
+    async fn ensure_volume(
+        &self,
+        name: &str,
+        environment_id: &str,
+        check: Option<&String>,
+    ) -> Result<()> {
+        let mut labels = labels(environment_id);
+        labels.extend(check.map(|id| (CHECK.to_owned(), id.clone())));
         let docker = self.docker().await?;
         // Returns the existing volume if there is one.
         let volume = docker
             .create_volume(VolumeCreateRequest {
                 name: Some(name.to_owned()),
-                labels: Some(labels(environment_id)),
+                labels: Some(labels),
                 ..Default::default()
             })
             .await
@@ -193,14 +284,7 @@ impl Host for LocalHost {
         if self.has_network(&name, subnet).await? {
             return Ok(());
         }
-        let range = IpamConfig { subnet: Some(subnet.to_owned()), ..Default::default() };
-        let network = NetworkCreateRequest {
-            name: name.clone(),
-            driver: Some("bridge".into()),
-            ipam: Some(Ipam { config: Some(vec![range]), ..Default::default() }),
-            labels: Some(labels(environment_id)),
-            ..Default::default()
-        };
+        let network = network::request(&name, subnet, labels(environment_id))?;
         match self.docker().await?.create_network(network).await {
             Ok(_) => Ok(()),
             // Somebody else made it in between.
@@ -222,10 +306,12 @@ impl Host for LocalHost {
         let docker = self.docker().await?;
         let network = network_name(&spec.environment_id);
         // Docker's own message would only come after the container is made.
-        docker
-            .inspect_network(&network, None::<InspectNetworkOptions>)
-            .await
-            .map_err(|error| explain(error, "environment's network"))?;
+        if !spec.offline {
+            docker
+                .inspect_network(&network, None::<InspectNetworkOptions>)
+                .await
+                .map_err(|error| explain(error, "environment's network"))?;
+        }
         let image = docker
             .inspect_image(&spec.image, None::<InspectImageOptions>)
             .await
@@ -234,13 +320,18 @@ impl Host for LocalHost {
         let mut all_labels = check_labels(&spec.labels, &image_labels)?;
         // Podnest's own labels win, so that nobody can hide a container from it.
         all_labels.extend(labels(&spec.environment_id));
-        for mount in spec.mounts.iter().filter(|mount| !mount.source.starts_with('/')) {
-            self.ensure_volume(&mount.source, &spec.environment_id).await?;
+        let named = spec.mounts.iter().map(|mount| &mount.source);
+        let named = named.filter(|source| !source.starts_with('/'));
+        for volume in named.chain(spec.extras.parts.iter().map(|part| &part.volume)) {
+            self.ensure_volume(volume, &spec.environment_id, spec.labels.get(CHECK)).await?;
         }
+
+        let info = docker.info().await.map_err(|error| explain(error, "server"))?;
+        let runtime = runtime(info.default_runtime.as_deref());
 
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
         let created = docker
-            .create_container(Some(options), body(spec, network, all_labels))
+            .create_container(Some(options), body(spec, network, all_labels, runtime))
             .await
             .map_err(|error| explain(error, "image"))?;
         if let Err(error) = docker.start_container(&created.id, None).await {
@@ -249,12 +340,7 @@ impl Host for LocalHost {
                 tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
             }
             let reason = message(&error);
-            let taken = ["already allocated", "already in use"].iter().any(|t| reason.contains(t));
-            let named = |port: &&Port| {
-                let port = format!(":{}", port.server);
-                reason.split([' ', '/']).any(|word| word.ends_with(&port))
-            };
-            if let (true, Some(port)) = (taken, spec.ports.iter().find(named)) {
+            if let Some(port) = taken_port(&reason, &spec.ports) {
                 return Err(Error::conflict(format!(
                     "The server's port {} is already in use. Please choose another one.",
                     port.server
@@ -282,8 +368,26 @@ impl Host for LocalHost {
         Ok(())
     }
 
+    async fn restart(&self, id: &str, grace: Duration) -> Result<()> {
+        let (id, _) = self.find_id(id).await?;
+        let seconds = i32::try_from(grace.as_secs()).unwrap_or(i32::MAX);
+        let options = RestartContainerOptionsBuilder::default().t(seconds).build();
+        let docker = self.docker().await?.clone().with_timeout(grace.saturating_add(TIMEOUT));
+        docker.restart_container(&id, Some(options)).await.map_err(|e| explain(e, "container"))
+    }
+
+    async fn rename(&self, id: &str, name: &str) -> Result<()> {
+        check_name("name", name)?;
+        let (id, _) = self.find_id(id).await?;
+        let options = RenameContainerOptionsBuilder::default().name(name).build();
+        let docker = self.docker().await?;
+        docker.rename_container(&id, options).await.map_err(|e| explain(e, "container"))
+    }
+
     async fn remove(&self, id: &str) -> Result<()> {
-        let Some(id) = self.find(id).await?.and_then(|found| found.id) else { return Ok(()) };
+        let ours = |found: &_| is_managed(labels_of(found)) || apart::is_apart(labels_of(found));
+        let found = self.inspect(id).await?.filter(ours);
+        let Some(id) = found.and_then(|found| found.id) else { return Ok(()) };
         // `v` removes only volumes without a name, which nobody could find again.
         let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
         match self.docker().await?.remove_container(&id, Some(options)).await {
@@ -294,6 +398,27 @@ impl Host for LocalHost {
 
     async fn state(&self, id: &str) -> Result<Option<ContainerState>> {
         Ok(self.find(id).await?.map(to_state))
+    }
+
+    async fn folders(&self, id: &str, env: &[&str]) -> Result<Option<Folders>> {
+        let Some(found) = self.find(id).await? else { return Ok(None) };
+        let volumes = found.mounts.unwrap_or_default().into_iter().filter_map(|mount| {
+            // Docker names a volume without a name with 64 random digits.
+            let name = mount.name.filter(|name| !is_random(name));
+            Some((mount.destination?, name))
+        });
+        let config = found.config.unwrap_or_default();
+        Ok(Some(Folders {
+            env: pick(config.env.unwrap_or_default(), env),
+            volumes: volumes.collect(),
+        }))
+    }
+
+    async fn image_folders(&self, image: &str, env: &[&str]) -> Result<Folders> {
+        let found = self.docker().await?.inspect_image(image, None::<InspectImageOptions>).await;
+        let config = found.map_err(|error| explain(error, "image"))?.config.unwrap_or_default();
+        let volumes = config.volumes.unwrap_or_default().into_iter().map(|place| (place, None));
+        Ok(Folders { env: pick(config.env.unwrap_or_default(), env), volumes: volumes.collect() })
     }
 
     async fn list(&self) -> Result<Vec<ContainerState>> {
@@ -312,43 +437,29 @@ impl Host for LocalHost {
         since_ms: i64,
         follow: bool,
     ) -> Result<BoxStream<'static, Result<LogLine>>> {
-        let (id, name) = self.find_id(id).await?;
         let since = i32::try_from(since_ms.max(0) / 1000).unwrap_or(i32::MAX);
-        let options = LogsOptionsBuilder::default()
-            .stdout(true)
-            .stderr(true)
-            .timestamps(true)
-            .since(since)
-            .follow(follow)
-            .build();
-        let docker = self.docker().await?.clone();
-        let messages = Box::pin(docker.logs(&id, Some(options)));
-        let state = Some((messages, Lines::new(name, since_ms)));
-        let lines = stream::try_unfold(state, async |state| {
-            let Some((mut messages, mut lines)) = state else { return Ok(None) };
-            let batch = match messages.next().await {
-                Some(Ok(output)) => {
-                    let stream = match output {
-                        LogOutput::StdErr { .. } => Stream::Err,
-                        _ => Stream::Out,
-                    };
-                    lines.add(stream, &output.into_bytes()).into_iter().collect()
-                }
-                Some(Err(error)) => return Err(explain(error, "container")),
-                None => return Ok(Some((lines.end(), None))),
-            };
-            Ok(Some((batch, Some((messages, lines)))))
-        });
-        Ok(lines.map_ok(|batch| stream::iter(batch.into_iter().map(Ok))).try_flatten().boxed())
+        let options = LogsOptionsBuilder::default().since(since).follow(follow);
+        self.read_logs(id, options, since_ms).await
+    }
+
+    async fn last_logs(&self, id: &str, lines: u32) -> Result<BoxStream<'static, Result<LogLine>>> {
+        self.read_logs(id, LogsOptionsBuilder::default().tail(&lines.to_string()), 0).await
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.exec_with(id, &ContainerCommand::new(command)).await
+    }
+
+    async fn exec_with(&self, id: &str, command: &ContainerCommand) -> Result<ExecOutput> {
         let mut running = self.run_command(id, command, false).await?;
         let mut result = ExecOutput::default();
         while let Some(part) = running.next().await.map_err(container_error)? {
             match part {
                 LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
                 part => result.out.extend_from_slice(&part.into_bytes()),
+            }
+            if result.out.len() + result.err.len() > MOST_OUTPUT {
+                return Err(Error::conflict("The command wrote too much, so it was given up."));
             }
         }
         result.exit_code = running.exit_code().await?;
@@ -361,13 +472,63 @@ impl Host for LocalHost {
         beside::run(self.docker().await?, &id, &name, command).await
     }
 
+    async fn run_apart(&self, wanted: &Apart) -> Result<ExecOutput> {
+        let files = match &wanted.files {
+            None => None,
+            Some(Files::OfImage(name)) => Some(name.clone()),
+            Some(Files::OfContainer(id)) => {
+                let found = self.find(id).await?.ok_or_else(|| Error::not_found("container"))?;
+                Some(found.image.context("Docker does not say which image a container has")?)
+            }
+        };
+        self.ensure_volume(&wanted.volume, apart::OWNER, None).await?;
+        apart::run(self.docker().await?, wanted, files).await
+    }
+
     async fn exec_stream(
         &self,
         id: &str,
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
+        self.exec_stream_with(id, &ContainerCommand::new(command), input).await
+    }
+
+    async fn exec_stream_with(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
+    }
+
+    async fn save_image(&self, image: &str) -> Result<BoxRead> {
+        let docker = self.docker().await?;
+        // Otherwise a missing one would only show while it is read.
+        docker
+            .inspect_image(image, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        let docker = docker.clone().with_timeout(LOAD_TIMEOUT);
+        let tar =
+            docker.export_image(image, None::<ExportImageOptions>).map_err(std::io::Error::other);
+        Ok(Box::pin(StreamReader::new(Box::pin(tar))))
+    }
+
+    async fn run_on_server(&self, task: Task, command: &[String]) -> Result<BoxRead> {
+        self.pull_image(on_server::IMAGE).await?;
+        on_server::run(self.docker().await?, self.first_process, task, command).await
+    }
+
+    async fn make_on_server(&self, task: Task, command: &[String]) -> Result<String> {
+        self.pull_image(on_server::IMAGE).await?;
+        on_server::make(self.docker().await?, self.first_process, task, command).await
+    }
+
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
+        let docker = self.docker().await?;
+        Ok([docker.clone(), docker.clone()])
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
@@ -396,34 +557,52 @@ impl Host for LocalHost {
     }
 
     async fn pull_image(&self, image: &str) -> Result<()> {
-        let refuse =
-            |reason: &str| Err(Error::invalid("image", format!("The image \"{image}\" {reason}")));
-        if image.is_empty() {
-            return refuse("has no name.");
-        }
+        not_ours(image)?;
         let docker = self.docker().await?;
-        match docker.inspect_image(image, None::<InspectImageOptions>).await {
-            Ok(_) => return Ok(()),
-            Err(error) if matches!(status(&error), Some(400 | 404)) => {}
-            Err(error) => return Err(explain(error, "image")),
+        if has_image(docker, image).await? { Ok(()) } else { download(docker, image, None).await }
+    }
+
+    async fn take_image(
+        &self,
+        image: &str,
+        login: Option<&Login>,
+        name: &str,
+    ) -> Result<Option<u16>> {
+        not_ours(image)?;
+        let docker = self.docker().await?;
+        let (repo, tag) = name.rsplit_once(':').context("the second name has no tag")?;
+        for more in (0..TAKES).rev() {
+            let there = has_image(docker, image).await?;
+            download(docker, image, login).await?;
+            let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
+            match docker.tag_image(image, Some(options)).await {
+                Ok(()) if there => break,
+                // Otherwise it would stay on the disk for ever.
+                Ok(()) => {
+                    self.remove_image(image).await?;
+                    break;
+                }
+                // Another app that takes the same image just removed its first name. That one is
+                // done, so each time there is one less.
+                Err(error) if status(&error) == Some(404) && more > 0 => {}
+                Err(error) => return Err(explain(error, "image")),
+            }
         }
-        // Without a tag, Docker would download every version there is.
-        let last_part = image.rsplit('/').next().unwrap_or(image);
-        let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
-        let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
-        let progress = docker.create_image(Some(options), None, None);
-        let Err(error) = progress.try_for_each(async |_| Ok(())).await else { return Ok(()) };
-        let reason = message(&error);
-        if status(&error) == Some(400) {
-            return refuse("is not a valid name. It looks like postgres:17.");
+        let found = docker
+            .inspect_image(name, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        let config = found.config.unwrap_or_default();
+        let env = config.env.unwrap_or_default();
+        Ok(port_of(&env, &config.exposed_ports.unwrap_or_default()))
+    }
+
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        match self.docker().await?.inspect_image(name, None::<InspectImageOptions>).await {
+            Ok(image) => Ok(image.id),
+            Err(error) if status(&error) == Some(404) => Ok(None),
+            Err(error) => Err(explain(error, "image")),
         }
-        if status(&error) == Some(404) || reason.contains("not found") {
-            return refuse(
-                "was not found. Check its name and version. Private images are not supported yet.",
-            );
-        }
-        tracing::warn!("{image} could not be downloaded: {reason}");
-        Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))
     }
 
     async fn remove_volume(&self, name: &str) -> Result<()> {
@@ -442,11 +621,109 @@ impl Host for LocalHost {
         }
     }
 
+    async fn check_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        let labels = vec![format!("{MANAGED}=true"), CHECK.to_owned()];
+        let of_checks = HashMap::from([("label", labels)]);
+        let options = ListVolumesOptionsBuilder::default().filters(&of_checks).build();
+        let found = self.docker().await?.list_volumes(Some(options)).await;
+        let found = found.map_err(|error| explain(error, "volume"))?.volumes.unwrap_or_default();
+        Ok(found.into_iter().map(|one| (one.name, one.labels.into_iter().collect())).collect())
+    }
+
+    async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
+        let only_ours = HashMap::from([(
+            "label",
+            vec![format!("{MANAGED}=true"), format!("{ENVIRONMENT}={environment_id}")],
+        )]);
+        let options = ListVolumesOptionsBuilder::default().filters(&only_ours).build();
+        let found = self.docker().await?.list_volumes(Some(options)).await;
+        let found = found.map_err(|error| explain(error, "volume"))?.volumes.unwrap_or_default();
+        Ok(found.into_iter().map(|volume| volume.name).collect())
+    }
+
+    async fn users_of(&self, volume: &str) -> Result<Vec<(String, Option<String>)>> {
+        let with_it = HashMap::from([("volume", vec![volume])]);
+        let options = ListContainersOptionsBuilder::default().filters(&with_it).build();
+        let found = self.docker().await?.list_containers(Some(options)).await;
+        let found = found.map_err(|error| explain(error, "container"))?;
+        let user = |container: ContainerSummary| {
+            let service =
+                container.labels.and_then(|mut labels| labels.remove(crate::deploy::SERVICE));
+            let name = container.names.unwrap_or_default().into_iter().next().unwrap_or_default();
+            (name.trim_start_matches('/').to_owned(), service)
+        };
+        Ok(found.into_iter().map(user).collect())
+    }
+
+    async fn images(&self, name: &str) -> Result<Vec<String>> {
+        // Without a name, Docker would list all.
+        if name.is_empty() {
+            return Ok(Vec::new());
+        }
+        let named = HashMap::from([("reference", vec![name])]);
+        let options = ListImagesOptionsBuilder::default().filters(&named).build();
+        let found = self.docker().await?.list_images(Some(options)).await;
+        let tags = found.map_err(|error| explain(error, "image"))?.into_iter();
+        // The same image may have other names too.
+        let version = |tag: &String| {
+            tag.strip_prefix(name).is_some_and(|rest| rest.starts_with(':') && !rest.contains('/'))
+        };
+        Ok(tags.flat_map(|image| image.repo_tags).filter(version).collect())
+    }
+
+    async fn remove_network(&self, environment_id: &str, caddy: &str) -> Result<()> {
+        let name = network_name(environment_id);
+        let docker = self.docker().await?;
+        match docker.inspect_network(&name, None::<InspectNetworkOptions>).await {
+            Ok(network) if is_managed(network.labels.as_ref()) => {}
+            Ok(_) => return Ok(()),
+            Err(error) if status(&error) == Some(404) => return Ok(()),
+            Err(error) => return Err(explain(error, "network")),
+        }
+        // The network itself names only the containers that run.
+        let in_it = HashMap::from([("network", vec![name.as_str()])]);
+        let options = ListContainersOptionsBuilder::default().all(true).filters(&in_it).build();
+        let found = docker.list_containers(Some(options)).await.map_err(container_error)?;
+        let is_caddy = |container: &ContainerSummary| {
+            let names = container.names.as_deref().unwrap_or_default();
+            names.iter().any(|name| name.trim_start_matches('/') == caddy)
+        };
+        if let Some(other) = found.iter().find(|container| !is_caddy(container)) {
+            let other = other.names.as_deref().unwrap_or_default().join(" ");
+            return Err(Error::conflict(format!(
+                "The network {name} is still used by the container {}.",
+                other.trim_start_matches('/')
+            )));
+        }
+        if !found.is_empty() {
+            let leave = NetworkDisconnectRequest { container: caddy.to_owned(), force: Some(true) };
+            match docker.disconnect_network(&name, leave).await {
+                Err(error) if status(&error) != Some(404) => return Err(explain(error, "network")),
+                _ => {}
+            }
+        }
+        match docker.remove_network(&name).await {
+            Err(error) if status(&error) != Some(404) => Err(explain(error, "network")),
+            _ => Ok(()),
+        }
+    }
+
     async fn remove_image(&self, image: &str) -> Result<()> {
         match self.docker().await?.remove_image(image, None::<RemoveImageOptions>, None).await {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "image")),
             _ => Ok(()),
         }
+    }
+
+    async fn platform(&self) -> Result<Option<String>> {
+        let docker = self.docker().await?.version().await;
+        let docker = docker.map_err(|error| explain(error, "server"))?;
+        Ok(docker.os.zip(docker.arch).map(|(os, arch)| format!("{os}/{arch}")))
+    }
+
+    async fn gpus(&self) -> Result<ServerGpus> {
+        self.pull_image(look::IMAGE).await?;
+        look::look(self.docker().await?).await
     }
 
     async fn disk(&self) -> Result<DiskSpace> {
@@ -463,6 +740,14 @@ impl Host for LocalHost {
         });
         let disks = disks.collect::<Result<Vec<_>>>()?;
         Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
+    }
+
+    async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
+        if !of.volumes.is_empty() {
+            self.pull_image(beside::IMAGE).await?;
+        }
+        let docker = self.docker().await?.clone().with_timeout(space::LONGEST + TIMEOUT);
+        space::measure(&docker, of).await
     }
 
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {
@@ -499,53 +784,110 @@ impl Host for LocalHost {
         let meminfo = tokio::fs::read_to_string("/proc/meminfo").await?;
         Ok(of_server(&stat, &meminfo).context("/proc has an unknown format")?)
     }
+
+    async fn inside(&self) -> Result<Inside> {
+        let docker = self.docker().await?.clone();
+        Ok(Inside { streams: docker.clone(), docker, socket: self.socket.clone() })
+    }
+
+    async fn shell(&self, size: (u16, u16)) -> Result<ServerShell> {
+        Ok(ServerShell::Own(OwnShell::open(self, size).await?))
+    }
 }
 
-fn labels(environment_id: &str) -> HashMap<String, String> {
+pub(crate) fn labels(environment_id: &str) -> HashMap<String, String> {
     HashMap::from([
         (MANAGED.to_owned(), "true".to_owned()),
         (ENVIRONMENT.to_owned(), environment_id.to_owned()),
     ])
 }
 
+fn labels_of(found: &ContainerInspectResponse) -> Option<&HashMap<String, String>> {
+    found.config.as_ref()?.labels.as_ref()
+}
+
 fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
     labels.and_then(|labels| labels.get(MANAGED)).is_some_and(|value| value == "true")
+}
+
+/// With NVIDIA's runtime as Docker's default, any container could take every card with an env var.
+/// Another default stays, because the owner may have chosen a stricter one.
+pub(crate) fn runtime(usual: Option<&str>) -> Option<String> {
+    usual.is_some_and(|name| name.starts_with("nvidia")).then(|| "runc".to_owned())
 }
 
 fn body(
     spec: &ContainerSpec,
     network: String,
     labels: HashMap<String, String>,
+    runtime: Option<String>,
 ) -> ContainerCreateBody {
-    let env = spec.env.iter().map(|(name, value)| format!("{name}={}", value.expose()));
+    // Docker sets this itself for an app with cards.
+    let others = |name: &&String| spec.extras.gpus.is_empty() || *name != "NVIDIA_VISIBLE_DEVICES";
+    let env = spec
+        .env
+        .iter()
+        .filter(|(name, _)| others(name))
+        .map(|(name, value)| format!("{name}={}", value.expose()));
     let ports = spec.ports.iter().map(|port| {
-        let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip: None };
-        (format!("{}/tcp", port.container), Some(vec![binding]))
+        let host_ip = port.local_only.then(|| "127.0.0.1".to_owned());
+        let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip };
+        let protocol = if port.udp { "udp" } else { "tcp" };
+        (format!("{}/{protocol}", port.container), Some(vec![binding]))
     });
-    let endpoint = EndpointSettings { aliases: Some(spec.aliases.clone()), ..Default::default() };
+    let extras = &spec.extras;
+    let links = extras.links.iter().map(|(container, name)| format!("{container}:{name}"));
+    let endpoint = EndpointSettings {
+        aliases: Some(spec.aliases.clone()),
+        links: Some(links.collect()),
+        ..Default::default()
+    };
+    let mut drop_rights: Vec<String> = RIGHTS_NO_APP_HAS.map(str::to_owned).into();
+    drop_rights.extend(extras.drop_rights.iter().cloned());
+    let mounts = spec.mounts.iter().map(to_mount).chain(extras.parts.iter().map(to_part));
+    let restart = match extras.only_after_failure {
+        true => RestartPolicyNameEnum::ON_FAILURE,
+        // Not "always": an app that was put to sleep stays asleep after a reboot.
+        false => RestartPolicyNameEnum::UNLESS_STOPPED,
+    };
     ContainerCreateBody {
         image: Some(spec.image.clone()),
         env: Some(env.collect()),
         entrypoint: spec.entrypoint.clone(),
         cmd: spec.command.clone(),
         labels: Some(labels),
+        healthcheck: extras.health.as_ref().map(to_health),
+        hostname: extras.hostname.clone(),
+        user: extras.user.clone(),
+        working_dir: extras.working_dir.clone(),
+        tty: Some(extras.tty),
+        open_stdin: Some(extras.stdin),
+        stop_signal: extras.stop_signal.clone(),
+        stop_timeout: extras.stop_seconds.map(Into::into),
         exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
         host_config: Some(HostConfig {
-            network_mode: Some(network.clone()),
+            network_mode: Some(if spec.offline { "none".to_owned() } else { network.clone() }),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
-            mounts: Some(spec.mounts.iter().map(to_mount).collect()),
+            mounts: Some(mounts.collect()),
             port_bindings: Some(ports.clone().collect()),
             privileged: Some(false),
             security_opt: Some(vec!["no-new-privileges".into()]),
-            // Raw network access would let an app pretend to be its neighbour.
-            cap_drop: Some(vec!["NET_RAW".into(), "MKNOD".into()]),
-            // Not "always": an app that was put to sleep stays asleep after a reboot.
-            restart_policy: spec.restart.then(|| RestartPolicy {
-                name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
-                ..Default::default()
-            }),
+            cap_drop: Some(drop_rights),
+            cap_add: Some(extras.keep_rights.clone()),
+            tmpfs: Some(extras.tmpfs.clone().into_iter().collect()),
+            shm_size: extras.shm_bytes.map(|bytes| bytes as i64),
+            ulimits: Some(to_ulimits(extras)),
+            sysctls: Some(extras.sysctls.clone().into_iter().collect()),
+            extra_hosts: Some(extras.hosts.clone()),
+            init: Some(extras.init),
+            runtime,
+            device_requests: (!extras.gpus.is_empty()).then(|| vec![look::request(&extras.gpus)]),
+            readonly_rootfs: Some(extras.read_only),
+            restart_policy: spec
+                .restart
+                .then(|| RestartPolicy { name: Some(restart), ..Default::default() }),
             log_config: Some(HostConfigLogConfig {
                 typ: Some("json-file".into()),
                 config: Some(HashMap::from([
@@ -555,14 +897,23 @@ fn body(
             }),
             ..Default::default()
         }),
-        networking_config: Some(NetworkingConfig {
+        networking_config: (!spec.offline).then(|| NetworkingConfig {
             endpoints_config: Some(HashMap::from([(network, endpoint)])),
         }),
         ..Default::default()
     }
 }
 
-fn to_mount(mount: &podnest_core::Mount) -> Mount {
+pub(crate) fn to_ulimits(extras: &Extras) -> Vec<ResourcesUlimits> {
+    let one = |(name, soft, hard): &(String, i64, i64)| ResourcesUlimits {
+        name: Some(name.clone()),
+        soft: Some(*soft),
+        hard: Some(*hard),
+    };
+    extras.ulimits.iter().map(one).collect()
+}
+
+pub(crate) fn to_mount(mount: &podnest_core::Mount) -> Mount {
     let folder = mount.source.starts_with('/');
     Mount {
         source: Some(mount.source.clone()),
@@ -571,6 +922,45 @@ fn to_mount(mount: &podnest_core::Mount) -> Mount {
         read_only: Some(mount.read_only),
         ..Default::default()
     }
+}
+
+pub(crate) fn to_part(part: &VolumePart) -> Mount {
+    Mount {
+        source: Some(part.volume.clone()),
+        target: Some(part.target.clone()),
+        typ: Some(MountType::VOLUME),
+        read_only: Some(part.read_only),
+        volume_options: Some(MountVolumeOptions {
+            subpath: Some(part.path.clone()),
+            no_copy: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn to_health(health: &HealthTest) -> HealthConfig {
+    let nanos = |ms: u64| Some(ms as i64 * 1_000_000);
+    HealthConfig {
+        test: Some(health.test.clone()),
+        interval: nanos(health.interval_ms),
+        timeout: nanos(health.timeout_ms),
+        start_period: nanos(health.start_ms),
+        retries: Some(health.retries.into()),
+        ..Default::default()
+    }
+}
+
+fn is_random(volume: &str) -> bool {
+    volume.len() == 64 && volume.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Some of the env vars, without the others, which can be secret.
+fn pick(all: Vec<String>, names: &[&str]) -> BTreeMap<String, String> {
+    let all = all.iter().filter_map(|line| line.split_once('='));
+    all.filter(|(name, _)| names.contains(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
 }
 
 fn to_state(found: ContainerInspectResponse) -> ContainerState {
@@ -588,6 +978,14 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
         exit_code: state.exit_code.filter(|_| started && !running),
         restarts: found.restart_count.unwrap_or_default().try_into().unwrap_or_default(),
         out_of_memory: state.oom_killed == Some(true),
+        health: state.health.and_then(|health| health.status).filter(|_| running).and_then(
+            |status| match status {
+                HealthStatusEnum::STARTING => Some(Health::Starting),
+                HealthStatusEnum::HEALTHY => Some(Health::Healthy),
+                HealthStatusEnum::UNHEALTHY => Some(Health::Unhealthy),
+                HealthStatusEnum::NONE | HealthStatusEnum::EMPTY => None,
+            },
+        ),
         labels: labels.into_iter().collect::<BTreeMap<_, _>>(),
     }
 }
@@ -606,6 +1004,22 @@ fn message(error: &DockerError) -> String {
     }
 }
 
+/// The port that Docker could not open because something else has it.
+fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
+    if !["already allocated", "already in use"].iter().any(|taken| reason.contains(taken)) {
+        return None;
+    }
+    // Newer versions write the container's own address behind it, which can hold another's port.
+    let start = |rest: &str| {
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    };
+    let addresses = ["0.0.0.0:", "[::]:", ":::", "127.0.0.1:"].into_iter();
+    let named: Vec<u16> =
+        addresses.flat_map(|any| reason.split(any).skip(1)).filter_map(start).collect();
+    ports.iter().find(|port| named.contains(&port.server))
+}
+
 pub(super) fn container_error(error: DockerError) -> Error {
     explain(error, "container")
 }
@@ -617,5 +1031,144 @@ fn explain(error: DockerError, what: &str) -> Error {
         Some(409) => Error::conflict(message(&error)),
         Some(400) => Error::invalid(what, message(&error)),
         _ => Error::Internal(anyhow::Error::new(error).context("Docker")),
+    }
+}
+
+/// The images of apps have names that only Podnest may use. Otherwise a team could start the app of
+/// another one, or a download could replace it.
+fn not_ours(image: &str) -> Result<()> {
+    let short = image.strip_prefix("index.").unwrap_or(image);
+    if short.strip_prefix("docker.io/").unwrap_or(short).starts_with("podnest-app/") {
+        return Err(refused(image, "has a name that is used by Podnest."));
+    }
+    Ok(())
+}
+
+fn refused(image: &str, reason: &str) -> Error {
+    Error::invalid("image", format!("The image \"{image}\" {reason}"))
+}
+
+/// Whether there is an image with this name. The ID of one does not count, because it can be the
+/// app of another team.
+async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
+    if image.is_empty() {
+        return Ok(false);
+    }
+    match docker.inspect_image(image, None::<InspectImageOptions>).await {
+        Ok(found) => {
+            let bare = |id: &str| id.trim_start_matches("sha256:").to_owned();
+            Ok(!bare(&found.id.unwrap_or_default()).starts_with(&bare(image)))
+        }
+        Err(error) if matches!(status(&error), Some(400 | 404)) => Ok(false),
+        Err(error) => Err(explain(error, "image")),
+    }
+}
+
+/// Downloads an image, even if there is one with this name already.
+async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
+    let has_login = login.is_some();
+    if image.is_empty() {
+        return Err(refused(image, "has no name."));
+    }
+    // Without a tag, Docker would download every version there is.
+    let last_part = image.rsplit('/').next().unwrap_or(image);
+    let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
+    let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
+    let hidden = login.map(hidden).unwrap_or_default();
+    let login = login.map(|login| DockerCredentials {
+        username: Some(login.username.clone()),
+        password: Some(login.password.expose().to_owned()),
+        serveraddress: Some(login.registry.clone()),
+        ..Default::default()
+    });
+    let progress = async {
+        let mut tries = registry::Tries::default();
+        loop {
+            let steps = docker.create_image(Some(options.clone()), None, login.clone());
+            let result = steps.try_for_each(async |_| Ok(())).await;
+            match &result {
+                Err(error) if tries.again(Some(image), &message(error)).await => {}
+                _ => break result,
+            }
+        }
+    };
+    let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
+        return Err(refused(image, "could not be downloaded within 30 minutes."));
+    };
+    let Err(error) = result else { return Ok(()) };
+    let reason = hidden.hide(&message(&error));
+    if status(&error) == Some(400) {
+        return Err(refused(image, "is not a valid name. It looks like postgres:17."));
+    }
+    if registry::is_limit(&reason) {
+        tracing::warn!("{image} could not be downloaded: {reason}");
+        return Err(registry::limited(image, has_login));
+    }
+    // Docker 28 says the last one when a private registry of one's own gets no login.
+    let unknown = ["not found", "pull access denied", "no basic auth credentials"]
+        .iter()
+        .any(|text| reason.contains(text));
+    if status(&error) == Some(404) || unknown {
+        return Err(refused(
+            image,
+            "was not found. Check its name and version. A private image needs a connection to its \
+             registry.",
+        ));
+    }
+    tracing::warn!("{image} could not be downloaded: {reason}");
+    Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_port_is_found_in_what_docker_says() {
+        let ports =
+            [80, 8080, 5432].map(|server| Port { container: 80, server, ..Port::default() });
+        for reason in [
+            "Bind for 0.0.0.0:5432 failed: port is already allocated",
+            "Bind for :::5432 failed: port is already allocated",
+            "Bind for [::]:5432 failed: port is already allocated",
+            "failed to listen on TCP socket: listen tcp4 0.0.0.0:5432: bind: address already in use",
+            "failed to bind host port 0.0.0.0:5432/tcp: address already in use",
+            "Bind for 127.0.0.1:5432 failed: port is already allocated",
+            "failed to bind host port 127.0.0.1:5432/tcp: address already in use",
+            "failed to bind host port for 0.0.0.0:5432:10.211.0.3:8080/tcp: address already in use",
+            "failed to bind host port for [::]:5432:[fd00::3]:8080/tcp: address already in use",
+        ] {
+            let found = taken_port(reason, &ports).map(|port| port.server);
+            assert_eq!(found, Some(5432), "{reason}");
+        }
+        for reason in [
+            "Bind for 0.0.0.0:15432 failed: port is already allocated",
+            "failed to bind host port for 0.0.0.0:1:10.211.0.3:8080/tcp: address already in use",
+            "0.0.0.0:5432 is not allowed",
+        ] {
+            assert!(taken_port(reason, &ports).is_none(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn nvidias_runtime_is_never_used_by_default() {
+        for name in ["nvidia", "nvidia-cdi", "nvidia-legacy"] {
+            assert_eq!(runtime(Some(name)).as_deref(), Some("runc"));
+        }
+        for other in [None, Some("runc"), Some("runsc")] {
+            assert_eq!(runtime(other), None);
+        }
+    }
+
+    #[test]
+    fn an_app_cannot_name_other_cards_than_its_own() {
+        let mut spec = ContainerSpec::default();
+        spec.env.insert("NVIDIA_VISIBLE_DEVICES".into(), "all".into());
+        spec.env.insert("MODEL".into(), "small".into());
+        spec.extras.gpus = vec!["GPU-18a3e86f-4c0e-cd9f-59c3-55488c4b0c24".into()];
+        let body = body(&spec, "net".into(), HashMap::new(), None);
+        assert_eq!(body.env.unwrap(), ["MODEL=small"]);
+        let asked = body.host_config.unwrap().device_requests.unwrap();
+        assert_eq!(asked[0].device_ids, Some(spec.extras.gpus));
     }
 }

@@ -1,28 +1,35 @@
 use std::{
+    collections::{BTreeMap, HashSet},
     io,
     path::PathBuf,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{self, Poll, ready},
     time::Duration,
 };
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
+use bollard::Docker;
 use futures_util::stream::BoxStream;
-use podnest_core::{Config, ContainerSpec, Error, LogLine, Result};
+use podnest_actions::areas::gpu::ServerGpus;
+use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
+use podnest_integrations::registries;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
     door::Door,
+    gate::{self, Gate},
     link::{Link, Login},
     set_up::{Places, set_up},
 };
 use crate::{
+    build_servers::Builds,
     host::{
-        BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, of_server,
+        Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Folders, Host,
+        LocalHost, ServerUsage, SpaceOf, SpaceUsed, Task, of_server, only,
     },
+    inspect::{Inside, ServerShell},
     routes::Caddy,
 };
 
@@ -46,6 +53,9 @@ pub struct SshHost {
     caddy: Caddy,
     places: Places,
     config: Config,
+    /// Only while an app there has a login gate.
+    gate: Mutex<Option<Gate>>,
+    pub(crate) builds: Builds,
     _doors: [Door; 3],
 }
 
@@ -57,6 +67,7 @@ impl SshHost {
 
     #[doc(hidden)]
     pub fn with_places(login: Login, config: &Config, places: Places) -> Result<Self> {
+        let places = places.on(&login.host);
         let link = Arc::new(Link::new(login)?);
         let (calls, streams) =
             (Door::new(link.clone(), DOCKER, false)?, Door::new(link.clone(), DOCKER, true)?);
@@ -71,10 +82,13 @@ impl SshHost {
             streams: host(&streams),
             caddy: Caddy::new(routes.path().clone())
                 .with_container(&places.caddy)
-                .with_docker(calls.path().clone()),
+                .with_docker(calls.path().clone())
+                .with_web(format!("unix/{}/{}", gate::INSIDE, gate::SOCKET)),
             link,
             places,
             config,
+            gate: Mutex::default(),
+            builds: Builds::default(),
             _doors: [calls, streams, routes],
         })
     }
@@ -88,10 +102,34 @@ impl SshHost {
         self.caddy.clone()
     }
 
+    /// Lets this server's Caddy ask `web` about visitors of these apps, and of no others.
+    pub fn let_ask(&self, services: HashSet<String>) {
+        let mut gate = self.gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if services.is_empty() {
+            *gate = None;
+        } else if let Some(gate) = &*gate {
+            gate.set(services);
+        } else {
+            let (folder, web) = (self.places.gate.clone(), self.places.web.clone());
+            *gate = Some(Gate::open(self.link.clone(), folder, web, services));
+        }
+    }
+
     /// Installs Docker if it is missing, and starts Caddy. The error is for the person who added
     /// the server.
     pub async fn set_up(&self) -> Result<()> {
         set_up(&self.link, &self.places).await
+    }
+
+    /// Runs a fixed script on the server as the administrator. Values that change go through
+    /// `input`, or through `quote`. It may stop halfway when the connection is lost.
+    pub(crate) async fn run_as_admin(
+        &self,
+        command: &str,
+        input: &[u8],
+        limit: Duration,
+    ) -> Result<ExecOutput> {
+        self.link.run(command, input, limit).await
     }
 
     /// A door for one command, which then knows whether its own connection was lost.
@@ -151,12 +189,28 @@ impl Host for SshHost {
         self.there(self.calls.stop(id, grace)).await
     }
 
+    async fn restart(&self, id: &str, grace: Duration) -> Result<()> {
+        self.there(self.calls.restart(id, grace)).await
+    }
+
+    async fn rename(&self, id: &str, name: &str) -> Result<()> {
+        self.there(self.calls.rename(id, name)).await
+    }
+
     async fn remove(&self, id: &str) -> Result<()> {
         self.there(self.calls.remove(id)).await
     }
 
     async fn state(&self, id: &str) -> Result<Option<ContainerState>> {
         self.there(self.calls.state(id)).await
+    }
+
+    async fn folders(&self, id: &str, env: &[&str]) -> Result<Option<Folders>> {
+        self.there(self.calls.folders(id, env)).await
+    }
+
+    async fn image_folders(&self, image: &str, env: &[&str]) -> Result<Folders> {
+        self.there(self.calls.image_folders(image, env)).await
     }
 
     async fn list(&self) -> Result<Vec<ContainerState>> {
@@ -172,9 +226,17 @@ impl Host for SshHost {
         self.there(self.streams.logs(id, since_ms, follow)).await
     }
 
+    async fn last_logs(&self, id: &str, lines: u32) -> Result<BoxStream<'static, Result<LogLine>>> {
+        self.there(self.streams.last_logs(id, lines)).await
+    }
+
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.exec_with(id, &ContainerCommand::new(command)).await
+    }
+
+    async fn exec_with(&self, id: &str, command: &ContainerCommand) -> Result<ExecOutput> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.exec(id, command)).await;
+        let output = self.there(host.exec_with(id, command)).await;
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
@@ -184,23 +246,93 @@ impl Host for SshHost {
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
+    async fn run_apart(&self, apart: &Apart) -> Result<ExecOutput> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.run_apart(apart)).await;
+        if door.broken() { Err(broke_off().into()) } else { output }
+    }
+
+    async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
+        let (door, host) = self.own_door()?;
+        let used = self.there(host.space(of)).await;
+        if door.broken() { Err(broke_off().into()) } else { used }
+    }
+
     async fn exec_stream(
         &self,
         id: &str,
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
+        self.exec_stream_with(id, &ContainerCommand::new(command), input).await
+    }
+
+    async fn exec_stream_with(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.exec_stream(id, command, input)).await?;
+        let output = self.there(host.exec_stream_with(id, command, input)).await?;
         Ok(Box::pin(Whole { output, door }))
+    }
+
+    async fn run_on_server(&self, task: Task, command: &[String]) -> Result<BoxRead> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.run_on_server(task, command)).await?;
+        Ok(Box::pin(Whole { output, door }))
+    }
+
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
+        let [calls, _] = self.there(self.calls.for_sandboxes()).await?;
+        let [streams, _] = self.streams.for_sandboxes().await?;
+        Ok([calls, streams])
     }
 
     async fn pull_image(&self, image: &str) -> Result<()> {
         self.there(self.streams.pull_image(image)).await
     }
 
+    async fn take_image(
+        &self,
+        image: &str,
+        login: Option<&registries::Login>,
+        name: &str,
+    ) -> Result<Option<u16>> {
+        self.there(self.streams.take_image(image, login, name)).await
+    }
+
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        self.there(self.calls.image_id(name)).await
+    }
+
+    async fn gpus(&self) -> Result<ServerGpus> {
+        self.there(self.streams.gpus()).await
+    }
+
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.there(self.calls.remove_volume(name)).await
+    }
+
+    async fn check_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        self.there(self.calls.check_volumes()).await
+    }
+
+    async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
+        self.there(self.calls.volumes(environment_id)).await
+    }
+
+    async fn users_of(&self, volume: &str) -> Result<Vec<(String, Option<String>)>> {
+        self.there(self.calls.users_of(volume)).await
+    }
+
+    async fn images(&self, name: &str) -> Result<Vec<String>> {
+        self.there(self.calls.images(name)).await
+    }
+
+    async fn remove_network(&self, environment_id: &str, caddy: &str) -> Result<()> {
+        self.there(self.calls.remove_network(environment_id, caddy)).await
     }
 
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {
@@ -215,12 +347,31 @@ impl Host for SshHost {
         Ok(read.with_context(|| format!("/proc on {} is unknown", self.link.login().host))?)
     }
 
+    async fn inside(&self) -> Result<Inside> {
+        let docker = self.there(self.calls.inside()).await?.docker;
+        Ok(Inside { docker, ..self.there(self.streams.inside()).await? })
+    }
+
+    async fn shell(&self, size: (u16, u16)) -> Result<ServerShell> {
+        Ok(ServerShell::OverSsh(self.link.shell(size).await?))
+    }
+
+    async fn save_image(&self, image: &str) -> Result<BoxRead> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.save_image(image)).await?;
+        Ok(only(Box::pin(Whole { output, door }), image))
+    }
+
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         self.there(self.streams.load_image(tar)).await
     }
 
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.there(self.calls.remove_image(image)).await
+    }
+
+    async fn platform(&self) -> Result<Option<String>> {
+        self.there(self.calls.platform()).await
     }
 
     async fn disk(&self) -> Result<DiskSpace> {

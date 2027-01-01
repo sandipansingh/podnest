@@ -9,7 +9,7 @@
     "todo",
     "self-hosted"
   ],
-  "docs": "https://open-todo.app/docs/self-hosting/dokploy/",
+  "docs": "https://open-todo.app/docs/",
   "version": "1.20.0",
   "source": {
     "collection": "dokploy",
@@ -53,5 +53,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

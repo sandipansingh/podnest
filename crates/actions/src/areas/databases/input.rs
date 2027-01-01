@@ -1,12 +1,17 @@
 //! What people may fill in for a database.
 
 use podnest_core::{Error, Result};
-use podnest_integrations::{Settings, databases::DatabaseEngine};
+use podnest_integrations::{
+    Settings,
+    databases::{DatabaseEngine, DbSpec, Options},
+};
 
 use super::Limits;
 
 /// No database here starts with less.
 const LEAST_MEMORY_MB: u64 = 64;
+/// What to try to find out how much a kind needs at least.
+pub const MEMORY_STEPS: [u64; 8] = [LEAST_MEMORY_MB, 128, 192, 256, 320, 512, 1024, 2048];
 /// 4 TB. Larger numbers are typing mistakes, and would not fit what Docker takes.
 const MOST_MEMORY_MB: u64 = 4 * 1024 * 1024;
 const MOST_CPU_MILLI: u64 = 1024 * 1000;
@@ -47,6 +52,48 @@ pub fn login(field: &str, name: Option<&str>) -> Result<String> {
         return Err(Error::invalid(field, "The name root is taken by the database itself."));
     }
     Ok(name.to_owned())
+}
+
+pub fn options(engine: &dyn DatabaseEngine, options: &Options) -> Result<()> {
+    match engine.rules() {
+        Some(rules) => rules.check(options),
+        None if options.is_empty() => Ok(()),
+        None => Err(Error::invalid("options", "This kind of database has no settings of its own.")),
+    }
+}
+
+/// Fails if the name of an image tells that it keeps its data elsewhere than this version. `engine`
+/// looks into the image before it starts, but then the database is there already.
+pub fn image_fits(engine: &dyn DatabaseEngine, db: &DbSpec, image: Option<&str>) -> Result<()> {
+    let Some(version) = image.and_then(|image| engine.version_in(image)) else { return Ok(()) };
+    let folder = |version: &str| {
+        let spec = engine.container(&DbSpec { version: version.to_owned(), ..db.clone() })?;
+        Ok::<_, Error>(spec.mounts.into_iter().next().map(|mount| mount.target))
+    };
+    if folder(&version)? == folder(&db.version)? {
+        return Ok(());
+    }
+    let message = format!(
+        "This image is for version {version}, which keeps its data in another folder than version \
+         {}. The two must fit.",
+        db.version
+    );
+    Err(Error::invalid("version", message))
+}
+
+/// The version of a database that comes from elsewhere with an image of its own. `tag` is what that
+/// image has.
+pub fn version_of(engine: &str, image: Option<&str>, tag: Option<String>) -> Option<String> {
+    let version = image.and_then(|image| self::engine(engine).ok()?.version_in(image));
+    let says = |tag: &String, version: &String| {
+        tag.strip_prefix(&**version)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    match (tag, version) {
+        (Some(tag), Some(version)) if says(&tag, &version) => Some(tag),
+        (_, Some(version)) => Some(version),
+        (tag, None) => tag,
+    }
 }
 
 pub fn limits(limits: &Limits) -> Result<()> {

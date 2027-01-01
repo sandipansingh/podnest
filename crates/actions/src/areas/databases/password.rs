@@ -1,3 +1,7 @@
+use podnest_core::SecretBox;
+use sha2::{Digest, Sha256};
+use url::Url;
+
 use super::*;
 use crate::mark;
 
@@ -19,6 +23,37 @@ pub fn check(password: &Secret) -> Result<()> {
     }
     let message = "Use 8 to 128 characters, without line breaks.";
     Err(Error::invalid("password", message))
+}
+
+/// Every way in which the passwords of a database can stand in its log: as they are, in SQL, as their
+/// hash, and as the token that some kinds make from it.
+pub fn in_logs(
+    secrets: &SecretBox,
+    service: &services::Model,
+    database: &databases::Model,
+) -> Result<Vec<Secret>> {
+    let engine = input::engine(&database.engine)?;
+    let place = password_place(&database.id);
+    let mut all = Vec::new();
+    for sealed in [&database.password_sealed, &database.next_password_sealed].into_iter().flatten()
+    {
+        let password = String::from_utf8(secrets.open(sealed.as_str(), &place)?).internal()?;
+        let escaped = password.replace('\\', r"\\").replace('\'', r"\'");
+        let hash = Sha256::digest(&password);
+        all.extend([
+            Secret::from(password.replace('\'', "''")),
+            Secret::from(escaped),
+            Secret::from(hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>()),
+        ]);
+        let password = Secret::from(password);
+        if !shows_password(&*engine) {
+            let url = engine.url(&spec(service, database, "", password.clone(), None)?);
+            let url = Url::parse(url.expose()).internal()?;
+            all.extend(url.query_pairs().map(|(_, token)| Secret::from(token.into_owned())));
+        }
+        all.push(password);
+    }
+    Ok(all)
 }
 
 /// Gives a database a new password. Until `engine` has changed it, the old one works.
@@ -45,7 +80,7 @@ impl SetPassword {
 register_action!(SetPassword);
 
 /// The one it has, or will have soon.
-fn newest(database: &databases::Model) -> Result<&podnest_db::values::Sealed> {
+pub(super) fn newest(database: &databases::Model) -> Result<&podnest_db::values::Sealed> {
     let newest = database.next_password_sealed.as_ref().or(database.password_sealed.as_ref());
     newest.ok_or_else(|| Error::conflict("This database has no password."))
 }
@@ -63,13 +98,16 @@ impl Action for SetPassword {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = find_active(&**tx, &self.id).await?;
+        folder::must_be_a_server(&found.database, "given a password")?;
         check(&self.password)?;
+        let mut warnings =
+            vec!["The database restarts. Apps need the new password to connect again.".to_owned()];
+        let start = "These are connected, and get it with their next deploy or restart:";
+        warnings.extend(apps::warning(tx, &self.id, start).await?);
         Ok(Change {
             before: json!({ "password": mark(newest(&found.database)?) }),
             after: json!({ "password": "a new one" }),
-            warnings: vec![
-                "The database restarts. Apps need the new password to connect again.".to_owned(),
-            ],
+            warnings,
         })
     }
 

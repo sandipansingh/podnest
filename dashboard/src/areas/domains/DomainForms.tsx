@@ -1,11 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useId, useState } from 'react'
 import { ApiError, api } from '../../api/client'
+import type { Service } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { offerUndo } from '../../ui/changes'
-import { Check, focus, TextArea } from '../../ui/fields'
+import { Check, focus, Select, TextArea } from '../../ui/fields'
+import { Window } from '../../ui/Window'
+import { DOMAINS } from './data'
 import { changesOf, type Domain, readHeaders, writeHeaders } from './domain'
-import { readHost } from './host'
+import { readHost, readName } from './host'
+import { nounOf } from '../projects/noun'
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim()
 const wrong = (field: string, message: string) => new ApiError('invalid', message, field)
@@ -18,54 +22,76 @@ function readTarget(form: FormData, own: string): string | ApiError {
   return host === own ? wrong('redirect_to', 'It cannot lead to itself.') : host
 }
 
-type AddProps = { serviceId: string; taken: Domain[]; close: () => void }
+type AddProps = {
+  /** Where the domain can lead. With one, there is nothing to choose. */
+  apps: Service[]
+  /** The domains that an app already has. */
+  taken: (app: string) => Domain[]
+  /** Gets the ID of the new domain. */
+  added: (domain: string) => void
+  close: () => void
+}
 
-export function AddDomain({ serviceId, taken, close }: AddProps) {
+export function AddDomain({ apps, taken, added, close }: AddProps) {
   const queries = useQueryClient()
   const [mistake, setMistake] = useState<ApiError>()
   const create = api.useMutation('post', '/services/{id}/domains', {
-    onSuccess: async () => {
-      await queries.invalidateQueries({ queryKey: ['get', '/services/{id}/domains'] })
+    onSuccess: async (answer) => {
+      await queries.invalidateQueries(DOMAINS)
       close()
+      if ('id' in answer) added(answer.id)
     },
   })
   const error = mistake ?? create.error
 
   const send = (form: FormData) => {
-    const { host, problem } = readHost(text(form, 'host'))
+    const { host, problem } = readName(text(form, 'host'))
     if (problem !== undefined) return setMistake(wrong('host', problem))
-    if (taken.some((domain) => domain.host === host)) {
-      return setMistake(wrong('host', `This app already has ${host}.`))
+    const app = apps.length > 1 ? text(form, 'app') : (apps[0]?.id ?? '')
+    if (taken(app).some((domain) => domain.host === host)) {
+      const at = apps.find(({ id }) => id === app)
+      return setMistake(wrong('host', `This ${at ? nounOf(at) : 'app'} already has ${host}.`))
     }
     const target = readTarget(form, host)
     if (target instanceof ApiError) return setMistake(target)
     setMistake(undefined)
     create.mutate({
-      params: { path: { id: serviceId } },
+      params: { path: { id: app } },
       body: { host, redirect_to: target || null },
     })
   }
 
   return (
-    <Form send={send}>
-      <Field
-        ref={focus}
-        label="Domain"
-        name="host"
-        required
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        placeholder="shop.com"
-        hint="One that you own. The next step shows what to set at your DNS provider."
-        error={error}
-      />
-      <Target error={error} />
-      <Problem error={error} fields={['host', 'redirect_to']} />
-      <Buttons pending={create.isPending} close={close}>
-        Add domain
-      </Buttons>
-    </Form>
+    <Window title="Add a domain" close={close}>
+      <Form send={send}>
+        <Field
+          ref={focus}
+          label="Domain"
+          name="host"
+          required
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="shop.com"
+          hint="One that you own, or *.shop.com for all names below it. The next step shows what to set at your DNS provider."
+          error={error}
+        />
+        {apps.length > 1 && (
+          <Select label="App" name="app">
+            {apps.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        )}
+        <Target error={error} />
+        <Problem error={error} fields={['host', 'redirect_to']} />
+        <Buttons pending={create.isPending} close={close}>
+          Add domain
+        </Buttons>
+      </Form>
+    </Window>
   )
 }
 
@@ -77,7 +103,7 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
   const change = api.useMutation('patch', '/services/{id}/domains/{item}', {
     onSuccess: async (answer) => {
       offerUndo(`${domain.host} was changed.`, answer)
-      await queries.invalidateQueries({ queryKey: ['get', '/services/{id}/domains'] })
+      await queries.invalidateQueries(DOMAINS)
       close()
     },
   })
@@ -100,39 +126,41 @@ export function ChangeDomain({ serviceId, domain, close }: ChangeProps) {
   }
 
   return (
-    <Form send={send}>
-      <Target now={domain.redirect_to ?? undefined} error={error} />
-      <Field
-        label="Path"
-        name="path"
-        defaultValue={domain.path}
-        pattern="/.*"
-        title="It starts with a /."
-        hint="/ means the whole domain."
-        error={error}
-      />
-      <Field
-        label="Port of the app"
-        name="port"
-        type="number"
-        min={1}
-        max={65535}
-        defaultValue={domain.port ?? ''}
-        hint="Leave it empty to use the port from the app's settings."
-        error={error}
-      />
-      <TextArea
-        label="Headers"
-        name="headers"
-        defaultValue={writeHeaders(domain.headers)}
-        hint="Added to every answer. One on each line, such as X-Frame-Options: DENY"
-        error={error}
-      />
-      <Problem error={error} fields={['redirect_to', 'path', 'port', 'headers']} />
-      <Buttons pending={change.isPending} close={close}>
-        Save
-      </Buttons>
-    </Form>
+    <Window title={`Change ${domain.host}`} close={close}>
+      <Form send={send}>
+        <Target now={domain.redirect_to ?? undefined} error={error} />
+        <Field
+          label="Path"
+          name="path"
+          defaultValue={domain.path}
+          pattern="/.*"
+          title="It starts with a /."
+          hint="/ means the whole domain."
+          error={error}
+        />
+        <Field
+          label="Port inside"
+          name="port"
+          type="number"
+          min={1}
+          max={65535}
+          defaultValue={domain.port ?? ''}
+          hint="The one that answers this domain. Leave it empty to use the one from the settings."
+          error={error}
+        />
+        <TextArea
+          label="Headers"
+          name="headers"
+          defaultValue={writeHeaders(domain.headers)}
+          hint="Added to every answer. One on each line, such as X-Frame-Options: DENY"
+          error={error}
+        />
+        <Problem error={error} fields={['redirect_to', 'path', 'port', 'headers']} />
+        <Buttons pending={change.isPending} close={close}>
+          Save
+        </Buttons>
+      </Form>
+    </Window>
   )
 }
 
@@ -143,10 +171,10 @@ function Target({ now, error }: { now?: string; error: unknown }) {
   return (
     <>
       <fieldset className="flex flex-col gap-1">
-        <legend className="mb-1">Visitors of this domain</legend>
+        <legend className="mb-1 font-medium">Visitors of this domain</legend>
         <Check
           type="radio"
-          label="see this app"
+          label="see this site"
           name={name}
           checked={!leads}
           onChange={() => setLeads(false)}
@@ -178,7 +206,7 @@ function Target({ now, error }: { now?: string; error: unknown }) {
 function Form({ send, children }: { send: (form: FormData) => void; children: ReactNode }) {
   return (
     <form
-      className="flex max-w-md flex-col gap-4"
+      className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault()
         send(new FormData(event.currentTarget))
@@ -191,12 +219,12 @@ function Form({ send, children }: { send: (form: FormData) => void; children: Re
 
 function Buttons(props: { pending: boolean; close: () => void; children: ReactNode }) {
   return (
-    <div className="flex gap-2">
-      <Button type="submit" disabled={props.pending}>
-        {props.children}
-      </Button>
+    <div className="flex justify-end gap-2">
       <Button look="plain" onClick={props.close}>
         Cancel
+      </Button>
+      <Button type="submit" disabled={props.pending}>
+        {props.children}
       </Button>
     </div>
   )

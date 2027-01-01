@@ -1,87 +1,251 @@
 import { useState } from 'react'
+import { api } from '../../api/client'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
-import { Select } from '../../ui/fields'
+import { Check, Select, TextArea } from '../../ui/fields'
+import { FieldGroup } from './parts'
+import { PastedBuild } from './PastedDockerfile'
+import { PrivateSubmodules } from './PrivateSubmodules'
+import { type Reach, ReachChoice } from './Reach'
+import { BaseImages } from './RegistryChoice'
+import { SaveDatabase } from './SaveDatabase'
+import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'stage',
+  'install_command',
+  'build_command',
+  'output_dir',
+  'patch',
+  'reach',
   'start_command',
+  'before_live_command',
   'port',
   'health_path',
   'health_timeout_seconds',
   'memory_mb',
   'cpu_milli',
+  'copies',
+  'most_copies',
 ]
 
-type Props = { settings?: Partial<AppSettings>; error: unknown; builds: boolean }
+/** The same for `GitFields` and `DeployWhen`. */
+export const GIT = ['branch', 'root_dir', 'tag_pattern', 'watch_paths']
+
+type Props = {
+  settings?: Partial<AppSettings>
+  error: unknown
+  builds: boolean
+  /** From a pasted Dockerfile, so there is no other way to build it. */
+  pasted?: boolean
+  teamId: string
+  /** Only once it is saved. */
+  app?: SavedApp
+}
 
 /** How an app is built and run. `settingsOf` reads what was written. */
-export function AppFields({ settings = {}, error, builds }: Props) {
+export function AppFields({ settings = {}, error, builds, pasted, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
+  const [reach, setReach] = useState(settings.reach ?? 'public')
   return (
     <>
-      {builds && <Build build={settings.build ?? { method: 'auto' }} error={error} />}
-      <Field
-        label="Start command"
-        name="start_command"
-        defaultValue={settings.start_command ?? ''}
-        hint="Empty means the one that the build finds."
-        error={error}
-      />
-      <Field
-        label="Port"
-        name="port"
-        type="number"
-        min={1}
-        max={65535}
-        defaultValue={settings.port ?? ''}
-        hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
-        error={error}
-      />
-      <Field
-        label="Health check path"
-        name="health_path"
-        required
-        defaultValue={settings.health_path ?? '/'}
-        hint="A deploy goes live when this address answers without a server error."
-        error={error}
-      />
-      <Field
-        label="Seconds to wait for the health check"
-        name="health_timeout_seconds"
-        type="number"
-        required
-        min={1}
-        max={3600}
-        defaultValue={settings.health_timeout_seconds ?? 60}
-        error={error}
-      />
-      <Field
-        label="Memory in MB"
-        name="memory_mb"
-        type="number"
-        required
-        min={16}
-        defaultValue={settings.memory_mb ?? 512}
-        hint="An app that uses more is restarted."
-        error={error}
-      />
-      <Field
-        label="Processor cores"
-        name="cpu_milli"
-        type="number"
-        min={0.01}
-        step="any"
-        defaultValue={cores ?? ''}
-        hint="Such as 0.5. Empty means no limit."
-        error={error}
-      />
+      {builds && (
+        <FieldGroup title="Build" about="How the code becomes a version that can run.">
+          {pasted ? (
+            <PastedBuild settings={settings} error={error} />
+          ) : (
+            <Build settings={settings} error={error} />
+          )}
+          <div className="flex flex-col gap-5 @xl:col-span-2">
+            <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
+            {!pasted && <PrivateSubmodules teamId={teamId} saved={settings.submodules ?? []} />}
+          </div>
+          {!pasted && (
+            <div className="@xl:col-span-2">
+              <TextArea
+                label="Patch"
+                name="patch"
+                defaultValue={settings.patch ?? ''}
+                hint="The text of a git diff. It changes the code before each build. Do not put secrets in it."
+                error={error}
+              />
+            </div>
+          )}
+        </FieldGroup>
+      )}
+      <FieldGroup title="Start" about="What runs, and when a new version may go live.">
+        <ReachChoice saved={settings.reach} value={reach} choose={setReach} error={error} />
+        <Field
+          label="Start command"
+          name="start_command"
+          defaultValue={settings.start_command ?? ''}
+          hint={`Empty means the one ${builds ? 'that the build finds' : 'of the image'}.`}
+          error={error}
+        />
+        <Field
+          label="Command before going live"
+          name="before_live_command"
+          defaultValue={settings.before_live_command ?? ''}
+          hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
+          error={error}
+        />
+        {reach === 'nobody' ? (
+          <>
+            {/* They mean nothing now, and stay for a later change of mind. */}
+            <input type="hidden" name="port" value={settings.port ?? ''} />
+            <input type="hidden" name="health_path" value={settings.health_path ?? '/'} />
+          </>
+        ) : (
+          <>
+            <Field
+              label="Port"
+              name="port"
+              type="number"
+              min={1}
+              max={65535}
+              defaultValue={settings.port ?? ''}
+              hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
+              error={error}
+            />
+            <Field
+              label="Health check path"
+              name="health_path"
+              required
+              defaultValue={settings.health_path ?? '/'}
+              hint={
+                reach === 'private'
+                  ? 'A deploy goes live when this address answers without a server error, or when the port is open and does not speak HTTP.'
+                  : 'A deploy goes live when this address answers without a server error.'
+              }
+              error={error}
+            />
+          </>
+        )}
+        <Field
+          label={
+            reach === 'nobody'
+              ? 'Seconds to wait until it keeps running'
+              : 'Seconds to wait for the health check'
+          }
+          name="health_timeout_seconds"
+          type="number"
+          required
+          min={1}
+          max={3600}
+          defaultValue={settings.health_timeout_seconds ?? 60}
+          error={error}
+        />
+        <div className="@xl:col-span-2">
+          <SaveDatabase settings={settings} />
+        </div>
+        {reach === 'public' ? (
+          <div className="@xl:col-span-2">
+            <UndoOnErrors settings={settings} app={app} />
+          </div>
+        ) : (
+          // It counts the errors that visitors get, and there are none.
+          settings.undo_on_errors && <input type="hidden" name="undo_on_errors" value="on" />
+        )}
+      </FieldGroup>
+      <FieldGroup title="Limits" about="So that one app cannot take the whole server.">
+        <Field
+          label="Memory in MB"
+          name="memory_mb"
+          type="number"
+          required
+          min={16}
+          defaultValue={settings.memory_mb ?? 512}
+          hint="An app that uses more is restarted."
+          error={error}
+        />
+        <Field
+          label="Processor cores"
+          name="cpu_milli"
+          type="number"
+          min={0.01}
+          step="any"
+          defaultValue={cores ?? ''}
+          hint="Such as 0.5. Empty means no limit."
+          error={error}
+        />
+        <Copies settings={settings} reach={reach} error={error} app={app} />
+      </FieldGroup>
     </>
   )
 }
 
-function Build({ build, error }: { build: AppSettings['build'] & object; error: unknown }) {
+const SHARED: { [reach in Reach]: string } = {
+  public: 'Visitors are shared between them.',
+  private: 'The other apps are shared between them.',
+  nobody: 'All of them do the same work, which suits a queue that gives each task to one of them.',
+}
+
+type CopiesProps = { settings: Partial<AppSettings>; reach: Reach; error: unknown; app?: SavedApp }
+
+function Copies({ settings, reach, error, app }: CopiesProps) {
+  const [copies, setCopies] = useState(String(settings.copies ?? 1))
+  const [most, setMost] = useState(String(settings.most_copies ?? ''))
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <Field
+          label="Copies"
+          name="copies"
+          type="number"
+          required
+          min={1}
+          max={10}
+          value={copies}
+          onChange={(event) => setCopies(event.target.value)}
+          hint={`How many run side by side on each server. ${SHARED[reach]} Each may use the whole memory and processor limit.`}
+          error={error}
+        />
+        {(Number(copies) > 1 || Number(most) > 1) && (
+          <p className="text-sm text-muted">
+            {reach === 'nobody'
+              ? 'Each copy has its own memory and files. A chat bot needs one copy, or it answers twice.'
+              : 'Each copy has its own memory and files. Keep sign-ins in a database and uploads in S3 storage, or visitors lose them when another copy answers.'}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-col gap-2">
+        <Field
+          label="Most copies when busy"
+          name="most_copies"
+          type="number"
+          min={1}
+          max={10}
+          value={most}
+          onChange={(event) => setMost(event.target.value)}
+          hint="Podnest starts more copies while they use over 70% of their processor limit, or of one core without a limit. After some quiet minutes they go again. All count for the team's limits. Empty means always the same number."
+          error={error}
+        />
+        {settings.most_copies && app && <CopiesNow id={app.id} />}
+      </div>
+    </>
+  )
+}
+
+function CopiesNow({ id }: { id: string }) {
+  const params = { path: { id } }
+  const { data } = api.useQuery(
+    'get',
+    '/services/{id}/copies-now',
+    { params },
+    { refetchInterval: 15_000 },
+  )
+  if (!data?.copies) return null
+  return (
+    <p className="text-sm text-muted">
+      {data.copies === 1 ? '1 copy runs' : `${data.copies} copies run`} now. {data.problem}
+    </p>
+  )
+}
+
+function Build({ settings, error }: { settings: Partial<AppSettings>; error: unknown }) {
+  const build = settings.build ?? { method: 'auto' }
   const [method, setMethod] = useState<string>(build.method)
   const path = 'path' in build ? build.path : 'dir' in build ? build.dir : ''
   return (
@@ -95,51 +259,146 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
         <option value="auto">Find out by itself</option>
         <option value="dockerfile">Dockerfile</option>
         <option value="railpack">Railpack</option>
+        <option value="nixpacks">Nixpacks</option>
+        <option value="heroku">Heroku buildpacks</option>
+        <option value="paketo">Paketo buildpacks</option>
         <option value="static">Finished files, without a build</option>
       </Select>
       {method === 'dockerfile' && (
-        <Field
-          key="dockerfile"
-          label="Path of the Dockerfile"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'Dockerfile'}
-          error={error}
-        />
+        <>
+          <Field
+            key="dockerfile"
+            label="Path of the Dockerfile"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'Dockerfile'}
+            error={error}
+          />
+          <Field
+            label="Stage"
+            name="stage"
+            autoCapitalize="none"
+            defaultValue={(build.method === 'dockerfile' && build.stage) || ''}
+            hint="Stops at this stage of the Dockerfile, the name after AS. Empty means the last one."
+            error={error}
+          />
+        </>
       )}
       {method === 'static' && (
-        <Field
-          key="static"
-          label="Folder with the files"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'dist'}
-          error={error}
-        />
+        <>
+          <Field
+            key="static"
+            label="Folder with the files"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'dist'}
+            error={error}
+          />
+          <Check
+            name="single_page"
+            defaultChecked={build.method === 'static' && (build.single_page ?? false)}
+            label="Single-page app"
+            hint="Pages without a file of their own, such as /about, open index.html instead of an error."
+          />
+        </>
+      )}
+      {['auto', 'railpack', 'nixpacks'].includes(method) && (
+        <>
+          <Field
+            label="Install command"
+            name="install_command"
+            autoCapitalize="none"
+            defaultValue={settings.install_command ?? ''}
+            hint="Such as npm ci. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Build command"
+            name="build_command"
+            autoCapitalize="none"
+            defaultValue={settings.build_command ?? ''}
+            hint="Such as npm run build. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Output folder"
+            name="output_dir"
+            autoCapitalize="none"
+            defaultValue={settings.output_dir ?? ''}
+            hint="Only for a website, such as dist. Podnest then serves the files in it, and no program runs."
+            error={error}
+          />
+        </>
       )}
     </>
   )
 }
 
-export function GitFields({ source, error }: { source?: SourceSpec; error: unknown }) {
+type GitProps = {
+  source?: SourceSpec
+  error: unknown
+  branches?: string[]
+  noun?: 'app' | 'project'
+}
+
+export function GitFields({ source, error, branches = [], noun = 'app' }: GitProps) {
   return (
     <>
       <Field
         label="Branch"
         name="branch"
+        suggestions={branches}
         autoCapitalize="none"
         defaultValue={source?.branch ?? ''}
         hint="Empty means the main branch of the repository."
         error={error}
       />
       <Field
-        label="Folder of the app"
+        label={`Folder of the ${noun}`}
         name="root_dir"
         autoCapitalize="none"
         defaultValue={source?.root_dir ?? ''}
-        hint="For a repository with several apps, such as apps/web."
+        hint={`For a repository with several ${noun}s, such as ${noun}s/web.`}
         error={error}
       />
+    </>
+  )
+}
+
+/** What of a repository deploys the app by itself. */
+export function DeployWhen({ source, error }: { source: SourceSpec; error: unknown }) {
+  const [on, setOn] = useState(source.tag_pattern ? 'tag' : 'push')
+  return (
+    <>
+      <Select
+        label="Deploy when someone pushes"
+        name="deploy_on"
+        value={on}
+        onChange={(event) => setOn(event.target.value)}
+        hint={`Needs a connection to the Git host, with its messages switched on, or the choice under “Without a webhook”.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`}
+      >
+        <option value="push">New commits on the branch</option>
+        <option value="tag">A new tag</option>
+      </Select>
+      {on === 'tag' ? (
+        <Field
+          label="Tags that deploy"
+          name="tag_pattern"
+          required
+          autoCapitalize="none"
+          defaultValue={source.tag_pattern ?? 'v*'}
+          hint="A * stands for any text. The highest version deploys. If you set a branch, only tags on it count."
+          error={error}
+        />
+      ) : (
+        <TextArea
+          label="Only if one of these changed"
+          name="watch_paths"
+          defaultValue={(source.watch_paths ?? []).join('\n')}
+          hint="One folder or file on each line, from the top of the repository, such as apps/web. A ! in front leaves one out. Empty means every push deploys."
+          error={error}
+        />
+      )}
     </>
   )
 }

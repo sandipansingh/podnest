@@ -10,12 +10,12 @@ from urllib.parse import parse_qs, urlparse
 
 VERSION, SCHEMA, BREAK = os.environ["VERSION"], int(os.environ["SCHEMA"]), os.environ.get("BREAK", "")
 DATA = os.environ["PODNEST_DATA_DIR"]
-URL = os.environ["PODNEST_DATABASE_URL"]
 SOCKET = os.environ["PODNEST_ENGINE_SOCKET"]
 TOKEN = DATA + "/setup-token"
 
 
-def sql(statement, *args):
+def sql(statement, *args, url=None):
+    URL = url or os.environ["PODNEST_DATABASE_URL"]
     if URL.startswith("sqlite:"):
         db, mark = sqlite3.connect(URL.removeprefix("sqlite://"), timeout=5), "?"
         db.execute("PRAGMA journal_mode=WAL")
@@ -74,6 +74,9 @@ class Web(BaseHTTPRequestHandler):
         elif url.path == "/test/add":
             sql(f"INSERT INTO notes ({column}) VALUES (?)", query["note"])
             self.answer(200, {})
+        elif url.path == "/test/remove":
+            sql(f"DELETE FROM notes WHERE {column} = ?", query["note"])
+            self.answer(200, {})
         elif url.path == "/test/notes":
             self.answer(200, [r[0] for r in sql(f"SELECT {column} FROM notes ORDER BY 1")])
         elif url.path == "/test/engine":
@@ -99,7 +102,7 @@ def opens(path):
 
 class Engine(BaseHTTPRequestHandler):
     def do_GET(self):
-        ok = opens("/var/run/docker.sock") and opens(os.environ["PODNEST_CADDY_SOCKET"])
+        ok = opens("/var/run/docker.sock")  # like the real one, which also works while Caddy is stopped
         self.send_response(200 if ok else 503)
         self.end_headers()
 
@@ -109,6 +112,19 @@ class Engine(BaseHTTPRequestHandler):
 
 class UnixServer(socketserver.ThreadingUnixStreamServer):
     pass
+
+
+def copy_database():
+    new, column = os.environ["PODNEST_NEW_DATABASE_URL"], "body" if SCHEMA == 1 else "words"
+    if sql("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'", url=new)[0][0]:
+        sys.exit("stand-in: the new database is not empty")
+    sql("CREATE TABLE version (n BIGINT)", url=new)
+    sql(f"CREATE TABLE notes ({column} TEXT)", url=new)
+    sql("INSERT INTO version VALUES (?)", sql("SELECT n FROM version")[0][0], url=new)
+    for (note,) in sql(f"SELECT {column} FROM notes"):
+        if note == "unlucky":
+            sys.exit("stand-in: this copy fails on purpose")
+        sql(f"INSERT INTO notes ({column}) VALUES (?)", note, url=new)
 
 
 mode = sys.argv[1]
@@ -127,5 +143,26 @@ elif mode == "engine":
     server = UnixServer(SOCKET, Engine)
     os.chmod(SOCKET, 0o660)  # as the real engine does
     server.serve_forever()
+elif mode == "admin" and sys.argv[2:] == ["copy-database"]:
+    copy_database()
+elif mode == "admin" and sys.argv[2:] == ["recovery-file"]:
+    print("recovery", open(DATA + "/secret.key").read().strip())
+elif mode == "admin" and sys.argv[2:] == ["restore-server"]:
+    text = sys.stdin.read()
+    if not text.startswith("recovery "):
+        sys.exit("stand-in: this is not a recovery file")
+    if not os.path.exists(TOKEN):
+        sys.exit("stand-in: this Podnest is already set up")
+    sql(f"INSERT INTO notes ({'body' if SCHEMA == 1 else 'words'}) VALUES ('restored')")
+    os.remove(TOKEN)
+    print("stand-in: restored")
+elif mode == "admin" and sys.argv[2] in ("remember-address", "sign-everybody-out"):
+    with open(DATA + "/asked", "a") as file:
+        file.write(" ".join(sys.argv[2:]) + "\n")
+elif mode == "admin" and sys.argv[2] == "check-domains":
+    if sys.argv[3].startswith("taken."):
+        sys.exit("stand-in: an app already uses " + sys.argv[3])
+elif mode == "admin":
+    print("admin", json.dumps(sys.argv[2:]), "stdin:", sys.stdin.read())
 else:
     sys.exit("unknown mode " + mode)

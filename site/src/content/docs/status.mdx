@@ -3,8 +3,47 @@ title: Status
 description: What works today and what comes next.
 ---
 
-**As of 31 December 2026 there is nothing to install yet.** The design is written and building has
-started. No feature is finished.
+**There is a public early preview.** You can [install it](/docs/get-started/install/) with one line.
+It is not the beta yet, and much of it is experimental.
+
+## The preview
+
+The newest one is 0.1.5-preview.6, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
+
+- This changes by itself with the update: Podnest [makes room on a full disk](/docs/servers/full-disks/).
+  It deletes leftovers of failed deploys, the build cache and the oldest versions of your apps. Volumes,
+  databases, backups, the live version and the one before it always stay. You can switch this off.
+- This too: search engines are asked not to list free addresses and previews. Your own domains are not
+  touched, and [you can allow it](/docs/domains/site-rules/) for an app.
+- New: choose [how many earlier versions stay](/docs/servers/full-disks/), deploy everything in an
+  environment at once, and use files from Git LFS.
+- New: messages before memory runs out or a certificate ends, and
+  [Coolify's scheduled tasks](/docs/guides/from-coolify/) come along when you move over.
+- Known fault: after a failed update of a [one-click service](/docs/compose/one-click/), its site can
+  answer with error 502 for a moment, before the old version is back.
+- Most of what is new was tried only on test machines, not with real accounts of every provider.
+- Podnest's own parts needed about 125 MB of memory together after some use, measured on an Intel server
+  and not counting Docker.
+- Without your own domains, Podnest starts on a free address from sslip.io, which somebody else runs.
+  Use your own domain before you put anything important on it.
+- Ports 80 and 443 must be open in your provider's firewall too. Otherwise your browser warns about
+  the certificate.
+- `sudo podnest-admin update` brings a server with an older preview to this one, and
+  `sudo podnest-admin back` returns to the version before. What you changed in Podnest since the update
+  is then undone, and apps made since then go offline.
+
+## What works
+
+- Deploys from Git, from a ready Docker image or from a folder, with rollback.
+- Your own domains with HTTPS, passwords, IP rules and a login gate.
+- Databases with encrypted backups, and Docker Compose projects.
+- Teams, roles, passkeys, company login, audit history, undo and API keys.
+- A command line tool, an SDK, Terraform and an MCP server for AI apps.
+
+It was tried on one real ARM64 server. Pushes from GitHub, certificates from Let's
+Encrypt and one certificate for all apps through Cloudflare's DNS were tried for real there.
+Everything else that talks to an outside service, such as a cloud, was tested against stand-ins only,
+so treat it as experimental.
 
 ## Dates
 

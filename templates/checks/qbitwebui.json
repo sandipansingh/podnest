@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "latest",
+  "checked_at": "2026-12-31T08:16:41.241Z",
+  "seconds": 1,
+  "reason": "an image could not be pulled: Error response from daemon: Head \"https://ghcr.io/v2/maciejonos/qbitwebui/manifests/latest\": denied"
+}

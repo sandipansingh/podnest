@@ -34,7 +34,8 @@ pub const BASE: &str = "/api/v1";
 
 /// The whole API, and its description.
 pub fn app(cx: Cx, engine: EngineClient, config: &Config) -> (Router, OpenApi) {
-    let (router, description) = api();
+    let (router, mut description) = api();
+    routes::system::features::describe(&mut description, &cx.features);
     let text = as_text(&description);
     let router = router
         .route(

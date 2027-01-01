@@ -1,0 +1,13 @@
+---
+// Pods that stand on the lower edge of a part. The words decide who they are. `free` keeps a place
+// among them for one more, who comes by itself or when somebody touches it (scripts/site.ts).
+import Pod from './Pod.astro';
+import Icon from './Icon.astro';
+import { crowd } from '../../data/pods';
+const { of, count = 5, free, class: cls } = Astro.props;
+const everybody = crowd(String(of), count);
+---
+<div class:list={['crowd', cls]} aria-hidden={free === undefined ? 'true' : undefined}>{everybody.map(({ color, w, h }, i) => <>
+  {i === free && <button type="button" class="spot" data-spot aria-label="Put your app into the free place"><span class="spot-plus"><Icon name="plus" size={22} /></span><span class="spot-says">your app</span><Pod color="green" w={86} h={62} /></button>}
+  <span><Pod color={color} w={w} h={h} asleep /></span>
+</>)}</div>

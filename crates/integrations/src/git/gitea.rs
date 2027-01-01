@@ -12,7 +12,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
+    PullState, Push, PushTarget, Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -32,7 +33,7 @@ inventory::submit! {
                 "token",
                 "Access token",
                 "Create one in Gitea under Settings, Applications. It needs to read your user and \
-                 to read and write repositories.",
+                 to read and write repositories. For comments about previews, also to write issues.",
             ),
             Field::secret(
                 "hook_secret",
@@ -131,6 +132,13 @@ struct PullRequestAnswer {
     state: String,
     head: End,
     base: End,
+    user: Option<User>,
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -193,15 +201,15 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
     if !matches!(message.action.as_str(), "opened" | "reopened" | "synchronized" | "closed") {
         return Ok(None);
     }
-    let PullRequestAnswer { title, state, head, base } = message.pull_request;
+    let PullRequestAnswer { title, state, head, base, user, updated_at } = message.pull_request;
     if !is_commit(&head.sha) {
         return Err(unclear());
     }
     let repo = message.repository.full_name;
     // One made with `git push` alone (Gitea calls it AGit) seems to come from the repository
     // itself, but anyone who can read it may send one.
-    let from_fork =
-        head.r#ref.starts_with("refs/") || head.repo.is_none_or(|head| head.full_name != repo);
+    let from_repo = head.repo.map(|head| head.full_name);
+    let from_fork = head.r#ref.starts_with("refs/") || from_repo.as_ref() != Some(&repo);
     Ok(Some(HookEvent::PullRequest(PullRequest {
         repo,
         number: message.number,
@@ -211,6 +219,9 @@ fn pull_request(body: &[u8]) -> Result<Option<HookEvent>> {
         into: base.r#ref,
         from_fork,
         open: state == "open",
+        author: user.map(|user| user.login),
+        from_repo,
+        changed_at: moment(updated_at.as_deref()),
     })))
 }
 
@@ -308,6 +319,32 @@ impl GitHost for Gitea {
         let path = ["repos", owner, name, "statuses", &status.commit];
         self.http.send(self.request(Method::POST, &path)?.json(&body)).await.map(drop)
     }
+
+    async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
+        let (owner, name) = split(repo)?;
+        let path = ["repos", owner, name, "pulls", &number.to_string()];
+        let request = self.request(Method::GET, &path)?;
+        Ok(self.http.json::<PullAnswer>(request).await?.read())
+    }
+
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let (owner, name) = split(&comment.repo)?;
+        // A pull request is an issue too.
+        let number = comment.pull_request.to_string();
+        let request = match &comment.id {
+            Some(id) => {
+                let path = ["repos", owner, name, "issues", "comments", id];
+                self.request(Method::PATCH, &path)?
+            }
+            None => {
+                let path = ["repos", owner, name, "issues", &number, "comments"];
+                self.request(Method::POST, &path)?
+            }
+        };
+        let written: Written =
+            self.http.json(request.json(&json!({ "body": comment.text }))).await?;
+        Ok(Some(written.id.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -316,6 +353,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::{comments, pulls};
     use crate::{open, signature::sign};
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -431,6 +469,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = MockServer::start().await;
+        let new = (
+            ("POST", "/api/v1/repos/acme/shop/issues/7/comments".into()),
+            json!({ "body": "Ready" }),
+        );
+        let change = (
+            ("PATCH", "/api/v1/repos/acme/shop/issues/comments/11".into()),
+            json!({ "body": "Removed" }),
+        );
+        comments(&*gitea(&server.uri()), &server, "acme/shop", [new, change]).await;
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_is_only_closed_if_it_says_so() {
+        let server = MockServer::start().await;
+        let place = "/api/v1/repos/acme/shop/pulls/7";
+        let git = gitea(&server.uri());
+        pulls(&*git, &server, "acme/shop", place, ["open", "closed"], "updated_at").await;
+    }
+
+    #[tokio::test]
     async fn a_push_is_read() {
         let body = json!({
             "ref": "refs/heads/feature/next", "after": NEXT,
@@ -460,6 +520,7 @@ mod tests {
             "action": action, "number": 7,
             "pull_request": {
                 "title": "Add search", "state": state,
+                "user": { "login": "ada" }, "updated_at": "2026-12-31T00:00:01Z",
                 "head": { "ref": "search", "sha": NEXT, "repo": head_repo },
                 "base": { "ref": "main", "sha": MAIN, "repo": { "full_name": "acme/shop" } },
             },
@@ -480,6 +541,9 @@ mod tests {
             into: "main".into(),
             from_fork: false,
             open: true,
+            author: Some("ada".into()),
+            from_repo: Some("acme/shop".into()),
+            changed_at: Some(1_798_675_201_000),
         };
         let read = signed("pull_request", &body).await.unwrap();
         assert_eq!(read, Some(HookEvent::PullRequest(expected)));

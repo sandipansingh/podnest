@@ -18,7 +18,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
+use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, areas::teams::limits, register_action};
 
 /// Creates a project with one environment, "production".
 #[derive(Serialize, Deserialize)]
@@ -151,6 +151,7 @@ impl Action for DeleteProject {
     const NAME: &'static str = "projects.delete";
     const PERMISSION: &'static str = "projects.delete";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -172,9 +173,11 @@ impl Action for DeleteProject {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = find_active(tx, &self.id).await?;
-        move_children(cx, tx, &self.id, None, Some(cx.clock.now_ms())).await?;
+        // One time for all: whatever has the same one comes back with the project.
+        let now = Some(cx.clock.now_ms());
+        move_children(cx, tx, &self.id, None, now).await?;
         let mut row = project.into_active_model();
-        row.deleted_at = Set(Some(cx.clock.now_ms()));
+        row.deleted_at = Set(now);
         let project = row.update(&**tx).await?;
         let undo = Undo::Run {
             action: RestoreProject::NAME,
@@ -221,6 +224,12 @@ impl Action for RestoreProject {
         let mut row = project.into_active_model();
         row.deleted_at = Set(None);
         let project = row.update(&**tx).await?;
+        let environments = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(&*self.id))
+            .filter(environments::Column::DeletedAt.is_null());
+        for environment in environments.all(&**tx).await? {
+            limits::hold(tx, &environment.id, None).await?;
+        }
         let undo = Undo::Run {
             action: DeleteProject::NAME,
             args: json!({ "id": self.id }),
@@ -236,12 +245,12 @@ async fn find(tx: &WriteTx, id: &str) -> Result<projects::Model> {
 }
 
 /// Like `find`, but not in the bin.
-async fn find_active(tx: &WriteTx, id: &str) -> Result<projects::Model> {
+pub(crate) async fn find_active(tx: &WriteTx, id: &str) -> Result<projects::Model> {
     let project = find(tx, id).await?;
     if project.deleted_at.is_some() { Err(Error::not_found("project")) } else { Ok(project) }
 }
 
-fn target(project: projects::Model) -> Target {
+pub(crate) fn target(project: projects::Model) -> Target {
     Target {
         team_id: project.team_id,
         project_id: Some(project.id.clone()),
@@ -253,7 +262,7 @@ fn target(project: projects::Model) -> Target {
 
 /// What a person should know before it is deleted or restored. `services` are the ones in the same
 /// state as the project, so undo notices when some were added or removed since.
-async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
+pub(crate) async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
     let services = services::Entity::find()
         .filter(services::Column::EnvironmentId.in_subquery(environment_ids(&project.id)))
         .filter(same_time(services::Column::DeletedAt, project.deleted_at))
@@ -266,7 +275,7 @@ async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
     }))
 }
 
-async fn free_slug(tx: &WriteTx, team_id: &str, name: &str) -> Result<String> {
+pub(crate) async fn free_slug(tx: &WriteTx, team_id: &str, name: &str) -> Result<String> {
     let taken: Vec<String> = projects::Entity::find()
         .select_only()
         .column(projects::Column::Slug)

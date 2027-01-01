@@ -1,14 +1,28 @@
-import type { AppSettings, BuildMethod, EditService, Service, SourceSpec } from '../../api/schema'
+import type {
+  AppSettings,
+  BaseImage,
+  BuildMethod,
+  BuildPlace,
+  EditService,
+  PrivateSubmodule,
+  Service,
+  SourceSpec,
+} from '../../api/schema'
 import { gitSource } from './source'
 
 /** What the person wrote, by the name of the field. */
 export type Form = Record<string, string | undefined>
 
-export const formOf = (element: HTMLFormElement): Form =>
+export const formOf = (element: HTMLFormElement): Form => textsOf(new FormData(element))
+
+export const textsOf = (data: FormData): Form =>
   Object.fromEntries(
-    [...new FormData(element)].flatMap(([name, value]) =>
-      typeof value === 'string' ? [[name, value.trim()]] : [],
-    ),
+    [...data].flatMap(([name, value]) => {
+      if (typeof value !== 'string') return []
+      const text = value.trim()
+      // Spaces at the start and end of a patch have a meaning.
+      return [[name, name === 'patch' && text ? value : text]]
+    }),
   )
 
 /** The request for what changed in the settings of an app, or nothing. */
@@ -17,34 +31,110 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   if (form.name && form.name !== app.name) edit.name = form.name
   const source = app.source && sourceOf(app.source, form)
   if (source && !same(source, app.source)) edit.source = source
-  const saved = app.settings as Record<string, unknown>
+  const old = app.settings as Partial<AppSettings>
+  const saved: Record<string, unknown> = {
+    copies: 1,
+    ...old,
+    base_images: inOrder(old.base_images ?? []),
+    submodules: byRepo(old.submodules ?? []),
+  }
   const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
-    return !same(value, saved[name] ?? null)
+    // A switch that is off is not in the form, and off is the default.
+    return !same(value, saved[name] || null)
   })
   if (changed.length > 0) edit.settings = Object.fromEntries(changed) as EditService['settings']
   return Object.keys(edit).length > 0 ? edit : undefined
 }
 
-/** Empty fields are `null`, which means the default. */
+/**
+ * Empty fields are `null`, which means the default. Without their fields, private base images and
+ * submodules are left out, because naming them would delete the saved ones. So is who can open the
+ * app, which would open a private one to everyone. The Docker options have a form of their own.
+ */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
   const cores = number(form.cpu_milli)
+  const base_images = baseImagesOf(form)
+  const submodules = submodulesOf(form)
   return {
-    build: buildOf(form.method ?? 'auto', form.build ?? ''),
+    ...(base_images && { base_images }),
+    ...(form.reach && { reach: form.reach }),
+    ...(submodules && { submodules }),
+    ...(form.copies && { copies: Number(form.copies) }),
+    ...(form.most_copies !== undefined && { most_copies: number(form.most_copies) }),
+    build: buildOf(form),
+    build_on: placeOf(form.build_on),
+    install_command: form.install_command || null,
+    build_command: form.build_command || null,
+    output_dir: form.output_dir || null,
+    patch: form.patch || null,
     start_command: form.start_command || null,
+    before_live_command: form.before_live_command || null,
     port: number(form.port),
     health_path: form.health_path || null,
     health_timeout_seconds: number(form.health_timeout_seconds),
     memory_mb: number(form.memory_mb),
+    save_database: form.save_database ? true : null,
+    undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof AppSettings]: unknown }
+  } satisfies {
+    [
+      name in Exclude<
+        keyof AppSettings,
+        'base_images' | 'submodules' | 'copies' | 'most_copies' | 'reach' | 'docker'
+      >
+    ]: unknown
+  }
 }
 
-export function buildOf(method: string, path: string): BuildMethod {
-  if (method === 'dockerfile') return { method, path }
-  if (method === 'static') return { method, dir: path }
-  return { method: method === 'railpack' ? method : 'auto' }
+const placeOf = (text?: string): BuildPlace =>
+  text === 'github' || text === 'build_server' ? text : 'server'
+
+/** Each connection has its own field, with one image on each line. */
+export const BASE_IMAGES = 'base_images:'
+
+export function baseImagesOf(form: Form): BaseImage[] | undefined {
+  const images = linesOfEach(form, BASE_IMAGES)
+  return images && inOrder(images.map(([connection_id, image]) => ({ image, connection_id })))
+}
+
+/** Each connection has its own field, with one repository on each line. */
+export const SUBMODULES = 'submodules:'
+
+function submodulesOf(form: Form): PrivateSubmodule[] | undefined {
+  const repos = linesOfEach(form, SUBMODULES)
+  return repos && byRepo(repos.map(([connection_id, repo]) => ({ repo, connection_id })))
+}
+
+const byRepo = (all: PrivateSubmodule[]) =>
+  all.toSorted((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0))
+
+/** The lines in the fields of all connections, each with its connection. */
+function linesOfEach(form: Form, prefix: string): [string, string][] | undefined {
+  const fields = Object.entries(form).filter(([name]) => name.startsWith(prefix))
+  if (fields.length === 0) return undefined
+  return fields.flatMap(([name, text = '']) =>
+    linesOf(text).map((line): [string, string] => [name.slice(prefix.length), line]),
+  )
+}
+
+export const inOrder = (images: BaseImage[]) =>
+  images.toSorted((a, b) => (a.image < b.image ? -1 : a.image > b.image ? 1 : 0))
+
+const linesOf = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+
+function buildOf({ method, build: path = '', single_page, stage }: Form): BuildMethod {
+  if (method === 'dockerfile') return { method, path, ...(stage && { stage }) }
+  if (method === 'static') {
+    return { method, dir: path, ...(single_page && { single_page: true }) }
+  }
+  const plain = ['railpack', 'nixpacks', 'heroku', 'paketo'] as const
+  return { method: plain.find((name) => name === method) ?? 'auto' }
 }
 
 function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
@@ -62,8 +152,15 @@ function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
       Object.assign(next, { kind, repo })
     }
   }
+  if (form.connection_id !== undefined) next.connection_id = form.connection_id || null
   if (form.branch !== undefined) next.branch = form.branch || null
   if (form.root_dir !== undefined) next.root_dir = form.root_dir
+  if (form.deploy_on !== undefined) {
+    next.tag_pattern = form.deploy_on === 'tag' ? form.tag_pattern || null : null
+  }
+  if (form.watch_paths !== undefined) {
+    next.watch_paths = linesOf(form.watch_paths)
+  }
   return next
 }
 
@@ -76,12 +173,15 @@ function hostOf(repo?: string | null): string | undefined {
   return url && `${url.protocol}//${url.host}`
 }
 
-/** The same content. The order of the names does not count, and `null` is like left out. */
+/** The same content. The order of names does not count. `null` and an empty list are like left out. */
 function same(a: unknown, b: unknown): boolean {
-  if (!isObject(a) || !isObject(b)) return (a ?? null) === (b ?? null)
+  if (!isObject(a) || !isObject(b)) return plain(a) === plain(b)
   const names = new Set([...Object.keys(a), ...Object.keys(b)])
   return [...names].every((name) => same(a[name], b[name]))
 }
+
+const plain = (value: unknown) =>
+  Array.isArray(value) && value.length === 0 ? null : (value ?? null)
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null

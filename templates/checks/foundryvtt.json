@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "14.370.0",
+  "checked_at": "2026-12-31T09:36:51.399Z",
+  "seconds": 308,
+  "reason": "foundryvtt is unhealthy",
+  "log": "foundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[33mwarn\u001b[0m] The environment variable \"TIMEZONE\" is deprecated and will be ignored.\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[32minfo\u001b[0m] Starting felddy/foundryvtt container v14.370.0\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[31merror\u001b[0m] Volume write test failed.\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[31merror\u001b[0m] Volume read test failed.\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[31merror\u001b[0m] Aborting due to insufficient permissions on /data\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[31merror\u001b[0m] Container running as uid:gid: 1000:1000\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[31merror\u001b[0m] For more information see the discussion at: https://github.com/felddy/foundryvtt-docker/discussions/1197\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[33mwarn\u001b[0m] Cannot create CONTAINER_CACHE directory '/data/container_cache'.  Treating cache as disabled.\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[33mwarn\u001b[0m] No CONTAINER_CACHE available.  Cannot persist backoff state.\nfoundryvtt-1  | Entrypoint | 2026-12-31 09:31:51 | [\u001b[33mwarn\u001b[0m] Sleeping indefinitely to prevent a restart loop.  Send SIGTERM to shut down.\n"
+}

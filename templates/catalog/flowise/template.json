@@ -65,7 +65,7 @@
     "path": "templates/compose/flowise.yaml"
   },
   "test": {
-    "timeoutSeconds": 400
+    "timeoutSeconds": 450
   },
   "fixed": true
 }

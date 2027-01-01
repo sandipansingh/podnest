@@ -4,6 +4,8 @@
 //! restart loses none, and a target that does not answer holds up nobody else. `engine` sends it,
 //! in `podnest_engine::monitoring::notify`.
 
+use std::collections::BTreeSet;
+
 use anyhow::Context;
 use async_trait::async_trait;
 use podnest_core::{Clock, OrInternal, Result};
@@ -18,7 +20,7 @@ use podnest_integrations::notifications::{Level, Notice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{find, target_of};
+use super::{find, only, target_of};
 use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
 
 /// `payload["handler"]` of the jobs. Their kind is `Check`.
@@ -49,24 +51,51 @@ impl Payload {
     }
 }
 
-/// Sends a message to the team's targets that want its event. Wake `engine` after the commit.
+/// Sends a message that is about no app, such as one about a server, to the team's targets that want
+/// its event. Those that hear only about some apps do not get it. Wake `engine` after the commit.
 ///
 /// It is kept in the job queue, so it must not hold a secret.
 pub async fn send(tx: &WriteTx, clock: &dyn Clock, team_id: &str, notice: &Notice) -> Result<()> {
+    send_about(tx, clock, team_id, None, notice).await
+}
+
+/// The same for a message about one service. Always name it, or those who hear only about that app
+/// miss the message.
+pub async fn send_about(
+    tx: &WriteTx,
+    clock: &dyn Clock,
+    team_id: &str,
+    service_id: Option<&str>,
+    notice: &Notice,
+) -> Result<()> {
     let targets = notification_targets::Entity::find()
         .filter(notification_targets::Column::TeamId.eq(team_id))
         .all(&**tx)
         .await?;
-    for target in targets.iter().filter(|target| wants(&target.events.0, &notice.event)) {
+    let wanting: Vec<_> =
+        targets.iter().filter(|target| wants(&target.events.0, &notice.event)).collect();
+    let only = only::of_all(&**tx, wanting.iter().map(|target| &*target.id)).await?;
+    let about = match service_id {
+        Some(id) if !only.is_empty() => only::about(tx, id).await?,
+        _ => BTreeSet::new(),
+    };
+    for target in wanting {
+        if only.get(&target.id).is_some_and(|only| !only.iter().any(|id| about.contains(id))) {
+            continue;
+        }
         enqueue(tx, Payload::new(&target.id, notice)?, clock.now_ms()).await?;
     }
     Ok(())
 }
 
+/// A deploy worked. This is news for some teams and noise for most, so a place gets it only if its
+/// events name it.
+pub const DEPLOY_LIVE: &str = "deploy.live";
+
 /// `events` is a list such as `["*"]` or `["site.*", "deploy.failed"]`.
 fn wants(events: &Value, event: &str) -> bool {
     let matches = |wanted: &str| match wanted.strip_suffix('*') {
-        Some(start) => event.starts_with(start),
+        Some(start) => event != DEPLOY_LIVE && event.starts_with(start),
         None => event == wanted,
     };
     events.as_array().is_some_and(|all| all.iter().filter_map(Value::as_str).any(matches))

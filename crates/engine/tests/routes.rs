@@ -23,9 +23,9 @@ const PYTHON: &str = "python:3.14-alpine";
 const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"},"apps":{"http":{"grace_period":"30s","servers":{"start":{"listen":[":80"],"automatic_https":{"disable":true},"routes":[{"handle":[{"handler":"static_response","status_code":503,"headers":{"Retry-After":["5"]},"body":"Podnest is starting."}]}]}}}}}"#;
 
 /// Answers with its name. /headers repeats the request's headers, /slow takes 5 seconds, /stream sends two parts 2 seconds apart, /echo
-/// switches to a raw connection that repeats what it gets, as a WebSocket would.
+/// switches to a raw connection that repeats what it gets, as a WebSocket would. /assets/ and /api/ have a long text.
 const APP: &str = r#"
-import sys, time
+import sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class App(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -42,6 +42,7 @@ class App(BaseHTTPRequestHandler):
         if self.path == "/stream":
             self.send_response(200)
             self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             self.wfile.write(b"5\r\nfirst\r\n"); self.wfile.flush()
             time.sleep(2)
@@ -49,13 +50,18 @@ class App(BaseHTTPRequestHandler):
             return
         if self.path == "/slow": time.sleep(5)
         body = sys.argv[1].encode() if self.path != "/headers" else str(self.headers).encode()
+        long = self.path.startswith(("/assets/", "/api/"))
+        if long: body = b"const one = 1;\n" * 20000
         self.send_response(200)
+        if long: self.send_header("Content-Type", "text/javascript; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Robots-Tag", "all")
         self.end_headers()
         self.wfile.write(body)
 class Server(ThreadingHTTPServer):
     request_queue_size = 128
+# Where `web` listens, for a stand-in.
+threading.Thread(target=Server(("0.0.0.0", 3000), App).serve_forever, daemon=True).start()
 Server(("0.0.0.0", 8080), App).serve_forever()
 "#;
 
@@ -104,6 +110,9 @@ impl World {
             &format!("{}-base", world.id),
             "--user",
             &format!("{}:{}", owner.uid(), owner.gid()),
+            "--sysctl",
+            // As in install/server/compose.yml.
+            "net.ipv4.tcp_migrate_req=1",
             "-p",
             "127.0.0.1::80",
             "-p",
@@ -287,7 +296,16 @@ fn client() -> Client {
 }
 
 fn site(host: &str, to: SiteTarget) -> Site {
-    Site { host: host.into(), to, headers: BTreeMap::new(), gate: None }
+    Site {
+        host: host.into(),
+        path: None,
+        to,
+        headers: BTreeMap::new(),
+        gate: None,
+        log: None,
+        sleep: None,
+        rules: Default::default(),
+    }
 }
 
 fn page(message: &str) -> SiteTarget {
@@ -345,6 +363,69 @@ async fn a_hundred_switches_under_load_drop_no_request() {
         })
         .await;
     assert_eq!(seen, BTreeSet::from(["one".to_owned(), "two".to_owned()]));
+}
+
+/// Asks again and again on one connection. When an answer says that it closes, the next request
+/// opens a new one, as in a browser. Returns how often that was, and how many requests got no
+/// answer because the connection just ended.
+async fn visit_on_one_connection(
+    world: &World,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+) -> (u32, u32) {
+    let address = ("127.0.0.1", world.port(80));
+    let mut open = None;
+    let (mut told_to_close, mut lost) = (0, 0);
+    'requests: while stop.try_recv().is_err() {
+        // Not earlier: Caddy ends a connection that nobody used yet without a word.
+        let mut socket = match open.take() {
+            Some(socket) => socket,
+            None => TcpStream::connect(address).await.unwrap(),
+        };
+        let _ = socket.write_all(b"GET / HTTP/1.1\r\nHost: site.test\r\n\r\n").await;
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\none") {
+            if socket.read_buf(&mut answer).await.unwrap_or(0) == 0 {
+                lost += 1;
+                continue 'requests;
+            }
+        }
+        if String::from_utf8_lossy(&answer).to_lowercase().contains("connection: close") {
+            told_to_close += 1;
+        } else {
+            open = Some(socket);
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    (told_to_close, lost)
+}
+
+/// Caddy ends every waiting connection when its config is replaced, so without the closing each
+/// change here loses a request. With it, one in some dozens of changes still does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_site_ends_busy_connections_only_with_an_answer() {
+    let world = world_with("one").await;
+    let old = [world.app("site.test", "prod", "one")];
+    let new = [world.app("site.test", "prod", "one"), site("new.test", page("Hello"))];
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let ((closed, lost), ()) = tokio::join!(visit_on_one_connection(&world, stopped), async {
+        for sites in [&new[..], &old, &new] {
+            world.caddy.apply(sites, &Tls::Off).await.unwrap();
+        }
+        stop.send(()).unwrap();
+    });
+    assert!(closed >= 3, "only {closed} answers closed the connection");
+    assert!(lost <= 1, "{lost} requests lost in 3 changes");
+
+    // Nothing is closed or waited for when nothing changes, and afterwards.
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let ((closed, lost), ()) = tokio::join!(visit_on_one_connection(&world, stopped), async {
+        let start = Instant::now();
+        world.caddy.apply(&new, &Tls::Off).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+        sleep(Duration::from_millis(500)).await;
+        stop.send(()).unwrap();
+    });
+    assert_eq!((closed, lost), (0, 0));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -417,6 +498,38 @@ async fn a_failed_change_leaves_visitors_where_they_were() {
     let sites = [world.app("site.test", "prod", "two")];
     unreachable.apply(&sites, &Tls::Off).await.unwrap_err();
     assert_eq!(world.get("site.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
+}
+
+/// Caddy writes a message when an app does not answer, and names the request in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn caddys_messages_hold_no_token_from_an_address_or_a_header() {
+    let world = world_with("one").await;
+    docker(&["stop", "-t", "0", &format!("{}-one", world.id)]);
+    let url = format!("http://127.0.0.1:{}/hook/path-token?token=query-token", world.port(80));
+    let request = client().get(url).header("Host", "site.test");
+    let request = request
+        .header("Referer", "http://site.test/?token=referrer-token")
+        .header("X-Api-Key", "header-token")
+        .header("Authorization", "Bearer login-token")
+        .header("Cookie", "session=cookie-token");
+    assert_eq!(request.send().await.unwrap().status(), StatusCode::BAD_GATEWAY);
+
+    let mut messages = String::new();
+    for _ in 0..50 {
+        let out = Command::new("docker").args(["logs", &world.caddy_name()]).output().unwrap();
+        messages = [out.stdout, out.stderr].map(|part| String::from_utf8(part).unwrap()).concat();
+        if messages.contains("http.log.error") {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    // The message is still there, with what helps to find the fault.
+    let message = messages.lines().find(|line| line.contains("http.log.error"));
+    let message = message.unwrap_or_else(|| panic!("no message about the app: {messages}"));
+    assert!(message.contains("site.test") && message.contains("502"), "{message}");
+    for token in ["path", "query", "referrer", "header", "login", "cookie"] {
+        assert!(!messages.contains(&format!("{token}-token")), "{token}: {messages}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -531,7 +644,16 @@ async fn text_from_people_stays_text() {
     // Caddy would fill in {…}, and a browser would run <script>.
     let text = r#"<script> {env.PATH} {file./etc/passwd} \{env.PATH} & "é""#;
     let headers = BTreeMap::from([("X-Text".into(), r"{env.PATH} \{env.PATH} a\b".into())]);
-    let sites = [Site { host: "site.test".into(), to: page(text), headers, gate: None }];
+    let sites = [Site {
+        host: "site.test".into(),
+        path: None,
+        to: page(text),
+        headers,
+        gate: None,
+        log: None,
+        sleep: None,
+        rules: Default::default(),
+    }];
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();
     let answer = world.answer("site.test", "/").await.unwrap();
     assert_eq!(answer.headers()["x-text"], r"{env.PATH} \{env.PATH} a\b");
@@ -687,6 +809,91 @@ async fn nobody_else_can_pretend_to_be_the_tunnel() {
     assert_eq!(answer.headers()["location"], "https://site.test/headers");
 }
 
+/// The lines about the visitor that the app gets, asked with HTTPS and headers a visitor made up.
+async fn told_with_https(world: &World, host: &str, more: &[(&str, &str)]) -> Vec<String> {
+    let address = ([127, 0, 0, 1], world.port(443)).into();
+    let client = Client::builder()
+        .no_proxy()
+        .danger_accept_invalid_certs(true)
+        .resolve(host, address)
+        .build()
+        .unwrap();
+    // The certificate is made in the first moments.
+    for _ in 0..50 {
+        let mut request = client
+            .get(format!("https://{host}:{}/headers", address.port()))
+            .header("X-Forwarded-For", "6.6.6.6")
+            .header("X-Forwarded-Host", "evil.test")
+            .header("X-Forwarded-Proto", "http");
+        for (name, value) in more {
+            request = request.header(*name, *value);
+        }
+        if let Ok(answer) = request.send().await {
+            let told = answer.text().await.unwrap().to_lowercase();
+            assert!(!told.contains("6.6.6.6") && !told.contains("evil.test"), "{told}");
+            assert!(told.contains("x-forwarded-proto: https"), "{told}");
+            return told.lines().map(str::to_owned).collect();
+        }
+        sleep(Duration::from_millis(200)).await;
+    }
+    panic!("{host} has no certificate");
+}
+
+fn address_in<'a>(told: &'a [String], header: &str) -> &'a str {
+    let line = told.iter().find_map(|line| line.strip_prefix(header)?.strip_prefix(": "));
+    line.unwrap_or_else(|| panic!("{header} is missing in {told:?}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_cloudflare_nobody_can_make_up_an_address() {
+    let world = world_with("one").await;
+    let sites = [world.app("site.test", "prod", "one")];
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    let told = told_with_https(&world, "site.test", &[("Cf-Connecting-Ip", "6.6.6.6")]).await;
+    let real = address_in(&told, "x-forwarded-for");
+    assert!(real.parse::<std::net::IpAddr>().is_ok(), "{real}");
+    assert_eq!(address_in(&told, "cf-connecting-ip"), real);
+}
+
+/// Everybody can send requests from Cloudflare's addresses, with a program that runs there. Only a
+/// name whose DNS leads to Cloudflare is safe: such a program reaches it through its owner's
+/// account, where Cloudflare writes the address itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
+    let world = world_with("one").await;
+    let sites = [world.app("behind.test", "prod", "one"), world.app("direct.test", "prod", "one")];
+    let visitor = ("Cf-Connecting-Ip", "203.0.113.7");
+    let apply = async |from: &str| {
+        let names = vec!["behind.test".to_owned()];
+        let caddy = world.caddy.clone().with_cloudflare(vec![from.into()], names);
+        caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    };
+
+    // Everybody is Cloudflare here.
+    apply("0.0.0.0/0").await;
+    let told = told_with_https(&world, "behind.test", &[visitor]).await;
+    for header in ["x-forwarded-for", "cf-connecting-ip"] {
+        assert_eq!(address_in(&told, header), visitor.1);
+    }
+    let real = told_with_https(&world, "direct.test", &[visitor]).await;
+    let real = address_in(&real, "x-forwarded-for");
+    assert_ne!(real, visitor.1);
+    // A program at Cloudflare, a request without the header, and two that name more than one.
+    let program = [visitor, ("Cf-Worker", "program.example")];
+    let twice = [visitor, ("Cf-Connecting-Ip", "203.0.113.8")];
+    let list = [("Cf-Connecting-Ip", "203.0.113.7, 203.0.113.8")];
+    for headers in [&program[..], &[], &twice, &list] {
+        let told = told_with_https(&world, "behind.test", headers).await;
+        assert_eq!(address_in(&told, "x-forwarded-for"), real);
+        assert_eq!(address_in(&told, "cf-connecting-ip"), real);
+    }
+
+    // Somebody who found the server's own address.
+    apply("198.51.100.0/24").await;
+    let told = told_with_https(&world, "behind.test", &[visitor]).await;
+    assert_eq!(address_in(&told, "x-forwarded-for"), real);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_caddy_that_is_down_is_named() {
     let caddy = Caddy::new("/nowhere/admin.sock".into());
@@ -709,4 +916,108 @@ async fn joining_uses_the_docker_it_was_given() {
     world.caddy.clone().with_docker(link).join(&world.environment("env")).await.unwrap();
     world.caddy.apply(&[world.app("one.test", "env", "one")], &Tls::Off).await.unwrap();
     assert_eq!(world.get("one.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
+}
+
+/// Docker refuses a client that asks for a newer version than its own.
+#[tokio::test]
+async fn joining_works_with_an_older_docker() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("docker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let docker = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut asked = Vec::new();
+        while !asked.windows(2).any(|end| end == b"\r\n") {
+            assert_ne!(stream.read_buf(&mut asked).await.unwrap(), 0);
+        }
+        stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await.unwrap();
+        String::from_utf8(asked).unwrap().lines().next().unwrap().to_owned()
+    });
+    let caddy = Caddy::new("/nowhere/admin.sock".into()).with_docker(socket);
+    caddy.join("env").await.unwrap();
+    assert_eq!(docker.await.unwrap(), "POST /networks/podnest-env/connect HTTP/1.1");
+}
+
+/// The dashboard, with an app in the place of `web`.
+async fn world_with_dashboard() -> World {
+    let world = world_with("one").await;
+    world.start_app("prod", "web", &["--network-alias", "podnest-web.podnest"]).await;
+    let sites = [site("deploy.test", SiteTarget::Dashboard), world.app("site.test", "prod", "one")];
+    world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+    world
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_fixed_files_of_the_dashboard_are_compressed() {
+    let world = world_with_dashboard().await;
+    let url = |path: &str| format!("http://127.0.0.1:{}{path}", world.port(80));
+    let ask = async |host: &str, path: &str| {
+        let ask = client().get(url(path)).header("Host", host);
+        let answer = ask.header("Accept-Encoding", "gzip, deflate, br, zstd").send().await.unwrap();
+        let encoding = answer.headers().get("content-encoding").cloned();
+        (encoding, answer.bytes().await.unwrap().len())
+    };
+    let (encoding, size) = ask("deploy.test", "/assets/app.js").await;
+    assert_eq!(encoding.unwrap(), "gzip");
+    assert!(size < 10_000, "{size}");
+    // An answer can hold a secret next to what somebody else wrote, and its size would tell.
+    assert_eq!(ask("deploy.test", "/api/v1/me").await, (None, 300_000));
+    assert_eq!(ask("site.test", "/assets/app.js").await, (None, 300_000), "apps decide themselves");
+    let plain = world.answer("deploy.test", "/assets/app.js").await.unwrap();
+    assert!(plain.headers().get("content-encoding").is_none(), "nobody asked for it");
+
+    // Live logs and terminals arrive at once.
+    let ask = client().get(url("/stream")).header("Host", "deploy.test");
+    let mut live = ask.header("Accept-Encoding", "gzip").send().await.unwrap();
+    let start = Instant::now();
+    assert_eq!(live.chunk().await.unwrap().unwrap(), "first");
+    assert!(start.elapsed() < Duration::from_secs(1), "the first part was held back");
+    let mut socket = TcpStream::connect(("127.0.0.1", world.port(80))).await.unwrap();
+    let hello = "GET /echo HTTP/1.1\r\nHost: deploy.test\r\nAccept-Encoding: gzip\r\n\
+        Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+    socket.write_all(hello.as_bytes()).await.unwrap();
+    let mut buffer = [0; 1024];
+    let size = socket.read(&mut buffer).await.unwrap();
+    assert!(buffer[..size].starts_with(b"HTTP/1.1 101"));
+    socket.write_all(b"ls").await.unwrap();
+    let size = timeout(Duration::from_secs(5), socket.read(&mut buffer)).await.unwrap().unwrap();
+    assert_eq!(&buffer[..size], b"ls");
+}
+
+/// Many providers let only TCP through to port 443. A browser that was told about HTTP/3 would try
+/// it there for 30 days, and wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn http3_is_only_announced_when_it_is_switched_on() {
+    let world = world_with_dashboard().await;
+    let address = ([127, 0, 0, 1], world.port(443)).into();
+    let sites = [site("deploy.test", SiteTarget::Dashboard), world.app("site.test", "prod", "one")];
+    let told = async |host: &str, header: &str| {
+        // A new connection each time, which the config of this moment answers.
+        let client = Client::builder()
+            .no_proxy()
+            .danger_accept_invalid_certs(true)
+            .resolve(host, address)
+            .build()
+            .unwrap();
+        for _ in 0..50 {
+            let ask = client.get(format!("https://{host}:{}/", address.port()));
+            if let Ok(answer) = ask.header(header, "203.0.113.7").send().await {
+                let all = answer.headers().get_all("alt-svc").iter();
+                return all.map(|one| one.to_str().unwrap().to_owned()).collect::<Vec<_>>();
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        panic!("{host} has no certificate");
+    };
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    for host in ["deploy.test", "site.test"] {
+        assert_eq!(told(host, "X-Other").await, ["clear"], "{host}: browsers forget it");
+        assert!(told(host, "Cf-Connecting-Ip").await.is_empty(), "Cloudflare has its own HTTP/3");
+    }
+    let caddy = world.caddy.clone().with_http3(true);
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    for host in ["deploy.test", "site.test"] {
+        let told = told(host, "X-Other").await;
+        assert!(told.len() == 1 && told[0].starts_with("h3="), "{host}: {told:?}");
+    }
 }

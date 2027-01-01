@@ -6,7 +6,10 @@ use std::{
     io::Seek,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{
+        Arc, LazyLock, Mutex, Weak,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -16,9 +19,10 @@ use flate2::{Compression, write::GzEncoder};
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result, Secret, new_id};
 use podnest_engine::{
-    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, unpack},
+    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, is_on, newest, tags, unpack},
     host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
+use podnest_integrations::network::{Reach, allow_this_machine};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
@@ -157,7 +161,12 @@ impl Bench {
             source: source.to_owned(),
             root_dir: String::new(),
             method,
+            args: BTreeMap::new(),
             env: BTreeMap::new(),
+            facts: BTreeMap::new(),
+            no_cache: false,
+            login: None,
+            bases: vec![],
             image,
             memory_mb: 2048,
         }
@@ -232,12 +241,20 @@ impl Site {
         self.answer().await.unwrap_or_else(|error| panic!("{error}"))
     }
 
+    /// Like a real deploy, it goes on asking while the server says 5xx: nginx can be up before PHP.
     async fn answer(&self) -> Result<String, String> {
+        let mut last = None;
         for _ in 0..100 {
             if let Ok(answer) = self.get("/").await {
-                return Ok(answer);
+                if !answer.split(' ').nth(1).is_some_and(|status| status.starts_with('5')) {
+                    return Ok(answer);
+                }
+                last = Some(answer);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if let Some(answer) = last {
+            return Ok(answer);
         }
         let log = docker(&["logs", &self.id]);
         Err(format!(
@@ -300,7 +317,8 @@ fn builds_a_dockerfile() {
 fn builds_an_app_in_a_folder_of_the_repository() {
     run(async {
         let bench = Bench::shared();
-        let mut request = bench.request(&app(""), Method::Dockerfile { path: "Dockerfile".into() });
+        let mut request =
+            bench.request(&app(""), Method::Dockerfile { path: "Dockerfile".into(), stage: None });
         request.root_dir = "/dockerfile/".into();
         bench.build_ok(&request).await;
     });
@@ -329,7 +347,8 @@ fn builds_an_uploaded_folder() {
 fn builds_a_static_site() {
     run(async {
         let bench = Bench::shared();
-        let request = bench.request(&app(""), Method::Static { dir: "static".into() });
+        let files = |single_page| Method::Static { dir: "static".into(), single_page };
+        let request = bench.request(&app(""), files(false));
         let built = bench.build_ok(&request).await;
         assert_eq!(built.port, Some(8080));
         // Any port works, because the service may set its own.
@@ -340,6 +359,16 @@ fn builds_a_static_site() {
             let answer = site.get(hidden).await.unwrap();
             assert!(answer.starts_with("HTTP/1.0 404"), "{hidden}: {answer}");
         }
+
+        let request = bench.request(&app(""), files(true));
+        bench.build_ok(&request).await;
+        let site = Site::start(&request.image, 9000);
+        assert!(site.wait().await.ends_with("hello\n"));
+        for (page, text) in [("/about", "about\n"), ("/users/7", "hello\n")] {
+            let answer = site.get(page).await.unwrap();
+            assert!(answer.starts_with("HTTP/1.0 200") && answer.ends_with(text), "{answer}");
+        }
+        assert!(site.get("/.env").await.unwrap().starts_with("HTTP/1.0 404"));
     });
 }
 
@@ -402,6 +431,51 @@ fn a_changed_value_is_not_taken_from_the_cache() {
 }
 
 #[test]
+fn a_build_stops_at_the_chosen_stage() {
+    run(async {
+        let bench = Bench::shared();
+        let source = with_dockerfile(
+            "FROM busybox:1.37 AS web\nCMD echo web\nFROM web AS worker\nCMD echo worker\n",
+        );
+        let mut request = bench.request(source.path(), Method::Auto);
+        for (stage, says) in [(Some("web"), "web"), (None, "worker"), (Some("other"), "")] {
+            let stage = stage.map(str::to_owned);
+            request.method = Method::Dockerfile { path: "Dockerfile".into(), stage };
+            match bench.build(&request).await.0 {
+                Ok(_) => assert_eq!(docker_text(&["run", "--rm", &request.image]), says),
+                Err(error) => {
+                    assert!(says.is_empty() && error.to_string().contains("other"), "{error}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_build_without_the_cache_makes_everything_again() {
+    run(async {
+        let bench = Bench::shared();
+        let source = with_dockerfile(
+            "FROM busybox:1.37\nRUN cat /proc/sys/kernel/random/uuid >/made\n\
+             RUN --mount=type=cache,target=/kept echo x >>/kept/all && cat /kept/all >/cached\n\
+             CMD cat /made /cached\n",
+        );
+        let mut request = bench.request(source.path(), Method::Auto);
+        let mut made = vec![];
+        for no_cache in [false, false, true, false] {
+            request.no_cache = no_cache;
+            bench.build(&request).await.0.unwrap();
+            made.push(docker_text(&["run", "--rm", &request.image]));
+        }
+        assert_eq!(made[0], made[1]);
+        assert_ne!(made[1], made[2]);
+        // The builds after it do not go back to the old layers.
+        assert_eq!(made[2], made[3]);
+        assert!(made[2].ends_with("\nx"), "{made:?}");
+    });
+}
+
+#[test]
 fn a_change_that_keeps_the_size_is_built() {
     run(async {
         let bench = Bench::shared();
@@ -460,16 +534,20 @@ fn builds_with_a_local_railpack() {
     run(async {
         let program = std::env::var("PODNEST_TEST_RAILPACK").unwrap();
         let mut bench = Bench::new(IDLE);
+        // First, because the container is made for one image of Railpack.
+        let image = "localhost:5000/railpack:test";
+        bench.builder.railpack_image = image.into();
         bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
 
         let _registry = Registry::beside(&bench);
-        let image = "localhost:5000/railpack:test";
         let dir = with_dockerfile(
             "FROM node:22-slim\nCOPY railpack /railpack\nENTRYPOINT [\"/railpack\", \"frontend\"]\n",
         );
         fs::copy(program, dir.path().join("railpack")).unwrap();
         push(&bench, dir.path(), image);
-        bench.builder.railpack_image = image.into();
+        // Docker needs it too: Railpack reads the app's files in a container before the build.
+        docker_ok(&["build", "-q", "-t", image, dir.path().to_str().unwrap()]);
+        bench.images.lock().unwrap().push(image.into());
 
         let mut request = bench.request(&app("own-steps"), Method::Auto);
         request.env = values();
@@ -520,31 +598,11 @@ fn push(bench: &Bench, folder: &Path, image: &str) {
 }
 
 /// A builder of its own that can build `apps` with Railpack.
-///
-/// With `SSL_CERT_FILE`, as on a machine whose network has its own certificate, the steps of a
-/// build need that certificate as well, and Podnest cannot give it to them. So the test puts it
-/// into the images that Railpack builds on, and BuildKit gets those from a registry of the test.
 async fn railpack_bench(apps: &[PathBuf]) -> (Bench, Option<Registry>) {
-    let bench = Bench::new(Duration::from_secs(60 * 60));
-    let Some(certificates) = std::env::var_os("SSL_CERT_FILE").filter(|path| !path.is_empty())
-    else {
-        return (bench, None);
+    let Some((bench, registry)) = bench_with_certificates().await else {
+        return (Bench::new(Duration::from_secs(60 * 60)), None);
     };
-    bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
-    let config = tempfile::NamedTempFile::new().unwrap();
-    fs::write(
-        config.path(),
-        "[registry.\"ghcr.io\"]\nmirrors = [\"localhost:5000\"]\n\
-         [registry.\"docker.io\"]\nmirrors = [\"localhost:5000\"]\n\
-         [registry.\"localhost:5000\"]\nhttp = true\n",
-    )
-    .unwrap();
-    let to = format!("{}:/etc/buildkit/buildkitd.toml", bench.name);
-    docker_ok(&["cp", config.path().to_str().unwrap(), &to]);
-    docker_ok(&["restart", &bench.name]);
-    docker_ok(&["exec", &bench.name, "buildctl", "--wait", "debug", "workers"]);
-    let registry = Registry::beside(&bench);
-
+    let certificates = std::env::var("SSL_CERT_FILE").unwrap();
     let mut images = BTreeSet::new();
     for app in apps {
         let plan = docker_text(&[
@@ -554,7 +612,7 @@ async fn railpack_bench(apps: &[PathBuf]) -> (Bench, Option<Registry>) {
             "-v",
             &format!("{}:/app:ro", app.display()),
             "-v",
-            &format!("{}:/etc/ssl/certs/ca-certificates.crt:ro", certificates.display()),
+            &format!("{certificates}:/etc/ssl/certs/ca-certificates.crt:ro"),
             &bench.builder.railpack_image,
             "plan",
             "/app",
@@ -562,23 +620,50 @@ async fn railpack_bench(apps: &[PathBuf]) -> (Bench, Option<Registry>) {
         find_images(&serde_json::from_str(&plan).unwrap(), &mut images);
     }
     for image in images {
-        let dir = with_dockerfile(&format!(
-            "FROM {image}\n\
-             COPY own.crt /etc/ssl/certs/ca-certificates.crt\n\
-             COPY own.crt /usr/local/share/ca-certificates/own.crt\n\
-             COPY npmrc /root/.npmrc\n"
-        ));
-        fs::copy(&certificates, dir.path().join("own.crt")).unwrap();
-        // Node brings its own list of certificates and does not look at the system's.
-        fs::write(dir.path().join("npmrc"), "cafile=/etc/ssl/certs/ca-certificates.crt\n").unwrap();
         let path = match image.strip_prefix("ghcr.io/") {
             Some(path) => path.to_owned(),
-            None if image.contains('/') => image,
+            None if image.contains('/') => image.clone(),
             None => format!("library/{image}"),
         };
-        push(&bench, dir.path(), &format!("localhost:5000/{path}"));
+        push_with_certificates(&bench, &image, &format!("localhost:5000/{path}"));
     }
     (bench, Some(registry))
+}
+
+/// With `SSL_CERT_FILE`, as on a machine whose network has its own certificate, the steps of a
+/// build need that certificate as well, and Podnest cannot give it to them. So the test puts it
+/// into the images that builds start from, and BuildKit gets those from a registry of the test.
+/// Nothing without `SSL_CERT_FILE`.
+async fn bench_with_certificates() -> Option<(Bench, Registry)> {
+    std::env::var_os("SSL_CERT_FILE").filter(|path| !path.is_empty())?;
+    let bench = Bench::new(Duration::from_secs(60 * 60));
+    bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
+    let own = docker_text(&["exec", &bench.name, "cat", "/etc/buildkit/buildkitd.toml"]);
+    let mirrors = "[registry.\"ghcr.io\"]\nmirrors = [\"localhost:5000\"]\n\
+         [registry.\"docker.io\"]\nmirrors = [\"localhost:5000\"]\n\
+         [registry.\"localhost:5000\"]\nhttp = true\n";
+    let config = tempfile::NamedTempFile::new().unwrap();
+    fs::write(config.path(), format!("{own}\n{mirrors}")).unwrap();
+    let to = format!("{}:/etc/buildkit/buildkitd.toml", bench.name);
+    docker_ok(&["cp", config.path().to_str().unwrap(), &to]);
+    docker_ok(&["restart", &bench.name]);
+    docker_ok(&["exec", &bench.name, "buildctl", "--wait", "debug", "workers"]);
+    let registry = Registry::beside(&bench);
+    Some((bench, registry))
+}
+
+/// Pushes a copy of `image` that trusts the certificates in `SSL_CERT_FILE`.
+fn push_with_certificates(bench: &Bench, image: &str, to: &str) {
+    let dir = with_dockerfile(&format!(
+        "FROM {image}\n\
+         COPY own.crt /etc/ssl/certs/ca-certificates.crt\n\
+         COPY own.crt /usr/local/share/ca-certificates/own.crt\n\
+         COPY npmrc /root/.npmrc\n"
+    ));
+    fs::copy(std::env::var("SSL_CERT_FILE").unwrap(), dir.path().join("own.crt")).unwrap();
+    // Node brings its own list of certificates and does not look at the system's.
+    fs::write(dir.path().join("npmrc"), "cafile=/etc/ssl/certs/ca-certificates.crt\n").unwrap();
+    push(bench, dir.path(), to);
 }
 
 /// Every `"image"` in one of Railpack's plans.
@@ -645,6 +730,267 @@ fn builds_the_sample_apps_without_a_dockerfile() {
             .collect();
         assert!(failed.is_empty(), "{} failed\n{}", failed.len(), failed.join("\n"));
     });
+}
+
+/// A stand-in for a builder of Heroku or Paketo: the same files at the same places, but small.
+const DETECTOR: &str =
+    "#!/bin/sh\n[ -e /workspace/index.html ] || { echo 'nothing fits'; exit 20; }\n";
+const LIFECYCLE: &str = r#"#!/bin/sh
+set -eu
+pack=/layers/fake_pack
+echo "the word is $(cat /platform/env/WORD)"
+[ "$(id -u)" = 1000 ] || exit 1
+if [ -e $pack/tool/bin/tool ]; then
+    grep -q launch $pack/tool.toml && { echo 'types were kept'; exit 1; }
+    grep -q 'version = "1"' $pack/tool.toml || { echo 'metadata was lost'; exit 1; }
+    echo "found the tool of the last build"
+fi
+[ ! -e $pack/downloads ] || echo "found the downloads of the last build"
+[ ! -e $pack/once ] || { echo 'once came back'; exit 1; }
+mkdir -p $pack/tool/bin $pack/downloads $pack/once /layers/config
+printf '#!/bin/sh\nexec httpd -f -p "$PORT" -h /workspace\n' > $pack/tool/bin/tool
+chmod +x $pack/tool/bin/tool
+# Go's modules look like this.
+touch $pack/downloads/file; chmod 555 $pack/downloads
+printf '[types]\nlaunch = true\nbuild = true\ncache = true\n\n[metadata]\nversion = "1"\n' > $pack/tool.toml
+printf '[metadata]\nlaunch = true\n\n[types]\nlaunch = false\ncache = true\n' > $pack/downloads.toml
+printf 'types = { launch = true, cache = false }\n' > $pack/once.toml
+printf '[metadata]\nwords = 1\n' > $pack/store.toml
+printf 'buildpack-default-process-type = "site"\n\n[[processes]]\n  type = "help"\n[[processes]]\n  type = "site"\n' > /layers/config/metadata.toml
+"#;
+const LAUNCHER: &str = r#"#!/bin/sh
+export PATH="/layers/fake_pack/tool/bin:$PATH" SAYS='a "word" for $5 \ more'
+case "$0" in
+    */process/site) exec tool ;;
+    */lifecycle/launcher) shift; exec "$@" ;;
+    *) exit 1 ;;
+esac
+"#;
+
+#[test]
+fn builds_with_buildpacks() {
+    run(async {
+        let mut bench = Bench::new(IDLE);
+        bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
+        let _registry = Registry::beside(&bench);
+        let dir = with_dockerfile(
+            "FROM busybox:1.37\nCOPY cnb /cnb/lifecycle/\n\
+             RUN chmod +x /cnb/lifecycle/* && adduser -D -u 1000 cnb && \
+             mkdir -p /layers /workspace && chown 1000:1000 /layers /workspace\n\
+             ENV CNB_USER_ID=1000 CNB_GROUP_ID=1000\nUSER 1000:1000\n",
+        );
+        fs::create_dir(dir.path().join("cnb")).unwrap();
+        for (name, text) in [("detector", DETECTOR), ("builder", LIFECYCLE), ("launcher", LAUNCHER)]
+        {
+            fs::write(dir.path().join("cnb").join(name), text).unwrap();
+        }
+        push(&bench, dir.path(), "localhost:5000/builder:1");
+        let run_image = with_dockerfile("FROM busybox:1.37\nUSER 1001:1000\n");
+        push(&bench, run_image.path(), "localhost:5000/run:1");
+        bench.builder.heroku.build = "localhost:5000/builder:1".into();
+        bench.builder.heroku.run = "localhost:5000/run:1".into();
+
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("index.html"), "one").unwrap();
+        let mut request = bench.request(source.path(), Method::Heroku);
+        request.env.insert("WORD".into(), Secret::from("hunter2-hunter2"));
+        let (built, log) = bench.build(&request).await;
+        built.unwrap_or_else(|error| panic!("{error}\n{}", text(&log)));
+        // Once, although BuildKit is asked twice.
+        assert_eq!(text(&log).matches("the word is ***").count(), 1, "{}", text(&log));
+        assert!(!text(&log).contains("of the last build"), "{}", text(&log));
+        assert!(Site::start(&request.image, 8080).wait().await.ends_with("one"));
+
+        // A command of the user or a scheduled job runs without the launcher.
+        let shell = |script: &str| {
+            docker_text(&["run", "--rm", "--entrypoint=/bin/sh", &request.image, "-c", script])
+        };
+        assert_eq!(shell("command -v tool"), "/layers/fake_pack/tool/bin/tool");
+        assert_eq!(shell("echo \"$SAYS\""), "a \"word\" for $5 \\ more");
+        assert_eq!(shell("id -u"), "1001");
+        assert_eq!(shell("ls /layers/fake_pack | grep -v toml"), "once\ntool");
+        assert!(!image_holds(&request.image, "hunter2-hunter2"));
+
+        // The next build starts with what the buildpacks wanted to keep, and sees new code and values.
+        fs::write(source.path().join("index.html"), "two").unwrap();
+        request.env.insert("WORD".into(), Secret::from("another-word"));
+        let (built, log) = bench.build(&request).await;
+        built.unwrap_or_else(|error| panic!("{error}\n{}", text(&log)));
+        assert!(text(&log).contains("found the tool of the last build"), "{}", text(&log));
+        assert!(text(&log).contains("found the downloads of the last build"), "{}", text(&log));
+        assert!(Site::start(&request.image, 8080).wait().await.ends_with("two"));
+
+        // Another app starts with nothing of it.
+        let mut other = bench.request(source.path(), Method::Heroku);
+        other.env.insert("WORD".into(), Secret::from("another-word"));
+        let (built, log) = bench.build(&other).await;
+        built.unwrap();
+        assert!(!text(&log).contains("of the last build"), "{}", text(&log));
+
+        let empty = tempfile::tempdir().unwrap();
+        let (built, log) = bench.build(&bench.request(empty.path(), Method::Heroku)).await;
+        assert!(message(built).contains("No Heroku buildpack fits"), "{}", text(&log));
+        assert!(text(&log).contains("nothing fits"), "{}", text(&log));
+    });
+}
+
+/// Whether the text is anywhere in the image, looked for in unpacked layers.
+fn image_holds(image: &str, wanted: &str) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let find = "docker save \"$1\" | tar -x -C \"$2\" && cd \"$2\" && find . -type f | \
+                while read -r file; do gzip -dc \"$file\" 2>/dev/null || cat \"$file\"; done | \
+                grep -a -c -F \"$3\"";
+    let folder = dir.path().to_str().unwrap();
+    let out = Command::new("sh").args(["-c", find, "sh", image, folder, wanted]).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim() != "0"
+}
+
+/// What buildpacks want in an app and the samples do not have, because Railpack works without.
+fn prepare(name: &str, method: &Method, app: &Path, env: &mut BTreeMap<String, Secret>) {
+    let write = |file: &str, text: &str| fs::write(app.join(file), text).unwrap();
+    match (name, method) {
+        // Its last version is from 2025 and has no newer Go.
+        ("go", Method::Nixpacks) => write("go.mod", "module podnest-sample-go\n\ngo 1.23\n"),
+        (_, Method::Nixpacks) => {}
+        // It takes only names that look like an address.
+        ("go", Method::Heroku) => write("go.mod", "module example.com/hello\n\ngo 1.26\n"),
+        ("python", _) => {
+            write("requirements.txt", "");
+            write("Procfile", "web: python main.py\n");
+        }
+        ("php", _) => {
+            let lock = r#"{"content-hash": "", "packages": [], "packages-dev": [], "aliases": [],
+                "minimum-stability": "stable", "stability-flags": {}, "prefer-stable": false,
+                "prefer-lowest": false, "platform": {"php": "^8.3"}, "platform-dev": {},
+                "plugin-api-version": "2.6.0"}"#;
+            write("composer.lock", lock);
+            env.insert("BP_PHP_WEB_DIR".into(), Secret::from("."));
+        }
+        _ => {}
+    }
+}
+
+/// Under the names that `deploy::facts` gives them. The app itself says nothing about a website.
+#[test]
+#[ignore = "downloads several GB from ghcr.io and cache.nixos.org"]
+fn a_website_is_built_with_the_commands_and_the_folder_of_the_settings() {
+    run(async {
+        let app = tempfile::tempdir().unwrap();
+        fs::write(app.path().join("package.json"), r#"{ "name": "a" }"#).unwrap();
+        let build = |request: &mut BuildRequest, names: [&str; 3]| {
+            let values = [
+                "echo from >word",
+                "mkdir out && cat word >out/index.html && ls -a >>out/index.html",
+                "out",
+            ];
+            for (name, value) in names.into_iter().zip(values) {
+                request.env.insert(name.into(), value.into());
+                request.facts.insert(name.into(), value.into());
+            }
+            request.env.insert("PODNEST_COMMIT".into(), "1234567".into());
+            request.facts.insert("PODNEST_COMMIT".into(), "1234567".into());
+        };
+        let (railpack, _registry) = railpack_bench(&[app.path().to_owned()]).await;
+        let (nixpacks, _other) = buildpacks_bench().await;
+        for (bench, method, start) in
+            [(&railpack, Method::Railpack, "RAILPACK"), (&nixpacks, Method::Nixpacks, "NIXPACKS")]
+        {
+            let folder = match start {
+                "RAILPACK" => "RAILPACK_SPA_OUTPUT_DIR",
+                _ => "PODNEST_OUTPUT_DIR",
+            };
+            let names =
+                [format!("{start}_INSTALL_CMD"), format!("{start}_BUILD_CMD"), folder.into()];
+            let mut request = bench.request(app.path(), method);
+            build(&mut request, names.each_ref().map(String::as_str));
+            let (built, log) = bench.build(&request).await;
+            built.unwrap_or_else(|error| panic!("{start}: {error}\n{}", text(&log)));
+            let site = Site::start(&request.image, 4321);
+            let page = site.answer().await.unwrap();
+            assert!(page.contains("from") && page.contains("package.json"), "{start}: {page}");
+            let other = site.get("/about/us").await.unwrap();
+            assert!(other.contains("package.json"), "{start}: {other}");
+        }
+    });
+}
+
+/// None of them builds the sample `vite`, because it names no command that starts it. Paketo keeps
+/// `node_modules` outside of the app, where Next.js does not find itself.
+/// `PODNEST_TEST_SAMPLES="go node"` builds only some. Behind a network with its own certificates,
+/// Heroku's Go, PHP and Python do not work, because their downloads trust only the public ones.
+async fn builds_samples(method: fn() -> Method, names: &[&str]) {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+    let some = std::env::var("PODNEST_TEST_SAMPLES").ok();
+    let wanted = |name: &&&str| some.as_ref().is_none_or(|all| all.split(' ').any(|n| n == **name));
+    let names: Vec<_> = names.iter().filter(wanted).collect();
+    assert!(!names.is_empty(), "no such sample app");
+    let (bench, _registry) = buildpacks_bench().await;
+    let mut failed = vec![];
+    for name in names {
+        let copy = tempfile::tempdir().unwrap();
+        let from = format!("{}/.", samples.join(name).display());
+        let done = Command::new("cp").args(["-r", &from]).arg(copy.path()).status().unwrap();
+        assert!(done.success());
+        let mut request = bench.request(copy.path(), method());
+        prepare(name, &request.method, copy.path(), &mut request.env);
+        request.memory_mb = 4096;
+        request.env.insert("KEY".into(), Secret::from("hunter2-hunter2"));
+        if std::env::var_os("SSL_CERT_FILE").is_some_and(|path| !path.is_empty()) {
+            for name in ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "PIP_CERT", "CURL_CA_BUNDLE"] {
+                let path = Secret::from("/etc/ssl/certs/ca-certificates.crt");
+                request.env.insert(name.into(), path);
+            }
+        }
+        let (built, log) = bench.build(&request).await;
+        let answer = match built {
+            Ok(_) => Site::start(&request.image, 4321).answer().await,
+            Err(error) => Err(error.public_message()),
+        };
+        match answer {
+            Ok(page) if page.contains("Hello from Podnest") => {
+                assert!(!image_holds(&request.image, "hunter2-hunter2"), "{name}");
+            }
+            Ok(page) => failed.push(format!("== {name}\n{page}")),
+            Err(error) => failed.push(format!("== {name}\n{error}\n{}", text(&log))),
+        }
+    }
+    assert!(failed.is_empty(), "{} failed\n{}", failed.len(), failed.join("\n"));
+}
+
+#[test]
+#[ignore = "downloads several GB from ghcr.io and cache.nixos.org"]
+fn builds_the_sample_apps_with_nixpacks() {
+    run(builds_samples(|| Method::Nixpacks, &["go", "nextjs", "node", "php", "python"]));
+}
+
+#[test]
+#[ignore = "downloads 1 GB from Docker Hub"]
+fn builds_the_sample_apps_with_heroku_buildpacks() {
+    run(builds_samples(|| Method::Heroku, &["go", "nextjs", "node", "php", "python"]));
+}
+
+#[test]
+#[ignore = "downloads 2 GB from Docker Hub"]
+fn builds_the_sample_apps_with_paketo_buildpacks() {
+    run(builds_samples(|| Method::Paketo, &["go", "node", "php", "python"]));
+}
+
+/// Without a certificate of the network, the images are used as they are.
+async fn buildpacks_bench() -> (Bench, Option<Registry>) {
+    let base = "ghcr.io/railwayapp/nixpacks:ubuntu-1745885067";
+    let Some((mut bench, registry)) = bench_with_certificates().await else {
+        return (Bench::new(Duration::from_secs(60 * 60)), None);
+    };
+    push_with_certificates(&bench, base, "localhost:5000/railwayapp/nixpacks:ubuntu-1745885067");
+    for (from, to) in [
+        (bench.builder.heroku.build.clone(), "localhost:5000/heroku:build"),
+        (bench.builder.paketo.build.clone(), "localhost:5000/paketo:build"),
+    ] {
+        push_with_certificates(&bench, &from, to);
+    }
+    bench.builder.heroku.build = "localhost:5000/heroku:build".into();
+    bench.builder.paketo.build = "localhost:5000/paketo:build".into();
+    (bench, Some(registry))
 }
 
 #[test]
@@ -772,6 +1118,121 @@ fn a_build_left_over_from_a_crash_is_stopped() {
     });
 }
 
+/// An older Podnest made it on Docker's own network, where the firewall does not hold.
+#[test]
+fn the_builder_moves_to_its_own_network() {
+    run(async {
+        let bench = Bench::new(IDLE);
+        let network = || {
+            let format = "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}";
+            docker_text(&["inspect", "-f", format, &bench.name])
+        };
+        let request = bench.request(&app("dockerfile"), Method::Auto);
+        bench.build_ok(&request).await;
+        assert_eq!(network(), "podnest-builds");
+        let image = docker_text(&["inspect", "-f", "{{.Config.Image}}", &bench.name]);
+        docker_ok(&["rm", "-f", &bench.name]);
+        docker_ok(&["create", "--name", &bench.name, &image]);
+        let next = Builder::new(&bench.name, IDLE).unwrap();
+        let (log, _lines) = mpsc::channel(1000);
+        let host = TestHost { free_bytes: 50 * GB };
+        next.build(&host, &request, log, CancellationToken::new()).await.unwrap();
+        assert_eq!(network(), "podnest-builds");
+    });
+}
+
+#[test]
+fn a_build_that_tries_a_private_address_is_explained() {
+    run(async {
+        let bench = Bench::shared();
+        for line in [
+            "echo 'connect ETIMEDOUT 10.0.0.5:4873' >&2; exit 1",
+            "echo 'wget: download timed out' >&2; false http://10.0.0.5/",
+        ] {
+            let source = with_dockerfile(&format!("FROM busybox:1.37\nRUN {line}\n"));
+            let (built, _) = bench.build(&bench.request(source.path(), Method::Auto)).await;
+            let message = message(built);
+            assert!(message.contains("10.0.0.5") && message.contains("private"), "{message}");
+        }
+    });
+}
+
+/// As if `engine` stopped between making the container and writing its settings.
+#[test]
+fn a_builder_without_its_settings_gets_them() {
+    run(async {
+        let bench = Bench::new(IDLE);
+        bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
+        let get = |what: &str| docker_text(&["inspect", "-f", what, &bench.name]);
+        let image = get("{{.Config.Image}}");
+        let settings = get(r#"{{index .Config.Labels "dev.podnest.settings"}}"#);
+        docker_ok(&["rm", "-f", &bench.name]);
+        // The text that Docker prints has lost the last line break of the label.
+        let label = format!("dev.podnest.settings={settings}\n");
+        let network = "--network=podnest-builds";
+        docker_ok(&[
+            "create",
+            "--name",
+            &bench.name,
+            "--privileged",
+            network,
+            "--label",
+            &label,
+            &image,
+        ]);
+        let made = get("{{.Id}}");
+
+        let next = Builder::new(&bench.name, IDLE).unwrap();
+        let source = with_dockerfile("# syntax=busybox:1.37\nFROM busybox:1.37\n");
+        let (log, _lines) = mpsc::channel(1000);
+        let host = TestHost { free_bytes: 50 * GB };
+        let request = bench.request(source.path(), Method::Auto);
+        let built = next.build(&host, &request, log, CancellationToken::new()).await;
+        let message = message(built);
+        assert!(message.contains("# syntax"), "{message}");
+        assert_eq!(get("{{.Id}}"), made, "this test needs the container it made");
+    });
+}
+
+/// A reader decides by itself which cache folders a step gets.
+#[test]
+fn only_the_official_reader_reads_a_dockerfile() {
+    run(async {
+        let bench = Bench::shared();
+        let with = async |syntax: &str| {
+            let source = with_dockerfile(&format!("# syntax={syntax}\nFROM busybox:1.37\n"));
+            bench.build(&bench.request(source.path(), Method::Auto)).await.0
+        };
+        with("docker/dockerfile:1").await.unwrap();
+        for other in ["busybox:1.37", "docker/dockerfile-upstream", "ghcr.io/docker/dockerfile"] {
+            let message = message(with(other).await);
+            assert!(message.contains("# syntax"), "{other}: {message}");
+        }
+    });
+}
+
+#[test]
+fn an_app_cannot_name_the_cache_folder_of_another() {
+    run(async {
+        let bench = Bench::shared();
+        let mount = |id: &str, run: &str| {
+            let line = format!("RUN --mount=type=cache,id={id},target=/cache {run}");
+            with_dockerfile(&format!("FROM busybox:1.37\n{line}\n"))
+        };
+        let first = mount("npm", "echo secret > /cache/file");
+        let first = bench.request(first.path(), Method::Auto);
+        bench.build_ok(&first).await;
+        let app = first.image.split(':').next().unwrap();
+        // Were its name easy to guess, any reader that Podnest lets in by mistake could use it.
+        let folders = docker_text(&["exec", &bench.name, "buildctl", "du", "--verbose"]);
+        assert!(folders.contains("exec.cachemount") && !folders.contains(app), "{folders}");
+        for id in ["npm".to_owned(), format!("{app}/npm"), format!("../{app}/npm")] {
+            let other = mount(&id, "test ! -e /cache/file");
+            bench.build_ok(&bench.request(other.path(), Method::Auto)).await;
+        }
+    });
+}
+
 #[test]
 fn a_full_disk_stops_builds() {
     run(async {
@@ -799,10 +1260,14 @@ fn what_cannot_be_built_is_refused_before_it_starts() {
         let outside = "outside the repository";
         assert!(ask(|r| r.root_dir = "../..".into()).await.contains(outside));
         assert!(ask(|r| r.root_dir = "out".into()).await.contains(outside));
-        assert!(ask(|r| r.method = Method::Static { dir: "out".into() }).await.contains(outside));
+        assert!(
+            ask(|r| r.method = Method::Static { dir: "out".into(), single_page: false })
+                .await
+                .contains(outside)
+        );
         assert!(ask(|r| r.root_dir = "shop".into()).await.contains("\"shop\""));
         let missing = |r: &mut BuildRequest| {
-            r.method = Method::Dockerfile { path: "deploy/Dockerfile".into() }
+            r.method = Method::Dockerfile { path: "deploy/Dockerfile".into(), stage: None }
         };
         assert!(ask(missing).await.contains("\"deploy/Dockerfile\""));
         let bad_name = |r: &mut BuildRequest| {
@@ -820,54 +1285,113 @@ struct GitServer {
     address: String,
     first: String,
     latest: String,
+    /// The folder that the server's `repo.git` is made from.
+    work: PathBuf,
+    connections: Arc<AtomicUsize>,
+    signed_in: Arc<Mutex<Vec<String>>>,
 }
 
 const TOKEN: &str = "ghs_hunter2";
 
 impl GitServer {
     async fn start() -> Self {
+        allow_this_machine();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
         let dir = tempfile::tempdir().unwrap();
         let work = dir.path().join("work");
         fs::create_dir(&work).unwrap();
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-                .args(args)
-                .current_dir(&work)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8(out.stdout).unwrap().trim().to_owned()
-        };
+        let git = |args: &[&str]| git_in(&work, args);
         git(&["init", "-q"]);
         let mut commits = vec![];
         for version in ["one", "two"] {
             fs::write(work.join("version"), version).unwrap();
             git(&["add", "."]);
-            git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", version]);
+            git(&["commit", "-q", "-m", version]);
             commits.push(git(&["rev-parse", "HEAD"]));
         }
-        git(&["clone", "-q", "--bare", ".", "../repo.git"]);
+        for name in ["repo", "public", "lib", "lib-secret", "secret"] {
+            let name = &format!("../{name}.git");
+            git(&["clone", "-q", "--bare", ".", name]);
+        }
 
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let signed_in = Arc::new(Mutex::new(Vec::new()));
+        let (count, seen) = (connections.clone(), signed_in.clone());
         let root = dir.path().to_owned();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(answer_git(stream, root.clone()));
+                count.fetch_add(1, Ordering::Relaxed);
+                tokio::spawn(answer_git(stream, root.clone(), seen.clone()));
             }
         });
         let latest = commits.pop().unwrap();
-        Self { _dir: dir, address, first: commits.pop().unwrap(), latest }
+        let first = commits.pop().unwrap();
+        Self { _dir: dir, address, first, latest, work, connections, signed_in }
+    }
+
+    /// A new commit that has the first one as a submodule at this address.
+    fn with_submodule(&self, url: &str) -> String {
+        let text = format!("[submodule \"sub\"]\n\tpath = sub\n\turl = {url}\n");
+        fs::write(self.work.join(".gitmodules"), text).unwrap();
+        let link = format!("160000,{},sub", self.first);
+        git_in(&self.work, &["add", "."]);
+        git_in(&self.work, &["update-index", "--add", "--cacheinfo", &link]);
+        git_in(&self.work, &["commit", "-q", "-m", "submodule"]);
+        git_in(&self.work, &["push", "-q", "-f", "../repo.git", "HEAD:refs/heads/submodule"]);
+        git_in(&self.work, &["rev-parse", "HEAD"])
+    }
+
+    /// A new commit in the repository `to`, with these submodules: path, address and commit.
+    fn with_submodules(&self, to: &str, modules: &[(&str, &str, &str)]) -> String {
+        git_in(&self.work, &["read-tree", &self.first]);
+        let mut text = String::new();
+        for (path, url, commit) in modules {
+            text += &format!("[submodule \"{path}\"]\n\tpath = {path}\n\turl = {url}\n");
+            let link = format!("160000,{commit},{path}");
+            git_in(&self.work, &["update-index", "--add", "--cacheinfo", &link]);
+        }
+        fs::write(self.work.join(".gitmodules"), text).unwrap();
+        git_in(&self.work, &["add", ".gitmodules"]);
+        git_in(&self.work, &["commit", "-q", "--allow-empty", "-m", "submodules"]);
+        let to = format!("../{to}.git");
+        git_in(&self.work, &["push", "-q", "-f", &to, "HEAD:refs/heads/submodules"]);
+        git_in(&self.work, &["rev-parse", "HEAD"])
     }
 
     fn url(&self, token: &str) -> Secret {
-        format!("http://x-access-token:{token}@{}/repo.git", self.address).into()
+        self.url_of("repo", token)
+    }
+
+    fn url_of(&self, name: &str, token: &str) -> Secret {
+        format!("http://x-access-token:{token}@{}/{name}.git", self.address).into()
+    }
+
+    /// The repositories that were asked for with a sign-in since the last call.
+    fn signed_in(&self) -> BTreeSet<String> {
+        std::mem::take(&mut *self.signed_in.lock().unwrap()).into_iter().collect()
     }
 }
 
+fn git_in(folder: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+        .args(args)
+        // Some machines have Git LFS here, which adds hooks of its own.
+        .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")])
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
 /// One request, handed to the program that Git itself ships for this.
-async fn answer_git(stream: TcpStream, root: PathBuf) -> std::io::Result<()> {
+async fn answer_git(
+    stream: TcpStream,
+    root: PathBuf,
+    signed_in: Arc<Mutex<Vec<String>>>,
+) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
     stream.read_line(&mut line).await?;
@@ -884,8 +1408,24 @@ async fn answer_git(stream: TcpStream, root: PathBuf) -> std::io::Result<()> {
     let mut body = vec![0; header("content-length").parse().unwrap_or(0)];
     stream.read_exact(&mut body).await?;
 
+    if !header("authorization").is_empty() {
+        let name = target.split('/').nth(1).unwrap_or_default();
+        signed_in.lock().unwrap().push(name.to_owned());
+    }
+    if let Some(rest) = target.strip_prefix("/moved.git/") {
+        let answer = format!(
+            "HTTP/1.1 302 Moved\r\nLocation: /secret.git/{rest}\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        );
+        return stream.write_all(answer.as_bytes()).await;
+    }
     let expected = BASE64_STANDARD.encode(format!("x-access-token:{TOKEN}"));
-    if header("authorization") != format!("Basic {expected}") {
+    let allowed = if target.starts_with("/public.git/") {
+        header("authorization").is_empty()
+    } else {
+        header("authorization") == format!("Basic {expected}")
+    };
+    if !allowed {
         return stream
             .write_all(
                 b"HTTP/1.1 401 No\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
@@ -926,7 +1466,7 @@ fn fetches_a_commit_without_keeping_the_token() {
         let server = GitServer::start().await;
         for (commit, version) in [(&server.latest, "two"), (&server.first, "one")] {
             let dir = tempfile::tempdir().unwrap();
-            fetch(&server.url(TOKEN), commit, dir.path()).await.unwrap();
+            fetch(&server.url(TOKEN), commit, dir.path(), Reach::new(true), &[]).await.unwrap();
             assert_eq!(fs::read_to_string(dir.path().join("version")).unwrap(), version);
             // Only the app's files are left, so there is no place for the token.
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -940,7 +1480,8 @@ fn a_missing_commit_says_so() {
         let server = GitServer::start().await;
         let dir = tempfile::tempdir().unwrap();
         let missing = "0123456789012345678901234567890123456789";
-        let (error, all) = refused(fetch(&server.url(TOKEN), missing, dir.path()).await);
+        let (error, all) =
+            refused(fetch(&server.url(TOKEN), missing, dir.path(), Reach::new(true), &[]).await);
         assert!(error.public_message().contains("0123456"), "{all}");
         assert!(!all.contains(TOKEN) && !all.contains(&server.address), "{all}");
     });
@@ -951,7 +1492,9 @@ fn a_refused_token_says_so() {
     run(async {
         let server = GitServer::start().await;
         let dir = tempfile::tempdir().unwrap();
-        let result = fetch(&server.url("ghs_wrong"), &server.latest, dir.path()).await;
+        let result =
+            fetch(&server.url("ghs_wrong"), &server.latest, dir.path(), Reach::new(true), &[])
+                .await;
         let (error, all) = refused(result);
         assert!(error.public_message().contains("access"), "{all}");
         assert!(!all.contains("ghs_wrong"), "{all}");
@@ -963,15 +1506,274 @@ fn only_real_git_addresses_and_commits_are_fetched() {
     run(async {
         let dir = tempfile::tempdir().unwrap();
         let commit = "0123456789012345678901234567890123456789";
-        let addresses =
-            ["/etc", "file:///etc", "ext::sh -c id", "--upload-pack=id", "", "-x@host:repo"];
+        let addresses = [
+            "/etc",
+            "file:///etc",
+            "git://example.com/a.git",
+            "ext::sh -c id",
+            "--upload-pack=id",
+            "",
+            "-x@host:repo",
+        ];
         for address in addresses {
-            let error = fetch(&address.into(), commit, dir.path()).await.unwrap_err();
+            let error = fetch(&Secret::from(address), commit, dir.path(), Reach::new(true), &[])
+                .await
+                .unwrap_err();
             assert_eq!(error.code(), "invalid", "{address}");
         }
         for commit in ["--upload-pack=id", "main", ""] {
-            let url = "https://example.com/a.git".into();
-            assert_eq!(fetch(&url, commit, dir.path()).await.unwrap_err().code(), "invalid");
+            let url = Secret::from("https://example.com/a.git");
+            assert_eq!(
+                fetch(&url, commit, dir.path(), Reach::new(true), &[]).await.unwrap_err().code(),
+                "invalid"
+            );
         }
+    });
+}
+
+/// Answers every request with the same text.
+async fn answer_all(answer: String) -> String {
+    allow_this_machine();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request).await;
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+    address
+}
+
+#[test]
+fn a_typed_address_never_leads_into_the_servers_own_network() {
+    run(async {
+        let server = GitServer::start().await;
+        let port = server.address.rsplit(':').next().unwrap();
+        let refused_for = async |url: &str, first_team: bool, because: &str| {
+            let url = Secret::from(url);
+            let (reach, dir) = (Reach::new(first_team), tempfile::tempdir().unwrap());
+            let commit = &server.latest;
+            for (error, all) in [
+                refused(newest(&url, None, reach).await),
+                refused(is_on(&url, None, commit, reach).await),
+                refused(fetch(&url, commit, dir.path(), reach, &[]).await),
+            ] {
+                assert_eq!(error.code(), "invalid");
+                assert!(error.public_message().contains(because), "{}: {all}", url.expose());
+            }
+        };
+        for url in [
+            format!("http://0.0.0.0:{port}/repo.git"),
+            format!("http://[::]:{port}/repo.git"),
+            "https://169.254.169.254/latest".into(),
+            "ssh://git@169.254.169.254/a.git".into(),
+            "git@0.0.0.0:a/b.git".into(),
+        ] {
+            refused_for(&url, true, "leads to this server itself").await;
+        }
+        for url in ["http://10.0.0.5/a.git", "https://192.168.1.1/a.git", "git@10.0.0.5:a/b.git"] {
+            refused_for(url, false, "private network").await;
+        }
+        assert_eq!(server.connections.load(Ordering::Relaxed), 0);
+    });
+}
+
+#[test]
+fn a_redirect_is_followed_only_where_the_address_itself_may_lead() {
+    run(async {
+        let server = GitServer::start().await;
+        let port = server.address.rsplit(':').next().unwrap();
+        let redirect = async |host: &str| {
+            let to = format!("http://{host}:{port}/repo.git/info/refs?service=git-upload-pack");
+            let answer = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            );
+            let url = Secret::from(format!("http://{}/repo.git", answer_all(answer).await));
+            refused(newest(&url, None, Reach::new(true)).await).1
+        };
+        let all = redirect("0.0.0.0").await;
+        assert!(all.contains("leads to this server itself"), "{all}");
+        assert_eq!(server.connections.load(Ordering::Relaxed), 0);
+        // The server asks for its password, so Git did get there.
+        redirect("127.0.0.1").await;
+        assert_ne!(server.connections.load(Ordering::Relaxed), 0);
+    });
+}
+
+/// Whoever writes the commit chooses the address, so Podnest's own access is not for it.
+#[test]
+fn only_a_public_submodule_is_fetched() {
+    run(async {
+        let server = GitServer::start().await;
+        let (address, port) = (&server.address, server.address.rsplit(':').next().unwrap());
+        let get = async |url: String| {
+            let (commit, dir) = (server.with_submodule(&url), tempfile::tempdir().unwrap());
+            let got = fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true), &[]).await;
+            (got, dir)
+        };
+        // This server answers only without a token here.
+        let (got, dir) = get(format!("http://{address}/public.git")).await;
+        got.unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("sub/version")).unwrap(), "one");
+
+        for (url, because) in [
+            (format!("http://{address}/repo.git"), "Git says"),
+            (format!("ssh://git@{address}/public.git"), "Git says"),
+            // It also leads to this machine, but the tests' switch allows only 127.0.0.1.
+            (format!("http://0.0.0.0:{port}/public.git"), "on this server"),
+            // Even for the first team, because a stranger's pull request could ask for it.
+            ("http://10.0.0.5/public.git".into(), "in a private network"),
+        ] {
+            let (_, all) = refused(get(url.clone()).await.0);
+            assert!(all.contains("must be public") && all.contains(because), "{url}: {all}");
+            assert!(!all.contains(TOKEN), "{url}: {all}");
+        }
+    });
+}
+
+/// A person names the repositories. The code only says which of them it wants.
+#[test]
+fn a_named_private_submodule_is_fetched_however_its_address_is_written() {
+    run(async {
+        let server = GitServer::start().await;
+        let (address, first) = (&server.address, &*server.first);
+        let named = [server.url_of("lib", TOKEN)];
+        for url in [
+            format!("http://{address}/lib.git"),
+            format!("http://{address}/lib/"),
+            format!("http://someone@{address}/LIB.git"),
+            "../lib.git".into(),
+            "git@127.0.0.1:lib.git".into(),
+            "ssh://git@127.0.0.1:2222/lib.git".into(),
+        ] {
+            let modules = [("libs/a", &*url, first), ("public", "../public.git", first)];
+            let commit = server.with_submodules("repo", &modules);
+            let dir = tempfile::tempdir().unwrap();
+            let got =
+                fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true), &named).await;
+            got.unwrap_or_else(|error| panic!("{url}: {error}"));
+            for path in ["libs/a", "public"] {
+                let version = fs::read_to_string(dir.path().join(path).join("version")).unwrap();
+                assert_eq!(version, "one", "{url}: {path}");
+            }
+            // It would hold the address and the history.
+            assert!(!dir.path().join("libs/a/.git").exists(), "{url}");
+            assert_eq!(server.signed_in(), set(&["repo.git", "lib.git"]), "{url}");
+        }
+    });
+}
+
+#[test]
+fn a_private_submodule_that_nobody_named_never_gets_the_sign_in() {
+    run(async {
+        let server = GitServer::start().await;
+        let (address, first) = (&server.address, &*server.first);
+        let get = async |modules: &[(&str, &str, &str)], names: &[&str]| {
+            let commit = server.with_submodules("repo", modules);
+            let named: Vec<_> = names.iter().map(|name| server.url_of(name, TOKEN)).collect();
+            let dir = tempfile::tempdir().unwrap();
+            let got =
+                fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true), &named).await;
+            (got, dir)
+        };
+        for url in [
+            format!("http://{address}/secret.git"),
+            format!("http://{address}/lib-secret.git"),
+            format!("http://{address}/lib.git/../secret.git"),
+            format!("http://{address}/lib.git/%2e%2e/secret.git"),
+            format!("http://{address}/secret.git?/lib.git"),
+            format!("http://{address}/secret.git#/lib.git"),
+            "git@127.0.0.1:secret.git".into(),
+        ] {
+            let modules = [("lib", "../lib.git", first), ("x", &*url, first)];
+            let (_, all) = refused(get(&modules, &["lib"]).await.0);
+            assert!(all.contains("\"x\"") && all.contains("must be public"), "{url}: {all}");
+            assert!(!all.contains(TOKEN), "{url}: {all}");
+            assert!(server.signed_in().is_subset(&set(&["repo.git", "lib.git"])), "{url}");
+        }
+
+        // Two names for one place, so that Podnest and Git could mean different ones.
+        let double = "[submodule \"a\"]\n\tpath = x\n\turl = ../secret.git\n\
+             [submodule \"b\"]\n\tpath = x\n\turl = ../lib.git\n";
+        server.with_submodules("repo", &[("x", "../lib.git", first)]);
+        fs::write(server.work.join(".gitmodules"), double).unwrap();
+        git_in(&server.work, &["add", ".gitmodules"]);
+        git_in(&server.work, &["commit", "-qm", "two names"]);
+        git_in(&server.work, &["push", "-qf", "../repo.git", "HEAD:refs/heads/submodules"]);
+        let commit = git_in(&server.work, &["rev-parse", "HEAD"]);
+        let (dir, named) = (tempfile::tempdir().unwrap(), [server.url_of("lib", TOKEN)]);
+        let _ = fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true), &named).await;
+        assert!(server.signed_in().is_subset(&set(&["repo.git", "lib.git"])));
+
+        // A submodule inside the named one is asked about by its own name.
+        let inner = server.with_submodules("lib", &[("in", "../secret.git", first)]);
+        let modules = [("lib", "../lib.git", &*inner)];
+        let (_, all) = refused(get(&modules, &["lib"]).await.0);
+        assert!(all.contains("\"in\"") && all.contains("must be public"), "{all}");
+        assert!(!server.signed_in().contains("secret.git"));
+        let (got, dir) = get(&modules, &["lib", "secret"]).await;
+        got.unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("lib/in/version")).unwrap(), "one");
+        assert!(!dir.path().join("lib/.git").exists() && !dir.path().join("lib/in/.git").exists());
+
+        // Code that asks for ever more ends.
+        let mut deep = first.to_owned();
+        for _ in 0..11 {
+            deep = server.with_submodules("lib", &[("in", "../lib.git", &*deep)]);
+        }
+        let (_, all) = refused(get(&[("lib", "../lib.git", &*deep)], &["lib"]).await.0);
+        assert!(all.contains("more than 10 inside each other"), "{all}");
+
+        // Nor does the host lead the sign-in somewhere else.
+        server.signed_in();
+        let (_, all) = refused(get(&[("m", "../moved.git", first)], &["moved"]).await.0);
+        assert!(all.contains("\"m\"") && !all.contains(TOKEN), "{all}");
+        assert_eq!(server.signed_in(), set(&["repo.git", "moved.git"]));
+    });
+}
+
+fn set(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+#[test]
+fn other_teams_do_not_see_what_the_server_said() {
+    run(async {
+        let answer = "HTTP/1.1 418 Inside\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let url = Secret::from(format!("http://{}/repo.git", answer_all(answer.into()).await));
+        let (_, all) = refused(newest(&url, None, Reach::new(true)).await);
+        assert!(all.contains("418"), "{all}");
+        let (_, all) = refused(newest(&url, None, Reach::new(false)).await);
+        assert!(!all.contains("418") && all.contains("Could not get"), "{all}");
+    });
+}
+
+/// Whoever runs a Git server chooses how long its answer is.
+#[test]
+fn a_list_without_end_is_not_read_to_its_end() {
+    run(async {
+        let listed = async |count: usize| {
+            // The list of a Git server that only gives out files.
+            let id = "1".repeat(40);
+            let lines = (0..count).map(|n| format!("{id}\trefs/tags/v1.{n}\n"));
+            let body: String = lines.collect();
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let url = Secret::from(format!("http://{}/repo.git", answer_all(answer).await));
+            (tags(&url, Reach::new(true)).await, newest(&url, Some("main"), Reach::new(true)).await)
+        };
+        let (all, main) = listed(1000).await;
+        // The highest version, and not the one that is listed last.
+        assert_eq!(all.unwrap()[0].branch, "v1.999");
+        assert!(main.unwrap_err().public_message().contains("no branch"));
+        // A part of the list could end before the newest version, so there is no answer then.
+        let error = listed(100_000).await.0.unwrap_err();
+        assert!(error.public_message().contains("too many tags"), "{error}");
     });
 }

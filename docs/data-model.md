@@ -69,18 +69,22 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `services` **bin** | environment_id, server_id, kind (`app`, `database`, `compose`, `template`), name, slug (unique on the install), settings (JSON), live_deploy_id, auto_deploy_paused_at, version (of the installed one-click service) |
 | `service_servers` | service_id, server_id, replicas. For apps on several servers |
 | `sources` | service_id, kind (`github`, `git`, `image`, `upload`, `inline`), connection_id, repo, branch, tag_pattern, root_dir, watch_paths |
-| `domains` | service_id, host (unique), path, port, redirect_to, certificate_id, headers, access_rules, status |
+| `domains` | service_id, host (unique among active ones), path, port, redirect_to, certificate_id, headers, access_rules, status |
 | `certificates` | team_id, name, chain, key_sealed, expires_at |
-| `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time. Unique per scope and name |
-| `volumes` **bin** | service_id, name, mount_path, kind (`volume`, `folder`, `file`), marker_id |
+| `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time, connection_id and store_path (then the value is in a secret store, and each deploy reads it there), database_id and database_part (then it is a part of the address of a database, the service of the database and `url`, `host`, `port`, `username`, `password` or `name`). Unique per scope and name |
+| `volumes` **bin** | service_id, name, mount_path, kind (`volume`; `folder`: a folder of the server, whose path is the marker_id, with `:ro` if the app may only read it; `file`: a small file whose text is sealed in `settings`; `database`: an app has the folder of a SQLite database, whose service is the marker_id), marker_id |
 | `tags`, `service_tags` | team_id, name, color; service_id, tag_id |
-| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled |
+| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled, part (the service inside a Compose project), overlap, limit_minutes, next_at |
+| `command_runs` | service_id, job_id, command, limit_minutes, state (`waiting`, `running`, `stopping`, `done`, `failed`, `stopped`), version (the number of the deploy it was made from), created_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
+| `cron_runs` | cron_id, job_id, reason (`schedule`, `missed`, `manual`), state (`waiting`, `running`, `done`, `failed`, `skipped`), due_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
+| `sandboxes` | team_id, server_id, image, internet, memory_mb, minutes, state (`waiting`, `running`, `ending`, `ended`), isolation (`gvisor`, `container`), network_subnet, created_at, started_at, ends_at, ended_at, message. Deleted a day after the end |
+| `sandbox_runs` | sandbox_id, kind (`command`, `write`, `read`), what (the command or path), input (the file to write, until it is done), seconds, state (`waiting`, `running`, `done`, `failed`), started_at, finished_at, exit_code, message, output (the last 32 KB, or the file), is_base64 |
 
 ## Deploys
 
 | Table | Main columns |
 |---|---|
-| `deploys` | service_id, number, state, reason, commit_sha, commit_message, branch, image, url_id (unique), env_sealed, settings (JSON, as they were then), trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
+| `deploys` | service_id, number, state, reason (why it failed, or why visitors' errors ended or did not end it), failed_step (the state it was in when it failed), commit_sha, commit_message, branch, image, url_id (unique), env_sealed, settings (JSON, as they were then), trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
 | `build_logs` | deploy_id, sequence, at, stream, line. Unique per deploy and sequence |
 | `previews` | service_id, environment_id, pull_request, branch, closed_at |
 | `deploy_hooks` | service_id, name, token_hash, last_used_at |
@@ -94,8 +98,8 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 |---|---|
 | `databases` | service_id (unique), engine, version, username, password_sealed, next_password_sealed (while a change runs), database_name, public_port, tls |
 | `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
-| `backup_plans` | service_id or `platform`, store_id, schedule, time_zone, keep_count, keep_days, enabled |
-| `backups` | plan_id, service_id, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`), verified_at, verify_result, expires_at |
+| `backup_plans` | service_id or `platform`, part (a database inside a Compose project), store_id, schedule, time_zone, keep_count, keep_days, enabled. The days, weeks and months to keep are in `settings`, as `backups.keep:<plan id>` |
+| `backups` | plan_id, service_id, part, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at |
 
 ## Servers and connections
 
@@ -115,7 +119,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `audit_events` | sequence (unique), team_id, actor_type, actor_id, action, target_type, target_id, before, after, ip, at, previous_fingerprint, fingerprint. Edits and deletes are refused by the database |
 | `undo_steps` | audit_event_id (unique), action, args_sealed, expects_sealed, undone_by_event_id, impossible_reason |
 | `plans` | team_id, project_id, project_name, environment_id, environment_name, target_type, target_id, target_name, scope_name, hidden_value, undo_of, actor_type, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
-| `settings` | key (unique), value, value_sealed |
+| `settings` | key (unique), value, value_sealed. A key such as `ports:<service>` (the ports that an app opens on the server) or `file:<volume>` goes away with that service or volume. `asked_with:<deploy>:<service>` and `storage_of:<deploy>:<service>` say, sealed and without the value of a secret, what a version was made with. `status_page:<address>` holds a public status page with its apps and notes |
 
 ## Kept apart: usage and request logs
 
@@ -125,8 +129,13 @@ nowhere else.
 
 | Table | Main columns |
 |---|---|
-| `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out |
+| `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out, and for a server what it has: cpu_total_milli, memory_total_bytes, disk_total_bytes |
 | `request_logs` | service_id, deploy_id, at, method, path, status, duration_ms, bytes, country |
 | `uptime_checks` | service_id, at, ok, duration_ms |
+| `visitor_counts` | service_id, day, kind, name, count |
+| `visitors_seen` | service_id, day, visitor (a hash). Deleted a day later |
+| `visitor_salts` | day, salt. Deleted together with `visitors_seen` |
 
-`request_logs` does not store the visitor's full IP address.
+`request_logs` does not store the visitor's address, not even a part of it. Caddy cuts the address
+before it writes it down, and `visitors_seen` holds only a hash that means nothing once the salt of
+the day is gone.

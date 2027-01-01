@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "v0.8.3-omnibus",
+  "checked_at": "2026-12-31T05:22:59.245Z",
+  "seconds": 0,
+  "reason": "not tested: it needs devices, host_path"
+}

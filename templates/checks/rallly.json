@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "4.17.0",
+  "checked_at": "2026-12-31T05:22:59.244Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for INITIAL_ADMIN_EMAIL, SUPPORT_EMAIL"
+}

@@ -3,6 +3,7 @@ FROM python:3.13-alpine
 COPY tests/stand-in/wheels /wheels
 RUN pip install --no-index --find-links /wheels pg8000 && rm -r /wheels
 COPY tests/stand-in/server.py /server.py
+RUN printf '#!/bin/sh\nexec python /server.py "$@"\n' >/usr/local/bin/podnest-server && chmod 755 /usr/local/bin/podnest-server
 COPY server /usr/share/podnest
 ARG CADDY_IMAGE
 ARG POSTGRES_IMAGE
@@ -15,4 +16,4 @@ LABEL org.opencontainers.image.version=$VERSION
 # The scripts must not depend on the user that the image names.
 USER nobody
 STOPSIGNAL SIGKILL
-ENTRYPOINT ["python", "/server.py"]
+ENTRYPOINT ["podnest-server"]

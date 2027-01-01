@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.25.0",
+  "checked_at": "2026-12-31T09:39:27.487Z",
+  "seconds": 1,
+  "reason": "an image could not be pulled: Error response from daemon: Head \"https://gcr.io/v2/zenika-hub/alpine-chrome/manifests/124\": denied: This API method requires billing to be enabled. Please enable billing on project #24742942950 by visiting https://console.developers.google.com/billing/enable then retry. If you enabled billing for this project recently, wait a few minutes for the action to propagate to our systems and retry."
+}

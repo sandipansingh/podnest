@@ -1,105 +1,95 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { api } from '../../api/client'
 import type { Deploy } from '../../api/schema'
-import { Button, Empty, Load } from '../../ui'
+import { Button, buttonLook, Empty, Load } from '../../ui'
+import { useNow } from '../../ui/now'
+import { StateLine } from '../../ui/State'
+import { Status } from '../../ui/Status'
 import { useRefresh } from '../projects/data'
-import { useDeploys, useService } from './data'
-import { ago, isRunning, lasted, type Look, statusOf, summaryOf } from './words'
+import { useDeploys } from './data'
+import { ago, isRunning, lasted, statusOf, stepNow, summaryOf, troubleOf } from './words'
 
-const LOOKS: Record<Look, string> = {
-  live: 'bg-live-bg text-live',
-  building: 'bg-building-bg text-building',
-  failed: 'bg-failed-bg text-failed',
-  asleep: 'bg-asleep-bg text-asleep',
+/** Boxes for what is on its way or went wrong, in the color of its status. */
+export const grounds = {
+  live: 'border-live/35 bg-live/6',
+  building: 'border-building/35 bg-building/6',
+  failed: 'border-failed/35 bg-failed/6',
+  asleep: 'border-line bg-raised',
 }
 
-export function Status({ deploy, announce }: { deploy: Deploy; announce?: boolean }) {
-  const { word, look } = statusOf(deploy)
+/** Pops when `to` changes while someone looks, and stands still when the page opens. */
+export function Answer({ to, children }: { to: string; children: ReactNode }) {
+  const [first] = useState(to)
+  const [changed, setChanged] = useState(false)
+  if (!changed && to !== first) setChanged(true)
   return (
     <span
-      role={announce ? 'status' : undefined}
-      aria-label={announce ? 'State of the deploy' : undefined}
-      className={`shrink-0 rounded-sm px-2 py-0.5 ${LOOKS[look]}`}
+      key={to}
+      className={`inline-flex min-w-0 origin-left ${changed ? 'motion-safe:animate-pop' : ''}`}
     >
-      {word}
+      {children}
     </span>
   )
 }
 
-/** The time now, which moves on by itself. */
-function useNow(every: number) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), every)
-    return () => clearInterval(timer)
-  }, [every])
-  return now
-}
-
-/** Its commit, when it began and how long it took. */
-export function Facts({ deploy, number }: { deploy: Deploy; number?: boolean }) {
-  const now = useNow(isRunning(deploy) ? 1_000 : 30_000)
-  const took = lasted(deploy, now)
+export function When({ at }: { at: number }) {
+  const now = useNow()
+  const date = new Date(at)
   return (
-    <span className="flex flex-wrap gap-x-3 text-muted">
-      {number && <span>Deploy {deploy.number}</span>}
-      {deploy.branch && <span>{deploy.branch}</span>}
-      {deploy.commit_sha && <code className="font-mono">{deploy.commit_sha.slice(0, 7)}</code>}
-      <time
-        dateTime={new Date(deploy.created_at).toISOString()}
-        title={new Date(deploy.created_at).toLocaleString()}
-      >
-        {ago(deploy.created_at, now)}
-      </time>
-      {took && <span>{took}</span>}
-    </span>
+    <time dateTime={date.toISOString()} title={date.toLocaleString()}>
+      {ago(at, now)}
+    </time>
   )
 }
 
-/** Deploys, newest first: of one app, or of all of them with their names. */
-export function DeployList({ serviceId }: { serviceId?: string }) {
+/** How long it took, or runs already. */
+export function Took({ deploy, or = null }: { deploy: Deploy; or?: ReactNode }) {
+  return lasted(deploy, useNow(isRunning(deploy) ? 1_000 : undefined)) ?? or
+}
+
+export function Commit({ deploy }: { deploy: Deploy }) {
+  return (
+    <>
+      {deploy.commit_sha && <code className="font-mono">{deploy.commit_sha.slice(0, 7)}</code>}
+      {deploy.branch && ` on ${deploy.branch}`}
+    </>
+  )
+}
+
+/** The deploys of one app. What visitors see and what is on its way stand on top, older ones below. */
+export function DeployList({ serviceId }: { serviceId: string }) {
   const deploys = useDeploys(serviceId)
   return (
     <Load query={deploys}>
       {({ pages }) => {
-        const items = pages.flatMap((page) => page.items)
-        if (items.length === 0) return <Empty>There are no deploys yet.</Empty>
+        const all = pages.flatMap((page) => page.items)
+        if (all.length === 0) {
+          return <Empty>There are no deploys yet. The first one shows here with its log.</Empty>
+        }
+        const first = all.filter((one) => one.live || isRunning(one))
+        const history = all.filter((one) => !first.includes(one))
         return (
-          <div className="flex flex-col items-start gap-3">
-            <ul className="w-full contain-inline-size divide-y divide-line rounded-md border border-line bg-panel">
-              {items.map((deploy) => (
-                <li key={deploy.id}>
-                  <Link
-                    to="/deploys/$deployId"
-                    params={{ deployId: deploy.id }}
-                    className="flex items-start justify-between gap-4 px-4 py-3 hover:bg-selected"
-                  >
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate">
-                        {!serviceId && (
-                          <>
-                            <AppName id={deploy.service_id} /> ·{' '}
-                          </>
-                        )}
-                        <span>{summaryOf(deploy)}</span>
-                      </span>
-                      <Facts deploy={deploy} number />
-                    </span>
-                    <Status deploy={deploy} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-            {deploys.hasNextPage && (
-              <Button
-                look="plain"
-                disabled={deploys.isFetchingNextPage}
-                onClick={() => deploys.fetchNextPage()}
-              >
-                Show older deploys
-              </Button>
+          <div className="contain-inline-size flex flex-col gap-6">
+            {first.length > 0 && (
+              <ul aria-label="Now" className="flex flex-col gap-3">
+                {first.map((deploy) => (
+                  <Now key={deploy.id} deploy={deploy} />
+                ))}
+              </ul>
             )}
+            {history.length > 0 && (
+              <section aria-label="History" className="flex flex-col gap-3">
+                <h2 className="text-[13px] font-semibold text-muted">History</h2>
+                <ul className="flex flex-col gap-3">
+                  {history.map((deploy) => (
+                    <Past key={deploy.id} deploy={deploy} />
+                  ))}
+                </ul>
+              </section>
+            )}
+            <Older deploys={deploys} />
           </div>
         )
       }}
@@ -107,9 +97,94 @@ export function DeployList({ serviceId }: { serviceId?: string }) {
   )
 }
 
-function AppName({ id }: { id: string }) {
-  const service = useService(id)
-  return <span className="font-medium">{service.data?.name ?? 'App'}</span>
+export function Older({ deploys }: { deploys: ReturnType<typeof useDeploys> }) {
+  if (!deploys.hasNextPage) return null
+  return (
+    <Button
+      look="plain"
+      className="self-start"
+      disabled={deploys.isFetchingNextPage}
+      onClick={() => deploys.fetchNextPage()}
+    >
+      Show older deploys
+    </Button>
+  )
+}
+
+function Now({ deploy }: { deploy: Deploy }) {
+  const { word, look } = statusOf(deploy)
+  return (
+    <li
+      className={`rounded-lg border motion-safe:transition-colors motion-safe:duration-300 ${grounds[deploy.live ? 'live' : 'building']}`}
+    >
+      <Line deploy={deploy}>
+        <Link
+          to="/deploys/$deployId"
+          params={{ deployId: deploy.id }}
+          aria-label={`View logs of deploy ${deploy.number}`}
+          className={buttonLook('plain')}
+        >
+          View logs
+        </Link>
+      </Line>
+      <div className="flex justify-between gap-4 border-t border-inherit px-5 py-3">
+        <Answer to={look}>
+          <StateLine
+            look={look}
+            word={deploy.live ? 'Visitors see this one' : (stepNow(deploy) ?? word)}
+          />
+        </Answer>
+        <span className="shrink-0 text-muted tabular-nums">
+          <Took deploy={deploy} />
+        </span>
+      </div>
+    </li>
+  )
+}
+
+function Past({ deploy }: { deploy: Deploy }) {
+  return (
+    <li className="group relative rounded-lg border border-line bg-raised transition-colors hover:border-line-strong hover:bg-selected">
+      <Line deploy={deploy}>
+        <span className="text-muted tabular-nums max-md:hidden">
+          <Took deploy={deploy} />
+        </span>
+        <Link
+          to="/deploys/$deployId"
+          params={{ deployId: deploy.id }}
+          aria-label={`Open deploy ${deploy.number}`}
+          className="p-2 text-muted after:absolute after:inset-0 after:rounded-lg"
+        >
+          <ChevronRight
+            size={16}
+            className="motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
+          />
+        </Link>
+      </Line>
+    </li>
+  )
+}
+
+function Line({ deploy, children }: { deploy: Deploy; children: ReactNode }) {
+  const { word, look } = statusOf(deploy)
+  const trouble = troubleOf(deploy)
+  return (
+    <div className="flex items-center gap-4 px-5 py-4 max-md:flex-wrap max-md:gap-y-3">
+      <span className="w-24 shrink-0 max-md:w-full">
+        <Status look={look}>{word}</Status>
+      </span>
+      <div className="min-w-0 flex-1 leading-snug">
+        <p className="truncate font-medium">{summaryOf(deploy)}</p>
+        <p className="truncate text-[13px] text-muted">
+          {trouble && <span className="text-failed">{trouble} · </span>}
+          Deploy {deploy.number} · <When at={deploy.created_at} />
+          {(deploy.commit_sha || deploy.branch) && ' · '}
+          <Commit deploy={deploy} />
+        </p>
+      </div>
+      {children}
+    </div>
+  )
 }
 
 /** Starts a deploy, and then opens its page. */

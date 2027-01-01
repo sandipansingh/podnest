@@ -234,9 +234,28 @@ are styled.
 1. **Push.** GitHub calls the webhook. The signature is verified, repeat deliveries are
    ignored, and a deploy is created for the exact commit. Only pushes to the production
    branch deploy in stage 1. GitHub does not resend missed webhooks, so on start Podnest also checks each production branch and deploys any commit it missed.
+   Podnest's access is only for the repository itself, because whoever can push writes the addresses
+   of its Git submodules. So they must be public, or a person who may use the connection names their
+   repositories in the app's settings. Podnest signs in only at the address of a named one, which
+   comes from the Git host. The code of forks never gets one.
+   A service can follow tags instead, such as `v*`. Then the highest version deploys, and not the
+   tag that was pushed last, so a fix for an old version does not replace a newer one. With a
+   branch as well, only tags on that branch count. A service can also watch some folders. Then a
+   push only deploys if one of them changed since the live version. A newest commit with `[skip ci]`,
+   `[ci skip]` or `[skip deploy]` in its message is not deployed either; the next one without it
+   brings its changes along. Tags always deploy.
+   With a connection, the Git host shows next to a commit how its deploy went. Everyone who can
+   read the repository then sees the names of the project, environment and app, and the address of
+   the dashboard. Why a deploy failed is not sent.
 2. **Queue.** One build at a time by default **(call)**, because small servers run out of
    memory. A newer push cancels older deploys of the same app that are still queued. Users
-   can also stop a running build.
+   can also stop a running build. A deploy that only waits for its app to answer gives its place
+   to the next one, so an app that hangs does not stop the others. The deploys of one app still
+   run one after the other. If 3 deploys of one team wait for their apps on a server (or as
+   many as it builds at once, if that is more), its next ones wait too, so one team cannot take
+   all places **(call)**. A waiting deploy says what it
+   waits for, and names only what its reader may see. After a crash a deploy starts over and
+   needs a place again.
 3. **Build.** On this server or on GitHub (see Where builds run). On this server, builds run
    in a BuildKit container with its own memory limit, so a build that runs out of memory
    fails alone and cannot take down a live site. It starts for a build and stops when the
@@ -274,7 +293,16 @@ Building is the heaviest thing Podnest does. Even an empty Next.js app peaked at
   repo it is with GitHub's signed identity token, and receives the build's env vars the same
   way, so no secret is stored on GitHub. The UI mentions that GitHub limits free build
   minutes for private repos.
-- A separate build server comes in stage 4.
+- **A build server.** Another connected server that may build apps. Podnest picks one that the
+  team may use and that has the same kind of processor as the app's server, and prefers one that
+  runs no apps. The code goes there over SSH, and the finished image goes straight to the app's
+  server. Podnest takes only the image itself from there, because the server can belong to a team:
+  the image gets its name here, and there are limits on what the server may answer. A build waits in
+  the queue of the build server, so it holds up nobody else, and ends after an hour at the latest.
+  The code, the env vars for builds and the logins for private base images go to that server, and
+  whoever is its administrator can read them. If the build server is lost, the deploy fails with the reason and
+  the site stays. If Podnest's own server has the role "build" switched off, a build server builds
+  every app and Compose project.
 
 If the workflow file is missing or GitHub has not delivered within 30 minutes, the deploy
 fails with the reason.
@@ -296,13 +324,18 @@ deploy. Custom domains do the same. Both follow the pointer on deploy and rollba
   oldest sleeps first.
 - An old deploy wakes with the env vars it was built with, which are production ones. The
   docs warn about apps that run jobs or migrations on start.
-- Images are kept for the live deploy and the last 10 ready ones **(call, adjustable)**.
+- Images are kept for the live deploy and the last 10 ready ones. A person can choose another number
+  for the install or one app. When a disk is 85% full, `engine` makes room: first leftovers and the build
+  cache, then the oldest versions that a commit can bring back. The live one and the one before stay.
   Older URLs show "expired", and can be rebuilt from the commit.
 
 ### Rollback
 
 - Moves the pointer to an earlier deploy, waking and checking it first.
 - A deploy keeps the env vars it was built with, so rolling back restores those too.
+  That counts also for values from a secret store: they are read once at the start of a deploy and
+  saved with it, encrypted. If the store does not answer, the deploy fails and the site stays.
+  Only the address of a connected database is read again, see "Secrets".
 - After a rollback, new pushes still build but do not go live until the user presses
   "Resume automatic deploys" **(call)**. Otherwise the next push could bring the bug back.
 - **Resume** asks: publish the newest ready build now, or wait for the next push.
@@ -324,6 +357,21 @@ shapes the deploy steps):
 - Podnest never moves a database back by itself, because that would delete new data.
 - Automatic undo after live errors first starts the old deploy and checks it against today's
   database. If the old one fails too, the new one stays live and the owner is told.
+- It is a switch of each app (`undo_on_errors`), off by default, and needs the app's request log. For
+  10 minutes Podnest compares the server errors (status 500 and above) of the new version with those
+  of the version before in the hour before. "Clearly more" means at least 20 requests and 10 errors,
+  in at least four quarters of a minute and still in the last minute, at least 5% of the requests,
+  more than three times as often as before, and more than chance explains. So an app with few
+  visitors stays as it is. **(call)**
+- It does not go back if the database's structure is not the same any more, or if Podnest cannot read
+  it. Then it only tells the team. Changed data in the same structure is not noticed.
+- This holds only for a database that Podnest runs in the same environment. With any other database it
+  goes back, unless a command ran before going live. So an app with a database elsewhere should leave
+  the switch off if its versions change the structure when they start.
+- Automatic deploys go on afterwards, so the repair goes live as usual. Each deploy is judged once,
+  and a version that somebody chose is never judged.
+- Limits: apps only, not Compose projects. Whoever can cause many server errors in an app on
+  purpose can also cause this, so it is not for apps where one address fails for anybody who asks.
 - Files in volumes are not rolled back with the code. They are restored from a volume backup.
 
 ## Parts
@@ -344,6 +392,9 @@ lives in `/var/lib/podnest`.
 - The database is one SQLite file both can open, or PostgreSQL. It also holds the job queue.
 - The dashboard has no private back door: it uses the same HTTP API that API keys, the CLI
   and AI tools will use later. **(foundation)**
+- The terminal of a server itself is off by default, and `engine` checks that by itself, so access to
+  its socket alone opens no shell. `web` can write to the database, though: whoever takes over `web`
+  completely could switch it on.
 - Caddy's admin API uses a Unix socket shared only with `engine`. App containers share a
   network with Caddy, so a network port would let them rewrite routes. `engine` listens on a Unix
   socket too, shared only with `web`.
@@ -351,8 +402,30 @@ lives in `/var/lib/podnest`.
   Projects cannot reach each other, Podnest's database or `engine`. Docker runs out of
   addresses after about 30 networks with its default settings, so `engine` gives each network a
   small range of its own (a `/26` from `10.211.0.0/16`, room for 1,024). **(call)**
+- Apps and builds never reach the server's own programs or the address where a cloud hands out its
+  keys. Only apps of the first team, whose owner owns the server, reach other machines in the
+  server's private network, but not its previews, which may run a stranger's code. Builds never do,
+  because all teams share the builder, so a private registry or package server inside that network
+  does not work in a build. `engine` names each network's bridge after what it may reach, and
+  firewall rules on the server go by that name. **(call)**
+- Before Docker downloads an image, `engine` checks where its registry is: never on this server, and
+  in the private network only for the first team. **Known limit:** Docker looks the name up again by
+  itself and follows where the registry sends it. So somebody with their own registry and DNS server
+  can still make Docker ask a private address. They never see the answer.
+- Apps and builds never reach the server's own programs or the address where a cloud hands out its
+  keys. Only apps of the first team, whose owner owns the server, reach other machines in the
+  server's private network, but not its previews, which may run a stranger's code. Builds never do,
+  because all teams share the builder, so a private registry or package server inside that network
+  does not work in a build. `engine` names each network's bridge after what it may reach, and
+  firewall rules on the server go by that name. **(call)**
+- Before an image is downloaded, `engine` checks where its registry is: never on this server, and
+  in the private network only for the first team. Docker itself downloads only for the first team,
+  from big known registries and from private ones. Everything else is downloaded by the builder,
+  behind the firewall. **(call)**
 - App containers run without extra privileges and with a memory limit: 1 GB, or half the
   server's memory if that is less, and adjustable **(call)**.
+- Sandboxes run code that nobody checked. They are off by default, and their limits and what they
+  cannot promise are in [sandboxes.md](sandboxes.md).
 - `engine` reaches Docker through one server interface with a local implementation.
   Stage 4 adds an SSH one. **(foundation)**
 
@@ -400,7 +473,9 @@ their data, and keeps them unless told otherwise.
 
 **Full-disk protection.** App logs have a size limit and rotate. Unused images and build
 cache are removed after each deploy. The dashboard warns at 80% full and shows what is using
-the space. Builds stop before the last 2 GB, so Podnest can always save its own data.
+the space. Builds stop before the last 2 GB, so Podnest can always save its own data. If something
+else fills the disk, Podnest says so, and gives up 256 MB that it kept back, so that containers can
+still start. Sites go on, and what could not run comes back once there is room.
 
 ## HTTPS
 
@@ -416,6 +491,9 @@ the space. Builds stop before the last 2 GB, so Podnest can always save its own 
   private URLs.
 - **Custom domains:** add a domain, see the exact DNS record to create, and it goes live
   once DNS points at the server. Optional redirect between `www` and the bare domain.
+- **Creating the DNS record:** if a DNS account of the team manages the domain, Podnest offers to
+  create the record. It never does so without that choice, never changes or deletes a record that
+  it did not make, and removes its own when the domain is deleted.
 
 ## GitHub
 
@@ -431,7 +509,11 @@ their code as trusted. Pull requests from forks never build.
 ## Accounts, permissions, audit
 
 - Sign-in: email and password, optional two-factor codes. Members join by invite link, so
-  no email server is needed. A command on the server resets a forgotten password.
+  no email server is needed. A command on the server resets a forgotten password. If an Owner of the
+  first team chooses an email connection for it, "Forgot password" sends a link too.
+- A team can require two-factor codes. The rule is a row in `settings`, and `Access` leaves the team
+  out for people without codes. So it holds wherever a permission is asked, and nobody is locked out:
+  everyone can still sign in and set codes up.
 - Roles: Owner, Admin, Member. Roles are lists of permissions stored as data, so stage 2's
   custom roles need a screen, not a rewrite. **(foundation)**
   - Member: view, deploy, roll back, read logs.
@@ -451,6 +533,8 @@ their code as trusted. Pull requests from forks never build.
   and apart from the audit record, so secrets never appear in the log. Undo is a new change with its
   own permission check and record. It refuses, with a reason, if something newer depends on the
   change. Deleting moves an item to a bin for 7 days; its containers stop and its data is kept.
+  After that, its containers, images, networks and volumes are removed. Folders of the server and
+  volumes that Podnest did not name stay on the disk.
 - **Plans (foundation).** A change can be prepared without being made: the function returns what
   would happen. The dashboard, CLI and MCP server use this to ask for approval first.
 - Audit records store who, what, when, from where, and before/after values with secrets
@@ -464,6 +548,22 @@ Env vars, the GitHub key and DNS tokens are encrypted in the database (AES-256-G
 key is a root-only file on the server, outside the database, so a leaked database copy is
 not enough to read them. The installer tells the owner to back up that file. Values marked
 "secret" can be replaced but never shown again.
+
+An app can be connected to a database in its own environment and on its own server. Its env vars then
+only say which database and which part, such as the whole address or the password. `engine` reads them
+when a deploy starts, and again when a person goes back to a version or restarts it, because an old
+password opens nothing. That happens only while the app is still connected, and a Compose project
+cannot use more memory or processor that way than its deploy was allowed. A running version never
+restarts by itself. Connecting takes the permission to change the database, because that already lets a
+person choose its password. Copying the app takes it too. Previews never get such an env var, and an
+app cannot leave the environment before it is disconnected.
+
+Logs show `***` in place of the values of secret env vars and database passwords, also inside
+JSON or an address. This catches mistakes, not intent: an app can always write a secret in a
+form that nobody recognizes. These are not hidden: values that are very short or very common
+(like `true`, `3000` or `production`), a value that the app cuts in two over several lines or
+that lies across the cut of a line longer than 256 KB, and one that it encodes, shortens or
+changes, for example as Base64.
 
 ## Main data
 
