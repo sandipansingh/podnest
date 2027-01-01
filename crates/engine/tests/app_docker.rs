@@ -15,7 +15,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         backups::RESTORE,
-        deploys::{Rollback, StartApp, StopApp, UndoDeploy, Waking, wake},
+        deploys::{ResumeDeploys, Rollback, StartApp, StopApp, UndoDeploy, Waking, wake},
         ports::{self, PortProtocol, SetPorts, WantedPort},
         request_logs::SetRequestLogs,
         services::ChangeService,
@@ -30,8 +30,9 @@ use podnest_db::{
     sea_orm::{EntityTrait, sea_query::Expr},
     testing::both,
 };
-use podnest_engine::repair::repair;
+use podnest_engine::{compose::lock, repair::repair};
 use serde_json::json;
+use tokio::time::{sleep, timeout};
 use world::{World, docker, run, runs};
 
 /// Its website is on $PORT. It also answers on 7000, and on 7001 over UDP. There busybox's `nc -k`
@@ -451,6 +452,60 @@ fn an_app_that_locks_its_files_can_stop_the_old_version_first() {
         world.finish().await;
         assert_ne!(runs(&two.id), Some(true));
         assert_eq!(app.visit("/").await, (200, "one".into()));
+    }));
+}
+
+/// Repair looks every minute, so also between the start of a version and the moment it is live.
+#[test]
+fn repair_never_starts_the_old_version_beside_the_one_that_goes_live() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.set("stop_first", json!(true)).await;
+        app.set("undo_on_errors", json!(true)).await;
+        world.act(SetRequestLogs { service_id: app.id.clone(), on: true }).await;
+        app.set("start_command", json!("sleep 4; exec httpd -f -p $PORT -h /app/www")).await;
+        app.push_text("one");
+        let one = app.deploy().await;
+        app.push_text("two");
+        let two = app.deploy().await;
+        assert_eq!((one.reason, two.reason), (None, None));
+
+        let between = async |new: &str, old: &str| {
+            while runs(new) != Some(true) {
+                sleep(Duration::from_millis(100)).await;
+            }
+            // It answers 4 seconds after its start, and repair waits up to 2 for the app.
+            sleep(Duration::from_millis(2300)).await;
+            let freeze = async {
+                // Repair has saved what it had to. From now on, nobody can save what is live.
+                sleep(Duration::from_millis(700)).await;
+                let tx = world.cx.db.begin_write().await.unwrap();
+                sleep(Duration::from_secs(5)).await;
+                assert_eq!(app.live().await.as_deref(), Some(old));
+                assert_ne!(runs(old), Some(true), "both run");
+                // Also if repair came at another moment.
+                let free = timeout(Duration::from_secs(1), lock(&app.id)).await;
+                assert!(free.is_err(), "somebody could start the old version now");
+                drop(tx);
+            };
+            let (repaired, ()) = tokio::join!(repair(&world.engine), freeze);
+            repaired.unwrap();
+        };
+        world.act(Rollback { deploy_id: one.id.clone() }).await;
+        tokio::join!(world.finish(), between(&one.id, &two.id));
+        assert_eq!(app.live().await, Some(one.id.clone()));
+
+        // The newest one comes back with the automatic deploys.
+        world.act(ResumeDeploys { service_id: app.id.clone(), publish_newest: true }).await;
+        tokio::join!(world.finish(), between(&two.id, &one.id));
+        assert_eq!(app.live().await, Some(two.id.clone()));
+
+        let (bad, back_to) = (two.id.clone(), one.id.clone());
+        world.act(UndoDeploy { deploy_id: bad, back_to, why: "Errors.".into() }).await;
+        tokio::join!(world.finish(), between(&one.id, &two.id));
+        assert_eq!(app.live().await, Some(one.id.clone()));
+        assert_ne!(runs(&two.id), Some(true));
     }));
 }
 

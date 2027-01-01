@@ -287,7 +287,7 @@ async fn steps(
         }
     };
     if live {
-        switch::take_ports(engine, &row, Some(&held)).await;
+        switch::take_ports(engine, &row, &held).await;
     }
     if let Err(error) = before::remove(&*host, &row).await {
         tracing::warn!("the command of {id} stays for now: {error}");
