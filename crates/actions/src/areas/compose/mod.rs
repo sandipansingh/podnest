@@ -6,6 +6,7 @@ mod databases;
 mod env_file;
 mod file;
 mod fill;
+mod merge;
 mod power;
 mod stack;
 mod state;
@@ -50,6 +51,7 @@ pub use databases::{UsedVolume, databases_in, volumes_in};
 pub use env_file::{read_env_file, read_old_env_file};
 pub use file::*;
 pub use fill::fill;
+pub use merge::merge;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
     Checked, Content, Shares, Stack, StackSettings, Web, check_file, check_server_folders,

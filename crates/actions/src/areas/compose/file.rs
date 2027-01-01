@@ -796,7 +796,7 @@ fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn parse(text: &str) -> Result<Value> {
+pub(super) fn parse(text: &str) -> Result<Value> {
     if text.len() > MOST_BYTES {
         return Err(wrong("The file is larger than 1 MB."));
     }
@@ -1796,7 +1796,7 @@ fn without(mut message: String, values: &BTreeSet<String>) -> String {
     message
 }
 
-fn wrong(message: impl Into<String>) -> Error {
+pub(super) fn wrong(message: impl Into<String>) -> Error {
     Error::invalid("compose", message)
 }
 
