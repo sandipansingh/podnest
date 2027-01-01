@@ -89,7 +89,8 @@ impl Work {
                 }
                 let beside = match kind {
                     JobKind::Deploy => {
-                        turns::beside(cx.db.read(), id, &engine.checking.all()).await?
+                        let checking = engine.checking.all();
+                        turns::beside(cx.db.read(), id, at_once as usize, &checking).await?
                     }
                     _ => Beside::default(),
                 };

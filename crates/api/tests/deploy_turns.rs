@@ -8,7 +8,7 @@ use std::time::Duration;
 use common::Web;
 use podnest_actions::{LOCAL_SERVER, testing::Team};
 use podnest_db::{
-    entities::{deploys, members},
+    entities::{deploys, members, servers},
     kinds::DeployState,
     queue::{self, Beside, JobKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
@@ -172,6 +172,14 @@ async fn a_team_with_many_apps_that_do_not_answer_waits_for_its_own() {
         assert_eq!(apps.waits_for(0, &fourth).await, "Waits for App 1, deploy 1");
         assert_eq!(apps.waits_for(1, &theirs).await, Value::Null);
         drop(team);
+
+        // On a large server a team may have as many as it builds at once.
+        let tx = apps.web.cx.db.begin_write().await.unwrap();
+        let servers = servers::Entity::update_many();
+        let servers = servers.col_expr(servers::Column::BuildsAtOnce, Expr::value(4));
+        servers.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(apps.waits_for(0, &fourth).await, Value::Null);
     })
     .await;
 }

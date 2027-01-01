@@ -264,7 +264,8 @@ async fn copy(
                 let here = engine.host(&found.service.server_id).await?;
                 let copy = async { host.load_image(here.save_image(image).await?).await };
                 let slow = |_| Error::conflict("Copying the image took more than an hour.");
-                timeout(COPY_TIMEOUT, copy).await.map_err(slow)??;
+                let copy = engine.checking.besides(&row.id, timeout(COPY_TIMEOUT, copy));
+                copy.await.map_err(slow)??;
             }
             // The image may have taken a while.
             refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;

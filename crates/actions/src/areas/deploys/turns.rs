@@ -8,17 +8,28 @@ use podnest_db::{
     entities::{deploys, environments, jobs, projects, servers, services},
     kinds::{DeployState, JobState},
     queue::{Beside, JobKind},
-    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
 
 use super::deploy_group;
 
 /// How many deploys of one team may wait for their apps on one server before its next ones wait too.
-pub const CHECKS_OF_TEAM: usize = 3;
+/// It is never less than what the server builds at once.
+const CHECKS_OF_TEAM: usize = 3;
 /// How many deploys that wait for their apps give their places away on one server.
 const CHECKS_OF_SERVER: usize = 10;
 /// A deploy gets its turn within seconds. One that waits longer waits for something.
 const SOON_MS: i64 = 10_000;
+/// How many IDs one question to the database has at most.
+const AT_ONCE: usize = 500;
+
+/// The few facts about a deploy that are needed here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deploying {
+    pub service_id: String,
+    pub number: i64,
+    state: DeployState,
+}
 
 /// What a deploy waits for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +37,7 @@ pub enum WaitsFor {
     /// An earlier deploy of the same app, by its number.
     Earlier(i64),
     /// One of these deploys has to make room. They can belong to other teams, so check who asks.
-    Room(Vec<deploys::Model>),
+    Room(Vec<Deploying>),
     /// Nothing else runs there, so the server or Podnest itself is not ready.
     Server,
 }
@@ -47,26 +58,68 @@ fn deploy_of(job: &jobs::Model) -> Option<&str> {
     job.payload.0["deploy_id"].as_str()
 }
 
-/// The team of each service.
-async fn teams<'a>(
+/// Two columns of the rows with these IDs. Whole rows can hold megabytes, such as the files of a
+/// Compose project.
+async fn pairs<E: EntityTrait>(
     db: &impl ConnectionTrait,
-    services: impl Iterator<Item = &'a str>,
+    id: E::Column,
+    column: E::Column,
+    ids: impl Iterator<Item = &str>,
 ) -> Result<HashMap<String, String>> {
-    let ids: HashSet<&str> = services.collect();
-    let services = services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
-    let ids: HashSet<&str> = services.iter().map(|row| &*row.environment_id).collect();
-    let rows = environments::Entity::find().filter(environments::Column::Id.is_in(ids));
-    let environments = rows.all(db).await?;
-    let ids: HashSet<&str> = environments.iter().map(|row| &*row.project_id).collect();
-    let rows = projects::Entity::find().filter(projects::Column::Id.is_in(ids)).all(db).await?;
-    let projects: HashMap<String, String> =
-        rows.into_iter().map(|row| (row.id, row.team_id)).collect();
-    let teams: HashMap<String, String> = environments
-        .into_iter()
-        .filter_map(|row| Some((row.id, projects.get(&row.project_id)?.clone())))
-        .collect();
-    let team = |row: services::Model| Some((row.id, teams.get(&row.environment_id)?.clone()));
-    Ok(services.into_iter().filter_map(team).collect())
+    let ids: Vec<&str> = ids.collect::<HashSet<_>>().into_iter().collect();
+    let mut found = HashMap::new();
+    for some in ids.chunks(AT_ONCE) {
+        let rows = E::find().select_only().columns([id, column]);
+        let rows = rows.filter(id.is_in(some.iter().copied()));
+        found.extend(rows.into_tuple::<(String, String)>().all(db).await?);
+    }
+    Ok(found)
+}
+
+/// The team of each service.
+async fn teams(
+    db: &impl ConnectionTrait,
+    services: impl Iterator<Item = &str>,
+) -> Result<HashMap<String, String>> {
+    use environments::Column::{Id as EnvironmentId, ProjectId};
+    use projects::Column::{Id as ProjectsId, TeamId};
+    use services::Column::{EnvironmentId as OfEnvironment, Id as ServiceId};
+
+    let mut services = pairs::<services::Entity>(db, ServiceId, OfEnvironment, services).await?;
+    let ids = services.values().map(|id| &**id);
+    let environments = pairs::<environments::Entity>(db, EnvironmentId, ProjectId, ids).await?;
+    let ids = environments.values().map(|id| &**id);
+    let projects = pairs::<projects::Entity>(db, ProjectsId, TeamId, ids).await?;
+    services.retain(|_, place| {
+        let team = environments.get(place).and_then(|project| projects.get(project));
+        team.is_some_and(|team| {
+            place.clone_from(team);
+            true
+        })
+    });
+    Ok(services)
+}
+
+/// The open deploys of these jobs, by their ID.
+async fn deploys_of(
+    db: &impl ConnectionTrait,
+    jobs: &[jobs::Model],
+) -> Result<HashMap<String, Deploying>> {
+    use deploys::Column::{Id, Number, ServiceId, State};
+
+    let ids: Vec<&str> = jobs.iter().filter_map(deploy_of).collect();
+    let mut found = HashMap::new();
+    for some in ids.chunks(AT_ONCE) {
+        let rows = deploys::Entity::find().select_only().columns([Id, ServiceId, Number, State]);
+        let rows = rows.filter(Id.is_in(some.iter().copied()));
+        let rows = rows.into_tuple::<(String, String, i64, DeployState)>().all(db).await?;
+        found.extend(
+            rows.into_iter().map(|(id, service_id, number, state)| {
+                (id, Deploying { service_id, number, state })
+            }),
+        );
+    }
+    Ok(found)
 }
 
 /// The service in the name of a group.
@@ -78,18 +131,22 @@ fn service_of(job: &jobs::Model) -> Option<&str> {
 fn full<'a>(
     teams: &'a HashMap<String, String>,
     checking: impl Iterator<Item = &'a jobs::Model>,
+    places: usize,
 ) -> HashSet<&'a String> {
     let mut counts: HashMap<&String, usize> = HashMap::new();
     for team in checking.filter_map(|job| teams.get(service_of(job)?)) {
         *counts.entry(team).or_default() += 1;
     }
-    counts.into_iter().filter(|(_, count)| *count >= CHECKS_OF_TEAM).map(|(team, _)| team).collect()
+    let most = CHECKS_OF_TEAM.max(places);
+    counts.into_iter().filter(|(_, count)| *count >= most).map(|(team, _)| team).collect()
 }
 
-/// What the queue of a server looks past. `checking` are the deploys that only wait for their apps.
+/// What the queue of a server looks past, if it builds `places` at once. `checking` are the deploys
+/// that only wait for their apps.
 pub async fn beside(
     db: &impl ConnectionTrait,
     server_id: &str,
+    places: usize,
     checking: &HashSet<String>,
 ) -> Result<Beside> {
     if checking.is_empty() {
@@ -102,9 +159,9 @@ pub async fn beside(
     let not_counted = open.iter().filter(is_checking).map(|job| job.id.clone());
     let not_counted = not_counted.take(CHECKS_OF_SERVER).collect();
     let mut held_groups = vec![];
-    if open.iter().filter(is_checking).count() >= CHECKS_OF_TEAM {
+    if open.iter().filter(is_checking).count() >= CHECKS_OF_TEAM.max(places) {
         let teams = teams(db, open.iter().filter_map(service_of)).await?;
-        let full = full(&teams, open.iter().filter(is_checking));
+        let full = full(&teams, open.iter().filter(is_checking), places);
         let held = |job: &&jobs::Model| {
             let team = service_of(job).and_then(|id| teams.get(id));
             job.state == JobState::Waiting && team.is_some_and(|team| full.contains(team))
@@ -129,10 +186,8 @@ pub async fn waits(
     // One that is not due yet holds up nobody.
     let mut open = open(db, None).await?;
     open.retain(|job| job.state == JobState::Running || job.run_at <= now_ms);
-    let ids: Vec<&str> = open.iter().filter_map(deploy_of).collect();
-    let deploys = deploys::Entity::find().filter(deploys::Column::Id.is_in(ids)).all(db).await?;
-    let deploys: HashMap<&str, _> = deploys.iter().map(|row| (&*row.id, row)).collect();
-    let deploy = |job: &jobs::Model| deploys.get(deploy_of(job)?).copied();
+    let deploys = deploys_of(db, &open).await?;
+    let deploy = |job: &jobs::Model| deploys.get(deploy_of(job)?);
     let is_checking = |job: &&jobs::Model| {
         job.state == JobState::Running
             && deploy(job).is_some_and(|row| row.state == DeployState::Checking)
@@ -163,10 +218,10 @@ pub async fn waits(
         let running = || open.iter().filter(here);
         let checking = || running().filter(is_checking);
         let building = running().filter(|job| !is_checking(job));
-        let team = teams.get(&row.service_id);
-        let full = team.is_some_and(|team| full(&teams, checking()).contains(team));
         let places = servers.iter().find(|server| server.id == job.server_id);
         let places = places.map_or(1, |server| server.builds_at_once.max(1) as usize);
+        let team = teams.get(&row.service_id);
+        let full = team.is_some_and(|team| full(&teams, checking(), places).contains(team));
         let of_team = |job: &&jobs::Model| service_of(job).is_some_and(|id| teams.get(id) == team);
         let blocks: Vec<_> = if full {
             checking().filter(of_team).collect()
