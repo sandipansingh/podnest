@@ -897,11 +897,8 @@ back() {
     rm -rf "$marker" "${copies:?}/$undone"
     fail "Version $old did not start. Podnest is still on $now."
   fi
-<<<<<<< HEAD
-  leave_out_after_back "$now" "$old"
-=======
   join_networks_again
->>>>>>> 30b1eb161 ([install] ipv6-visitors: the network that is there decides, and going back to an older version works)
+  leave_out_after_back "$now" "$old"
   rm -rf "$marker" "$dir"
   clean_up_copies
   say "Podnest is on version $old. To undo this: podnest-admin back --to $undone"
