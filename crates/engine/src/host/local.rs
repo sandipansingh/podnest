@@ -842,8 +842,7 @@ fn body(
         tty: Some(extras.tty),
         open_stdin: Some(extras.stdin),
         stop_signal: extras.stop_signal.clone(),
-        // Docker waits for it when the server turns off. Podnest names the time itself each time.
-        stop_timeout: extras.stop_seconds.map(|seconds| seconds.min(60).into()),
+        stop_timeout: extras.stop_seconds.map(Into::into),
         exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
         host_config: Some(HostConfig {
             network_mode: Some(if spec.offline { "none".to_owned() } else { network.clone() }),
@@ -1126,6 +1125,14 @@ mod tests {
         for other in [None, Some("runc"), Some("runsc")] {
             assert_eq!(runtime(other), None);
         }
+    }
+
+    #[test]
+    fn docker_gets_the_whole_time_to_stop() {
+        let mut spec = ContainerSpec::default();
+        spec.extras.stop_seconds = Some(600);
+        let body = body(&spec, String::new(), HashMap::new(), None);
+        assert_eq!(body.stop_timeout, Some(600));
     }
 
     #[test]

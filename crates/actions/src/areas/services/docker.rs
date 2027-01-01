@@ -149,7 +149,9 @@ impl DockerOptions {
             read_only: self.read_only,
             init: self.init,
             stop_signal: self.stop_signal.clone(),
-            stop_seconds: self.stop_seconds,
+            // Docker waits for it when the server turns off. The engine gives an old version its
+            // whole time by itself.
+            stop_seconds: self.stop_seconds.map(|seconds| seconds.min(SERVER_OFF)),
             ulimits: self.ulimits.iter().map(|(name, l)| (name.clone(), l.soft, l.hard)).collect(),
             sysctls: self.sysctls.clone(),
             hosts: self.hosts.iter().map(|(name, address)| format!("{name}:{address}")).collect(),
@@ -190,6 +192,15 @@ mod tests {
         assert_eq!(extras.tmpfs["/tmp"], "size=64m");
         // Without them, nothing is saved.
         assert_eq!(json!(AppSettings::default()).get("docker"), None);
+    }
+
+    #[test]
+    fn a_long_end_never_holds_up_a_server_that_turns_off() {
+        for (wanted, docker) in [(30, 30), (60, 60), (3600, 60)] {
+            let read = read(json!({ "stop_seconds": wanted })).unwrap();
+            assert_eq!(read.docker.stop_seconds, Some(wanted));
+            assert_eq!(read.docker.extras().stop_seconds, Some(docker));
+        }
     }
 
     #[test]
