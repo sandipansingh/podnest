@@ -6,7 +6,7 @@ sidebar:
 ---
 
 :::caution
-Both are **experimental** and come after version 0.1.5-preview.4.
+Both are **experimental**, from version 0.1.5-preview.5.
 :::
 
 Open the database and its **Settings** tab. This does not apply to SQLite.

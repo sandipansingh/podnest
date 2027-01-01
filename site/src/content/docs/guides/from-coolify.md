@@ -18,7 +18,7 @@ address and the token. The address must be one that Podnest can reach, so not `l
 projects to bring over.
 
 A Dockerfile that you wrote in Coolify itself comes over with its app. You find it in the settings of
-the app. This comes after version 0.1.5-preview.4.
+the app. This works from version 0.1.5-preview.5.
 
 Values that Coolify locks must be typed in again. One-click services come over as normal Compose
 projects, and do not update from Podnest's list.
