@@ -10,10 +10,10 @@ use podnest_actions::{
     Ref, Target,
     areas::{
         domains::{
-            ACTIVE, ChangeDomain, Check, CheckAgain, CreateDomain, CreateRecords, DeleteDomain,
-            GetCertificate, Records, RemoveRecords, StarAccount, StopCertificate, SwitchDomain,
-            UseAnyway, WAITING, Wildcard, checks, read_name, records, star_accounts, star_covers,
-            star_of, star_states, used_anyway,
+            ACTIVE, ChangeDomain, ChangeParts, Check, CheckAgain, CreateDomain, CreateRecords,
+            DeleteDomain, GetCertificate, Part, Records, RemoveRecords, StarAccount,
+            StopCertificate, SwitchDomain, UseAnyway, WAITING, Wildcard, checks, parts_of,
+            read_name, records, star_accounts, star_covers, star_of, star_states, used_anyway,
         },
         services::{Found, free_domain},
         tunnel,
@@ -60,6 +60,8 @@ pub struct Domain {
     pub status: String,
     /// Somebody switched it off: visitors see a page that says so, and everything else stays
     pub is_off: bool,
+    /// The other apps that answer at paths of this domain
+    pub parts: Vec<Part>,
     /// What is wrong and what helps. Also there if a live domain stops leading here
     pub problem: Option<String>,
     /// What to add at the DNS provider, such as `A shop.com 203.0.113.7`. Empty if nothing is
@@ -192,6 +194,12 @@ pub struct EditDomain {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DomainParts {
+    /// All of them. One that is left out is removed
+    pub parts: Vec<Part>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct DomainSwitch {
     pub is_off: bool,
 }
@@ -223,6 +231,7 @@ impl Domain {
             (true, false, false) => "waiting_for_certificate",
             (true, false, true) => "failed",
         };
+        let parts = parts_of(&row);
         Self {
             id: row.id,
             host: row.host,
@@ -235,6 +244,7 @@ impl Domain {
             access_rules: row.access_rules.0,
             status: status.to_owned(),
             is_off: row.is_off,
+            parts,
             problem: check.problem,
             proof_record: check.proof,
             dns_record: check.record.filter(|_| !through_tunnel),
@@ -372,6 +382,24 @@ pub async fn switch(
     Body(new): Body<DomainSwitch>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, SwitchDomain { id: item, is_off: new.is_off }).await
+}
+
+/// Let other apps answer at paths of a domain, such as `/api`
+///
+/// They belong to the same team, run on the same server and have no login gate. The longest path that
+/// fits wins, and the app of the domain answers everywhere else.
+#[utoipa::path(put, path = "/services/{id}/domains/{item}/parts",
+    operation_id = "change_domain_parts",
+    params(("id" = String, Path), ("item" = String, Path)), request_body = DomainParts,
+    responses((status = 200, body = Changed<Id>)))]
+pub async fn change_parts(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((_, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<DomainParts>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, ChangeParts { id: item, parts: new.parts }).await
 }
 
 /// Remove a domain. Its visitors get nothing any more

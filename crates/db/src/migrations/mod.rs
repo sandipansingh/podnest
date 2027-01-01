@@ -57,6 +57,7 @@ pub const MAIN: &[Step] = &[
         name: "m0017_cron_own_copy",
         sql: |_| include_str!("m0017_cron_own_copy.sql").to_owned(),
     },
+    Step { name: "m0018_domain_parts", sql: |_| include_str!("m0018_domain_parts.sql").to_owned() },
     Step {
         name: "m0019_team_keys",
         sql: |backend| match backend {

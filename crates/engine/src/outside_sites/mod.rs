@@ -329,6 +329,7 @@ pub(crate) async fn sites(engine: &Engine) -> Result<Vec<Site>> {
             path: None,
             to,
             below: Vec::new(),
+            part: None,
             headers: BTreeMap::new(),
             gate: site.gate.then_some(id),
             log: None,

@@ -181,6 +181,7 @@ impl World {
             host: "shop.test".into(),
             path: None,
             below: Vec::new(),
+            part: None,
             to: SiteTarget::App {
                 environment_id: format!("{}-env", self.id),
                 container: format!("{}-app", self.id),

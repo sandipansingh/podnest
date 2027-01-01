@@ -10,6 +10,7 @@ import {
   problemOf,
   type Domain,
   readHeaders,
+  readParts,
   readRecord,
   stateOf,
   writeHeaders,
@@ -26,6 +27,7 @@ const domain: Domain = {
   status: 'live',
   used_anyway: false,
   is_off: false,
+  parts: [],
 }
 
 test('reads a DNS record into its parts', () => {
@@ -168,4 +170,16 @@ test('a live domain can become the main address of a one-click service', () => {
   ]
   expect(choices({}, unfit).others).toEqual([])
   expect(mainAddressChoices({ ...service, kind: 'app' }, [domain]).others).toEqual([])
+})
+
+test('paths of other apps are read, and mistakes named', () => {
+  const line = { key: 1, path: 'api/', app: 'svc_api', port: '', strip: true }
+  const api = { path: '/api', service_id: 'svc_api', port: null, strip: true }
+  const empty = { key: 2, path: ' ', app: '', port: '', strip: false }
+  expect(readParts([line, empty])).toEqual({ parts: [api] })
+  expect(readParts([{ ...line, port: '8080' }]).parts).toEqual([{ ...api, port: 8080 }])
+  expect(readParts([line, { ...line, path: '/api' }]).problem).toBe('The path /api is there twice.')
+  expect(readParts([{ ...line, app: '' }]).problem).toBe('Choose the app for /api.')
+  expect(readParts([{ ...line, path: '/' }]).problem).toBe('A path looks like /api.')
+  expect(detailsOf({ ...domain, redirect_to: null, parts: [api] })).toContain('Other apps at /api')
 })

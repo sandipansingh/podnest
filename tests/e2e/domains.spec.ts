@@ -27,14 +27,16 @@ async function makeApp(page: Page, url: string, project_of?: { compose: string; 
   const environment_id = environments.items[0].id
   if (project_of) {
     const made = await post('/compose', { environment_id, name: 'Shop', ...project_of })
-    return { id: made.id, path: `/compose/${made.id}/domains` }
+    return { id: made.id, path: `/compose/${made.id}/domains`, another: undefined }
   }
   const app = await post('/services', {
     environment_id,
     kind: 'app',
     name: 'Web',
   })
-  return { id: app.id, path: `/projects/${project.id}/apps/${app.id}/domains` }
+  const another = async (name: string) =>
+    (await post('/services', { environment_id, kind: 'app', name })).id
+  return { id: app.id, path: `/projects/${project.id}/apps/${app.id}/domains`, another }
 }
 
 /** Stands in for the routes of domains, to show states that need real DNS. */
@@ -55,6 +57,7 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
         path: '/',
         headers: {},
         access_rules: {},
+        parts: [],
         status: 'waiting_for_dns',
         dns_record: `A ${body.host} 203.0.113.7`,
         proof_record: `TXT _podnest.${body.host} podnest-team=1f0c`,
@@ -172,6 +175,38 @@ test('a domain is added, changed, removed and brought back through the real rout
   await expect(page).toHaveURL(podnest.url + app.path)
 })
 
+test('another app answers at a path of a domain', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const app = await makeApp(page, podnest.url)
+  const api = await app.another?.('Api')
+  const added = await page.request.post(`${podnest.url}/api/v1/services/${app.id}/domains`, {
+    data: { host: 'shop.example' },
+    headers: { Origin: podnest.url },
+  })
+  expect(added.ok(), await added.text()).toBe(true)
+  const saved = async () => {
+    const all = await page.request.get(`${podnest.url}/api/v1/services/${app.id}/domains`)
+    return (await all.json()).items[0].parts
+  }
+  await page.goto(podnest.url + app.path)
+
+  await page.getByRole('button', { name: 'Change shop.example' }).click()
+  await page.getByRole('button', { name: 'Set up' }).click()
+  const window = page.getByRole('dialog', { name: 'Other apps at shop.example' })
+  await window.getByLabel('Path', { exact: true }).fill('/api')
+  await window.getByRole('button', { name: 'Save' }).click()
+  await expect(window.getByText('Choose the app for /api.')).toBeVisible()
+  await window.getByLabel('App', { exact: true }).selectOption('Api')
+  await window.getByLabel('Leave /api out of what the app gets').check()
+  await window.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Other apps at /api')).toBeVisible()
+  expect(await saved()).toEqual([{ path: '/api', service_id: api, port: null, strip: true }])
+
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('Other apps at /api')).toHaveCount(0)
+  expect(await saved()).toEqual([])
+})
+
 test('a person adds a domain, sees what to set, and watches it go live', async ({
   page,
   podnest,
@@ -227,6 +262,7 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
       redirect_to: 'shop.example',
       headers: {},
       access_rules: {},
+      parts: [],
       status: 'live',
       problem: 'blog.shop.example leads to 198.51.100.7, which is not this server.',
     },
@@ -423,6 +459,7 @@ test('Podnest creates the DNS records of a domain only after a click, and remove
       path: '/',
       headers: {},
       access_rules: {},
+      parts: [],
       status: 'waiting_for_dns',
       dns_record: lead,
       proof_record: proof,
@@ -549,7 +586,7 @@ test('a star gets its certificate only after a click, and can stop using the acc
     status: 'waiting_for_certificate',
     star_certificate: star,
   }
-  await standIn(page, app.id, [{ path: '/', headers: {}, access_rules: {}, ...one }])
+  await standIn(page, app.id, [{ path: '/', headers: {}, access_rules: {}, parts: [], ...one }])
   const sent: string[] = []
   await page.route(`**/api/v1/services/${app.id}/domains/dom_a/certificate`, async (route) => {
     sent.push(route.request().method())

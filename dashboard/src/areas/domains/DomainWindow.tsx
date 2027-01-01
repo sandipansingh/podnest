@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { api } from '../../api/client'
 import type { Service } from '../../api/schema'
 import { Confirm, offerUndo } from '../../ui/changes'
@@ -6,6 +7,7 @@ import { DOMAINS } from './data'
 import type { Domain } from './domain'
 import { ChangeDomain } from './DomainForms'
 import { SetUpDomain } from './DomainHelp'
+import { DomainParts } from './DomainParts'
 
 /** What a person opened from the row of a domain. */
 export type Opened = { what: 'set-up' | 'change' | 'switch' | 'remove'; domain: string }
@@ -19,10 +21,15 @@ type Props = {
 }
 
 export function DomainWindow({ app, domain, what, mayChange, close }: Props) {
+  const [parts, showParts] = useState(false)
   if (what === 'set-up') {
     return <SetUpDomain app={app} domain={domain} mayChange={mayChange} close={close} />
   }
-  if (what === 'change') return <ChangeDomain app={app} domain={domain} close={close} />
+  if (what === 'change' && parts) return <DomainParts app={app} domain={domain} close={close} />
+  if (what === 'change') {
+    const open = () => showParts(true)
+    return <ChangeDomain app={app} domain={domain} showParts={open} close={close} />
+  }
   if (what === 'switch') return <SwitchDomain app={app} domain={domain} close={close} />
   return <RemoveDomain app={app} domain={domain} close={close} />
 }
