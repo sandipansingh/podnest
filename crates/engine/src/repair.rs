@@ -294,6 +294,9 @@ async fn ports_of(
 /// something was wrong: an app that was just deleted always stops this way.
 async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let group = podnest_actions::areas::deploys::switch_group(&row.service_id);
+    if deploy::ending::is_ending(engine.cx.db.read(), &row.id).await? {
+        return Ok(false);
+    }
     let tx = engine.cx.db.begin_write().await?;
     let decided = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(group))

@@ -13,7 +13,7 @@ use podnest_db::{
 };
 
 use super::{
-    STORAGE, check, copies, deploy_id, find, log, spec, start_these, stores,
+    STORAGE, check, copies, deploy_id, ending, find, log, spec, start_these, stores,
     switch::{Who, switch_to},
     values,
 };
@@ -121,6 +121,9 @@ async fn wake_if(
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
     let host = engine.host(&found.service.server_id).await?;
+    if most > 1 {
+        ending::end_now(engine, &*host, &row).await?;
+    }
     let mut names = copies::wanted(engine, &row).await?;
     names.truncate(most);
     let mut missing = Vec::new();

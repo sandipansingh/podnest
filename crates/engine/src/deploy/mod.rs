@@ -8,6 +8,7 @@ mod before;
 pub mod check;
 pub(crate) mod checking;
 pub(crate) mod copies;
+pub(crate) mod ending;
 pub(crate) mod facts;
 pub(crate) mod files;
 pub(crate) mod log;

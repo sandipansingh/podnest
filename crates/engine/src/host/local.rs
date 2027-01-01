@@ -842,7 +842,8 @@ fn body(
         tty: Some(extras.tty),
         open_stdin: Some(extras.stdin),
         stop_signal: extras.stop_signal.clone(),
-        stop_timeout: extras.stop_seconds.map(Into::into),
+        // Docker waits for it when the server turns off. Podnest names the time itself each time.
+        stop_timeout: extras.stop_seconds.map(|seconds| seconds.min(60).into()),
         exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
         host_config: Some(HostConfig {
             network_mode: Some(if spec.offline { "none".to_owned() } else { network.clone() }),
