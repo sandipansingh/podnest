@@ -102,8 +102,23 @@ impl Second {
     }
 }
 
+/// For how long the program does not have to run again: until Caddy's container starts again, or
+/// listens on other ports.
+pub(super) async fn valid_for(
+    docker: &Docker,
+    container: &str,
+    current: &Value,
+) -> anyhow::Result<String> {
+    let state = docker.inspect_container(container, None).await?;
+    let started = state.state.and_then(|state| state.started_at).context("it does not run")?;
+    let servers = &current["apps"]["http"]["servers"];
+    let ports = ["main", "plain"].map(|server| servers[server]["listen"][0].to_string());
+    Ok(format!("{:?} {started} {ports:?}", state.id))
+}
+
 /// From here on, of all servers in this Caddy that listen on the same port, the newest gets the new
-/// connections. It stays so until Caddy's container starts again. Doing it again changes nothing.
+/// connections. Doing it again changes nothing, but a visit in that moment may be lost where
+/// Caddy's container lacks `net.ipv4.tcp_migrate_req=1`.
 pub(super) async fn prefer_the_newest(docker: &Docker, container: &str) -> anyhow::Result<()> {
     // By its content, so that one of another version is never taken for it.
     let sum: String = Sha256::digest(PROGRAM)[..6].iter().map(|b| format!("{b:02x}")).collect();

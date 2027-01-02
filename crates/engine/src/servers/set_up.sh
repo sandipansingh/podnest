@@ -74,9 +74,12 @@ need_image() {
 
 # The same as the Caddy that the installer starts on the main server. PORTS is a list of options.
 make_caddy() { # name
+  # When the config is replaced, waiting connections move to the new one instead of being reset. Linux
+  # before 5.14 does not know this.
+  migrate=; [ ! -e /proc/sys/net/ipv4/tcp_migrate_req ] || migrate="--sysctl net.ipv4.tcp_migrate_req=1"
   # shellcheck disable=SC2086
   docker create --name "$1" --label dev.podnest.part=caddy --restart unless-stopped \
-    --stop-timeout 35 --network "name=$NETWORK,gw-priority=100" $PORTS \
+    --stop-timeout 35 --network "name=$NETWORK,gw-priority=100" $PORTS $migrate \
     -v "$DATA/data:/data" -v "$DATA/config:/config" -v "$RUN:/run/caddy" \
     -v "$GATE:$GATE_INSIDE:ro" \
     --cap-drop ALL --cap-add NET_BIND_SERVICE \

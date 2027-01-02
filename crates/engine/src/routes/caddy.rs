@@ -20,7 +20,7 @@ use tokio::{
 use super::{
     Certificate, Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
-    handover::{Second, prefer_the_newest},
+    handover::{Second, prefer_the_newest, valid_for},
     proxies, targets,
 };
 use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
@@ -32,6 +32,8 @@ pub struct Caddy {
     container: String,
     /// Held while the sites change, so that two changes at once do not mix.
     changing: Arc<Mutex<()>>,
+    /// For which start of Caddy and which ports its newest servers are preferred.
+    prefers: Arc<Mutex<Option<String>>>,
     /// Empty means the Docker of this server.
     docker: Option<PathBuf>,
     /// What it answers to the check whether a name leads here.
@@ -71,6 +73,7 @@ impl Caddy {
             socket,
             container: "podnest-caddy".into(),
             changing: Arc::default(),
+            prefers: Arc::default(),
             docker: None,
             here: String::new(),
             web: None,
@@ -203,7 +206,9 @@ impl Caddy {
                 config = new(&certificates)?;
                 second.add_to(&mut config);
             }
-            if let Err(error) = prefer_the_newest(&docker, &self.container).await {
+            if let Some(current) = &current
+                && let Err(error) = self.prefer_the_newest(&docker, current).await
+            {
                 tracing::warn!(
                     "some visits that start while {} changes its sites can get no answer, because \
                      its old servers still get new ones: {error:#}",
@@ -237,6 +242,16 @@ impl Caddy {
         }
         targets::replace(&docker, &self.container, &targets, &sleepers).await?;
         Ok(left_out)
+    }
+
+    async fn prefer_the_newest(&self, docker: &Docker, current: &Value) -> anyhow::Result<()> {
+        let mut prefers = self.prefers.lock().await;
+        let now = Some(valid_for(docker, &self.container, current).await?);
+        if *prefers != now {
+            prefer_the_newest(docker, &self.container).await?;
+            *prefers = now;
+        }
+        Ok(())
     }
 
     /// The config that Caddy has now.
