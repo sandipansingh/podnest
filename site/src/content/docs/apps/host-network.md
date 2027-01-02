@@ -28,6 +28,13 @@ the server's own network. Docker calls this the host network.
 You need the permission **Servers: use its network in apps**. The Owner of the first team has it, and
 can give it to a role. Only apps of the first team, on its own servers, can use the network.
 
+:::caution
+**A role of your own with Servers: everything (full control) has it too**, also if you made the role
+before this version. Look at the people in such roles of the first team before you update. Somebody
+who has the permission and may also manage people or roles can give it to others. The built-in
+**Admin** and **Member** do not have it.
+:::
+
 1. Open the app's **Settings**. Set **Who can open it** to **Nobody, it works in the background**, and
    switch on **Stop the old version first**. Save.
 2. Under **The server's own network**, choose **Switch on**. Read the warning and confirm.
