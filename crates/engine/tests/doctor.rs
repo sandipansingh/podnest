@@ -7,7 +7,7 @@ use std::time::Duration;
 use podnest_actions::areas::doctor::{Fix, FixProblem};
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{deploys, jobs},
+    entities::{deploys, jobs, services},
     kinds::{DeployState, JobState},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
 };
@@ -219,5 +219,38 @@ fn only_what_nobody_needs_is_deleted() {
         // Builds still work, and a cache that does not exist is no problem.
         app.push_text("four");
         assert_eq!(app.deploy().await.state, DeployState::Ready);
+    });
+}
+
+#[test]
+fn what_an_older_copy_of_the_database_does_not_know_is_named() {
+    run(async {
+        let world = World::new().await;
+        let (old, new) = (world.app("old").await, world.app("new").await);
+        for app in [&old, &new] {
+            app.push_text("here");
+            app.deploy().await;
+        }
+        let container = new.live().await.unwrap();
+        let fine = finding(&world, "unknown_containers").await;
+        assert!(fine.ok, "{fine:?}");
+
+        let tx = world.cx.db.begin_write().await.unwrap();
+        services::Entity::delete_by_id(&new.id).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        for stop in [false, true] {
+            if stop {
+                docker(&["stop", "-t", "0", &container]);
+            }
+            let found = finding(&world, "unknown_containers").await;
+            assert!(!found.ok && !found.can_fix, "{found:?}");
+            assert!(found.message.ends_with(": 1."), "{found:?}");
+            let fix = found.fix.unwrap();
+            assert!(fix.contains(&format!("docker rm -f {container}\"")), "{fix}");
+        }
+        // Looking removes nothing.
+        assert_eq!(runs(&container), Some(false));
+        docker(&["rm", "-f", &container]);
+        assert!(finding(&world, "unknown_containers").await.ok);
     });
 }

@@ -126,6 +126,8 @@ async fn old_networks_on(engine: &Engine, server_id: &str) -> Result<()> {
         }
         match host.remove_network(&id, caddy.container()).await {
             Ok(()) => tracing::info!("removed the network of {id}, which is gone"),
+            // The system check names the containers. They may be needed again.
+            Err(error @ Error::Conflict { .. }) => tracing::debug!("{error}"),
             Err(error) => tracing::warn!("the network of {id} stays for now: {error}"),
         }
     }
