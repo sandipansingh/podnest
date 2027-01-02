@@ -8,12 +8,21 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.13, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
+The newest one is 0.1.5-preview.14, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
 and ARM.
 
-- Fixed: [copies of a Compose service](/docs/compose/files/) share their visitors. This starts with the update. If
+- Fixed: visits over HTTP/1.1, such as those of scripts and webhooks, are no longer lost while an app or a domain
+  changes. A visitor who connects and asks nothing for more than 2 seconds can still get an empty answer. The
+  first change after the update still works the old way.
+- New, all off until you choose them: a domain that
+  [also answers without HTTPS](/docs/domains/own-domain/#old-devices-without-https) for old devices,
+  [transactions and change streams](/docs/databases/engines/) for MongoDB, and
+  [several servers behind one public address](/docs/servers/add-a-server/#several-servers-behind-one-public-address).
+  Switch the last two off before you go back to an older version. Otherwise that MongoDB does not start there, and
+  those sites are away.
+- Fixed in 0.1.5-preview.13: [copies of a Compose service](/docs/compose/files/) share their visitors. This starts with the update. If
   such a service keeps sign-ins in its own memory, visitors can be signed out.
-- New and experimental: an app can use [the server's own network](/docs/apps/host-network/), for programs such as
+- New in it and experimental: an app can use [the server's own network](/docs/apps/host-network/), for programs such as
   Home Assistant. It is off for every app, and only an Owner of the first team, or somebody with a role that an Owner
   gave this permission by its name, can switch it on. The update gives it to nobody.
   Switch it off for each app before you go back to an older version.
@@ -62,9 +71,6 @@ and ARM.
   environment at once, and use files from Git LFS.
 - New: messages before memory runs out or a certificate ends, and
   [Coolify's scheduled tasks](/docs/guides/from-coolify/) come along when you move over.
-- Known fault: when an app or a domain changes, a visit over HTTP/1.1 in that same moment can get an empty
-  answer, also from another app. This is about scripts, webhooks and API clients. Browsers ask over HTTP/2,
-  where no visit was lost in our test. If your script can, let it try again.
 - Known fault: after a failed update of a [one-click service](/docs/compose/one-click/), its site can
   answer with error 502 for a moment, before the old version is back.
 - Most of what is new was tried only on test machines, not with real accounts of every provider.
