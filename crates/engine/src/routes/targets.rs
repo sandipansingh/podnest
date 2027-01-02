@@ -31,6 +31,8 @@ const DIR: &str = "/config/podnest/targets";
 /// How long one command may write. Another server could go on for ever.
 const LONGEST: Duration = Duration::from_secs(120);
 const MOST: (Duration, usize) = (LONGEST, MOST_OUTPUT);
+/// For one that says at most why it failed.
+pub(super) const SHORT: (Duration, usize) = (Duration::from_secs(10), 16 * 1024);
 
 /// The host is the name of the file, and the file holds the address to dial.
 pub(super) type Targets = BTreeMap<String, String>;

@@ -4,16 +4,28 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     os::unix::fs::MetadataExt,
     process::Command,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use podnest_engine::routes::{Below, Caddy, Site, SiteTarget, StaticPage, Tls};
+use futures_util::future::join_all;
+use podnest_actions::areas::site_rules::certificates::Facts;
+use podnest_engine::routes::{Below, Caddy, Certificate, Site, SiteTarget, StaticPage, Tls};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
     time::{interval, sleep, timeout},
+};
+use tokio_rustls::{
+    TlsConnector,
+    rustls::{
+        ClientConfig, RootCertStore,
+        pki_types::{CertificateDer, pem::PemObject},
+    },
 };
 
 const CADDY: &str = "caddy:2.11.9-alpine";
@@ -433,6 +445,141 @@ async fn a_new_site_ends_busy_connections_only_with_an_answer() {
         stop.send(()).unwrap();
     });
     assert_eq!((closed, lost), (0, 0));
+}
+
+/// Waits before it asks, and then reads the whole answer. `led` if it has to lead to HTTPS.
+async fn ask_slowly(
+    mut socket: impl AsyncRead + AsyncWrite + Unpin,
+    wait: u64,
+    led: bool,
+) -> String {
+    sleep(Duration::from_millis(wait)).await;
+    let ask = b"GET / HTTP/1.1\r\nHost: site.test\r\nConnection: close\r\n\r\n";
+    let mut answer = Vec::new();
+    let all = async {
+        socket.write_all(ask).await?;
+        socket.read_to_end(&mut answer).await
+    };
+    let how = timeout(Duration::from_secs(10), all).await;
+    let answer = String::from_utf8_lossy(&answer);
+    let right = if led {
+        answer.starts_with("HTTP/1.1 308 ")
+    } else {
+        answer.starts_with("HTTP/1.1 200 ") && answer.ends_with("one")
+    };
+    if right {
+        return String::new();
+    }
+    format!("{how:?} {answer:?}")
+}
+
+/// 30 visitors, each on new connections, who wait up to 60 ms between the steps of a visit, as if
+/// they were far away. With `tls`, each second one comes over HTTPS, and the others are led to it.
+/// Returns what was wrong with those without an answer.
+async fn visited_slowly(
+    world: &World,
+    tls: Option<TlsConnector>,
+    work: impl Future<Output = ()>,
+) -> Vec<String> {
+    let [plain, https] = [world.port(80), world.port(443)];
+    let stop = AtomicBool::new(false);
+    let one = async |wait: u64, second: bool| {
+        let with = tls.as_ref().filter(|_| second);
+        let address = ("127.0.0.1", if with.is_some() { https } else { plain });
+        let socket = TcpStream::connect(address).await.map_err(|e| format!("connect: {e}"))?;
+        let Some(with) = with else {
+            return Ok::<_, String>(ask_slowly(socket, wait, tls.is_some()).await);
+        };
+        sleep(Duration::from_millis(wait)).await;
+        let name = "site.test".try_into().unwrap();
+        let socket = with.connect(name, socket).await.map_err(|e| format!("HTTPS: {e}"))?;
+        Ok(ask_slowly(socket, wait, false).await)
+    };
+    let visitor = async |first: u64| {
+        let (mut count, mut wrong) = (0, Vec::new());
+        while !stop.load(Ordering::Relaxed) {
+            count += 1;
+            wrong.push(
+                one((first * 7 + count) % 60, first.is_multiple_of(2))
+                    .await
+                    .unwrap_or_else(|error| error),
+            );
+        }
+        wrong
+    };
+    let work = async {
+        work.await;
+        stop.store(true, Ordering::Relaxed);
+    };
+    let (visits, ()) = tokio::join!(join_all((0..30).map(visitor)), work);
+    let (answered, wrong): (Vec<_>, Vec<_>) =
+        visits.into_iter().flatten().partition(String::is_empty);
+    assert!(answered.len() > 500, "only {} visits", answered.len());
+    wrong
+}
+
+/// Caddy drops a connection without a word if its first HTTP/1.1 request arrives after the change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visit_that_starts_while_the_sites_change_gets_its_answer() {
+    let world = world_with("one").await;
+    let old = [world.app("site.test", "prod", "one")];
+    let new = [world.app("site.test", "prod", "one"), site("new.test", page("Hello"))];
+    let wrong = visited_slowly(&world, None, async {
+        for sites in [&new[..], &old, &new, &old] {
+            world.caddy.apply(sites, &Tls::Off).await.unwrap();
+            sleep(Duration::from_millis(200)).await;
+        }
+    });
+    let wrong = wrong.await;
+    assert!(wrong.is_empty(), "{} got no answer: {}", wrong.len(), wrong[0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_visit_over_https_that_starts_while_the_sites_change_gets_its_answer() {
+    let world = world_with("one").await;
+    let old = [world.app("site.test", "prod", "one")];
+    let new = [world.app("site.test", "prod", "one"), site("new.test", page("Hello"))];
+    world.caddy.apply(&old, &Tls::Internal).await.unwrap();
+    let url = format!("https://site.test:{}/", world.port(443));
+    let client = Client::builder().no_proxy().danger_accept_invalid_certs(true);
+    let here = ([127, 0, 0, 1], 0).into();
+    let client = client.resolve("site.test", here).build().unwrap();
+    for _ in 0..100 {
+        if client.get(&url).send().await.is_ok() {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    let root = world.dir.path().join("data/caddy/pki/authorities/local/root.crt");
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from_pem_file(root).unwrap()).unwrap();
+    // Without a word about HTTP/2, so it is HTTP/1.1.
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let tls = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions();
+    let tls = tls.unwrap().with_root_certificates(roots).with_no_client_auth();
+    let wrong = visited_slowly(&world, Some(TlsConnector::from(Arc::new(tls))), async {
+        for sites in [&new[..], &old, &new] {
+            world.caddy.apply(sites, &Tls::Internal).await.unwrap();
+            sleep(Duration::from_millis(200)).await;
+        }
+        // Caddy refuses the first try, and gets a second one without this.
+        let broken = Certificate {
+            id: "crt_empty".into(),
+            chain: String::new(),
+            key: String::new().into(),
+            facts: Facts {
+                names: vec!["new.test".into()],
+                starts_at: 0,
+                expires_at: 0,
+                last_day: String::new(),
+            },
+        };
+        let refused = world.caddy.apply_with(&old, &Tls::Internal, vec![broken]).await.unwrap();
+        assert_eq!(refused, ["crt_empty"]);
+        sleep(Duration::from_millis(200)).await;
+    });
+    let wrong = wrong.await;
+    assert!(wrong.is_empty(), "{} got no answer: {}", wrong.len(), wrong[0]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
