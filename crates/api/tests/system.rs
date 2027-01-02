@@ -88,10 +88,15 @@ async fn the_version_page_shows_how_the_last_update_went() {
             "message": "It did not start.", "at": 1_798_668_000_000_i64,
         });
         assert_eq!(update().await, shown);
-        // Somebody installed it in a terminal since then.
-        let over = json!({ "state": "failed", "tried": env!("CARGO_PKG_VERSION"), "at": 1 });
-        std::fs::write(&file, over.to_string()).unwrap();
-        assert_eq!(update().await, Value::Null);
+        // Somebody installed it in a terminal since then, or one after it, or went back on purpose.
+        for over in [
+            json!({ "state": "failed", "tried": env!("CARGO_PKG_VERSION"), "at": 1 }),
+            json!({ "state": "failed", "tried": "0.0.9", "at": 1 }),
+            json!({ "state": "failed", "tried": "99.0.0", "at": 1, "went_back": true }),
+        ] {
+            std::fs::write(&file, over.to_string()).unwrap();
+            assert_eq!(update().await, Value::Null, "{over}");
+        }
 
         std::fs::write(web.folder.path().join("update-request"), "latest\n").unwrap();
         assert_eq!(update().await["state"], "waiting");
