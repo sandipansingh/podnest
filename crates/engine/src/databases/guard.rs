@@ -61,13 +61,11 @@ fn rules(ports: &Ports) -> String {
     text.push_str(
         "  chain before {\n    type filter hook prerouting priority -150; policy accept;\n",
     );
-    text.push_str("    iif lo accept\n");
+    // So do answers to a program that connects to the outside from the same number. All else meets
+    // the list.
+    text.push_str("    iif lo accept\n    ct direction reply accept\n");
     for port in ports.keys() {
-        // Not the answers to a program that connects to the outside from the same number.
-        let _ = writeln!(
-            text,
-            "    ct direction original fib daddr type local tcp dport {port} jump port_{port}"
-        );
+        let _ = writeln!(text, "    fib daddr type local tcp dport {port} jump port_{port}");
     }
     text.push_str("  }\n}\n");
     text
@@ -264,7 +262,8 @@ mod tests {
             "ip saddr 203.0.113.7 accept",
             "ip6 saddr 2001:db8::/32 accept",
             "ip saddr 10.0.0.0/8 accept",
-            "ct direction original fib daddr type local tcp dport 20001 jump port_20001",
+            "    iif lo accept\n    ct direction reply accept\n    fib daddr",
+            "\n    fib daddr type local tcp dport 20001 jump port_20001\n",
         ] {
             assert!(rules.contains(line), "{rules}");
         }

@@ -26,9 +26,13 @@ such as `203.0.113.7` or `2001:db8::/32`. Everybody else gets no answer. Empty l
 - Programs on the server itself always get in. Apps on Podnest use the address inside, so the list is
   not about them.
 - The server needs `nftables`. Podnest installs it on Debian and Ubuntu. If the rules cannot be set,
-  the database does not open.
+  the database does not open. One that is **already open** stays open to everybody until its first
+  list is in place.
 - After a restart of the server, the rules are there before Docker starts. If they can't be loaded then,
   the port can be open to everybody until Podnest has started and sets them again.
+- If you load the server's own nftables rules again and they begin with `flush ruleset`, as in
+  `/etc/nftables.conf`, the lists are gone too. Podnest sets them again within 15 minutes. Restart
+  `podnest-databases.service` to have them back at once.
 
 ## TLS
 
