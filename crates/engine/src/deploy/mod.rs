@@ -40,7 +40,7 @@ use podnest_actions::{
         deploys::{
             DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env, same_image_as,
         },
-        pending_changes,
+        host_network, pending_changes,
         previews::{NUMBER, is_fork},
         services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec, start_line},
         volumes,
@@ -287,7 +287,7 @@ async fn steps(
         }
     };
     if live {
-        switch::take_ports(engine, &row, Some(&held)).await;
+        switch::take_ports(engine, &row, &held).await;
     }
     if let Err(error) = before::remove(&*host, &row).await {
         tracing::warn!("the command of {id} stays for now: {error}");
@@ -684,10 +684,19 @@ pub(crate) async fn spec(
         };
         mounts.push(Mount { source, target: volume.mount_path, read_only: false });
     }
+    let host_network = host_network::has_version(db, &found.service.id, &row.id).await?;
+    if host_network {
+        host_network::check_app(db, found).await?;
+        // They may come from a file in the repository.
+        host_network::check_settings(&row.settings.0)?;
+    }
     let mut storage = format!("{mounts:?}{parts:?}");
-    // Otherwise it stays as it was before volumes had owners.
+    // Otherwise it stays as it was before volumes had owners, and before the host network.
     if !owners.is_empty() {
         storage.push_str(&format!("{owners:?}"));
+    }
+    if host_network {
+        storage.push_str("host network");
     }
     let storage: String =
         Sha256::digest(storage).iter().map(|byte| format!("{byte:02x}")).collect();
@@ -698,7 +707,8 @@ pub(crate) async fn spec(
         entrypoint: command.is_some().then(|| vec!["/bin/sh".into(), "-c".into()]),
         command: command.map(|command| vec![start_line(&command)]).or(arguments),
         environment_id: found.service.environment_id.clone(),
-        aliases: vec![found.service.slug.clone()],
+        host_network: host_network.then(|| found.service.id.clone()),
+        aliases: if host_network { Vec::new() } else { vec![found.service.slug.clone()] },
         mounts,
         server_folders,
         memory_mb: settings.memory_mb,

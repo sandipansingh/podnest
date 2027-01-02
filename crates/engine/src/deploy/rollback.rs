@@ -11,11 +11,12 @@ use podnest_db::{
     kinds::{DeployState, ServiceKind},
     queue::JobKind,
 };
+use tokio::sync::OwnedMutexGuard;
 
 use super::ending;
 use super::{
     STORAGE, check, copies, deploy_id, find, log, spec, start_these, stop_first, stores,
-    switch::{Who, switch_to},
+    switch::{Who, switch_holding},
     values,
 };
 use crate::{Engine, compose, spread, work::Handler};
@@ -39,10 +40,10 @@ pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Res
     if row.service_id == service_id && is_stack(engine, service_id).await? {
         return compose::switch_to(engine, &row, Who::Chosen).await;
     }
-    let row = wake_to_go_live(engine, deploy_id, "go live again").await?;
+    let (row, held) = wake_to_go_live(engine, deploy_id, "go live again").await?;
     let found = Found::find_active(engine.cx.db.read(), service_id).await?;
     spread::wake(engine, &found, &row).await?;
-    switch_to(engine, service_id, deploy_id).await
+    switch_holding(engine, service_id, deploy_id, &held).await
 }
 
 /// Whether a service is made of several containers.
@@ -75,6 +76,15 @@ async fn sleep_if_outdated(engine: &Engine, deploy_id: &str) -> Result<()> {
 /// Refuses one that is older than a folder of the server that the app has now. It would get that
 /// folder, and nobody with `servers.mount` agreed to its code.
 pub(crate) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
+    wake_if(engine, deploy_id, goal, false, usize::MAX).await.map(|(row, _)| row)
+}
+
+/// The same as `wake` for a version that goes live by itself. See `wake_if` for the guard.
+pub(super) async fn wake_holding(
+    engine: &Engine,
+    deploy_id: &str,
+    goal: &str,
+) -> Result<(deploys::Model, OwnedMutexGuard<()>)> {
     wake_if(engine, deploy_id, goal, false, usize::MAX).await
 }
 
@@ -92,26 +102,28 @@ pub(super) async fn wake_one(
              again if you go back to it.",
         ));
     }
-    wake_if(engine, deploy_id, goal, false, 1).await
+    wake_if(engine, deploy_id, goal, false, 1).await.map(|(row, _)| row)
 }
 
-/// The same as `wake` for a version that a person makes live. The action asked for what that needs.
+/// The same for a version that a person makes live. The action asked for what that needs.
 pub(super) async fn wake_to_go_live(
     engine: &Engine,
     deploy_id: &str,
     goal: &str,
-) -> Result<deploys::Model> {
+) -> Result<(deploys::Model, OwnedMutexGuard<()>)> {
     sleep_if_outdated(engine, deploy_id).await?;
     wake_if(engine, deploy_id, goal, true, usize::MAX).await
 }
 
+/// Whoever makes the version live next keeps the guard until that is saved. Without it, repair would
+/// find the old version stopped although it is still the live one, and start it beside this one.
 async fn wake_if(
     engine: &Engine,
     deploy_id: &str,
     goal: &str,
     goes_live: bool,
     most: usize,
-) -> Result<deploys::Model> {
+) -> Result<(deploys::Model, OwnedMutexGuard<()>)> {
     let service_id = find(engine, deploy_id).await?.service_id;
     // Before the look: a backup stops the app while its files are copied, and a move takes it to
     // another server.
@@ -164,7 +176,7 @@ async fn wake_if(
         check::check_all(&*host, &row, &names).await
     }
     .await;
-    let Err(error) = result else { return Ok(row) };
+    let Err(error) = result else { return Ok((row, held)) };
     // The reason can hold what the app printed.
     let hidden = values(&open_env(&engine.cx, &row)?);
     let log = log::Writer::start(engine, deploy_id, &hidden).await?;

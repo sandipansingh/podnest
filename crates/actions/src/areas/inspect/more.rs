@@ -12,7 +12,7 @@ pub const LARGEST_UPLOAD: u64 = 1024 * 1024 * 1024;
 /// What a change needs besides its own permission.
 async fn needs(tx: &WriteTx, service_id: &str) -> Result<Vec<(String, Target)>> {
     let found = Found::find_active(&**tx, service_id).await?;
-    Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+    compose::needs_inside(&**tx, &found.service).await
 }
 
 /// Makes an empty folder in a folder that is there.

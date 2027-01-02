@@ -46,6 +46,10 @@ pub const BUILT_IN_ROLES: [(&str, &str, &[&str]); 3] = [
 /// The server that Podnest runs on.
 pub const LOCAL_SERVER: &str = "srv_local";
 
+/// Only a role or key that names them has these, or one that may do everything. `servers.*` is not
+/// enough, so an update gives them to nobody. The dashboard has the same list in `api/access.ts`.
+const BY_NAME: [&str; 1] = ["servers.host_network"];
+
 const INSTANCE_TEAM: &str = "install.team_id";
 
 /// The team that things for the whole install belong to, such as the settings: the one that was
@@ -235,6 +239,10 @@ impl Grant {
     }
 
     fn has(&self, permission: &str) -> bool {
+        if BY_NAME.contains(&permission) {
+            let full = |given: &String| ["*", "*.*", permission].contains(&&**given);
+            return self.permissions.iter().any(full);
+        }
         let (thing, verb) = permission.split_once('.').unwrap_or((permission, ""));
         self.permissions.iter().any(|given| match given.split_once('.') {
             None => given == "*",
@@ -277,6 +285,24 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_permission_does_not_hold_what_must_be_named() {
+        let wanted = "servers.host_network";
+        for (given, has) in [
+            ("servers.*", false),
+            ("*.host_network", false),
+            ("servers.mount", false),
+            (wanted, true),
+            ("*", true),
+            ("*.*", true),
+        ] {
+            let grant = Grant { permissions: vec![given.into()], ..role(ROLE_MEMBER) };
+            assert_eq!(grant.has(wanted), has, "{given}");
+        }
+        let servers = Grant { permissions: vec!["servers.*".into()], ..role(ROLE_MEMBER) };
+        assert!(servers.has("servers.mount") && servers.has("servers.*"));
+    }
+
+    #[test]
     fn built_in_roles_are_the_ones_in_api_md() {
         let table = [
             ("projects.read", true, true),
@@ -291,6 +317,7 @@ mod tests {
             ("settings.update", false, false),
             ("servers.create", false, false),
             ("servers.mount", false, false),
+            ("servers.host_network", false, false),
             ("roles.update", false, false),
             ("sso.update", false, false),
         ];

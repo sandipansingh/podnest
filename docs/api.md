@@ -51,7 +51,7 @@ saved and deleted with `?path=`.
 |---|---|
 | Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check`, `/sign-in/invite` and `/sign-in/invite/with` · `POST /sign-out` · `GET /me` · `PATCH /me` · `POST /me/email` and `/me/email/confirm` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET` and `POST /sign-in/forgot-password` · `POST /sign-in/new-password` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` and `/sso/buttons` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
 | Teams | CRUD `/teams` · `GET` and `PUT /teams/{id}/two-factor` · `GET` and `PUT /teams/{id}/app-defaults` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
-| Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
+| Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `GET` and `PUT /audit-events/limit` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate`, also for `/environments` and `/services` · `POST /services/{id}/change-environment` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/{id}/export`, which adds Compose projects and, if a person asks, secret values · `POST /projects/import` · CRUD `/environments` · `GET /projects/{id}/visitor-access` · `PUT` at the same address and at `/environments/{id}/visitor-access` (one password or sign-in for all apps below it; `GET /services/{id}/visitor-access` says what an app gets from there) · CRUD `/tags` · `GET` and `PUT /services/{id}/tags` |
 | Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start` (`stopped` in the service tells whether a person stopped it), `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/usage/history` · `GET /services/{id}/containers` · `GET /services/{id}/terminal` (WebSocket) · `GET /services/{id}/requests` · `GET /services/{id}/visitors` · `GET /services/{id}/pending-changes` (what is saved but not in the live version) |
@@ -187,6 +187,8 @@ Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists o
 | Member | `*.read`, `logs.read`, `deploys.create`, `deploys.rollback`, `services.restart` |
 | Admin | Member, plus create, change and delete for projects, environments, services, env vars, domains, volumes, databases, backups, members and invites, and `plans.approve` |
 | Owner | Everything, including `settings.*`, `servers.*` (with `servers.run`: commands on a server itself, only from the first team), `roles.*`, `sso.*` and other owners |
+
+`servers.host_network` counts only if a role or key names it or has `*`, never through `servers.*`.
 
 `servers.run` makes someone root on the servers. An own role with `servers.*` has it too, and so has
 a normal API key of the first team's Owner, which does not ask before it acts. On the

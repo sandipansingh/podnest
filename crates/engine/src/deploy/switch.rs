@@ -51,11 +51,11 @@ inventory::submit! {
                 return crate::compose::switch_to(&engine, &row, Who::Newer).await;
             }
             refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
-            let row = wake_to_go_live(&engine, &row.id, "go live").await?;
+            let (row, held) = wake_to_go_live(&engine, &row.id, "go live").await?;
             let live = change(&engine, &row, Who::Newer).await?;
             // Going back may have begun meanwhile. It gives the ports to its own version.
             if live && !is_going_back(engine.cx.db.read(), &row.service_id).await? {
-                take_ports(&engine, &row, None).await;
+                take_ports(&engine, &row, &held).await;
             }
             Ok(())
         }),
@@ -77,12 +77,23 @@ pub(crate) enum Who<'a> {
 
 /// Makes a ready deploy live, whatever its number. Its container must run.
 pub async fn switch_to(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()> {
+    let held = crate::compose::lock_soon(service_id).await?;
+    switch_holding(engine, service_id, deploy_id, &held).await
+}
+
+/// The same for a caller that has `compose::lock` of the app.
+pub(super) async fn switch_holding(
+    engine: &Engine,
+    service_id: &str,
+    deploy_id: &str,
+    held: &OwnedMutexGuard<()>,
+) -> Result<()> {
     let row = super::find(engine, deploy_id).await?;
     if row.service_id != service_id {
         return Err(Error::not_found("deploy"));
     }
     if change(engine, &row, Who::Chosen).await? {
-        take_ports(engine, &row, None).await;
+        take_ports(engine, &row, held).await;
     }
     Ok(())
 }
@@ -183,12 +194,8 @@ fn soon(engine: &Engine) -> MutexGuard<'_, HashMap<String, String>> {
 }
 
 /// Gives a version that just went live the ports of its app. It is live already, so whatever fails
-/// here is left to the repair. `held` is `compose::lock` of the app, if the caller has it.
-pub(super) async fn take_ports(
-    engine: &Engine,
-    row: &deploys::Model,
-    held: Option<&OwnedMutexGuard<()>>,
-) {
+/// here is left to the repair. `held` is `compose::lock` of the app.
+pub(super) async fn take_ports(engine: &Engine, row: &deploys::Model, held: &OwnedMutexGuard<()>) {
     if let Err(error) = try_ports(engine, row, held).await {
         tracing::error!("{} is live, but not with its ports: {error}", row.id);
     }
@@ -197,7 +204,7 @@ pub(super) async fn take_ports(
 async fn try_ports(
     engine: &Engine,
     row: &deploys::Model,
-    held: Option<&OwnedMutexGuard<()>>,
+    held: &OwnedMutexGuard<()>,
 ) -> Result<()> {
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
     let host = engine.host(&found.service.server_id).await?;

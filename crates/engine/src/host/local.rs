@@ -41,7 +41,7 @@ use tokio_util::io::{ReaderStream, StreamReader};
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
     Files, Folders, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
-    check::{check, check_labels, check_name},
+    check::{LOW_PORTS, check, check_labels, check_name},
     exec::Running,
     logs::{Lines, to_ms},
     on_server, owner, registry, space,
@@ -315,7 +315,7 @@ impl Host for LocalHost {
         let docker = self.docker().await?;
         let network = network_name(&spec.environment_id);
         // Docker's own message would only come after the container is made.
-        if !spec.offline {
+        if !spec.offline && spec.host_network.is_none() {
             docker
                 .inspect_network(&network, None::<InspectNetworkOptions>)
                 .await
@@ -329,6 +329,9 @@ impl Host for LocalHost {
         let mut all_labels = check_labels(&spec.labels, &image_labels)?;
         // Podnest's own labels win, so that nobody can hide a container from it.
         all_labels.extend(labels(&spec.environment_id));
+        // Also never one that somebody wrote into a Compose file.
+        all_labels.remove(super::HOST_NETWORK);
+        all_labels.extend(spec.host_network.clone().map(|id| (super::HOST_NETWORK.to_owned(), id)));
         let named = spec.mounts.iter().map(|mount| &mount.source);
         let named = named.filter(|source| !source.starts_with('/'));
         for volume in named.chain(spec.extras.parts.iter().map(|part| &part.volume)) {
@@ -879,6 +882,9 @@ fn body(
     };
     let mut drop_rights: Vec<String> = RIGHTS_NO_APP_HAS.map(str::to_owned).into();
     drop_rights.extend(extras.drop_rights.iter().cloned());
+    if spec.host_network.is_some() {
+        drop_rights.push(LOW_PORTS.to_owned());
+    }
     let mounts = spec.mounts.iter().map(to_mount).chain(extras.parts.iter().map(to_part));
     let restart = match extras.only_after_failure {
         true => RestartPolicyNameEnum::ON_FAILURE,
@@ -901,7 +907,11 @@ fn body(
         stop_timeout: extras.stop_seconds.map(Into::into),
         exposed_ports: Some(ports.keys().cloned().collect()),
         host_config: Some(HostConfig {
-            network_mode: Some(if spec.offline { "none".to_owned() } else { network.clone() }),
+            network_mode: Some(match (spec.offline, spec.host_network.is_some()) {
+                (true, _) => "none".to_owned(),
+                (_, true) => "host".to_owned(),
+                _ => network.clone(),
+            }),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
@@ -932,8 +942,8 @@ fn body(
             }),
             ..Default::default()
         }),
-        networking_config: (!spec.offline).then(|| NetworkingConfig {
-            endpoints_config: Some(HashMap::from([(network, endpoint)])),
+        networking_config: (!spec.offline && spec.host_network.is_none()).then(|| {
+            NetworkingConfig { endpoints_config: Some(HashMap::from([(network, endpoint)])) }
         }),
         ..Default::default()
     }

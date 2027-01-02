@@ -229,6 +229,9 @@ mod tests {
             ("server_folders = [\"/\"]", "\"server_folders\" cannot be set here"),
             ("base_images = []", "\"base_images\" cannot be set here"),
             ("submodules = []", "\"submodules\" cannot be set here"),
+            ("host_network = true", "\"host_network\" cannot be set here"),
+            ("network_mode = \"host\"", "\"network_mode\" cannot be set here"),
+            ("[docker]\nnetwork_mode = \"host\"", "\"docker\" cannot be set here"),
         ] {
             let error = refused(text);
             assert!(error.starts_with(FILE) && error.contains(words), "{text}: {error}");

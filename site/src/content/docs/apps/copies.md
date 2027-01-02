@@ -30,7 +30,9 @@ real load on one test machine, not on a real server.
 ## Before you use copies
 
 - Each copy may use the whole memory and processor limit, and has its own memory and files. Keep
-  sign-ins in a database and uploads in S3 storage.
+  sign-ins in a database and uploads in S3 storage. If sign-ins are only in the app's own memory,
+  visitors are signed out when they reach another copy. For a service of a Compose project, read
+  [what changes with preview 13](/docs/compose/files/).
 - Each copy does background work itself, and opens its own database connections. Check the database's
   limit. A chat bot needs one copy, or it answers twice.
 - Not for apps with volumes, config files, server folders or ports of the server.

@@ -134,32 +134,17 @@ async fn is_wrong(
 }
 
 /// Gives the live version its ports, or takes away those it should not have any more. Returns why it
-/// runs without them. The caller may hold `compose::lock` of the app already.
+/// runs without them. The caller holds `compose::lock` of the app.
 pub(super) async fn follow(
     engine: &Engine,
     host: &dyn Host,
     found: &Found,
     row: &deploys::Model,
-    held: Option<&OwnedMutexGuard<()>>,
+    held: &OwnedMutexGuard<()>,
 ) -> Result<Option<String>> {
     if !is_wrong(engine, host, found, row).await? {
         return Ok(None);
     }
-    let own;
-    let held = match held {
-        Some(held) => held,
-        None => {
-            own = compose::lock_soon(&found.service.id).await?;
-            // Whoever had it may have started, stopped or moved the app.
-            let now = Found::find_active(engine.cx.db.read(), &found.service.id).await?.service;
-            if now.server_id != found.service.server_id
-                || !is_wrong(engine, host, found, row).await?
-            {
-                return Ok(None);
-            }
-            &own
-        }
-    };
     // A restore holds the lock only in parts, so the files may be half. The repair does this later.
     if is_restoring(engine.cx.db.read(), &found.service.id).await? {
         return Ok(None);
@@ -202,7 +187,7 @@ pub(crate) async fn repair(
     if is_going_back(db, id).await? {
         return Ok(());
     }
-    follow(engine, host, found, row, Some(&held)).await.map(drop)
+    follow(engine, host, found, row, &held).await.map(drop)
 }
 
 /// Only Docker can tell, so this opens the ports for a moment with a container that does nothing.
