@@ -508,3 +508,63 @@ async fn the_owner_of_another_team_cannot_switch_it_on_here() {
     })
     .await;
 }
+
+/// Roles and keys with every right over the servers are older than this permission. An update must
+/// not give it to them.
+#[tokio::test]
+async fn every_right_over_the_servers_is_not_enough() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let (cx, team) = (&home.cx, &home.team);
+        let old = ["services.*", "servers.*", "roles.*", "members.*", "invites.*"];
+        let role = home.member_gets("Servers", &old).await;
+        home.lacks_it(&team.member, home.switch(true)).await;
+        // Nor can they take it, for themselves or for others.
+        let named = |permissions: &[&str]| ChangeRole {
+            permissions: Some(permissions.iter().map(|one| one.to_string()).collect()),
+            ..ChangeRole::new(&role)
+        };
+        let with = [&old[..], &[PERMISSION]].concat();
+        home.lacks_it(&team.member, named(&with)).await;
+        home.lacks_it(&team.member, home.role("Mine", &[PERMISSION])).await;
+        let host = home.go(home.role("Host", &[PERMISSION])).await.0;
+        let invite = |email: &str, role: &str| {
+            CreateInvite::new(&team.id, email, role, "https://x.example", email)
+        };
+        home.lacks_it(&team.member, invite("a@example.com", &host)).await;
+        let own = home.membership(&team.member).await;
+        home.lacks_it(&team.member, ChangeMember { role_id: Some(host), ..ChangeMember::new(own) })
+            .await;
+        // Whoever joins with the role of the inviter has no more than they have.
+        run(cx, &team.member, invite("b@example.com", &role)).await.unwrap();
+        let admin = home.membership(&team.admin).await;
+        home.go(ChangeMember { role_id: Some(role.clone()), ..ChangeMember::new(admin) }).await;
+        home.needs_more(home.switch(true)).await;
+        let key = |permissions: &[&str]| {
+            let permissions: Vec<_> = permissions.iter().map(|one| one.to_string()).collect();
+            let hash = format!("{permissions:?}");
+            CreateApiKey::new(&team.id, &team.owner.id, "key", permissions, hash)
+        };
+        let Outcome::Done { value, .. } = run(cx, &team.owner, key(&old)).await.unwrap() else {
+            panic!("it waits");
+        };
+        let key = Actor { kind: ActorKind::ApiKey, id: value.id, ip: None };
+        home.lacks_it(&key, home.switch(true)).await;
+        assert!(!home.is_on().await);
+
+        // A role that may do everything has it, also if it is not the Owner's.
+        let off = async || home.go(home.switch(false)).await;
+        home.member_gets("All", &["*"]).await;
+        done(run(cx, &team.member, home.switch(true)).await);
+        off().await;
+        let own = home.membership(&team.member).await;
+        home.go(ChangeMember { role_id: Some(role.clone()), ..ChangeMember::new(own) }).await;
+        home.lacks_it(&team.member, home.switch(true)).await;
+
+        // The Owner names it.
+        home.go(named(&with)).await;
+        done(run(cx, &team.member, home.switch(true)).await);
+        assert!(home.is_on().await);
+    })
+    .await;
+}

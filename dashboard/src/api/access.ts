@@ -31,8 +31,12 @@ export function allows(roles: Role[], permission: string, place?: Place): boolea
 export const allowsSomewhere = (roles: Role[], permission: string): boolean =>
   roles.some((role) => role.permissions.some((given) => gives(given, permission)))
 
+/** `BY_NAME` of the server. `servers.*` is not enough for these. */
+export const BY_NAME = ['servers.host_network']
+
 function gives(given: string, wanted: string): boolean {
-  if (given === '*') return true
+  if (given === '*' || given === '*.*' || given === wanted) return true
+  if (BY_NAME.includes(wanted)) return false
   const [thing, verb] = given.split('.')
   const [wantedThing, wantedVerb] = wanted.split('.')
   return (thing === '*' || thing === wantedThing) && (verb === '*' || verb === wantedVerb)
