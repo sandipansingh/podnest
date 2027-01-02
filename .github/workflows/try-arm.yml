@@ -1,0 +1,29 @@
+# Only for the branch helper/try-arm. Never merge it.
+name: try-arm
+on:
+  push:
+    branches: [helper/try-arm]
+permissions:
+  contents: read
+jobs:
+  routes:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: uname -mr; docker version -f '{{.Server.Version}}'; sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - name: Which socket Caddy has here
+        run: |
+          docker run -d --name c caddy:2.11.9-alpine; sleep 3
+          docker exec c sh -c 'grep -H ":0050 " /proc/net/tcp /proc/net/tcp6' || true
+          docker rm -f c
+      - run: scripts/test.sh -p podnest-engine --test routes
+      - name: The two new tests 20 times
+        run: |
+          for i in $(seq 20); do scripts/test.sh -p podnest-engine --test routes a_visit_ 2>&1 | grep 'test result\|got no'; done
