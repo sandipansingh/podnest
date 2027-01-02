@@ -85,7 +85,7 @@ Open an added domain to change:
 
 ## Old devices without HTTPS
 
-Podnest leads every visitor from `http://` to `https://`. Some old or small devices, such as sensors and printers, cannot
+_From version 0.1.5-preview.14._ Podnest leads every visitor from `http://` to `https://`. Some old or small devices, such as sensors and printers, cannot
 follow. For these, tick **Also answer without HTTPS** on the domain. Then `http://` shows the app too, and `https://`
 works as before.
 
