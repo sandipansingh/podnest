@@ -8,12 +8,20 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.12, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
+The newest one is 0.1.5-preview.13, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
 and ARM.
 
-- New: [what you would lose](/docs/databases/backups/#what-you-would-lose) if a server breaks now, and a message
+- Fixed: [copies of a Compose service](/docs/compose/files/) share their visitors. This starts with the update. If
+  such a service keeps sign-ins in its own memory, visitors can be signed out.
+- New and experimental: an app can use [the server's own network](/docs/apps/host-network/), for programs such as
+  Home Assistant. It is off for every app, and only an Owner of the first team, or somebody with a role that an Owner
+  gave this permission by its name, can switch it on. The update gives it to nobody.
+  Switch it off for each app before you go back to an older version.
+- New: choose [how long the history is kept](/docs/teams/history/#keep-it-for-a-limited-time). Without a choice, all of
+  it stays.
+- New in 0.1.5-preview.12: [what you would lose](/docs/databases/backups/#what-you-would-lose) if a server breaks now, and a message
   [when a backup is suddenly much smaller](/docs/databases/backups/#when-a-backup-is-suddenly-much-smaller).
-- New and experimental: a warning before [a domain runs out](/docs/domains/registrations/), off until you
+- New in it and experimental: a warning before [a domain runs out](/docs/domains/registrations/), off until you
   switch it on, [room to save](/docs/servers/room-to-save/) and
   [a project's month on one page](/docs/servers/month/).
 - New: [several apps behind one domain](/docs/domains/own-domain/#several-apps-behind-one-domain),
@@ -57,7 +65,6 @@ and ARM.
 - Known fault: when an app or a domain changes, a visit over HTTP/1.1 in that same moment can get an empty
   answer, also from another app. This is about scripts, webhooks and API clients. Browsers ask over HTTP/2,
   where no visit was lost in our test. If your script can, let it try again.
-- Known fault: several [copies of a Compose service](/docs/compose/files/) don't always share the visitors.
 - Known fault: after a failed update of a [one-click service](/docs/compose/one-click/), its site can
   answer with error 502 for a moment, before the old version is back.
 - Most of what is new was tried only on test machines, not with real accounts of every provider.
