@@ -933,3 +933,33 @@ fn labels_that_may_keep_strangers_out_are_noticed() {
         assert!(!asks_for_login(&labels), "{labels}");
     }
 }
+
+/// Whoever imports it, and also if it comes from another Podnest.
+#[tokio::test]
+async fn an_import_never_gives_the_servers_own_network() {
+    use podnest_db::entities::settings;
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        for from_podnest in [false, true] {
+            for (name, value) in [
+                ("host_network", json!(true)),
+                ("network_mode", json!("host")),
+                ("docker", json!({ "network_mode": "host" })),
+            ] {
+                let mut web = app("Web");
+                let What::App { settings, .. } = &mut web.what else { unreachable!() };
+                settings.insert(name.into(), value);
+                let found = Found { from_podnest, ..one(web) };
+                let shown = preview(&cx, &team.owner, RunImport::new(&team.id, found.clone()));
+                let shown = shown.await.unwrap();
+                assert_eq!(item(&shown, "Web", "production")["state"], "left_out", "{name}");
+                done(&cx, &team.owner, found, &team).await;
+            }
+        }
+        assert_eq!(services::Entity::find().count(db.read()).await.unwrap(), 0);
+        let on = settings::Column::Key.starts_with("host_network:");
+        let on = settings::Entity::find().filter(on).count(db.read()).await.unwrap();
+        assert_eq!(on, 0);
+    })
+    .await;
+}

@@ -1080,3 +1080,25 @@ async fn a_preview_knows_the_number_of_its_pull_request() {
     })
     .await;
 }
+
+/// A preview runs code that nobody of the first team agreed to.
+#[tokio::test]
+async fn a_preview_of_an_app_in_the_servers_network_is_not_there() {
+    use crate::areas::host_network::{self, ChangeHostNetwork};
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let mut fits = ChangeService::new(&shop.app);
+        fits.settings =
+            [("reach".to_owned(), json!("nobody")), ("stop_first".to_owned(), json!(true))].into();
+        shop.act(fits).await;
+        shop.act(ChangeHostNetwork { service_id: shop.app.clone(), on: true }).await;
+        shop.hear(&pull(ONE)).await;
+        let (_, _, copy) = shop.one().await;
+        assert!(host_network::is_on(db.read(), &shop.app).await.unwrap());
+        assert!(!host_network::may_be_there(db.read(), &copy.id).await.unwrap());
+        let on = ChangeHostNetwork { service_id: copy.id.clone(), on: true };
+        let refused = run(&shop.cx, &shop.team.owner, on).await.map(drop).unwrap_err();
+        assert!(refused.public_message().contains("preview"), "{refused}");
+    })
+    .await;
+}

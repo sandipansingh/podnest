@@ -1,6 +1,6 @@
 use podnest_db::{
     Db,
-    entities::{deploys, environments, services},
+    entities::{deploys, environments, members, services},
     kinds::{DeployState, DeployTrigger, SourceKind},
     sea_orm::{ActiveModelTrait, IntoActiveModel, sea_query::Expr},
     testing::both,
@@ -8,14 +8,21 @@ use podnest_db::{
 
 use super::*;
 use crate::{
-    Outcome,
+    Actor, ActorKind, Outcome, approve,
     areas::{
         copies::ChangeEnvironment,
         deploys::UploadDeploy,
         environments::CreateEnvironment,
+        keys::CreateApiKey,
         ports::{SetPorts, WantedPort},
         projects::CreateProject,
+        scim::{CreateScimGroup, GroupEdit, SetScimGroupRole},
         services::{ChangeService, CreateService},
+        teams::{
+            invites::CreateInvite,
+            members::{AddMember, ChangeMember, Membership},
+            roles::{ChangeRole, CreateRole},
+        },
         volumes::CreateVolume,
     },
     run,
@@ -81,10 +88,39 @@ impl Home {
     }
 
     async fn needs_more<A: Action>(&self, action: A) {
-        match run(&self.cx, &self.team.admin, action).await.map(drop) {
+        self.lacks_it(&self.team.admin, action).await;
+    }
+
+    /// Only the special permission is missing.
+    async fn lacks_it<A: Action>(&self, actor: &Actor, action: A) {
+        match run(&self.cx, actor, action).await.map(drop) {
             Err(Error::Forbidden { permission }) => assert_eq!(permission, PERMISSION),
             other => panic!("{}: {other:?}", A::NAME),
         }
+    }
+
+    fn role(&self, name: &str, permissions: &[&str]) -> CreateRole {
+        let permissions = permissions.iter().map(|one| one.to_string()).collect();
+        CreateRole::new(&self.team.id, name, permissions)
+    }
+
+    /// Gives the plain member of the team a role with these permissions, as the Owner.
+    async fn member_gets(&self, name: &str, permissions: &[&str]) -> String {
+        let role = self.go(self.role(name, permissions)).await.0;
+        let member = self.membership(&self.team.member).await;
+        self.go(ChangeMember { role_id: Some(role.clone()), ..ChangeMember::new(member) }).await;
+        role
+    }
+
+    async fn membership(&self, person: &Actor) -> String {
+        let row = members::Entity::find()
+            .filter(members::Column::TeamId.eq(&self.team.id))
+            .filter(members::Column::UserId.eq(&person.id));
+        row.one(self.cx.db.read()).await.unwrap().unwrap().id
+    }
+
+    async fn is_on(&self) -> bool {
+        is_on(self.cx.db.read(), &self.app).await.unwrap()
     }
 
     async fn has(&self, deploy: &str) -> bool {
@@ -304,6 +340,171 @@ async fn switching_it_off_restarts_the_app() {
         assert_eq!(jobs().await, before);
         home.go(home.switch(false)).await;
         assert_eq!(jobs().await, before + 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_is_off_for_every_new_app_and_no_setting_switches_it_on() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let (cx, db) = (&home.cx, home.cx.db.read());
+        let found = Found::find_active(db, &home.app).await.unwrap();
+        assert!(!home.is_on().await);
+        assert!(!may_be_there(db, &home.app).await.unwrap());
+        // Not even the Owner gets it by another way than its own switch.
+        for settings in [
+            json!({ "host_network": true }),
+            json!({ "network_mode": "host" }),
+            json!({ "docker": { "network_mode": "host" } }),
+            json!({ "docker": { "host_network": true } }),
+        ] {
+            let refused = set(cx, &home.team, &home.app, settings.clone()).await;
+            assert!(matches!(refused, Err(Error::Invalid { .. })), "{settings}: {refused:?}");
+            let mut new =
+                CreateService::new(&found.place.environment.id, ServiceKind::App, "Other");
+            new.settings = serde_json::from_value(settings.clone()).unwrap();
+            let refused = run(cx, &home.team.owner, new).await.map(drop);
+            assert!(matches!(refused, Err(Error::Invalid { .. })), "{settings}: {refused:?}");
+        }
+        assert!(!home.is_on().await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_role_of_the_owner_can_give_it_and_others_cannot() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let (cx, team) = (&home.cx, &home.team);
+        // Somebody who may make roles cannot make one with what they do not have themselves.
+        let plain = home.member_gets("Apps", &["services.*", "roles.*"]).await;
+        for permission in [PERMISSION, "servers.*", "*.host_network", "*"] {
+            let refused = run(cx, &team.member, home.role("Mine", &[permission])).await;
+            assert!(matches!(refused.map(drop), Err(Error::Forbidden { .. })), "{permission}");
+        }
+        home.lacks_it(&team.member, home.switch(true)).await;
+        let edit = ChangeRole {
+            permissions: Some(vec!["services.*".into(), "roles.*".into(), PERMISSION.into()]),
+            ..ChangeRole::new(&plain)
+        };
+        home.lacks_it(&team.member, edit).await;
+
+        let host = home.member_gets("Host", &["services.*", "projects.read", PERMISSION]).await;
+        // The Admin may add and invite people, but not with this role, which the Owner made.
+        let admin = home.membership(&team.admin).await;
+        home.needs_more(ChangeMember { role_id: Some(host.clone()), ..ChangeMember::new(admin) })
+            .await;
+        home.needs_more(AddMember(Membership::new(&team.id, &team.admin.id, &host))).await;
+        let invite =
+            CreateInvite::new(&team.id, "new@example.com", &host, "https://x.example", "hash");
+        home.needs_more(invite).await;
+        assert!(!home.is_on().await);
+
+        done(run(cx, &team.member, home.switch(true)).await);
+        assert!(home.is_on().await);
+    })
+    .await;
+}
+
+/// The permission is like every other one: who has it, and may also manage people, can pass it on.
+#[tokio::test]
+async fn who_got_it_passes_it_on_only_with_the_right_to_manage_people() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let (cx, team) = (&home.cx, &home.team);
+        let host = home.member_gets("Host", &["services.*", PERMISSION]).await;
+        let to_admin = async || ChangeMember {
+            role_id: Some(host.clone()),
+            ..ChangeMember::new(home.membership(&team.admin).await)
+        };
+        let refused = run(cx, &team.member, to_admin().await).await.map(drop);
+        assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
+        let invite =
+            || CreateInvite::new(&team.id, "new@example.com", &host, "https://x.example", "hash");
+        let refused = run(cx, &team.member, invite()).await.map(drop);
+        assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
+
+        home.member_gets("Lead", &["services.*", "members.*", "invites.*", PERMISSION]).await;
+        run(cx, &team.member, invite()).await.unwrap();
+    })
+    .await;
+}
+
+/// A group of the company's directory gets a role from a person here, never from the directory.
+#[tokio::test]
+async fn a_group_gets_it_only_from_somebody_who_has_it() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let (cx, team) = (&home.cx, &home.team);
+        let host = home.go(home.role("Host", &["services.*", PERMISSION])).await.0;
+        let sign_in = home.member_gets("Sign-in", &["sso.*", "services.*"]).await;
+        let edit = GroupEdit { name: Some("Ops".into()), ..Default::default() };
+        let group = CreateScimGroup::new(&team.id, edit);
+        let id = group.id.clone();
+        run(cx, &team.owner, group).await.unwrap();
+        let give = |role: &str| SetScimGroupRole { id: id.clone(), role_id: Some(role.into()) };
+        run(cx, &team.member, give(&sign_in)).await.unwrap();
+        home.lacks_it(&team.member, give(&host)).await;
+        run(cx, &team.owner, give(&host)).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_key_has_it_only_if_its_person_gave_it_and_an_ai_waits() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let (cx, team) = (&home.cx, &home.team);
+        let key = |person: &Actor, permissions: &[&str]| {
+            let permissions: Vec<_> = permissions.iter().map(|one| one.to_string()).collect();
+            let hash = format!("{}{permissions:?}", person.id);
+            CreateApiKey::new(&team.id, &person.id, "key", permissions, hash)
+        };
+        let refused = run(cx, &team.admin, key(&team.admin, &[PERMISSION])).await.map(|_| ());
+        assert!(refused.is_err(), "an Admin made a key with it");
+        let made =
+            async |permissions: &[&str]| match run(cx, &team.owner, key(&team.owner, permissions))
+                .await
+                .unwrap()
+            {
+                Outcome::Done { value, .. } => {
+                    Actor { kind: ActorKind::ApiKey, id: value.id, ip: None }
+                }
+                Outcome::Waiting { .. } => panic!("it waits"),
+            };
+        // A key of the Owner has only what it was given.
+        home.lacks_it(&made(&["services.*"]).await, home.switch(true)).await;
+        done(run(cx, &made(&["services.*", PERMISSION]).await, home.switch(true)).await);
+        assert!(home.is_on().await);
+        home.go(home.switch(false)).await;
+
+        // With an AI's key it waits, and only a person who has the permission can agree.
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let Outcome::Waiting { plan_id, .. } = run(cx, &ai, home.switch(true)).await.unwrap()
+        else {
+            panic!("an AI switched it on");
+        };
+        match approve(cx, &team.admin, &plan_id).await.map(drop) {
+            Err(Error::Forbidden { permission }) => assert_eq!(permission, PERMISSION),
+            other => panic!("{other:?}"),
+        }
+        assert!(!home.is_on().await);
+        approve(cx, &team.owner, &plan_id).await.unwrap();
+        assert!(home.is_on().await);
+    })
+    .await;
+}
+
+/// The Owner of another team may do everything there, and it does not count here.
+#[tokio::test]
+async fn the_owner_of_another_team_cannot_switch_it_on_here() {
+    both(|db| async move {
+        let home = Home::new(db).await;
+        let other = Team::add(&home.cx, "Other").await;
+        let refused = run(&home.cx, &other.owner, home.switch(true)).await.map(drop);
+        assert!(matches!(refused, Err(Error::NotFound { .. })), "{refused:?}");
+        assert!(!home.is_on().await);
     })
     .await;
 }

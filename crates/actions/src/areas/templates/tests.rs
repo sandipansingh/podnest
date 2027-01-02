@@ -1090,3 +1090,46 @@ fn the_plan_counts_the_memory_of_every_template_right() {
     }
     assert!(counted > 700, "{counted}");
 }
+
+/// A template can say that it needs the server's own network. That gives it nothing.
+#[tokio::test]
+async fn a_template_cannot_take_the_servers_own_network() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let mut wants = blog("1", json!([]));
+        wants.needs = vec!["host_network".into(), "ports".into()];
+        wants.compose = wants.compose.replace("    ports:", "    network_mode: host\n    ports:");
+        install.list(&wants).await;
+        let refused = run(cx, &team.owner, install.action()).await.map(drop).unwrap_err();
+        assert!(refused.public_message().contains("network_mode"), "{refused}");
+        assert_eq!(services::Entity::find().all(cx.db.read()).await.unwrap(), []);
+
+        // Nor can the next version of one that is installed.
+        install.list(&blog("1", json!([]))).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        wants.version = "2".into();
+        install.list(&wants).await;
+        let refused = install.update(&id).await.map(drop).unwrap_err();
+        assert!(refused.public_message().contains("network_mode"), "{refused}");
+        assert!(!crate::areas::host_network::may_be_there(cx.db.read(), &id).await.unwrap());
+    })
+    .await;
+}
+
+/// The list of Podnest has a few that ask for it. Each is refused.
+#[test]
+fn no_template_of_the_list_gets_the_servers_own_network() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/catalog");
+    let mut count = 0;
+    for one in std::fs::read_dir(folder).unwrap().flatten() {
+        let text = std::fs::read_to_string(one.path().join("compose.yaml")).unwrap();
+        if text.contains("network_mode: host") {
+            count += 1;
+            let read = Project::read(&text, &|_| Some("1".into()));
+            assert!(read.is_err(), "{}", one.path().display());
+        }
+    }
+    assert!(count > 0, "none was found, so this shows nothing");
+}

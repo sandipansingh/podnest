@@ -1070,3 +1070,39 @@ async fn a_copy_can_go_to_another_server() {
     })
     .await;
 }
+
+/// The Owner agreed to the code of one app, not to what a copy of it may become.
+#[tokio::test]
+async fn a_copy_never_gets_the_servers_own_network() {
+    use crate::areas::{
+        host_network::{self, ChangeHostNetwork},
+        services::ChangeService,
+    };
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let mut fits = ChangeService::new(&shop.app);
+        fits.settings =
+            [("reach".to_owned(), json!("nobody")), ("stop_first".to_owned(), json!(true))].into();
+        shop.go(fits).await;
+        shop.go(ChangeHostNetwork { service_id: shop.app.clone(), on: true }).await;
+
+        // Also when the Owner copies it: it is switched on for each app by itself.
+        shop.go(DuplicateService::new(&shop.app, "second")).await;
+        shop.go(DuplicateEnvironment::new(&shop.production, "test")).await;
+        let project = shop.go(DuplicateProject::new(&shop.project, "Shop 2")).await.0.id;
+        let (mut with, mut apps) = (Vec::new(), 0);
+        for project in [&shop.project, &project] {
+            for environment in shop.environments(project).await {
+                for service in shop.services(&environment.id).await {
+                    apps += usize::from(service.kind == ServiceKind::App);
+                    if host_network::may_be_there(db.read(), &service.id).await.unwrap() {
+                        with.push(service.id);
+                    }
+                }
+            }
+        }
+        // The app, its copy, both again in "test", and all four in the second project.
+        assert_eq!((with, apps), (vec![shop.app.clone()], 8));
+    })
+    .await;
+}

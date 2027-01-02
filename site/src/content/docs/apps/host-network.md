@@ -55,7 +55,7 @@ run in a copy of it end. The permission is needed until Podnest has checked that
 left in the server's network, which can take a minute.
 
 Before you go back to an older version of Podnest, switch it off first. Versions up to
-0.1.5-preview.10 do not know this setting.
+0.1.5-preview.12 do not know this setting.
 
 Previews, Compose projects, one-click services and databases cannot use the server's network.
 
