@@ -10,7 +10,9 @@
 //! 3. When the old one is gone, the rule goes too. The usual ports belong to the new one alone.
 //!
 //! Where the server does not allow the rule, visits work too, but some of those that start during a
-//! change get no answer.
+//! change get no answer. The config then keeps the ports of the one before. So a rule that was left
+//! behind, because the script was killed, always leads to ports that Caddy listens on: nothing but a
+//! new handover changes them, and that takes the old rule away first.
 
 use std::time::Duration;
 
@@ -18,18 +20,21 @@ use anyhow::{Context, bail};
 use bollard::Docker;
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader, Take},
     time::timeout,
 };
 
-use crate::host::{BoxRead, lead_visitors};
+use crate::host::{BoxRead, end_leading, lead_visitors};
 
-/// Long enough for a visitor far away to send the first request, also with HTTPS.
-const DELAY: &str = "2s";
+/// Long enough for a visitor far away to send the first request, also with HTTPS, and for a slow
+/// server to set the rule.
+const DELAY: &str = "3s";
 const SCRIPT: &str = include_str!("handover.sh");
 /// Its container may have to be downloaded first.
 const STARTS_WITHIN: Duration = Duration::from_secs(20);
 const ENDS_WITHIN: Duration = Duration::from_secs(10);
+/// It says a few words, but on another server its owner decides what comes back.
+const MOST_SAID: u64 = 16 * 1024;
 
 /// The second ports for 80 and 443. Two configs after each other never have the same ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,41 +112,86 @@ impl Ports {
 
 /// One that waits for the new config.
 pub(super) struct Handover {
-    said: BufReader<BoxRead>,
+    docker: Docker,
+    /// The container of Caddy, and the one of the script.
+    caddy: String,
+    script: String,
+    said: BufReader<Take<BoxRead>>,
 }
 
 impl Handover {
     /// `config` comes next, with these ports, and the one that Caddy has now has the other ones.
     pub(super) async fn prepare(
         docker: &Docker,
-        container: &str,
+        caddy: &str,
         config: &Value,
         ports: Ports,
     ) -> anyhow::Result<Self> {
-        let start = async {
-            let said = lead_visitors(docker, container, SCRIPT, &ports.words(config)).await?;
-            let mut said = BufReader::new(said);
-            let mut line = String::new();
-            while said.read_line(&mut line).await? > 0 {
-                if line.ends_with("ready\n") {
-                    return Ok(Self { said });
+        let words = ports.words(config);
+        let start = Self::start(docker, caddy, &words);
+        let mut new = timeout(STARTS_WITHIN, start).await.context("it took too long")??;
+        let mut said = String::new();
+        let is_ready = async {
+            while new.said.read_line(&mut said).await? > 0 {
+                if said.ends_with("ready\n") {
+                    return Ok(true);
                 }
             }
-            let why: String = line.trim().chars().filter(|c| !c.is_control()).take(300).collect();
-            bail!("it said: {why}")
+            anyhow::Ok(false)
         };
-        timeout(STARTS_WITHIN, start).await.context("it took too long")?
+        let is_ready = timeout(ENDS_WITHIN, is_ready).await;
+        if matches!(is_ready, Ok(Ok(true))) {
+            return Ok(new);
+        }
+        new.stop().await;
+        bail!("it ended with {is_ready:?}: {}", short(&said))
+    }
+
+    async fn start(docker: &Docker, caddy: &str, ports: &[String]) -> anyhow::Result<Self> {
+        let (script, said) = lead_visitors(docker, caddy, SCRIPT, ports).await?;
+        let said = BufReader::new(said.take(MOST_SAID));
+        Ok(Self { docker: docker.clone(), caddy: caddy.into(), script, said })
     }
 
     /// Waits until nothing leads to the second ports any more. Only after Caddy took the config.
     pub(super) async fn end(mut self) {
-        let mut said = Vec::new();
-        let all = timeout(ENDS_WITHIN, self.said.read_to_end(&mut said)).await;
-        if !matches!(all, Ok(Ok(_))) || !said.is_empty() {
-            let said = String::from_utf8_lossy(&said);
-            tracing::warn!("leading visitors to Caddy's new config ended with {all:?}: {said}");
+        if self.is_clean().await {
+            return;
+        }
+        // It was killed. Nothing is wrong yet, but an older Podnest does not know these ports.
+        let again = timeout(STARTS_WITHIN, Self::start(&self.docker, &self.caddy, &[])).await;
+        let is_clean = match again {
+            Ok(Ok(mut again)) => again.is_clean().await,
+            _ => false,
+        };
+        if !is_clean {
+            tracing::warn!("a rule that leads visitors to Caddy's new config may still be there");
         }
     }
+
+    /// Caddy did not take the config, or the script is of no use.
+    pub(super) async fn stop(self) {
+        if let Err(error) = end_leading(&self.docker, &self.script).await {
+            tracing::debug!("{} has ended already: {error}", self.script);
+        }
+        self.end().await;
+    }
+
+    /// Waits for its last word, which only comes if it took away its own rule.
+    async fn is_clean(&mut self) -> bool {
+        let mut said = Vec::new();
+        let all = timeout(ENDS_WITHIN, self.said.read_to_end(&mut said)).await;
+        let said = String::from_utf8_lossy(&said);
+        let is_clean = matches!(all, Ok(Ok(_))) && said.lines().last() == Some("clean");
+        if !is_clean {
+            tracing::warn!("leading visitors ended with {all:?}: {}", short(&said));
+        }
+        is_clean
+    }
+}
+
+fn short(said: &str) -> String {
+    said.trim().chars().filter(|c| !c.is_control()).take(300).collect()
 }
 
 #[cfg(test)]

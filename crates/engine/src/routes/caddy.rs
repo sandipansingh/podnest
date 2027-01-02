@@ -200,31 +200,33 @@ impl Caddy {
         targets::add(&docker, &self.container, &targets).await?;
         let current = self.current().await;
         let before = current.as_ref().and_then(Ports::of);
-        let mut ports = before.unwrap_or(Ports::A);
+        let ports = before.unwrap_or(Ports::A);
         ports.add_to(&mut config);
         let mut closing = false;
         while current.as_ref() != Some(&config) {
-            if before == Some(ports) {
-                ports = ports.other();
-                config = new(&certificates)?;
-                ports.add_to(&mut config);
+            let mut handover = None;
+            if before.is_some() {
+                let mut next = new(&certificates)?;
+                ports.other().add_to(&mut next);
+                handover = self.hand_over(&docker, &next, ports.other()).await;
+                if handover.is_some() {
+                    config = next;
+                }
             }
-            let handover = match before {
-                Some(_) => self.hand_over(&docker, &config, ports).await,
-                None => None,
-            };
-            // An old config with the second ports tells it by itself, while it waits.
-            if before.is_none() && !closing && current.as_ref().is_some_and(targets::can_close) {
+            // With a handover, the old config tells it by itself while it waits.
+            let can_close = current.as_ref().is_some_and(targets::can_close);
+            if handover.is_none() && !closing && can_close {
                 targets::close_connections(&docker, &self.container).await?;
                 closing = true;
                 sleep(CLOSING_TIME).await;
             }
-            let Err(error) = self.load(&config).await else {
-                if let Some(handover) = handover {
-                    handover.end().await;
-                }
-                break;
-            };
+            let loaded = self.load(&config).await;
+            match handover {
+                Some(handover) if loaded.is_ok() => handover.end().await,
+                Some(handover) => handover.stop().await,
+                None => {}
+            }
+            let Err(error) = loaded else { break };
             if let Some(number) = refused_pair(&error).filter(|number| *number < certificates.len())
             {
                 let id = certificates.remove(number).id;

@@ -21,8 +21,8 @@ use bollard::{
     container::AttachContainerResults,
     models::{ContainerCreateBody, HostConfig, HostConfigLogConfig},
     query_parameters::{
-        AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, ListContainersOptionsBuilder,
-        RemoveContainerOptionsBuilder,
+        AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, KillContainerOptionsBuilder,
+        ListContainersOptionsBuilder, RemoveContainerOptionsBuilder,
     },
 };
 use futures_util::TryStreamExt;
@@ -188,13 +188,14 @@ net=$2; shift 2
 docker=$(sed -n 's/^PPid:[^0-9]*//p' "/proc/$net/status")
 exec nsenter -t "$net" -n nsenter -t "$docker" -m -- sh -c "$@""#;
 
-/// Runs this script in the network of Caddy's container. Only for `routes/handover.rs`.
+/// Runs this script in the network of Caddy's container. Only for `routes/handover.rs`. Returns the
+/// name of its container too.
 pub(crate) async fn lead_visitors(
     docker: &Docker,
     container: &str,
     script: &'static str,
     ports: &[String],
-) -> Result<BoxRead> {
+) -> Result<(String, BoxRead)> {
     if !super::local::has_image(docker, IMAGE).await? {
         super::local::download(docker, IMAGE, None).await?;
     }
@@ -205,7 +206,14 @@ pub(crate) async fn lead_visitors(
     };
     let task = Task::Visitors;
     let command = lead(&id, process, script, ports);
-    start(docker, create(docker, task, with_all_rights(task, command)).await?).await
+    let name = create(docker, task, with_all_rights(task, command)).await?;
+    Ok((name.clone(), start(docker, name).await?))
+}
+
+/// Asks that script to clean up and end now.
+pub(crate) async fn end_leading(docker: &Docker, name: &str) -> Result<()> {
+    let options = KillContainerOptionsBuilder::default().signal("SIGTERM").build();
+    docker.kill_container(name, Some(options)).await.internal()
 }
 
 fn lead(id: &str, process: i64, script: &str, ports: &[String]) -> Vec<String> {
