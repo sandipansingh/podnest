@@ -134,7 +134,9 @@ unsafe extern "C" fn start(stack: *const usize) -> ! {
     // "Return 1", which is the second one, counted from 0.
     let command = Command { code: 6, jump: [0, 0], value: 1 };
     let program = Program { length: 1, commands: &command };
-    must(5, unsafe { ask(number::LISTEN, [socket, 4096, 0, 0, 0]) });
+    // Until it ends, this one is the newest itself. With `net.ipv4.tcp_migrate_req=1`, which
+    // Caddy's container has, Linux hands a visit that lands here on to Caddy. A short queue.
+    must(5, unsafe { ask(number::LISTEN, [socket, 0, 0, 0, 0]) });
     let program = (&raw const program).cast();
     set(6, SOCKET, ATTACH, program, size_of::<Program>());
     end(0)
