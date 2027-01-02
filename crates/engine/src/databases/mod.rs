@@ -29,8 +29,8 @@ use podnest_actions::areas::{
 use podnest_core::{ContainerSpec, Error, OrInternal, Port, Result, Secret, SecretBox};
 use podnest_db::{
     Db,
-    entities::{certificates, databases, services, volumes},
-    kinds::ServiceKind,
+    entities::{certificates, databases, jobs as job_rows, services, volumes},
+    kinds::{JobKind, JobState, ServiceKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     values::Sealed,
 };
@@ -74,7 +74,8 @@ pub struct OpenDatabase {
 
 #[derive(Debug, Default)]
 pub struct Repaired {
-    /// The services whose database was started, replaced, stopped or removed.
+    /// The services whose database was started, replaced, stopped or removed, without anybody having
+    /// asked for that just now.
     pub repaired: Vec<String>,
     /// The services that need a person, and why.
     pub failed: Vec<(String, Error)>,
@@ -370,6 +371,11 @@ impl Databases {
         if rows.fits(state) || wait || moving().contains(id) {
             return Ok(false);
         }
+        // A new one starts with its job. Of those, only a few run at once.
+        let is_new = state.is_none() && rows.volume.marker_id.is_none();
+        if is_new && self.is_asked_for(id).await? {
+            return Ok(false);
+        }
         // Its container is all that holds the data, see `apply_held`.
         if let (Wanted::Gone, Some(state)) = (rows.wanted(), state)
             && !state.running
@@ -377,8 +383,26 @@ impl Databases {
         {
             return Ok(false);
         }
-        self.apply(id).await?;
-        Ok(true)
+        // Its own job may be busy with it, and then there is nothing left to do afterwards.
+        let _only_one = hold(id).await;
+        let rows = self.rows(id).await?;
+        let has_moved = self.server_id.as_ref().is_some_and(|here| *here != rows.service.server_id);
+        if has_moved || rows.fits(self.host.state(&rows.service.slug).await?.as_ref()) {
+            return Ok(false);
+        }
+        let asked = self.is_asked_for(id).await?;
+        self.apply_held(id).await?;
+        Ok(!asked)
+    }
+
+    /// Whether a job waits to do what somebody asked for, such as for a new database. Whoever is
+    /// faster does it, but nothing was broken.
+    async fn is_asked_for(&self, id: &str) -> Result<bool> {
+        let job = job_rows::Entity::find()
+            .filter(job_rows::Column::GroupKey.eq(id))
+            .filter(job_rows::Column::Kind.eq(JobKind::Update))
+            .filter(job_rows::Column::State.is_in([JobState::Waiting, JobState::Running]));
+        Ok(job.one(self.db.read()).await?.is_some())
     }
 
     /// For everything that talks to a database, such as backups. It does not check whether the
