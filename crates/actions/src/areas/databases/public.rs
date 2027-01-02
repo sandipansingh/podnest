@@ -23,6 +23,7 @@ use crate::areas::{
     ports::{PortProtocol, taken},
     site_rules::addresses,
 };
+use crate::instance_team;
 
 /// Below are the ports of the server's own programs.
 const PORTS: std::ops::RangeInclusive<i64> = 1024..=65_535;
@@ -30,6 +31,8 @@ const PORTS: std::ops::RangeInclusive<i64> = 1024..=65_535;
 const FIRST_PORT: i64 = 20_000;
 /// The end of the year 2099. Nobody has to replace it, because only this database uses it.
 const LAST_YEAR: i32 = 2099;
+/// A list of addresses changes the firewall of the server, with full rights there.
+pub const LIST_PERMISSION: &str = "servers.database_addresses";
 
 #[derive(Serialize, Deserialize)]
 pub struct SetPublicAccess {
@@ -158,6 +161,22 @@ impl Action for SetPublicAccess {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(find_active(&**tx, &self.id).await?.target())
+    }
+
+    /// Everybody who may change the database may close it. Whoever changes its list, or gives a port to
+    /// one that has a list, needs the permission of the first team.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let found = find_active(&**tx, &self.id).await?;
+        let Access { port, allowed, .. } = self.access(tx, &found).await?;
+        let same_list = Settings::read(&found.service)?.allowed == allowed;
+        let same_port = port.is_none() || port == found.database.public_port;
+        if same_list && (same_port || allowed.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let team_id = instance_team(&**tx).await?;
+        let target =
+            Target { team_id, project_id: None, environment_id: None, kind: "server", id: None };
+        Ok(vec![(LIST_PERMISSION.to_owned(), target)])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

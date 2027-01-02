@@ -21,6 +21,11 @@ it, so use a long one. **Close it** shuts the port again.
 Under **Only these addresses**, write the IP addresses or ranges that may connect, one on each line,
 such as `203.0.113.7` or `2001:db8::/32`. Everybody else gets no answer. Empty lets everybody in.
 
+- Only an **Owner** of the first team can set or change the list, because it changes the firewall of
+  the server. To let others do it, give them a role of your own with **Servers: choose which addresses
+  reach databases**. In the API it is `servers.database_addresses`, and `servers.*` is not enough.
+- Everybody who can change the database can still close it. Opening it again with a list needs the
+  permission.
 - You can change the list later with **Change addresses**. The database does not restart.
 - If the list has only IPv4 addresses, nobody gets in over IPv6.
 - Programs on the server itself always get in. Apps on Podnest use the address inside, so the list is

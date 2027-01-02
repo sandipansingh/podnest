@@ -440,4 +440,17 @@ test('only some addresses reach an open database', async ({ page, podnest }) => 
   await question.getByRole('button', { name: 'Save' }).click()
   await expect(question).toHaveCount(0)
   await expect(page.getByText('Every address can connect from outside.')).toBeVisible()
+
+  // An Admin can still open and close it, but not set the list.
+  await page.route('**/api/v1/settings', (route) =>
+    route.fulfill({ status: 403, json: { error: { code: 'forbidden', message: 'No.' } } }),
+  )
+  await page.reload()
+  await expect(page.getByText('Only an Owner of the first team')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Change addresses' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Close it' }).click()
+  await question.getByRole('button', { name: 'Close it' }).click()
+  await page.getByRole('button', { name: 'Open to the internet' }).click()
+  await expect(question.getByLabel('Port')).toBeVisible()
+  await expect(question.getByLabel('Only these addresses')).toHaveCount(0)
 })

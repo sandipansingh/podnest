@@ -22,11 +22,18 @@ function save(certificate: string, name: string) {
 const alsoPlain =
   'This kind of database also lets programs in that do not encrypt. Switch TLS on in every program that connects from outside.'
 
+const onlyOwners =
+  'Only an Owner of the first team, or a role with that permission, can set which addresses connect.'
+
 /** Opening a database to the internet, and closing it again. */
 export function Access({ database, place }: { database: Database; place: Place | undefined }) {
   const { id, name } = database
   const can = useCan()
   const mayUpdate = place !== undefined && can('databases.update', targetOf(place))
+  // The list changes the firewall of the server, so this is a right of the first team.
+  const named = can('servers.database_addresses')
+  const settings = api.useQuery('get', '/settings', {}, { enabled: named, retry: false })
+  const mayLimit = mayUpdate && named && settings.isSuccess
   const connection = useConnection(id)
   const engine = useEngines().data?.find((one) => one.id === database.database.engine)
   const [ask, setAsk] = useState<'open' | 'close' | 'limit'>()
@@ -89,7 +96,7 @@ export function Access({ database, place }: { database: Database; place: Place |
               </Panel>
               <Line
                 action={
-                  mayUpdate && (
+                  mayLimit && (
                     <Button look="plain" onClick={question('limit')}>
                       Change addresses
                     </Button>
@@ -101,13 +108,15 @@ export function Access({ database, place }: { database: Database; place: Place |
                     ? `Who can connect from outside: ${allowed.join(', ')}`
                     : 'Every address can connect from outside.'}
                 </p>
+                {mayUpdate && !mayLimit && <p className="text-muted">{onlyOwners}</p>}
               </Line>
               {found.certificate && <Certificate {...{ database, found, mayUpdate }} />}
             </>
           ) : (
             <Line
               action={
-                mayUpdate && (
+                mayUpdate &&
+                (mayLimit || allowed.length === 0) && (
                   <Button look="warn-soft" onClick={question('open')}>
                     Open to the internet
                   </Button>
@@ -118,6 +127,11 @@ export function Access({ database, place }: { database: Database; place: Place |
               <p className="text-muted">
                 Open it for a program that runs somewhere else. Apps on Podnest do not need this.
               </p>
+              {mayUpdate && !mayLimit && allowed.length > 0 && (
+                <p className="text-muted">
+                  It has a list of addresses that can connect. {onlyOwners} So you cannot open it.
+                </p>
+              )}
             </Line>
           )
         }
@@ -147,7 +161,7 @@ export function Access({ database, place }: { database: Database; place: Place |
             hint="Empty picks a free one."
             error={change.error}
           />
-          <Addresses now={allowed} error={change.error} />
+          {mayLimit && <Addresses now={allowed} error={change.error} />}
           {engine?.tls && (
             <Check
               label="Encrypt connections (TLS)"

@@ -376,7 +376,9 @@ pub struct PublicAccess {
     /// On by default, if this kind of database can
     pub tls: Option<bool>,
     /// Only these IP addresses and ranges can connect from outside, such as `203.0.113.7` and
-    /// `2001:db8::/32`. An empty list lets everybody in. Without the list, it stays as it is
+    /// `2001:db8::/32`. An empty list lets everybody in. Without the list, it stays as it is.
+    /// To change it, or to open a database that has one, you also need the permission
+    /// `servers.database_addresses` of the first team
     pub allowed_addresses: Option<Vec<String>>,
 }
 

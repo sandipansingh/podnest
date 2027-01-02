@@ -1309,14 +1309,23 @@ async fn only_some_addresses_reach_a_database() {
             allowed: allowed.map(|all| all.iter().map(|one| (*one).to_owned()).collect()),
         };
         for wrong in ["shop.com", "10.0.0.0/33", "1.2.3", "203.0.113.7; drop"] {
-            let refused = run(&shop.cx, &shop.team.admin, open(Some(&[wrong]))).await;
+            let refused = run(&shop.cx, &shop.team.owner, open(Some(&[wrong]))).await;
             assert_eq!(field(refused), "allowed_addresses", "{wrong}");
         }
         shop.run(open(None)).await;
         assert!(limited().await.is_empty(), "everybody, as before");
         assert!(shop.rows().await.0.settings.0.get("allowed").is_none());
 
-        let event = shop.run(open(Some(&["203.0.113.9/24", "2001:DB8::1"]))).await.1;
+        // It changes the firewall, so only the Owner of the first team can at first.
+        let lacks_it = async |action: SetPublicAccess| {
+            let refused = run(&shop.cx, &shop.team.admin, action).await.map(drop);
+            let Err(Error::Forbidden { .. }) = &refused else { panic!("{refused:?}") };
+            assert!(format!("{refused:?}").contains(LIST_PERMISSION), "{refused:?}");
+        };
+        let by_owner = async |action| done(run(&shop.cx, &shop.team.owner, action).await).1;
+        lacks_it(open(Some(&["203.0.113.7"]))).await;
+        assert!(limited().await.is_empty());
+        let event = by_owner(open(Some(&["203.0.113.9/24", "2001:DB8::1"]))).await;
         let list = ["203.0.113.0/24", "2001:db8::1"].map(str::to_owned).to_vec();
         assert_eq!(limited().await, [(20_000, list.clone())].into());
         let shown = connection(shop.cx.db.read(), &shop.id).await.unwrap().1;
@@ -1325,12 +1334,25 @@ async fn only_some_addresses_reach_a_database() {
         shop.run(RestartDatabase { id: shop.id.clone() }).await;
         shop.run(open(None)).await;
         assert_eq!(limited().await.len(), 1);
-        let close = SetPublicAccess { enabled: false, ..open(None) };
-        let closed = shop.run(close).await.1;
+        // Not wider, also in two steps, and not at another port.
+        let close = || SetPublicAccess { enabled: false, ..open(None) };
+        lacks_it(open(Some(&[]))).await;
+        lacks_it(open(Some(&["203.0.113.0/24"]))).await;
+        lacks_it(SetPublicAccess { port: Some(20_005), ..open(None) }).await;
+        lacks_it(SetPublicAccess { allowed: Some(Vec::new()), ..close() }).await;
+        assert_eq!(limited().await, [(20_000, list.clone())].into());
+        // Closing it is always possible.
+        let closed = shop.run(close()).await.1;
         assert!(limited().await.is_empty());
-        done(shop.undo(&closed).await);
+        lacks_it(open(None)).await;
+        let undone = shop.undo(&closed).await.map(drop);
+        assert!(matches!(undone, Err(Error::Forbidden { .. })), "{undone:?}");
+        let owner = &shop.team.owner;
+        done(undo(&shop.cx, owner, &closed).await);
         assert_eq!(limited().await, [(20_000, list)].into());
-        done(shop.undo(&event).await);
+        let undone = shop.undo(&event).await.map(drop);
+        assert!(matches!(undone, Err(Error::Forbidden { .. })), "{undone:?}");
+        done(undo(&shop.cx, owner, &event).await);
         assert!(limited().await.is_empty());
     })
     .await;

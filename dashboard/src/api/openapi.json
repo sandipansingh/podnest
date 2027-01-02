@@ -16892,7 +16892,7 @@
       "PublicAccess": {
         "properties": {
           "allowed_addresses": {
-            "description": "Only these IP addresses and ranges can connect from outside, such as `203.0.113.7` and\n`2001:db8::/32`. An empty list lets everybody in. Without the list, it stays as it is",
+            "description": "Only these IP addresses and ranges can connect from outside, such as `203.0.113.7` and\n`2001:db8::/32`. An empty list lets everybody in. Without the list, it stays as it is.\nTo change it, or to open a database that has one, you also need the permission\n`servers.database_addresses` of the first team",
             "items": {
               "type": "string"
             },
