@@ -34,7 +34,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         base_domains,
-        gate::APPLY,
+        gate::{self, APPLY},
         outside_sites,
         services::{Found, Reach},
         site_rules::{self, certificates},
@@ -118,6 +118,7 @@ impl CreateDomain {
             redirect_to: self.redirect_to.clone(),
             headers: self.headers.clone(),
             certificate_id: self.certificate_id.clone(),
+            plain_http: self.access_rules[PLAIN_HTTP] == true,
         })
     }
 
@@ -228,6 +229,10 @@ pub struct ChangeDomain {
     /// `Some(None)` goes back to a certificate that Podnest gets by itself.
     #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
     pub certificate_id: Option<Option<String>>,
+    /// Whether the app also answers without HTTPS, for devices that cannot do it. See
+    /// [`plain_http`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_http: Option<bool>,
 }
 
 impl ChangeDomain {
@@ -240,6 +245,7 @@ impl ChangeDomain {
             redirect_to: None,
             headers: None,
             certificate_id: None,
+            plain_http: None,
         }
     }
 
@@ -253,11 +259,39 @@ impl ChangeDomain {
             redirect_to: self.redirect_to.clone().unwrap_or(now.redirect_to),
             headers: self.headers.clone().unwrap_or(now.headers),
             certificate_id: self.certificate_id.clone().unwrap_or(now.certificate_id),
+            plain_http: self.plain_http.unwrap_or(now.plain_http),
         }
     }
 }
 
 register_action!(ChangeDomain);
+
+/// The name of the choice in `access_rules`.
+const PLAIN_HTTP: &str = "plain_http";
+
+/// Whether a person wants this domain to answer without HTTPS too. `engine` still leads visitors to
+/// HTTPS while the app has a login gate or a password.
+pub fn plain_http(row: &domains::Model) -> bool {
+    row.access_rules.0[PLAIN_HTTP] == true
+}
+
+/// Others on the way could read a password or the cookie of a sign-in.
+async fn may_be_plain(tx: &WriteTx, row: &domains::Model) -> Result<()> {
+    let parts = parts_of(row);
+    let parts = parts.iter().map(|part| (&part.service_id, format!("The app at {}", part.path)));
+    for (id, app) in std::iter::once((&row.service_id, "This app".to_owned())).chain(parts) {
+        if gate::is_on(&**tx, id).await? || site_rules::login_of(&**tx, id).await?.is_some() {
+            return Err(Error::invalid(
+                PLAIN_HTTP,
+                format!(
+                    "{app} asks for a sign-in or a password, which others could read without \
+                     HTTPS. Take that off first, or leave HTTPS on for everybody."
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[async_trait]
 impl Action for ChangeDomain {
@@ -274,13 +308,20 @@ impl Action for ChangeDomain {
         let row = find(tx, &self.id).await?;
         let found = Found::find_active(&**tx, &row.service_id).await?;
         let after = self.wanted(&row).checked(tx, &found).await?.describe();
-        let warnings = match &self.certificate_id {
+        let mut warnings = match &self.certificate_id {
             Some(Some(id)) => {
                 let team_id = &found.place.project.team_id;
                 certificates::also_used(&**tx, id, team_id, &row.host).await?
             }
             _ => Vec::new(),
         };
+        if self.plain_http == Some(true) {
+            may_be_plain(tx, &row).await?;
+            warnings.push(format!(
+                "Everyone on the way can read and change what is sent to http://{}, also passwords.",
+                row.host
+            ));
+        }
         Ok(Change { before: Wanted::of(&row).describe(), after, warnings })
     }
 
@@ -290,8 +331,10 @@ impl Action for ChangeDomain {
         let (before, wanted) = (Wanted::of(&row), self.wanted(&row).checked(tx, &found).await?);
         let mut args = before.describe();
         args["id"] = json!(self.id);
+        args[PLAIN_HTTP] = json!(before.plain_http);
         args["service"] = json!(before.service);
         let expects = wanted.describe();
+        let rules = row.access_rules.0.clone();
         let mut row = row.into_active_model();
         row.path = Set(wanted.path);
         row.service = Set(wanted.service);
@@ -299,6 +342,9 @@ impl Action for ChangeDomain {
         row.redirect_to = Set(wanted.redirect_to);
         row.headers = Set(Json(json!(wanted.headers)));
         row.certificate_id = Set(wanted.certificate_id);
+        let mut rules = rules;
+        rules[PLAIN_HTTP] = json!(wanted.plain_http);
+        row.access_rules = Set(Json(rules));
         row.update(&**tx).await?;
         tell_engine(cx, tx, APPLY, &found).await?;
         if self.certificate_id.is_some() {
@@ -382,6 +428,7 @@ struct Wanted {
     redirect_to: Option<String>,
     headers: BTreeMap<String, String>,
     certificate_id: Option<String>,
+    plain_http: bool,
 }
 
 impl Wanted {
@@ -394,6 +441,7 @@ impl Wanted {
             redirect_to: row.redirect_to.clone(),
             headers: serde_json::from_value(row.headers.0.clone()).unwrap_or_default(),
             certificate_id: row.certificate_id.clone(),
+            plain_http: plain_http(row),
         }
     }
 
@@ -406,7 +454,10 @@ impl Wanted {
             "headers": self.headers,
             "certificate_id": self.certificate_id,
         });
-        // An undo compares this with what an older version wrote down, which had no service.
+        // An undo compares this with what an older version wrote down, which knew neither of these.
+        if self.plain_http {
+            all[PLAIN_HTTP] = json!(true);
+        }
         if let Some(service) = &self.service {
             all["service"] = json!(service);
         }

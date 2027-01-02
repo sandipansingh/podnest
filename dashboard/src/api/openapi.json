@@ -5136,6 +5136,10 @@
             "description": "Only this part of the domain leads to the app. `/` means all of it",
             "type": "string"
           },
+          "plain_http": {
+            "description": "Whether the app also answers without HTTPS. While it asks for a sign-in or a password, visitors\nare led to HTTPS all the same",
+            "type": "boolean"
+          },
           "port": {
             "description": "Empty means the port of the app",
             "format": "int64",
@@ -5198,6 +5202,7 @@
           "path",
           "headers",
           "access_rules",
+          "plain_http",
           "status",
           "is_off",
           "parts",
@@ -5779,6 +5784,13 @@
               "null"
             ]
           },
+          "plain_http": {
+            "description": "`true` lets the app also answer without HTTPS, for devices that cannot do it",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "port": {
             "description": "`null` goes back to the port of the app",
             "format": "int64",
@@ -6150,6 +6162,18 @@
           },
           "via_id": {
             "description": "The ID of another server of the same team to connect through. An empty text means directly.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "EditServerFront": {
+        "properties": {
+          "through": {
+            "description": "The ID of the server that receives the visitors. `null` lets this one receive them itself",
             "type": [
               "string",
               "null"
@@ -9450,6 +9474,21 @@
         "required": [
           "protocol",
           "port"
+        ],
+        "type": "object"
+      },
+      "NamedServer": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -13239,6 +13278,10 @@
                   "description": "Only this part of the domain leads to the app. `/` means all of it",
                   "type": "string"
                 },
+                "plain_http": {
+                  "description": "Whether the app also answers without HTTPS. While it asks for a sign-in or a password, visitors\nare led to HTTPS all the same",
+                  "type": "boolean"
+                },
                 "port": {
                   "description": "Empty means the port of the app",
                   "format": "int64",
@@ -13301,6 +13344,7 @@
                 "path",
                 "headers",
                 "access_rules",
+                "plain_http",
                 "status",
                 "is_off",
                 "parts",
@@ -18661,6 +18705,40 @@
         "required": [
           "on",
           "ports"
+        ],
+        "type": "object"
+      },
+      "ServerFront": {
+        "properties": {
+          "behind": {
+            "description": "The servers whose visitors come through this one",
+            "items": {
+              "$ref": "#/components/schemas/NamedServer"
+            },
+            "type": "array"
+          },
+          "possible": {
+            "description": "The servers that could receive its visitors",
+            "items": {
+              "$ref": "#/components/schemas/NamedServer"
+            },
+            "type": "array"
+          },
+          "through": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NamedServer",
+                "description": "The server that receives the visitors of this one. Empty if it does that itself"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "behind",
+          "possible"
         ],
         "type": "object"
       },
@@ -37550,6 +37628,123 @@
         "summary": "Stop one run of a scheduled job on the server itself. The job runs again at its next time",
         "x-podnest-action": "servers.crons.stop",
         "x-podnest-permission": "servers.run"
+      }
+    },
+    "/servers/{id}/front": {
+      "get": {
+        "operationId": "read_server_front",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerFront"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Which server receives the visitors of this one"
+      },
+      "put": {
+        "operationId": "change_server_front",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditServerFront"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose which server receives the visitors of this one",
+        "x-podnest-action": "servers.set_front",
+        "x-podnest-permission": "servers.update"
       }
     },
     "/servers/{id}/gpus": {

@@ -35,20 +35,25 @@ pub struct Key {
 }
 
 impl Key {
+    /// Makes one. `name` is the name in its certificate.
+    pub(in crate::areas) fn new(number: u16, name: &str) -> Result<Self> {
+        let CertifiedKey { cert, signing_key } =
+            generate_simple_self_signed([name.to_owned()]).internal()?;
+        Ok(Self {
+            number,
+            certificate: cert.pem(),
+            private_key: signing_key.serialize_pem().into(),
+            word: word()?.into(),
+        })
+    }
+
     pub(super) async fn ensure(cx: &Cx, tx: &WriteTx, server_id: &str) -> Result<()> {
         let all = keys(cx, &**tx).await?;
         if all.contains_key(server_id) {
             return Ok(());
         }
         let free = (1..).find(|number| all.values().all(|key| key.number != *number));
-        let CertifiedKey { cert, signing_key } =
-            generate_simple_self_signed([NAME.to_owned()]).internal()?;
-        let key = Self {
-            number: free.unwrap_or_default(),
-            certificate: cert.pem(),
-            private_key: signing_key.serialize_pem().into(),
-            word: word()?.into(),
-        };
+        let key = Self::new(free.unwrap_or_default(), NAME)?;
         let sealed = cx.secrets.seal(&serde_json::to_vec(&key).internal()?, &place(server_id))?;
         settings::Entity::insert(settings::ActiveModel {
             id: Set(new_id("set")),

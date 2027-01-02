@@ -15,6 +15,7 @@ use std::{
 
 use podnest_actions::{
     areas::{
+        fronts::{self, Front, SetFront},
         site_rules::{Rules, certificates::facts},
         spread::{Key, NAME, Spread, keys},
     },
@@ -764,5 +765,113 @@ async fn each_server_can_have_several_copies() {
     while ask(client.get(&url)).await.unwrap() != (200, "more".into()) {
         assert!(start.elapsed() < Duration::from_secs(20));
         sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// How server 1 gets its visitors through server 0, made by the real action.
+async fn a_front() -> Front {
+    let folder = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}/podnest.db", folder.path().display());
+    let (cx, team) = Team::new(Db::connect(&url).await.unwrap()).await;
+    let tx = cx.db.begin_write().await.unwrap();
+    for id in ["srv_0", "srv_1"] {
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set(id.into()),
+            name: Set(id.into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some(id.into())),
+            status: Set("online".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let set = SetFront { server_id: "srv_1".into(), through: Some("srv_0".into()) };
+    podnest_actions::run(&cx, &team.owner, set).await.unwrap();
+    fronts::of(&cx, "srv_1").await.unwrap().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_behind_another_one_knows_its_visitors() {
+    let world = World::new().await;
+    let front = a_front().await;
+    let caddy = |number: usize| {
+        let socket = world.dir.path().join(number.to_string()).join("run/admin.sock");
+        Caddy::new(socket).with_container(world.caddy(number))
+    };
+    let site = |to, rules| Site {
+        host: HOST.into(),
+        to,
+        path: None,
+        below: Vec::new(),
+        part: None,
+        headers: BTreeMap::new(),
+        gate: None,
+        rules,
+        log: None,
+        sleep: None,
+    };
+    let there = |rules| {
+        let (environment_id, container) = (ENVIRONMENT.into(), DEPLOY.into());
+        [site(SiteTarget::App { environment_id, container, port: 8080, https: false }, rules)]
+    };
+    let behind = caddy(1).with_front(Some(front.key.clone()));
+    behind.apply(&there(Rules::default()), &Tls::Internal).await.unwrap();
+    let way = Way { address: format!("{}:443", world.caddy(1)), key: front.key.clone() };
+    let on = [site(SiteTarget::Elsewhere(Box::new(way)), Rules::default())];
+    caddy(0).apply(&on, &Tls::Internal).await.unwrap();
+    world.until_shared(&["1"]).await;
+
+    // A visitor with an address of its own, which also tries to make up another one.
+    let from_inside = |server: usize, name: &str, path: &str| {
+        let ask = format!(
+            "import http.client, socket, ssl
+c = ssl._create_unverified_context().wrap_socket(socket.create_connection(('{}', 443), 10), server_hostname='{name}')
+c.sendall(b'GET {path} HTTP/1.1\\r\\nHost: {HOST}\\r\\nX-Forwarded-For: 9.9.9.9\\r\\nProxy-Authorization: Podnest wrong\\r\\nConnection: close\\r\\n\\r\\n')
+a = http.client.HTTPResponse(c); a.begin(); print(a.status, a.read().decode())",
+            world.caddy(server)
+        );
+        docker(&["exec", &world.app(server), "python", "-c", &ask])
+    };
+    let format =
+        format!("{{{{(index .NetworkSettings.Networks {:?}).IPAddress}}}}", world.network(0));
+    let visitor = docker(&["inspect", "-f", &format, &world.app(0)]);
+    let said = from_inside(0, HOST, "/headers");
+    for line in [
+        format!("x-forwarded-for: {visitor}"),
+        format!("cf-connecting-ip: {visitor}"),
+        "x-forwarded-proto: https".into(),
+        format!("host: {HOST}"),
+    ] {
+        assert!(said.contains(&line), "{line} is not in {said}");
+    }
+    assert!(!said.contains("podnest") && !said.contains("9.9.9.9"), "{said}");
+    assert!(!said.contains(front.key.word.expose()));
+    // Only the front is believed, and only it brings the certificate.
+    let said = from_inside(1, fronts::NAME, "/headers");
+    assert!(said.contains("x-forwarded-for: ") && !said.contains("9.9.9.9"), "{said}");
+    let (client, url) = world.client(1);
+    assert!(client.get(url + "/").send().await.is_err());
+
+    // The rules of the site see the visitor, and who is not known stays out.
+    let rules = Rules { allow_ips: vec![visitor.clone()], ..Default::default() };
+    behind.apply(&there(rules), &Tls::Internal).await.unwrap();
+    assert!(from_inside(0, HOST, "/").starts_with("200 1"));
+    assert_eq!(world.visit("/").await.0, 403);
+    let rules = Rules { block_ips: vec![visitor], ..Default::default() };
+    behind.apply(&there(rules), &Tls::Internal).await.unwrap();
+    assert!(from_inside(0, HOST, "/").starts_with("403"));
+    behind.apply(&there(Rules::default()), &Tls::Internal).await.unwrap();
+
+    // Stuck, and then away.
+    for how in ["pause", "kill"] {
+        docker(&[how, &world.caddy(1)]);
+        let (status, page) = world.visit("/").await;
+        assert!(status == 502 && page.contains("cannot be reached now"), "{how}: {status} {page}");
+        if how == "pause" {
+            docker(&["unpause", &world.caddy(1)]);
+        }
     }
 }

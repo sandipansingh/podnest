@@ -13,7 +13,8 @@ use podnest_actions::{
             ACTIVE, ChangeDomain, ChangeParts, Check, CheckAgain, CreateDomain, CreateRecords,
             DeleteDomain, GetCertificate, Part, Records, RemoveRecords, StarAccount,
             StopCertificate, SwitchDomain, UseAnyway, WAITING, Wildcard, checks, parts_of,
-            read_name, records, star_accounts, star_covers, star_of, star_states, used_anyway,
+            plain_http, read_name, records, star_accounts, star_covers, star_of, star_states,
+            used_anyway,
         },
         services::{Found, free_domain},
         tunnel,
@@ -56,6 +57,9 @@ pub struct Domain {
     #[schema(value_type = BTreeMap<String, String>)]
     pub headers: Value,
     pub access_rules: Value,
+    /// Whether the app also answers without HTTPS. While it asks for a sign-in or a password, visitors
+    /// are led to HTTPS all the same
+    pub plain_http: bool,
     /// `waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`
     pub status: String,
     /// Somebody switched it off: visitors see a page that says so, and everything else stays
@@ -191,6 +195,8 @@ pub struct EditDomain {
     /// Replaces all of them
     pub headers: Option<BTreeMap<String, String>>,
     pub access_rules: Option<Value>,
+    /// `true` lets the app also answer without HTTPS, for devices that cannot do it
+    pub plain_http: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -233,6 +239,7 @@ impl Domain {
         };
         let parts = parts_of(&row);
         Self {
+            plain_http: plain_http(&row),
             id: row.id,
             host: row.host,
             path: row.path,
@@ -365,6 +372,7 @@ pub async fn change(
     action.redirect_to = edit.redirect_to;
     action.headers = edit.headers;
     action.certificate_id = edit.certificate_id;
+    action.plain_http = edit.plain_http;
     caller.change(&state, plan, action).await
 }
 

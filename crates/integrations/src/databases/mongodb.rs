@@ -1,7 +1,8 @@
 //! MongoDB, from its official image: <https://hub.docker.com/_/mongo>
 //!
-//! It runs as one server without a replica set. So a dump reads one collection after another, and
-//! writes made while it runs may be in one collection and not yet in another.
+//! It runs as one server, and only as a replica set of one if somebody asks for it, because a program
+//! needs that for transactions and change streams. A dump reads one collection after another, so writes
+//! made while it runs may be in one collection and not yet in another.
 //!
 //! The commands run as root, and the image's home folder is the data folder, which belongs to the
 //! user `mongodb`. So every `mongosh` gets `HOME=/root`, to write nothing there as root.
@@ -27,6 +28,18 @@ inventory::submit! {
 
 struct MongoDb;
 
+/// Makes the server a replica set. MongoDB only changes the name of one through a repair by hand, so
+/// there is only this name.
+const SET_OPTION: &str = "replication.replSetName";
+const SET: &str = "podnest";
+/// How many MB the log of a replica set may take. By default that is 5 percent of the disk.
+const LOG_OPTION: &str = "replication.oplogSizeMB";
+const LOG: u32 = 1024;
+
+fn is_set(options: &Options) -> bool {
+    options.contains_key(SET_OPTION)
+}
+
 /// Runs as root before the image's own start, which then changes to the user `mongodb`.
 ///
 /// It makes the user itself, because the image would put the password in the arguments of a program.
@@ -35,6 +48,10 @@ struct MongoDb;
 /// the certificate are not in the volume, so they are never copied with the data, and their folder
 /// stays with root. MongoDB does not start with TLS unless it is given a chain to trust. It only uses
 /// that to check certificates of clients, which apps do not send, so it gets its own chain.
+///
+/// The members of a replica set sign in to each other with a key. There is only one member, so the key
+/// is new at every start. Somebody has to set the replica set up once, which needs the finished server.
+/// Its only member is `127.0.0.1`, because that also works without a network and under another name.
 ///
 /// MongoDB 8 uses a part of Linux that changed in 6.19. There it refuses to start, and its first
 /// versions crash and can damage data: <https://www.mongodb.com/docs/v8.0/administration/production-notes/>
@@ -68,6 +85,23 @@ if [ -n "$PODNEST_OPTIONS" ]; then
     printf '%s\n' "$PODNEST_OPTIONS" > /etc/podnest-mongod.conf
     unset PODNEST_OPTIONS
     set -- --config /etc/podnest-mongod.conf "$@"
+fi
+if [ -n "$PODNEST_REPLICA_SET" ]; then
+    (umask 077; head -c 700 /dev/urandom | base64 -w 0 > /etc/podnest-mongod.key)
+    chown mongodb /etc/podnest-mongod.key
+    set -- --keyFile /etc/podnest-mongod.key "$@"
+    (
+        for _ in $(seq 120); do
+            HOME=/root mongosh --quiet --norc --host 127.0.0.2 admin --eval '
+                if (db.hello().setName) quit(0);
+                db.auth(process.env.PODNEST_USERNAME, process.env.PODNEST_PASSWORD);
+                rs.initiate({
+                    _id: process.env.PODNEST_REPLICA_SET,
+                    members: [{ _id: 0, host: "127.0.0.1:27017" }],
+                });' > /dev/null 2>&1 && break
+            sleep 2
+        done
+    ) &
 fi
 linux=$(uname -r)
 rest=${linux#*.}
@@ -111,6 +145,10 @@ fn config(options: &Options) -> Result<String> {
 /// every address, also in a container without a network, so this asks another one of its own.
 const READY: &str = r#"HOME=/root exec mongosh --quiet --norc --host 127.0.0.2 \
     --eval 'db.adminCommand({ ping: 1 })'"#;
+
+/// A replica set also has to choose its only member first. Until then nobody can write.
+const READY_SET: &str = r#"HOME=/root exec mongosh --quiet --norc --host 127.0.0.2 \
+    --eval 'if (!db.hello().isWritablePrimary) quit(1)'"#;
 
 /// Loads the copy into a spare database first, so a damaged copy changes nothing. Then it loads it
 /// again in place of the old data.
@@ -252,7 +290,7 @@ impl DatabaseEngine for MongoDb {
                 "setparameter.enablelocalhostauthbypass",
             ],
             takes_short_names: false,
-            whole: &[],
+            whole: &["replication.replsetname", "replication.oplogsizemb"],
             fronts: &[],
         })
     }
@@ -266,8 +304,17 @@ impl DatabaseEngine for MongoDb {
             env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
             env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
         }
-        if !db.options.is_empty() {
-            env.insert("PODNEST_OPTIONS".into(), Secret::from(config(&db.options)?));
+        let mut options = db.options.clone();
+        if let Some(name) = options.get(SET_OPTION) {
+            if name != SET {
+                let message = format!("{SET_OPTION} can only be {SET}.");
+                return Err(Error::invalid("options", message));
+            }
+            env.insert("PODNEST_REPLICA_SET".into(), Secret::from(SET));
+            options.entry(LOG_OPTION.into()).or_insert_with(|| LOG.to_string());
+        }
+        if !options.is_empty() {
+            env.insert("PODNEST_OPTIONS".into(), Secret::from(config(&options)?));
         }
         Ok(ContainerSpec {
             name: db.name.clone(),
@@ -287,8 +334,8 @@ impl DatabaseEngine for MongoDb {
         })
     }
 
-    fn ready(&self, _: &DbSpec) -> ContainerCommand {
-        ContainerCommand::new(["sh", "-c", READY])
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
+        ContainerCommand::new(["sh", "-c", if is_set(&db.options) { READY_SET } else { READY }])
     }
 
     fn dump(&self, db: &DbSpec) -> ContainerCommand {
@@ -327,6 +374,12 @@ impl DatabaseEngine for MongoDb {
         url.set_path(&db.database);
         // The user is kept in `admin`, not in the app's database.
         url.set_query(Some("authSource=admin"));
+        if is_set(&db.options) {
+            // Without the second one, a program asks the set for its members and gets `127.0.0.1`.
+            url.query_pairs_mut()
+                .append_pair("replicaSet", SET)
+                .append_pair("directConnection", "true");
+        }
         Secret::from(String::from(url))
     }
 }
@@ -397,9 +450,22 @@ mod tests {
 
     impl Container {
         fn start(db: &DbSpec) -> Self {
-            let spec = MongoDb.container(db).unwrap();
             // A volume and not a `tmpfs`, so the data is still there after a restart.
             let volume = docker(&["volume", "create"]);
+            Self::start_on(db, volume)
+        }
+
+        /// The same data with other settings.
+        fn replace(&mut self, db: &DbSpec) {
+            docker(&["stop", "-t", "20", &self.id]);
+            docker(&["rm", &self.id]);
+            let new = Self::start_on(db, self.volume.clone());
+            self.id.clone_from(&new.id);
+            std::mem::forget(new);
+        }
+
+        fn start_on(db: &DbSpec, volume: String) -> Self {
+            let spec = MongoDb.container(db).unwrap();
             let mount = format!("{volume}:{}", spec.mounts[0].target);
             let mut command = Command::new("docker");
             // As in Podnest. At its first start, MongoDB runs twice, and sometimes the second one
@@ -576,6 +642,67 @@ mod tests {
         );
     }
 
+    /// Both collections change, or none.
+    const TRANSACTION: &str = "const s = db.getMongo().startSession();
+        const shop = s.getDatabase('my-shop');
+        s.withTransaction(() => { shop.a.insertOne({}); shop.b.insertOne({}); });
+        try {
+            s.withTransaction(() => { shop.a.insertOne({}); throw new Error('no'); });
+        } catch {}
+        print(db.a.countDocuments(), db.b.countDocuments())";
+
+    #[test]
+    fn a_replica_set_has_transactions() {
+        for version in MongoDb.versions() {
+            let options = [(SET_OPTION.to_owned(), SET.to_owned())].into();
+            let db = DbSpec { database: "my-shop".into(), options, ..sample(version) };
+            let container = Container::start(&db);
+            let query = |js: &str| container.query(&db, &[], js).unwrap();
+            assert_eq!(query(TRANSACTION), "1 1", "{version}");
+            let watch = "const c = db.a.watch(); db.a.insertOne({ seen: 1 });
+                let found; while (!(found = c.tryNext())) {} print(found.fullDocument.seen)";
+            assert_eq!(query(watch), "1");
+            let size = "db.getSiblingDB('local').oplog.rs.stats().maxSize / 1048576";
+            assert_eq!(query(size), LOG.to_string());
+            let copy = container.ok(&MongoDb.dump(&db), b"");
+
+            docker(&["restart", "-t", "10", &container.id]);
+            container.wait(&db);
+            assert_eq!(query(TRANSACTION), "3 2");
+            container.ok(&MongoDb.restore(&db), &copy);
+            assert_eq!(query(TRANSACTION), "3 2");
+            let left_out = container.ok(&MongoDb.left_out(&db).unwrap(), b"");
+            assert_eq!(String::from_utf8(left_out).unwrap(), "");
+
+            let new = Secret::from("another-password");
+            container.ok(&MongoDb.set_password(&db, &new), b"");
+            let changed = DbSpec { password: new, ..db.clone() };
+            assert_eq!(container.query(&changed, &[], TRANSACTION).unwrap(), "4 3");
+            let key = "stat -c '%U %a' /etc/podnest-mongod.key";
+            assert_eq!(container.shell(key), "mongodb 600");
+        }
+    }
+
+    #[test]
+    fn a_database_becomes_a_replica_set_and_back() {
+        let alone = DbSpec { database: "my-shop".into(), ..sample("8.0") };
+        let options = [(SET_OPTION.to_owned(), SET.to_owned())].into();
+        let set = DbSpec { options, ..alone.clone() };
+        let mut container = Container::start(&alone);
+        container.query(&alone, &[], "db.a.insertOne({}); db.b.insertOne({})").unwrap();
+        assert!(container.query(&alone, &[], TRANSACTION).is_err());
+        container.replace(&set);
+        assert_eq!(container.query(&set, &[], TRANSACTION).unwrap(), "2 2");
+        container.replace(&alone);
+        let count = "print(db.a.countDocuments(), db.b.countDocuments())";
+        assert_eq!(container.query(&alone, &[], count).unwrap(), "2 2");
+        container.replace(&set);
+        assert_eq!(container.query(&set, &[], TRANSACTION).unwrap(), "3 3");
+
+        let other = DbSpec { options: [(SET_OPTION.into(), "rs0".into())].into(), ..alone };
+        assert!(MongoDb.container(&other).is_err());
+    }
+
     #[test]
     fn mongodb_explains_a_failure() {
         let db = sample("8.0");
@@ -611,7 +738,15 @@ mod tests {
     #[test]
     fn mongodb_answers_with_tls_and_without() {
         let tls = certificate("mongo:8.0");
+        let options = [(SET_OPTION.to_owned(), SET.to_owned())].into();
         let db = DbSpec { tls: Some(tls), ..sample("8.0") };
+        // Also as a replica set, which has a key of its own.
+        let set = DbSpec { options, ..db.clone() };
+        let container = Container::start(&set);
+        for flags in [&["--tls", "--tlsAllowInvalidCertificates"][..], &[]] {
+            assert!(container.query(&set, flags, TRANSACTION).is_ok());
+        }
+        drop(container);
         let container = Container::start(&db);
         let secure = ["--tls", "--tlsAllowInvalidCertificates"];
         let ping = "db.adminCommand({ ping: 1 }).ok";

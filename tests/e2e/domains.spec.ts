@@ -57,6 +57,7 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
         path: '/',
         headers: {},
         access_rules: {},
+        plain_http: false,
         parts: [],
         status: 'waiting_for_dns',
         dns_record: `A ${body.host} 203.0.113.7`,
@@ -147,6 +148,12 @@ test('a domain is added, changed, removed and brought back through the real rout
   await expect(page.getByText('Port 8080')).toHaveCount(0)
   expect((await saved())[0].port ?? null).toBeNull()
 
+  await page.getByRole('button', { name: 'Change shop.example' }).click()
+  await expect(page.getByLabel('Also answer without HTTPS')).not.toBeChecked()
+  await page.getByLabel('Also answer without HTTPS').check()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Also without HTTPS')).toBeVisible()
+  expect(await saved()).toMatchObject([{ plain_http: true }])
   await page.getByRole('button', { name: 'Switch shop.example off' }).click()
   await page.getByRole('button', { name: 'Switch off', exact: true }).last().click()
   await expect(page.getByText('Switched off', { exact: true }).last()).toBeVisible()
@@ -262,6 +269,7 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
       redirect_to: 'shop.example',
       headers: {},
       access_rules: {},
+      plain_http: false,
       parts: [],
       status: 'live',
       problem: 'blog.shop.example leads to 198.51.100.7, which is not this server.',
@@ -459,6 +467,7 @@ test('Podnest creates the DNS records of a domain only after a click, and remove
       path: '/',
       headers: {},
       access_rules: {},
+      plain_http: false,
       parts: [],
       status: 'waiting_for_dns',
       dns_record: lead,

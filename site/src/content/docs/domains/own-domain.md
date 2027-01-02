@@ -81,6 +81,21 @@ Open an added domain to change:
 - **Page:** for a Compose project or a one-click service with several pages, the one that visitors
   of this domain see.
 - **Headers:** added to every answer, one on each line, such as `X-Frame-Options: DENY`.
+- **Also answer without HTTPS:** see below. Off by default.
+
+## Old devices without HTTPS
+
+_From version 0.1.5-preview.14._ Podnest leads every visitor from `http://` to `https://`. Some old or small devices, such as sensors and printers, cannot
+follow. For these, tick **Also answer without HTTPS** on the domain. Then `http://` shows the app too, and `https://`
+works as before.
+
+Everyone on the way can read and change what is sent without HTTPS. So do not use it where people sign in. Give the
+devices a domain of their own, and leave HTTPS as the only way on the others. This never works for the dashboard, for the
+free addresses, or while the app has a password or a login gate: then `http://` leads to `https://` again. If you use a
+Cloudflare Tunnel or Cloudflare's proxy, Cloudflare decides what happens without HTTPS.
+
+The app learns from the header `X-Forwarded-Proto` how the visitor came. Some frameworks lead to HTTPS by themselves.
+Switch that off in the app.
 
 ## The main address of a one-click service
 

@@ -23,10 +23,10 @@ use podnest_actions::{
     areas::{
         domains::{
             ACTIVE, Check, DeleteDomain, LOOK, PROOF_DAYS, WAITING, below_of_others, checks,
-            needs_proof, proof_name, proof_value, save, star_accounts, star_of, star_states,
-            used_anyway,
+            needs_proof, plain_http, proof_name, proof_value, save, star_accounts, star_of,
+            star_states, used_anyway,
         },
-        outside_sites,
+        fronts, outside_sites,
         services::Found,
     },
     run,
@@ -38,8 +38,8 @@ use podnest_db::{
     kinds::ServiceKind,
     queue::JobKind,
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-        IntoActiveModel, QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+        EntityTrait, IntoActiveModel, QueryFilter,
     },
 };
 use tokio::{
@@ -177,10 +177,13 @@ pub async fn look(engine: &Arc<Engine>, service_id: Option<&str>) -> Result<()> 
     }
     let several_teams = needs_proof(db).await?;
     let mut failed = None;
+    let fronts = fronts::all(db).await?;
     for (server_id, rows) in by_server {
         // Not every server can do this yet.
         let hosts = rows.iter().map(|(row, _)| &*row.host);
-        let Ok(server) = Server::find(engine, &server_id, hosts, several_teams).await else {
+        // The names have to lead to where the visitors come in.
+        let door = fronts.get(&server_id).unwrap_or(&server_id);
+        let Ok(server) = Server::find(engine, door, hosts, several_teams).await else {
             continue;
         };
         let work: Vec<_> = rows
@@ -776,6 +779,13 @@ async fn ask_with_https(address: SocketAddr, host: &str) -> reqwest::Result<Stri
         }
     }
     Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// The names that a person also opened without HTTPS.
+pub(crate) async fn plain(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let active = domains::Entity::find().filter(domains::Column::Status.eq(ACTIVE));
+    let active = active.all(db).await?;
+    Ok(active.into_iter().filter(plain_http).map(|row| row.host).collect())
 }
 
 /// Whether a certificate for these names is good for the host.

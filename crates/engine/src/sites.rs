@@ -31,14 +31,25 @@ use serde_json::json;
 use crate::{
     Engine, compose, deploy, outside_sites,
     routes::{Site, SiteTarget, Sleep, StaticPage},
-    server_moves,
+    server_moves, spread,
 };
 
 /// The header that asks search engines not to list an address.
 const NOT_LISTED: [&str; 2] = ["X-Robots-Tag", "noindex"];
 
-/// Every address that leads somewhere now.
+/// Every address that leads somewhere now, also those of the servers behind this one.
 pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
+    let mut sites = own(engine, server_id).await?;
+    let mut behind = spread::front::behind(engine, server_id).await?;
+    for site in &sites {
+        behind.remove(&site.host);
+    }
+    sites.extend(behind.into_values());
+    Ok(sites)
+}
+
+/// Every address that leads to this server itself.
+pub(crate) async fn own(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);

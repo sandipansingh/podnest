@@ -10,7 +10,7 @@ use hyper::{
     StatusCode,
     header::{HeaderName, HeaderValue},
 };
-use podnest_actions::areas::{domains, outside_sites::refused};
+use podnest_actions::areas::{domains, outside_sites::refused, spread::Key};
 use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
@@ -18,7 +18,12 @@ use super::{
     Below, Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
-use crate::{app_sleep, network::network_name, request_logs, site_rules, spread::Shares};
+use crate::{
+    app_sleep,
+    network::network_name,
+    request_logs, site_rules,
+    spread::{Shares, add_certificate, front},
+};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -49,10 +54,14 @@ pub(super) struct Places<'a> {
     pub proxies: &'a [String],
     /// The apps that run on several servers.
     pub shares: &'a Shares,
+    /// The names that also answer without HTTPS. See `may_be_plain`.
+    pub plain: &'a HashSet<String>,
     /// The containers that speak HTTP/2 without TLS, and at which port.
     pub grpc: &'a HashMap<String, u16>,
     /// The names that several containers have together, see `among_copies`.
     pub copies: &'a HashSet<String>,
+    /// Set if the visitors come through another server.
+    pub front: Option<&'a Key>,
     /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
     /// Offers HTTP/3 next to the others.
@@ -76,14 +85,18 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut seen = HashSet::new();
     let hosts: Vec<&str> =
         sites.iter().map(|site| &*site.host).filter(|host| seen.insert(*host)).collect();
-    let parted: HashSet<&str> =
-        sites.iter().filter(|site| site.part.is_some()).map(|site| &*site.host).collect();
+    let parted = parted(&sites);
     let mut logs = request_logs::server_logs(&sites);
     let has_log = logs.is_some();
     let visits = app_sleep::add_logs(&sites, &mut logs);
+    // All apps of a host or none. Without HTTPS, a path that is left out would show another app.
+    let kept: HashSet<&str> =
+        sites.iter().filter(|site| !may_be_plain(site, places)).map(|site| &*site.host).collect();
+    let plain_sites: Vec<&Site> =
+        sites.iter().copied().filter(|site| !kept.contains(&*site.host)).collect();
     let mut routes = sites
         .into_iter()
-        .map(|site| route(site, tls, places, parted.contains(&*site.host)))
+        .map(|site| route(site, tls, places, parted.contains(&*site.host), "https"))
         .collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
@@ -93,6 +106,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut first = vec![close_if_asked(), leads_here(places.here)];
     if let (Some(cloudflare), Tls::Public { .. } | Tls::Internal) = (places.cloudflare, tls) {
         first.push(believe(cloudflare));
+    }
+    if let Some(front) = places.front {
+        first.push(front::believe(front));
     }
     let has_https = matches!(tls, Tls::Public { .. } | Tls::Internal);
     if has_https && !places.http3 {
@@ -124,26 +140,30 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
             if matches!(tls, Tls::Public { .. }) && !stars.is_empty() {
                 automatic["skip_certificates"] = json!(stars);
             }
+            if places.front.is_some() {
+                // Their names lead to the front, so this one could not get any.
+                automatic["disable_certificates"] = json!(true);
+            }
             servers["main"] =
                 json!({ "listen": [":443"], "automatic_https": automatic, "routes": routes });
-            let word = format!("{}{PLAIN}", places.here);
-            let mut plain =
-                vec![for_all(vec![close_if_asked(), leads_here(&word)]), nothing_here()];
-            if !hosts.is_empty() {
-                plain.insert(1, to_https(json!({ "host": hosts })));
-            }
-            if !places.proxies.is_empty() {
+            let mut plain = plain(&hosts, &plain_sites, tls, places)?;
+            if !places.proxies.is_empty()
+                && let Some(routes) = plain["routes"].as_array_mut()
+            {
                 // Or each visit would count twice: here, and again when it comes back.
-                plain.insert(0, json!({ "handle": [request_logs::skip()] }));
-                plain.insert(0, came_with_https(places.proxies, &servers["main"]["routes"]));
+                routes.insert(0, json!({ "handle": [request_logs::skip()] }));
+                routes.insert(0, came_with_https(places.proxies, &servers["main"]["routes"]));
             }
-            servers["plain"] = json!({ "listen": [":80"], "routes": plain });
+            servers["plain"] = plain;
             if !places.proxies.is_empty() {
                 for server in ["main", "plain"] {
                     believe_proxies(&mut servers[server], places.proxies);
                 }
             }
         }
+    }
+    if places.front.is_some() && has_https {
+        servers["main"]["tls_connection_policies"] = json!([{}]);
     }
     if has_https && !places.http3 {
         servers["main"]["protocols"] = json!(["h1", "h2"]);
@@ -176,7 +196,8 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         // name one in the server's own network.
         config["apps"]["tls"]["disable_ocsp_stapling"] = json!(true);
     }
-    // `plain` mostly only leads to HTTPS, or each visit there would count twice.
+    // `plain` has those of the sites that it shows. The others are led to HTTPS there, and each such
+    // visit would count twice.
     if let Some(logs) = logs {
         if has_https && !places.proxies.is_empty() {
             servers["plain"]["logs"] = logs.clone();
@@ -185,7 +206,56 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     }
     config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
     places.shares.add_to(&mut config);
+    if let (Some(front), true) = (places.front, has_https) {
+        add_certificate(&mut config, front);
+    }
     Ok(config)
+}
+
+/// Whether visitors may see this site without HTTPS. Never one that asks for a sign-in or a password,
+/// which others on the way could read.
+fn may_be_plain(site: &Site, places: &Places) -> bool {
+    matches!(site.to, SiteTarget::App { .. } | SiteTarget::Page(_))
+        && site.gate.is_none()
+        && site.rules.login.is_none()
+        && places.plain.contains(&site.host)
+}
+
+/// The server for plain HTTP. It leads to HTTPS, apart from `shown`.
+fn plain(hosts: &[&str], shown: &[&Site], tls: &Tls, places: &Places) -> Result<Value> {
+    let parted = parted(shown);
+    let mut first = vec![close_if_asked(), leads_here(&format!("{}{PLAIN}", places.here))];
+    if let Some(cloudflare) = places.cloudflare.filter(|_| !shown.is_empty()) {
+        first.push(believe(cloudflare));
+    }
+    let mut routes = vec![for_all(first)];
+    let (stars, exact): (Vec<&Site>, Vec<&Site>) =
+        shown.iter().partition(|site| site.host.starts_with("*."));
+    for site in exact {
+        routes.push(route(site, tls, places, parted.contains(&*site.host), "http")?);
+    }
+    // Before the stars, because one may cover a name of another app.
+    let is_shown = |host: &str| shown.iter().any(|site| site.host == host);
+    let others: Vec<_> = hosts.iter().filter(|host| !is_shown(host)).collect();
+    if !others.is_empty() {
+        routes.push(to_https(json!({ "host": others })));
+    }
+    for site in stars {
+        routes.push(route(site, tls, places, parted.contains(&*site.host), "http")?);
+    }
+    routes.push(nothing_here());
+    let mut server = json!({ "listen": [":80"], "routes": routes });
+    let mut logs = request_logs::server_logs(shown);
+    app_sleep::add_logs(shown, &mut logs);
+    if let Some(logs) = logs {
+        server["logs"] = logs;
+    }
+    Ok(server)
+}
+
+/// The hosts where several apps answer, each at its own path.
+fn parted<'a>(sites: &[&'a Site]) -> HashSet<&'a str> {
+    sites.iter().filter(|site| site.part.is_some()).map(|site| &*site.host).collect()
 }
 
 /// The name of the file for a part of a site. No host has a comma.
@@ -292,11 +362,13 @@ fn for_all(routes: Vec<Value>) -> Value {
 /// Goes on to the other routes, but closes the connection after the answer. An upgraded one, such as
 /// a WebSocket, has its own `Connection` header, and Caddy keeps it open through a change.
 fn close_if_asked() -> Value {
+    let not = json!([{ "header": { "Upgrade": ["*"] } }]);
     json!({
-        "match": [{
-            "file": { "root": "/", "try_files": [CLOSING] },
-            "not": [{ "header": { "Upgrade": ["*"] } }]
-        }],
+        "match": [
+            { "file": { "root": "/", "try_files": [CLOSING] }, "not": not },
+            // This config is the old one now, see `handover.rs`.
+            { "vars": { "{http.shutting_down}": ["true"] }, "not": not }
+        ],
         "handle": [{
             "handler": "headers",
             "response": { "deferred": true, "set": { "Connection": ["close"] } }
@@ -349,7 +421,8 @@ fn nothing_here() -> Value {
 }
 
 /// `parted` says whether other apps answer at the same host. Caddy names its logs by the host.
-fn route(site: &Site, tls: &Tls, places: &Places, parted: bool) -> Result<Value> {
+/// `scheme` is how visitors come to it, which the app is told.
+fn route(site: &Site, tls: &Tls, places: &Places, parted: bool, scheme: &str) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
     // Who may not visit is not logged either, or they could fill the log.
@@ -409,7 +482,10 @@ fn route(site: &Site, tls: &Tls, places: &Places, parted: bool) -> Result<Value>
             if *port == 0 {
                 return Err(Error::invalid("port", "The port cannot be 0."));
             }
-            let speak = |app, container: &String, port, https| {
+            let speak = |mut app: Value, container: &String, port, https| {
+                if scheme == "http" {
+                    app["headers"]["request"]["set"]["X-Forwarded-Proto"] = json!([scheme]);
+                }
                 with_grpc(
                     with_https(app, https),
                     !https && places.grpc.get(container) == Some(port),
@@ -513,6 +589,7 @@ fn route(site: &Site, tls: &Tls, places: &Places, parted: bool) -> Result<Value>
             })?;
             maintenance.unwrap_or_else(|| static_page(page))
         }
+        SiteTarget::Elsewhere(way) => front::pass_on(way, places.unknown),
     });
     let mut matching = json!({ "host": [site.host] });
     if let Some(path) = &site.path {
@@ -841,7 +918,7 @@ mod tests {
         sites: &[Site],
         tls: &Tls,
     ) -> Result<Value> {
-        let (shares, grpc) = Default::default();
+        let (shares, plain, grpc) = Default::default();
         let places = Places {
             web: WEB,
             here: HERE_WORD,
@@ -850,8 +927,10 @@ mod tests {
             proxies,
             certificates: &[],
             shares: &shares,
+            plain: &plain,
             grpc: &grpc,
             copies,
+            front: None,
             http3: false,
         };
         super::config(sites, tls, &places)
@@ -1225,6 +1304,44 @@ mod tests {
         let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
         let with = config_behind(&proxies, &sites, &tunnel).unwrap();
         assert_eq!(with, self::config(&sites, &tunnel).unwrap());
+    }
+
+    #[test]
+    fn a_site_without_https_believes_the_proxies_too_and_keeps_its_log() {
+        let to = SiteTarget::App {
+            environment_id: "env".into(),
+            container: "app".into(),
+            port: 80,
+            https: false,
+        };
+        let sites = [Site { log: Some("svc_1".into()), ..site("shop.test", to) }];
+        let (proxies, plain) =
+            (["198.51.100.7".to_owned()], HashSet::from(["shop.test".to_owned()]));
+        let (shares, grpc, copies) = Default::default();
+        let places = Places {
+            web: WEB,
+            here: HERE_WORD,
+            unknown: &[],
+            cloudflare: None,
+            proxies: &proxies,
+            certificates: &[],
+            shares: &shares,
+            plain: &plain,
+            grpc: &grpc,
+            copies: &copies,
+            front: None,
+            http3: false,
+        };
+        let config = super::config(&sites, &Tls::Internal, &places).unwrap();
+        let server = &config["apps"]["http"]["servers"]["plain"];
+        assert_eq!(server["trusted_proxies"]["ranges"], json!(proxies));
+        assert!(!server["logs"]["logger_names"]["shop.test"].is_null());
+        // First what came to the proxy with HTTPS, then the site itself, which says HTTP.
+        let routes = server["routes"].as_array().unwrap();
+        assert_eq!(routes[0]["match"][0]["remote_ip"]["ranges"], json!(proxies));
+        let shown = routes.iter().find(|route| route["match"][0]["host"][0] == "shop.test");
+        let app = shown.unwrap()["handle"].as_array().unwrap().last().unwrap();
+        assert_eq!(app["headers"]["request"]["set"]["X-Forwarded-Proto"][0], "http");
     }
 
     #[test]

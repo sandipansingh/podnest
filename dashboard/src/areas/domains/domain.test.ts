@@ -24,6 +24,7 @@ const domain: Domain = {
   redirect_to: null,
   headers: { 'X-Frame-Options': 'DENY' },
   access_rules: {},
+  plain_http: false,
   status: 'live',
   used_anyway: false,
   is_off: false,
@@ -76,8 +77,10 @@ test('sends only what changed, and null for what was emptied', () => {
     port: '3000',
     redirect_to: '',
     headers: domain.headers as Record<string, string>,
+    plain_http: false,
   }
   expect(changesOf(domain, same)).toEqual({})
+  expect(changesOf(domain, { ...same, plain_http: true })).toEqual({ plain_http: true })
   expect(changesOf(domain, { ...same, port: '' })).toEqual({ port: null })
   expect(changesOf(domain, { ...same, headers: {} })).toEqual({ headers: {} })
   expect(changesOf({ ...domain, redirect_to: 'a.com' }, same)).toEqual({ redirect_to: null })
@@ -102,7 +105,7 @@ test('a domain of a project leads to a page from a list', () => {
   expect(names({ port: 80 })).toEqual(['', 'Not chosen (port 80)', ...all])
   expect(names({ service: 'old', port: 1 })).toEqual(['old:1', usual, ...all, 'old, port 1'])
 
-  const same = { path: '/', redirect_to: '', headers: { 'X-A': '1' } }
+  const same = { path: '/', redirect_to: '', headers: { 'X-A': '1' }, plain_http: false }
   const now: Domain = { ...domain, headers: same.headers }
   expect(changesOf(now, same)).toEqual({})
   expect(changesOf(now, { ...same, page: 'api:3000' })).toEqual({ service: 'api' })

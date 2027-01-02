@@ -13,7 +13,10 @@ use bollard::{
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
-use podnest_actions::areas::spread::NAME;
+use podnest_actions::areas::{
+    fronts,
+    spread::{Key, NAME},
+};
 use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
 use tokio::{
@@ -23,11 +26,16 @@ use tokio::{
 };
 
 use super::{
-    Certificate, Cloudflare, Site, Tls,
+    Certificate, Cloudflare, Site, SiteTarget, Tls,
     config::{self, Places, WEB, config},
+    handover::{Second, prefer_the_newest, valid_for},
     proxies, targets,
 };
-use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
+use crate::{
+    network::network_name,
+    site_rules::asks_for_address,
+    spread::{Shares, front::UNKNOWN},
+};
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
 #[derive(Clone, Debug)]
@@ -36,6 +44,8 @@ pub struct Caddy {
     container: String,
     /// Held while the sites change, so that two changes at once do not mix.
     changing: Arc<Mutex<()>>,
+    /// For which start of Caddy and which ports its newest servers are preferred.
+    prefers: Arc<Mutex<Option<String>>>,
     /// Empty means the Docker of this server.
     docker: Option<PathBuf>,
     /// What it answers to the check whether a name leads here.
@@ -46,8 +56,10 @@ pub struct Caddy {
     proxies: Vec<String>,
     /// The apps that run on several servers.
     shares: Shares,
+    plain: HashSet<String>,
     grpc: HashMap<String, u16>,
     copies: HashSet<String>,
+    front: Option<Key>,
     http3: bool,
 }
 
@@ -76,14 +88,17 @@ impl Caddy {
             socket,
             container: "podnest-caddy".into(),
             changing: Arc::default(),
+            prefers: Arc::default(),
             docker: None,
             here: String::new(),
             web: None,
             cloudflare: None,
             proxies: Vec::new(),
             shares: Shares::default(),
+            plain: HashSet::new(),
             grpc: HashMap::new(),
             copies: HashSet::new(),
+            front: None,
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
@@ -137,6 +152,11 @@ impl Caddy {
         Self { shares, ..self }
     }
 
+    /// The names that also answer without HTTPS, because a person wants it.
+    pub fn with_plain(self, plain: HashSet<String>) -> Self {
+        Self { plain, ..self }
+    }
+
     /// The containers of apps that speak HTTP/2 without TLS, as gRPC servers do, and at which port.
     pub fn with_grpc(self, grpc: HashMap<String, u16>) -> Self {
         Self { grpc, ..self }
@@ -145,6 +165,12 @@ impl Caddy {
     /// The names that several containers have together.
     pub fn with_copies(self, copies: HashSet<String>) -> Self {
         Self { copies, ..self }
+    }
+
+    /// For a server whose visitors come through another one. `key` is what the two know each other by.
+    #[must_use]
+    pub fn with_front(self, key: Option<Key>) -> Self {
+        Self { front: key, ..self }
     }
 
     /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
@@ -157,10 +183,9 @@ impl Caddy {
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
-    /// site or header, replaces Caddy's config. Caddy then closes the connections that wait for
-    /// their next HTTP/1.1 request, and drops one that arrives in that moment. So the busy ones are
-    /// closed before it, each together with an answer. At 1000 requests a second, that leaves about
-    /// one lost request in four changes. Downloads, uploads and WebSockets go on.
+    /// site or header, replaces Caddy's config, see `handover.rs`. Downloads, uploads and WebSockets
+    /// go on. The first change after an update from a version without that closes the busy
+    /// connections before it, each together with an answer, and can lose a visit that starts then.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
         self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
     }
@@ -174,8 +199,13 @@ impl Caddy {
         mut certificates: Vec<Certificate>,
     ) -> Result<Vec<String>> {
         let docker = self.docker()?;
-        let ask = sites.iter().any(|site| asks_for_address(&site.rules));
-        let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let ask = sites.iter().any(|site| {
+            asks_for_address(&site.rules) || matches!(site.to, SiteTarget::Elsewhere(_))
+        });
+        let mut unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        if ask && self.front.is_some() {
+            unknown.push(UNKNOWN.to_owned());
+        }
         let proxies = if self.proxies.is_empty() {
             Vec::new()
         } else {
@@ -190,15 +220,19 @@ impl Caddy {
                 proxies: &proxies,
                 certificates,
                 shares: &self.shares,
+                plain: &self.plain,
                 grpc: &self.grpc,
                 copies: &self.copies,
+                front: self.front.as_ref(),
                 http3: self.http3,
             };
             config(sites, tls, &places)
         };
         // Servers with copies know each other by this name, so nobody else may bring one for it.
-        let mut left_out: Vec<String> =
-            certificates.extract_if(.., |own| own.facts.covers(NAME)).map(|own| own.id).collect();
+        let mut left_out: Vec<String> = certificates
+            .extract_if(.., |own| own.facts.covers(NAME) || own.facts.covers(fronts::NAME))
+            .map(|own| own.id)
+            .collect();
         let mut config = new(&certificates)?;
         let targets = config::targets(sites);
         let sleepers = targets::Sleepers::of(sites);
@@ -206,13 +240,33 @@ impl Caddy {
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
         let current = self.current().await;
+        let before = current.as_ref().and_then(Second::of);
+        let mut second = before.unwrap_or(Second::A);
+        second.add_to(&mut config);
         let mut closing = false;
-        while current.as_ref() != Some(&config) {
-            if !closing && current.as_ref().is_some_and(targets::can_close) {
+        if current.as_ref() != Some(&config) {
+            if before.is_some() {
+                second = second.other();
+                config = new(&certificates)?;
+                second.add_to(&mut config);
+            }
+            if let Some(current) = &current
+                && let Err(error) = self.prefer_the_newest(&docker, current).await
+            {
+                tracing::warn!(
+                    "some visits that start while {} changes its sites can get no answer, because \
+                     its old servers still get new ones: {error:#}",
+                    self.container
+                );
+            }
+            // One with a second address tells it by itself, while it waits.
+            if before.is_none() && current.as_ref().is_some_and(targets::can_close) {
                 targets::close_connections(&docker, &self.container).await?;
                 closing = true;
                 sleep(CLOSING_TIME).await;
             }
+        }
+        while current.as_ref() != Some(&config) {
             let Err(error) = self.load(&config).await else { break };
             if let Some(number) = refused_pair(&error).filter(|number| *number < certificates.len())
             {
@@ -220,6 +274,7 @@ impl Caddy {
                 tracing::error!("Caddy refuses the certificate {id}");
                 left_out.push(id);
                 config = new(&certificates)?;
+                second.add_to(&mut config);
                 continue;
             }
             // The first error is the one that helps.
@@ -231,6 +286,16 @@ impl Caddy {
         }
         targets::replace(&docker, &self.container, &targets, &sleepers).await?;
         Ok(left_out)
+    }
+
+    async fn prefer_the_newest(&self, docker: &Docker, current: &Value) -> anyhow::Result<()> {
+        let mut prefers = self.prefers.lock().await;
+        let now = Some(valid_for(docker, &self.container, current).await?);
+        if *prefers != now {
+            prefer_the_newest(docker, &self.container).await?;
+            *prefers = now;
+        }
+        Ok(())
     }
 
     /// The config that Caddy has now.

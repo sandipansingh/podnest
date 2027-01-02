@@ -2,6 +2,7 @@
 
 mod caddy;
 mod config;
+mod handover;
 mod proxies;
 mod targets;
 
@@ -12,6 +13,8 @@ pub(crate) use config::{HERE, PLAIN, literal, name_of, not_in_a_cdn, static_page
 use podnest_actions::areas::site_rules::{Rules, certificates::Facts};
 use podnest_core::Secret;
 pub(crate) use targets::ASLEEP;
+
+use crate::spread::Way;
 pub use targets::Life;
 
 /// One address and what visitors get there.
@@ -87,6 +90,8 @@ pub enum SiteTarget {
     /// Another host. The path and query are kept.
     Redirect(String),
     Page(StaticPage),
+    /// The Caddy of a server behind this one, which has the site itself.
+    Elsewhere(Box<Way>),
 }
 
 /// A small page that Caddy shows by itself, such as "waking up" or "expired". Plain text only.
