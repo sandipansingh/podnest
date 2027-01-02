@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **2 January 2027, 05:40 IST (00:10 UTC)**, at `main` 916aa8ae.
+Last refreshed: **2 January 2027, 08:40 IST (03:10 UTC)**, at `main` 847d445a.
 It is refreshed after each bigger batch. If this copy is old, look for an open pull request titled
 `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -97,8 +97,8 @@ stand-ins, not with real accounts.
 One thread of the helper account merges, in batches: nobody else touches `main`. Each batch runs the full
 check of GitHub first. The open pull requests are not listed here:
 
-- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 05:40 IST on 2 January 215 were in `main`,
-  5 had an open pull request, and D118 (one API key for several teams) had none. The counts are in
+- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 08:40 IST on 2 January 216 were in `main`,
+  4 had an open pull request, and D118 (one API key for several teams) had none. The counts are in
   issue 520, renewed about every three hours.
 - **12 new features of our own (job 40):** the five small ones are in preview 12. The seven large ones come after the beta.
 - **The first pack is done.** Merged are Safari and Firefox (#555), the script for a real second server
@@ -174,7 +174,7 @@ they were never tried with real accounts.
 - **A known fault, found with preview 11 on a real server:** when Caddy gets new settings, some visits over HTTP/1.1
   get an empty answer (160 of 4819 during 20 changes, none over HTTP/2). #803 is the fix, for preview 14.
   It replaces #796, which needed full rights on the server.
-- The newest public preview is **0.1.5-preview.13**, made from COMMIT on 2 January.
+- The newest public preview is **0.1.5-preview.13**, made from 847d445a on 2 January.
 - **0.1.5-preview.12** was made from 916aa8ae and is public since 2 January, 06:33 IST.
 - **0.1.5-preview.11** was made from 6f2b0da3 and is public since 2 January, 03:55 IST.
 - **0.1.5-preview.10** was made from dda5f6b0 and is public since 2 January, 00:29 IST: preview 9 and #747, so a
