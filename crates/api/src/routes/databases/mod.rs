@@ -75,6 +75,8 @@ pub struct DatabaseConnection {
     /// `sslmode=verify-full` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
     /// TLS
     pub certificate: Option<String>,
+    /// The IP addresses and ranges that can connect from outside. Empty means everybody
+    pub allowed_addresses: Vec<String>,
     /// The addresses that the certificate is good for. If a program uses another one, it can only
     /// check who signed it, such as with `sslmode=verify-ca`
     pub certificate_names: Vec<String>,
@@ -276,6 +278,7 @@ async fn connection(
         tls: found.tls,
         tls_only: found.tls_only,
         certificate: found.certificate,
+        allowed_addresses: found.allowed,
         certificate_names: found.certificate_names,
         url_without_password: found.url_without_password,
     }))
@@ -372,6 +375,9 @@ pub struct PublicAccess {
     pub port: Option<i64>,
     /// On by default, if this kind of database can
     pub tls: Option<bool>,
+    /// Only these IP addresses and ranges can connect from outside, such as `203.0.113.7` and
+    /// `2001:db8::/32`. An empty list lets everybody in. Without the list, it stays as it is
+    pub allowed_addresses: Option<Vec<String>>,
 }
 
 /// Open it to the internet, or close it
@@ -387,9 +393,11 @@ async fn set_public_access(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<PublicAccess>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    let PublicAccess { enabled, port, tls } = new;
+    let PublicAccess { enabled, port, tls, allowed_addresses: allowed } = new;
     let dashboard = state.config.dashboard_domain.clone();
-    caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls, dashboard }).await
+    caller
+        .change(&state, plan, SetPublicAccess { id, enabled, port, tls, dashboard, allowed })
+        .await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

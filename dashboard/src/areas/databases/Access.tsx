@@ -4,9 +4,9 @@ import { api } from '../../api/client'
 import { Button, Field, Load, Panel } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
-import { Check } from '../../ui/fields'
+import { Check, TextArea } from '../../ui/fields'
 import { type Database, type Place, targetOf, useChanged, useConnection, useEngines } from './data'
-import { openFrom } from './form'
+import { addressesFrom, openFrom } from './form'
 import { Ask, Line, Values, Waits } from './parts'
 
 function save(certificate: string, name: string) {
@@ -29,21 +29,24 @@ export function Access({ database, place }: { database: Database; place: Place |
   const mayUpdate = place !== undefined && can('databases.update', targetOf(place))
   const connection = useConnection(id)
   const engine = useEngines().data?.find((one) => one.id === database.database.engine)
-  const [ask, setAsk] = useState<'open' | 'close'>()
+  const [ask, setAsk] = useState<'open' | 'close' | 'limit'>()
   const [tls, setTls] = useState(true)
   const changed = useChanged()
   const change = api.useMutation('post', '/databases/{id}/public-access', {
     onSuccess: async (answer, { body }) => {
       const now = body.enabled ? 'open to the internet' : 'closed to the internet'
-      await changed(`${name} is ${now}.`, answer)
+      const said =
+        ask === 'limit' ? `The addresses for ${name} were changed.` : `${name} is ${now}.`
+      await changed(said, answer)
       setAsk(undefined)
     },
   })
-  const question = (wanted: 'open' | 'close') => () => {
+  const question = (wanted: 'open' | 'close' | 'limit') => () => {
     change.reset()
     setTls(true)
     setAsk(wanted)
   }
+  const allowed = connection.data?.allowed_addresses ?? []
   const send = (body: ReturnType<typeof openFrom>) =>
     change.mutate({ params: { path: { id } }, body })
   return (
@@ -62,7 +65,11 @@ export function Access({ database, place }: { database: Database; place: Place |
                 }
               >
                 <p>
-                  Open. Anyone on the internet can try to sign in. Connections{' '}
+                  Open.{' '}
+                  {allowed.length > 0
+                    ? 'Only some addresses can connect.'
+                    : 'Anyone on the internet can try to sign in.'}{' '}
+                  Connections{' '}
                   {!found.tls
                     ? 'are not encrypted.'
                     : found.tls_only
@@ -80,6 +87,21 @@ export function Access({ database, place }: { database: Database; place: Place |
                   ]}
                 />
               </Panel>
+              <Line
+                action={
+                  mayUpdate && (
+                    <Button look="plain" onClick={question('limit')}>
+                      Change addresses
+                    </Button>
+                  )
+                }
+              >
+                <p>
+                  {allowed.length > 0
+                    ? `Who can connect from outside: ${allowed.join(', ')}`
+                    : 'Every address can connect from outside.'}
+                </p>
+              </Line>
               {found.certificate && <Certificate {...{ database, found, mayUpdate }} />}
             </>
           ) : (
@@ -108,7 +130,7 @@ export function Access({ database, place }: { database: Database; place: Place |
           action="Open to the internet"
           pending={change.isPending}
           error={change.error}
-          fields={['port']}
+          fields={['port', 'allowed_addresses']}
           submit={(form) => send(openFrom(form))}
           close={() => setAsk(undefined)}
         >
@@ -125,6 +147,7 @@ export function Access({ database, place }: { database: Database; place: Place |
             hint="Empty picks a free one."
             error={change.error}
           />
+          <Addresses now={allowed} error={change.error} />
           {engine?.tls && (
             <Check
               label="Encrypt connections (TLS)"
@@ -144,6 +167,30 @@ export function Access({ database, place }: { database: Database; place: Place |
           )}
         </Ask>
       )}
+      {ask === 'limit' && (
+        <Ask
+          look="warn"
+          title={`Change who can connect to ${name}?`}
+          action="Save"
+          pending={change.isPending}
+          error={change.error}
+          fields={['allowed_addresses']}
+          submit={(form) =>
+            send({
+              enabled: true,
+              tls: connection.data?.tls ?? true,
+              allowed_addresses: addressesFrom(form),
+            })
+          }
+          close={() => setAsk(undefined)}
+        >
+          <p>
+            The database does not restart. Programs at other addresses lose their connection at
+            once.
+          </p>
+          <Addresses now={allowed} error={change.error} />
+        </Ask>
+      )}
       {ask === 'close' && (
         <Confirm
           look="warn"
@@ -159,6 +206,20 @@ export function Access({ database, place }: { database: Database; place: Place |
         </Confirm>
       )}
     </Section>
+  )
+}
+
+function Addresses({ now, error }: { now: string[]; error: unknown }) {
+  return (
+    <TextArea
+      label="Only these addresses"
+      name="allowed_addresses"
+      rows={3}
+      defaultValue={now.join('\n')}
+      placeholder="203.0.113.7"
+      hint="IP addresses or ranges such as 203.0.113.0/24, one on each line. Empty lets everybody in."
+      error={error}
+    />
   )
 }
 

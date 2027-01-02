@@ -111,9 +111,20 @@ export function editFrom(
   return { ...(name !== now.name && { name }), ...(names.length > 0 && { settings }) }
 }
 
+/** IP addresses and ranges, one on each line. None means everybody. */
+export const addressesFrom = (form: FormData) =>
+  String(form.get('allowed_addresses') ?? '')
+    .split(/[\s,]+/)
+    .filter(Boolean)
+
 export function openFrom(form: FormData): PublicAccess {
   const port = number(form, 'port')
-  return { enabled: true, ...(port !== undefined && { port }), tls: form.get('tls') !== null }
+  return {
+    enabled: true,
+    ...(port !== undefined && { port }),
+    tls: form.get('tls') !== null,
+    allowed_addresses: addressesFrom(form),
+  }
 }
 
 export function versionFrom(form: FormData, store_id: string): NewDatabaseVersion {

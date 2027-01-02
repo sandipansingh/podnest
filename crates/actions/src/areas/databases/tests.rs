@@ -508,6 +508,7 @@ async fn a_database_is_opened_to_the_internet_and_closed() {
             enabled: true,
             tls: None,
             dashboard: None,
+            allowed: None,
         };
         assert!(SetPublicAccess::RISK == Risk::Risky);
         let (_, event) = shop.run(open(None)).await;
@@ -533,6 +534,7 @@ async fn a_database_is_opened_to_the_internet_and_closed() {
             enabled: true,
             tls: None,
             dashboard: None,
+            allowed: None,
         };
         let taken = run(&shop.cx, &shop.team.admin, other(Some(20_000))).await;
         assert_eq!(field(taken), "port");
@@ -577,8 +579,15 @@ async fn a_certificate_of_somebody_else_is_never_used() {
         tx.commit().await.unwrap();
         assert!(certificate(shop.cx.db.read(), &shop.id).await.unwrap().is_none());
         let id = shop.id.clone();
-        shop.run(SetPublicAccess { id, port: None, enabled: true, tls: None, dashboard: None })
-            .await;
+        shop.run(SetPublicAccess {
+            id,
+            port: None,
+            enabled: true,
+            tls: None,
+            dashboard: None,
+            allowed: None,
+        })
+        .await;
         let own = certificate(shop.cx.db.read(), &shop.id).await.unwrap().unwrap();
         assert!(own.chain.starts_with("-----BEGIN CERTIFICATE-----"));
     })
@@ -595,6 +604,7 @@ async fn a_person_is_told_what_opening_and_restoring_mean() {
             enabled: true,
             tls: None,
             dashboard: None,
+            allowed: None,
         };
         // MySQL lets programs in without TLS, and Redis does not.
         let new = CreateDatabase::new(NewDatabase {
@@ -689,6 +699,7 @@ async fn a_database_without_tls_warns_before_it_is_opened() {
             enabled: true,
             tls,
             dashboard: None,
+            allowed: None,
         };
         let plan = crate::preview(&shop.cx, &shop.team.admin, open(None)).await.unwrap();
         assert!(plan.warnings.iter().any(|text| text.contains("not encrypted")), "{plan:?}");
@@ -892,8 +903,14 @@ async fn a_file_has_no_password_no_internet_and_no_stop() {
     both(|db| async move {
         let (shop, _) = with_file(db).await;
         let id = || shop.id.clone();
-        let open =
-            SetPublicAccess { id: id(), enabled: true, port: None, tls: None, dashboard: None };
+        let open = SetPublicAccess {
+            id: id(),
+            enabled: true,
+            port: None,
+            tls: None,
+            dashboard: None,
+            allowed: None,
+        };
         for said in [
             shop.refused(StopDatabase { id: id() }).await,
             shop.refused(SetPassword::new(id(), None).unwrap()).await,
@@ -1139,7 +1156,14 @@ async fn a_certificate_names_the_address_that_people_use() {
         assert!(closed.public_message().contains("not open to the internet"), "{closed}");
 
         let dashboard = Some("panel.shop.test".to_owned());
-        let open = SetPublicAccess { id: id(), enabled: true, port: None, tls: None, dashboard };
+        let open = SetPublicAccess {
+            id: id(),
+            enabled: true,
+            port: None,
+            tls: None,
+            dashboard,
+            allowed: None,
+        };
         shop.run(open).await;
         let (names, first) = named().await;
         assert_eq!(names, [slug.as_str(), "panel.shop.test"]);
@@ -1266,6 +1290,48 @@ async fn a_file_is_not_emptied() {
     both(|db| async move {
         let (shop, _) = with_file(db).await;
         assert!(shop.refused(EmptyDatabase::new(&*shop.id)).await.contains("cannot be emptied"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_some_addresses_reach_a_database() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let server = shop.rows().await.0.server_id;
+        let limited = async || limited_ports(shop.cx.db.read(), &server).await.unwrap();
+        let open = |allowed: Option<&[&str]>| SetPublicAccess {
+            id: shop.id.clone(),
+            enabled: true,
+            port: None,
+            tls: None,
+            dashboard: None,
+            allowed: allowed.map(|all| all.iter().map(|one| (*one).to_owned()).collect()),
+        };
+        for wrong in ["shop.com", "10.0.0.0/33", "1.2.3", "203.0.113.7; drop"] {
+            let refused = run(&shop.cx, &shop.team.admin, open(Some(&[wrong]))).await;
+            assert_eq!(field(refused), "allowed_addresses", "{wrong}");
+        }
+        shop.run(open(None)).await;
+        assert!(limited().await.is_empty(), "everybody, as before");
+        assert!(shop.rows().await.0.settings.0.get("allowed").is_none());
+
+        let event = shop.run(open(Some(&["203.0.113.9/24", "2001:DB8::1"]))).await.1;
+        let list = ["203.0.113.0/24", "2001:db8::1"].map(str::to_owned).to_vec();
+        assert_eq!(limited().await, [(20_000, list.clone())].into());
+        let shown = connection(shop.cx.db.read(), &shop.id).await.unwrap().1;
+        assert_eq!(shown.allowed, list);
+        // Other changes leave it alone, and a closed database needs no rules.
+        shop.run(RestartDatabase { id: shop.id.clone() }).await;
+        shop.run(open(None)).await;
+        assert_eq!(limited().await.len(), 1);
+        let close = SetPublicAccess { enabled: false, ..open(None) };
+        let closed = shop.run(close).await.1;
+        assert!(limited().await.is_empty());
+        done(shop.undo(&closed).await);
+        assert_eq!(limited().await, [(20_000, list)].into());
+        done(shop.undo(&event).await);
+        assert!(limited().await.is_empty());
     })
     .await;
 }

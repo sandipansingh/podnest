@@ -1261,6 +1261,15 @@ uninstall() {
   if [ $apps = 1 ]; then
     [ ! -x "$firewall" ] || "$firewall" remove || kept+=" firewall rules, in chains named PODNEST-"
     rm -rf /usr/local/lib/podnest
+    # Which addresses reach the databases. Later, another program may use the same port.
+    if [ -d /run/systemd/system ] && [ -e "$units/podnest-databases.service" ]; then
+      systemctl -q disable --now podnest-databases.service || true
+    fi
+    rm -rf /etc/podnest-databases "$units/podnest-databases.service"
+    [ ! -d /run/systemd/system ] || systemctl daemon-reload
+    if command -v nft >/dev/null && nft list table inet podnest_databases >/dev/null 2>&1; then
+      nft delete table inet podnest_databases || kept+=" firewall rules, in the nftables table podnest_databases"
+    fi
   fi
   if [ -e $swapfile ]; then
     if ! grep -q "^$swapfile " /proc/swaps || swapoff $swapfile; then
@@ -1286,6 +1295,7 @@ uninstall() {
   [ -z "$kept" ] || say "Kept, because another program uses them:$kept"
   [ $apps = 1 ] || say "Hosted apps still run. List them with: docker ps --filter label=dev.podnest.managed"
   [ $apps = 1 ] || say "The firewall rules that keep them out of this server's private network stay too. When no app is left, remove them with: $firewall remove"
+  [ ! -e /etc/podnest-databases ] || say "The lists of addresses that reach your databases stay too. When no database is left, remove them with: systemctl disable podnest-databases.service; rm -r /etc/podnest-databases $units/podnest-databases.service; nft delete table inet podnest_databases"
   [ $apps = 0 ] || [ $app_data = 1 ] || say "The apps' data is kept. List it with: docker volume ls --filter label=dev.podnest.managed"
   [ ! -d "$data/backups" ] || say "The backups are kept in $data/backups."
   # Taking away a firewall or allowing passwords for SSH again would make the server less safe.

@@ -101,8 +101,18 @@ test('an edit sends only what is different', () => {
 })
 
 test('opening asks for TLS as chosen, and for a free port when none is given', () => {
-  expect(openFrom(form({ port: '', tls: 'on' }))).toEqual({ enabled: true, tls: true })
-  expect(openFrom(form({ port: '15432' }))).toEqual({ enabled: true, port: 15432, tls: false })
+  expect(openFrom(form({ port: '', tls: 'on' }))).toEqual({
+    enabled: true,
+    tls: true,
+    allowed_addresses: [],
+  })
+  const some = { port: '15432', allowed_addresses: ' 203.0.113.7\n\n10.0.0.0/8, ::1 ' }
+  expect(openFrom(form(some))).toEqual({
+    enabled: true,
+    port: 15432,
+    tls: false,
+    allowed_addresses: ['203.0.113.7', '10.0.0.0/8', '::1'],
+  })
 })
 
 test('an update takes the official image if none is filled in', () => {

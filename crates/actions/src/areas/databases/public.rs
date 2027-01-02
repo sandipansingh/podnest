@@ -1,6 +1,9 @@
 //! Opening a database to the internet, and closing it again.
 
-use std::{collections::BTreeSet, net::IpAddr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::IpAddr,
+};
 
 use podnest_core::SecretBox;
 use podnest_db::entities::certificates;
@@ -18,6 +21,7 @@ use super::*;
 use crate::areas::{
     domains::read_host,
     ports::{PortProtocol, taken},
+    site_rules::addresses,
 };
 
 /// Below are the ports of the server's own programs.
@@ -38,6 +42,9 @@ pub struct SetPublicAccess {
     /// The dashboard's domain. Programs use it if the server has no address of its own.
     #[serde(default)]
     pub dashboard: Option<String>,
+    /// Only these addresses and ranges get in. Everybody, if there is none. `None` keeps what it is.
+    #[serde(default)]
+    pub allowed: Option<Vec<String>>,
 }
 
 register_action!(SetPublicAccess);
@@ -48,6 +55,7 @@ struct Access {
     tls: bool,
     can_tls: bool,
     tls_only: bool,
+    allowed: Vec<String>,
 }
 
 impl SetPublicAccess {
@@ -55,8 +63,12 @@ impl SetPublicAccess {
         folder::must_be_a_server(&found.database, "opened to the internet")?;
         let engine = input::engine(&found.database.engine)?;
         let (can_tls, tls_only) = (engine.supports_tls(), engine.refuses_plain());
+        let allowed = match &self.allowed {
+            Some(new) => addresses("allowed_addresses", new)?,
+            None => Settings::read(&found.service)?.allowed,
+        };
         if !self.enabled {
-            return Ok(Access { port: None, tls: false, can_tls, tls_only });
+            return Ok(Access { port: None, tls: false, can_tls, tls_only, allowed });
         }
         if self.tls == Some(true) && !can_tls {
             let message = "This kind of database cannot encrypt its connections.";
@@ -82,12 +94,59 @@ impl SetPublicAccess {
                 .find(|port| !others.contains(port))
                 .ok_or_else(|| Error::conflict("No port is free on this server."))?,
         };
-        Ok(Access { port: Some(port), tls: self.tls.unwrap_or(can_tls), can_tls, tls_only })
+        Ok(Access {
+            port: Some(port),
+            tls: self.tls.unwrap_or(can_tls),
+            can_tls,
+            tls_only,
+            allowed,
+        })
     }
 }
 
-fn describe(port: Option<i64>, tls: bool) -> Value {
-    json!({ "public": port.is_some(), "port": port, "tls": tls })
+fn describe(port: Option<i64>, tls: bool, allowed: &[String]) -> Value {
+    let mut all = json!({ "public": port.is_some(), "port": port, "tls": tls });
+    if !allowed.is_empty() {
+        all["allowed_addresses"] = json!(allowed);
+    }
+    all
+}
+
+/// The open ports of a server's databases that only some addresses may reach, with these addresses.
+pub async fn limited_ports(
+    db: &impl ConnectionTrait,
+    server_id: &str,
+) -> Result<BTreeMap<u16, Vec<String>>> {
+    let all = services::Entity::find()
+        .filter(services::Column::ServerId.eq(server_id))
+        .filter(services::Column::Kind.eq(ServiceKind::Database))
+        .filter(services::Column::DeletedAt.is_null())
+        .all(db)
+        .await?;
+    let mut lists = BTreeMap::new();
+    for service in all {
+        let allowed = Settings::read(&service)?.allowed;
+        if !allowed.is_empty() {
+            lists.insert(service.id, allowed);
+        }
+    }
+    let mut limited = BTreeMap::new();
+    if lists.is_empty() {
+        return Ok(limited);
+    }
+    let open = databases::Entity::find()
+        .filter(databases::Column::ServiceId.is_in(lists.keys()))
+        .filter(databases::Column::PublicPort.is_not_null())
+        .all(db)
+        .await?;
+    for database in open {
+        if let (Some(port), Some(allowed)) =
+            (database.public_port, lists.remove(&database.service_id))
+        {
+            limited.insert(u16::try_from(port).internal()?, allowed);
+        }
+    }
+    Ok(limited)
 }
 
 #[async_trait]
@@ -103,9 +162,17 @@ impl Action for SetPublicAccess {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = find_active(&**tx, &self.id).await?;
-        let Access { port, tls, can_tls, tls_only } = self.access(tx, &found).await?;
-        let mut warnings = vec!["The database restarts, so apps lose it for a moment.".to_owned()];
-        if port.is_some() {
+        let Access { port, tls, can_tls, tls_only, allowed } = self.access(tx, &found).await?;
+        let mut warnings = Vec::new();
+        if (port, tls) != (found.database.public_port, found.database.tls) {
+            warnings.push("The database restarts, so apps lose it for a moment.".to_owned());
+        }
+        if port.is_some() && !allowed.is_empty() {
+            warnings.push(format!(
+                "Only these addresses can then connect from outside this server: {}.",
+                allowed.join(", ")
+            ));
+        } else if port.is_some() {
             warnings.push(
                 "Anyone on the internet can then try to sign in, also past the server's own \
                  firewall."
@@ -128,20 +195,25 @@ impl Action for SetPublicAccess {
             );
         }
         Ok(Change {
-            before: describe(found.database.public_port, found.database.tls),
-            after: describe(port, tls),
+            before: describe(
+                found.database.public_port,
+                found.database.tls,
+                &Settings::read(&found.service)?.allowed,
+            ),
+            after: describe(port, tls, &allowed),
             warnings,
         })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let found = find_active(&**tx, &self.id).await?;
-        let Access { port, tls, .. } = self.access(tx, &found).await?;
+        let Access { port, tls, allowed, .. } = self.access(tx, &found).await?;
         if tls && certificate(&**tx, &found.service.id).await?.is_none() {
             let names = names(&**tx, &found, self.dashboard.as_deref()).await?;
             make_certificate(cx, tx, &found, names).await?;
         }
         let Found { service, database, .. } = found;
+        let mut settings = Settings::read(&service)?;
         let undo = Undo::Run {
             action: Self::NAME,
             args: json!({
@@ -149,9 +221,12 @@ impl Action for SetPublicAccess {
                 "enabled": database.public_port.is_some(),
                 "port": database.public_port,
                 "tls": database.tls,
+                "allowed": settings.allowed,
             }),
-            expects: describe(port, tls),
+            expects: describe(port, tls, &allowed),
         };
+        settings.allowed = allowed;
+        let service = settings.save(tx, service).await?;
         let mut row = database.into_active_model();
         row.public_port = Set(port);
         row.tls = Set(tls);
