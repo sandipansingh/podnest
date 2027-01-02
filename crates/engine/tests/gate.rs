@@ -204,6 +204,7 @@ impl World {
             host: host.into(),
             path: None,
             below: Vec::new(),
+            part: None,
             to,
             headers: BTreeMap::new(),
             gate,

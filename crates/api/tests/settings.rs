@@ -26,7 +26,7 @@ async fn switches_take_only_true_and_false() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
         let owner = web.session(&team.owner).await;
-        for name in ["monitoring.enabled", "metrics.enabled", "updates.automatic"] {
+        for name in ["address.look", "monitoring.enabled", "metrics.enabled", "updates.automatic"] {
             for wrong in [json!("true"), json!(1), json!([true]), json!({})] {
                 let edit = json!({ "values": { name: wrong } });
                 web.call(&owner, "PATCH /settings", edit).await.fails(400, "invalid");
@@ -58,6 +58,7 @@ async fn every_setting_can_be_read_changed_and_undone() {
                 json!({ "button": "#0055ff", "button_text": "#ffffff", "focus": "#0055ff" }),
             ),
             ("mcp.allowed_actions", json!(["projects.delete"]), json!([])),
+            ("address.look", json!(false), json!(true)),
             ("monitoring.enabled", json!(true), json!(false)),
             ("metrics.enabled", json!(true), json!(false)),
             ("updates.automatic", json!(true), json!(false)),

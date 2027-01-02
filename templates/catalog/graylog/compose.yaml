@@ -42,6 +42,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 120s
+    mem_limit: 2g
   mongodb:
     image: mongo:8.0.40
     restart: unless-stopped
@@ -94,6 +95,7 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+    mem_limit: 2g
 volumes:
   graylog-data: null
   mongodb-data: null

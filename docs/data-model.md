@@ -99,13 +99,13 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `databases` | service_id (unique), engine, version, username, password_sealed, next_password_sealed (while a change runs), database_name, public_port, tls |
 | `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
 | `backup_plans` | service_id or `platform`, part (a database inside a Compose project), store_id, schedule, time_zone, keep_count, keep_days, enabled. The days, weeks and months to keep are in `settings`, as `backups.keep:<plan id>`, and when its times were last changed, as `backups.plan_changed:<plan id>` |
-| `backups` | plan_id, service_id, part, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at, left_out (what else the database server held, as a JSON list) |
+| `backups` | plan_id, service_id, part, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, plain_bytes (how large files were before they were made smaller), checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at, left_out (what else the database server held, as a JSON list) |
 
 ## Servers and connections
 
 | Table | Main columns |
 |---|---|
-| `servers` | team_id (empty means every team can use it), name, kind (`local`, `ssh`), host, port, username, key_sealed, roles (`run`, `build`), builds_at_once, build_memory_mb, build_minutes (both empty for the usual limits), status, last_seen_at |
+| `servers` | team_id (empty means every team can use it), name, kind (`local`, `ssh`), host, port, username, key_sealed, roles (`run`, `build`), builds_at_once, build_memory_mb, build_minutes (both empty for the usual limits), status, last_seen_at, via_id (the server it is reached through) |
 | `connections` | team_id, kind (`git`, `dns`, `registry`, `secrets`, `logs`, `cloud`, `ai`), provider, name, settings_sealed, status |
 | `notification_targets` | team_id, provider, name, settings_sealed, events |
 | `alerts` | team_id, service_id or server_id, rule, state, opened_at, closed_at |

@@ -514,6 +514,11 @@
             "$ref": "#/components/schemas/DockerOptions",
             "default": {}
           },
+          "grpc": {
+            "default": false,
+            "description": "The app speaks HTTP/2 without TLS on its port, as gRPC servers do, and nothing else there.\nVisitors reach it over HTTPS. A deploy goes live when the app says hello in HTTP/2. Not with\nseveral copies.",
+            "type": "boolean"
+          },
           "health_path": {
             "default": "/",
             "description": "A deploy goes live when this address answers with anything below 500.",
@@ -745,6 +750,101 @@
         },
         "required": [
           "audit_event_id"
+        ],
+        "type": "object"
+      },
+      "AtRisk": {
+        "properties": {
+          "services": {
+            "description": "Services with data of their own. Those that would lose the most come first",
+            "items": {
+              "$ref": "#/components/schemas/AtRiskService"
+            },
+            "type": "array"
+          },
+          "without_data": {
+            "description": "How many others have no data of their own. They come back from their code or image",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "services",
+          "without_data"
+        ],
+        "type": "object"
+      },
+      "AtRiskService": {
+        "properties": {
+          "environment_name": {
+            "type": "string"
+          },
+          "folders": {
+            "description": "Folders of the server that it uses. No backup holds them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServiceKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parts": {
+            "description": "Databases inside a project that have a copy of their own outside its server",
+            "items": {
+              "$ref": "#/components/schemas/SafePart"
+            },
+            "type": "array"
+          },
+          "planned": {
+            "description": "Whether a plan makes new copies outside its server",
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "safe": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SafeCopy",
+                "description": "The newest good copy in a place that is not known to be on its server. One in a place that works\ngoes before a newer one in a place that does not. Without one, all its data would be gone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "same_server": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SafeCopy",
+                "description": "A newer copy that is on the same server, and would be lost together with it"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "project_id",
+          "project_name",
+          "environment_name",
+          "planned",
+          "parts",
+          "folders"
         ],
         "type": "object"
       },
@@ -5025,6 +5125,13 @@
             "description": "Somebody switched it off: visitors see a page that says so, and everything else stays",
             "type": "boolean"
           },
+          "parts": {
+            "description": "The other apps that answer at paths of this domain",
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            },
+            "type": "array"
+          },
           "path": {
             "description": "Only this part of the domain leads to the app. `/` means all of it",
             "type": "string"
@@ -5093,6 +5200,7 @@
           "access_rules",
           "status",
           "is_off",
+          "parts",
           "used_anyway"
         ],
         "type": "object"
@@ -5139,6 +5247,94 @@
           "state",
           "missing",
           "made"
+        ],
+        "type": "object"
+      },
+      "DomainParts": {
+        "properties": {
+          "parts": {
+            "description": "All of them. One that is left out is removed",
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "type": "object"
+      },
+      "DomainRegistration": {
+        "properties": {
+          "asked_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ends_at": {
+            "description": "When the registration ends, in milliseconds",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "hosts": {
+            "description": "The domains of apps that belong to it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The registered name, such as `shop.com` for `www.shop.com`",
+            "type": "string"
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EndState",
+                "description": "Empty until Podnest has asked"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "team_id",
+          "hosts"
+        ],
+        "type": "object"
+      },
+      "DomainRegistrations": {
+        "properties": {
+          "domains": {
+            "description": "The domains of the teams where it is on. The one that ends first comes first",
+            "items": {
+              "$ref": "#/components/schemas/DomainRegistration"
+            },
+            "type": "array"
+          },
+          "teams": {
+            "description": "Your teams in which you may see domains",
+            "items": {
+              "$ref": "#/components/schemas/RegistrationTeam"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "teams",
+          "domains"
         ],
         "type": "object"
       },
@@ -5951,6 +6147,13 @@
               "string",
               "null"
             ]
+          },
+          "via_id": {
+            "description": "The ID of another server of the same team to connect through. An empty text means directly.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -6354,6 +6557,15 @@
           "value"
         ],
         "type": "object"
+      },
+      "EndState": {
+        "enum": [
+          "known",
+          "not_registered",
+          "silent",
+          "failed"
+        ],
+        "type": "string"
       },
       "EngineChoice": {
         "description": "A kind of database that this install offers",
@@ -8883,6 +9095,37 @@
         ],
         "type": "object"
       },
+      "MemoryRoom": {
+        "description": "Its limit is at least twice as high as it needs",
+        "properties": {
+          "days": {
+            "description": "How long it was measured",
+            "format": "int64",
+            "type": "integer"
+          },
+          "enough_mb": {
+            "description": "Half as much again as the most, rounded up",
+            "format": "int64",
+            "type": "integer"
+          },
+          "limit_mb": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "most_mb": {
+            "description": "The most in any measurement of these days",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit_mb",
+          "most_mb",
+          "enough_mb",
+          "days"
+        ],
+        "type": "object"
+      },
       "MisplacedData": {
         "description": "An image that keeps the data in another folder than the version that is set",
         "properties": {
@@ -8916,6 +9159,131 @@
         },
         "required": [
           "names"
+        ],
+        "type": "object"
+      },
+      "Month": {
+        "properties": {
+          "from": {
+            "description": "The first and the last moment it is about, in milliseconds",
+            "format": "int64",
+            "type": "integer"
+          },
+          "more_outages": {
+            "description": "How many more outages there were",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outages": {
+            "description": "The newest first, 50 at most",
+            "items": {
+              "$ref": "#/components/schemas/Outage"
+            },
+            "type": "array"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "services": {
+            "description": "What you may see of the project, without what is in the bin",
+            "items": {
+              "$ref": "#/components/schemas/MonthOfService"
+            },
+            "type": "array"
+          },
+          "until": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_name",
+          "from",
+          "until",
+          "services",
+          "outages",
+          "more_outages"
+        ],
+        "type": "object"
+      },
+      "MonthOfService": {
+        "properties": {
+          "backups": {
+            "description": "Backups that worked, without the copies that Podnest makes before a restore",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "checked_days": {
+            "description": "On how many of the 30 days it was checked",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deploys": {
+            "description": "New versions that went live",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "environment_name": {
+            "type": "string"
+          },
+          "failed_backups": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failed_deploys": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServiceKind"
+          },
+          "last_backup_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "uptime": {
+            "description": "Percent of the checks that got an answer, rounded down. Empty without any check",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "views": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "visitors": {
+            "description": "People, counted once a day. Empty while nobody is counted",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "environment_name",
+          "checked_days",
+          "deploys",
+          "failed_deploys",
+          "backups",
+          "failed_backups"
         ],
         "type": "object"
       },
@@ -10492,6 +10860,13 @@
               "string",
               "null"
             ]
+          },
+          "via_id": {
+            "description": "The ID of another server of the same team to connect through, for a server in a network of\nits own. Empty means directly.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -11071,6 +11446,35 @@
         },
         "required": [
           "remove_old"
+        ],
+        "type": "object"
+      },
+      "Outage": {
+        "properties": {
+          "from": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rule": {
+            "description": "`site.down` or `app.crashing`",
+            "type": "string"
+          },
+          "service_name": {
+            "type": "string"
+          },
+          "until": {
+            "description": "Empty while it goes on",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "service_name",
+          "rule",
+          "from"
         ],
         "type": "object"
       },
@@ -12765,6 +13169,13 @@
                   "description": "Somebody switched it off: visitors see a page that says so, and everything else stays",
                   "type": "boolean"
                 },
+                "parts": {
+                  "description": "The other apps that answer at paths of this domain",
+                  "items": {
+                    "$ref": "#/components/schemas/Part"
+                  },
+                  "type": "array"
+                },
                 "path": {
                   "description": "Only this part of the domain leads to the app. `/` means all of it",
                   "type": "string"
@@ -12833,6 +13244,7 @@
                 "access_rules",
                 "status",
                 "is_off",
+                "parts",
                 "used_anyway"
               ],
               "type": "object"
@@ -14483,6 +14895,13 @@
                     "string",
                     "null"
                   ]
+                },
+                "via_id": {
+                  "description": "The server that Podnest connects through. Empty means directly.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -15372,6 +15791,38 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "Part": {
+        "additionalProperties": false,
+        "description": "Another app at a path of a domain.",
+        "properties": {
+          "path": {
+            "description": "Such as `/api`, with everything below it",
+            "type": "string"
+          },
+          "port": {
+            "description": "Empty means the port of the app",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "service_id": {
+            "description": "The app that answers there. It belongs to the same team and runs on the same server",
+            "type": "string"
+          },
+          "strip": {
+            "description": "Whether the app gets `/users` for a visitor's `/api/users`",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "service_id"
         ],
         "type": "object"
       },
@@ -16704,6 +17155,26 @@
         ],
         "type": "object"
       },
+      "RegistrationTeam": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "on": {
+            "description": "Whether Podnest asks the registries about its domains",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "on"
+        ],
+        "type": "object"
+      },
       "RentedServer": {
         "description": "How Podnest rented a server.",
         "properties": {
@@ -16974,6 +17445,86 @@
         },
         "type": "object"
       },
+      "RoomToSave": {
+        "properties": {
+          "apps": {
+            "description": "Only those with something to change. Those that use the most memory for nobody come first",
+            "items": {
+              "$ref": "#/components/schemas/RoomyApp"
+            },
+            "type": "array"
+          },
+          "counted": {
+            "description": "How many of them counted their visitors for at least 14 days",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "measured": {
+            "description": "How many of them were measured for at least 7 days",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "running": {
+            "description": "How many apps run",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "apps",
+          "running",
+          "measured",
+          "counted"
+        ],
+        "type": "object"
+      },
+      "RoomyApp": {
+        "properties": {
+          "environment_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemoryRoom"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "unvisited": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Unvisited"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "project_id",
+          "project_name",
+          "environment_name"
+        ],
+        "type": "object"
+      },
       "Rules": {
         "additionalProperties": false,
         "description": "The rules of the whole install.",
@@ -16999,6 +17550,62 @@
           "kept",
           "automatic",
           "percent"
+        ],
+        "type": "object"
+      },
+      "SafeCopy": {
+        "properties": {
+          "backup_id": {
+            "type": "string"
+          },
+          "checked": {
+            "description": "Whether it was restored once, to see that it works",
+            "type": "boolean"
+          },
+          "left_out": {
+            "description": "What else the database held that is not in this copy, such as `the database reports`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "made_at": {
+            "description": "It holds the data of this moment. What came later would be lost",
+            "format": "int64",
+            "type": "integer"
+          },
+          "store_fails": {
+            "description": "The place did not work at its last check, so nobody knows whether the copy is still there",
+            "type": "boolean"
+          },
+          "store_name": {
+            "description": "The place where it is kept",
+            "type": "string"
+          }
+        },
+        "required": [
+          "backup_id",
+          "made_at",
+          "checked",
+          "store_name",
+          "store_fails",
+          "left_out"
+        ],
+        "type": "object"
+      },
+      "SafePart": {
+        "properties": {
+          "copy": {
+            "$ref": "#/components/schemas/SafeCopy"
+          },
+          "name": {
+            "description": "Its name in the Compose file",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "copy"
         ],
         "type": "object"
       },
@@ -17891,6 +18498,13 @@
             ]
           },
           "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "via_id": {
+            "description": "The server that Podnest connects through. Empty means directly.",
             "type": [
               "string",
               "null"
@@ -20434,6 +21048,34 @@
         ],
         "type": "object"
       },
+      "Unvisited": {
+        "description": "No person opened a page of it",
+        "properties": {
+          "days": {
+            "description": "For how many days nobody did, 30 at most",
+            "format": "int64",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "description": "What it uses on average. Empty while monitoring is off",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "requests": {
+            "description": "What programs asked for in this time, such as search engines or the users of an API",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "requests"
+        ],
+        "type": "object"
+      },
       "UpdateStatus": {
         "description": "How an update is going. `web` restarts in the middle of it, so keep asking.",
         "properties": {
@@ -21059,6 +21701,18 @@
           "tell_about",
           "hour",
           "time_zone"
+        ],
+        "type": "object"
+      },
+      "WatchRegistrations": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -22135,6 +22789,24 @@
           }
         },
         "summary": "Models that the AI assistant could use through a connection, asked from the provider itself"
+      }
+    },
+    "/at-risk": {
+      "get": {
+        "description": "The newest good copy of every service with data, if it is not on the same server. To open copies\nafter Podnest's own server is lost, you also need the recovery file: see `/backup-recovery`.",
+        "operationId": "read_at_risk",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtRisk"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What would be lost if a server is gone"
       }
     },
     "/audit-events": {
@@ -27005,6 +27677,23 @@
         "summary": "Go back to this deploy",
         "x-podnest-action": "deploys.rollback",
         "x-podnest-permission": "deploys.rollback"
+      }
+    },
+    "/domain-registrations": {
+      "get": {
+        "operationId": "read_domain_registrations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainRegistrations"
+                }
+              }
+            }
+          }
+        },
+        "summary": "When the registrations of your domains end"
       }
     },
     "/domains/wildcard": {
@@ -32963,6 +33652,34 @@
         "summary": "The services and domains of a project, and which service uses which"
       }
     },
+    "/projects/{id}/month": {
+      "get": {
+        "description": "Uptime, outages, new versions, backups and visitors of each service.",
+        "operationId": "read_project_month",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Month"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The last 30 days of a project on one page"
+      }
+    },
     "/projects/{id}/team-move": {
       "get": {
         "operationId": "read_team_move",
@@ -33642,6 +34359,24 @@
         "summary": "Change a role for everyone who has it",
         "x-podnest-action": "roles.change",
         "x-podnest-permission": "roles.update"
+      }
+    },
+    "/room-to-save": {
+      "get": {
+        "description": "Nothing is changed by itself. An app counts as not visited only if its visitor counts are on, and\nif it had no new version in the last 14 days.",
+        "operationId": "read_room_to_save",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomToSave"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Apps that nobody visits, or that need less memory than they may use"
       }
     },
     "/sandbox-settings": {
@@ -35848,7 +36583,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change a server. After a new address, port or user it must be checked again",
+        "summary": "Change a server. After a new address, port, user or way it must be checked again",
         "x-podnest-action": "servers.update",
         "x-podnest-permission": "servers.update"
       }
@@ -42004,6 +42739,107 @@
         },
         "summary": "Let Podnest get and renew the certificate of a domain through a DNS account",
         "x-podnest-action": "domains.get_certificate",
+        "x-podnest-permission": "domains.update"
+      }
+    },
+    "/services/{id}/domains/{item}/parts": {
+      "put": {
+        "description": "They belong to the same team, run on the same server and have no login gate. The longest path that\nfits wins, and the app of the domain answers everywhere else.",
+        "operationId": "change_domain_parts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainParts"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let other apps answer at paths of a domain, such as `/api`",
+        "x-podnest-action": "domains.change_parts",
         "x-podnest-permission": "domains.update"
       }
     },
@@ -51858,6 +52694,99 @@
         "summary": "Choose what new apps of a team get. Apps that are there already stay as they are",
         "x-podnest-action": "teams.set_app_defaults",
         "x-podnest-permission": "limits.update"
+      }
+    },
+    "/teams/{id}/domain-registrations": {
+      "put": {
+        "description": "Once it is on, the names of its domains go to their public registries.",
+        "operationId": "watch_domain_registrations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchRegistrations"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Warn a team before the registration of one of its domains ends",
+        "x-podnest-action": "domain_ends.set",
+        "x-podnest-permission": "domains.update"
       }
     },
     "/teams/{id}/two-factor": {

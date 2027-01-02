@@ -1,6 +1,9 @@
 use std::{
     io,
-    sync::{Arc, Mutex, OnceLock, PoisonError, atomic::AtomicU64},
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -8,7 +11,10 @@ use bytes::Bytes;
 use futures_util::{TryStreamExt, stream};
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::backups::{self as area, OWN_FOLDER},
+    areas::{
+        backups::{self as area, OWN_FOLDER},
+        make_room,
+    },
 };
 use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
@@ -26,6 +32,7 @@ use tokio_util::{
 
 use super::{
     Backups, BoxRead, Source,
+    aside::{self, Aside},
     feed::{Overdue, counted_to_end, held},
     inside::InProject,
     own,
@@ -35,7 +42,7 @@ use super::{
 use crate::host::Host;
 
 /// How long a store may take to delete what is left of a backup.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(super) const PATIENCE: Duration = Duration::from_secs(60);
 
 /// What was learned while a file went by.
 #[derive(Default)]
@@ -52,6 +59,14 @@ enum Of {
     /// With its folder in the store.
     Part(String, Box<InProject>),
     Podnest,
+}
+
+/// What is in the store.
+pub(super) struct Saved {
+    size: u64,
+    checksum: String,
+    /// How large files were before they were made smaller.
+    plain: Option<u64>,
 }
 
 /// Why a backup is not in its store.
@@ -86,6 +101,16 @@ fn watch(data: BoxRead, seen: Arc<Mutex<Seen>>) -> BoxRead {
     Box::pin(StreamReader::new(data))
 }
 
+/// Why a copy does not wait on this server: the data broke off, or the disk did not take it.
+fn broke_off(read: &Mutex<Seen>, error: io::Error) -> NotSaved {
+    let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
+    let on_disk = || {
+        let text = format!("The copy could not be kept on the server until it is sent: {error}");
+        NotSaved::Store(Error::conflict(text))
+    };
+    failed.map_or_else(on_disk, NotSaved::Data)
+}
+
 /// Tells when all of the data was read without an error.
 fn tell_end(data: BoxRead) -> (BoxRead, oneshot::Receiver<()>) {
     let (tell, told) = oneshot::channel();
@@ -117,9 +142,9 @@ impl Backups<'_> {
         let name = OnceLock::new();
         let work = async {
             let made = match self.try_make(&row, &name).await {
-                Ok((size, checksum)) => {
+                Ok(saved) => {
                     self.note_left_out(&row).await;
-                    self.end(&row.id, BackupState::Done, Some((size, checksum))).await
+                    self.end(&row.id, BackupState::Done, Some(saved)).await
                 }
                 Err(error) => {
                     self.end(&row.id, BackupState::Failed, None).await?;
@@ -195,7 +220,7 @@ impl Backups<'_> {
         (host, container): (&dyn Host, &str),
         dump: impl Future<Output = Result<BoxRead>>,
         clean: impl Fn(&str) -> String,
-    ) -> Result<(u64, String)> {
+    ) -> Result<Saved> {
         let moved = Arc::new(AtomicU64::new(0));
         let work = async {
             let data = counted_to_end(dump.await?, moved.clone());
@@ -217,11 +242,7 @@ impl Backups<'_> {
     }
 
     /// `known` gets the name of the file before anything is changed.
-    async fn try_make(
-        &self,
-        row: &backups::Model,
-        known: &OnceLock<String>,
-    ) -> Result<(u64, String)> {
+    async fn try_make(&self, row: &backups::Model, known: &OnceLock<String>) -> Result<Saved> {
         let of = match &row.service_id {
             Some(id) => {
                 let service = self.service(id).await?;
@@ -294,8 +315,25 @@ impl Backups<'_> {
                 let (mut late, mut woken) = (false, false);
                 let saved = async {
                     let (copying, data) = self.copy_project(&service.id, &*store).await?;
+                    let plain = copying.plain();
                     let (data, read) = tell_end(data);
-                    let mut saving = Box::pin(self.save_file(&row.id, &*store, &name, data));
+                    let aside = match copying.bytes() {
+                        // A place on a disk of this server is as fast.
+                        Some(bytes)
+                            if runs_again && store.free_bytes().await.is_none() =>
+                        {
+                            let below = match self.aside_below {
+                                Some(percent) => percent,
+                                None => aside::below(
+                                    make_room::rules(self.engine.cx.db.read()).await?.percent,
+                                ),
+                            };
+                            Aside::new(&self.engine.config.data_dir, bytes, below)
+                        }
+                        _ => None,
+                    };
+                    let saving = self.save_file_by(&row.id, &*store, &name, data, aside);
+                    let mut saving = Box::pin(saving);
                     let reading = async {
                         tokio::select! {
                             biased;
@@ -329,7 +367,9 @@ impl Backups<'_> {
                             saved
                         }
                     };
-                    saved.map_err(|failed| failed.about(kind_name(service), str::to_owned))
+                    let saved = saved
+                        .map_err(|failed| failed.about(kind_name(service), str::to_owned))?;
+                    Ok(Saved { plain: plain.map(|plain| plain.load(Relaxed)), ..saved })
                 }
                 .await;
                 if runs_again && !woken {
@@ -351,11 +391,30 @@ impl Backups<'_> {
         store: &dyn BackupStore,
         name: &str,
         data: BoxRead,
-    ) -> Result<(u64, String), NotSaved> {
+    ) -> Result<Saved, NotSaved> {
+        self.save_file_by(backup_id, store, name, data, None).await
+    }
+
+    /// With `aside`, all of the data is read before the store gets any of it.
+    async fn save_file_by(
+        &self,
+        backup_id: &str,
+        store: &dyn BackupStore,
+        name: &str,
+        data: BoxRead,
+        aside: Option<Aside>,
+    ) -> Result<Saved, NotSaved> {
         let (read, stored) = (Arc::default(), Arc::<Mutex<Seen>>::default());
         let (data, _held) = held(data);
         let sealed = seal::seal(&self.engine.cx.secrets, backup_id, watch(data, Arc::clone(&read)));
-        let saved = store.put(name, watch(sealed.map_err(NotSaved::Store)?, stored.clone())).await;
+        let mut sealed = sealed.map_err(NotSaved::Store)?;
+        if let Some(aside) = aside {
+            match aside.keep(sealed).await {
+                Ok(data) => sealed = data,
+                Err(error) => return Err(broke_off(&read, error)),
+            }
+        }
+        let saved = store.put(name, watch(sealed, stored.clone())).await;
 
         let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
         if saved.is_err() || failed.is_some() {
@@ -368,7 +427,7 @@ impl Backups<'_> {
         let size = saved.map_err(NotSaved::Store)?;
         let digest = stored.lock().unwrap_or_else(PoisonError::into_inner).digest.clone();
         let checksum = digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-        Ok((size, checksum))
+        Ok(Saved { size, checksum, plain: None })
     }
 
     pub(super) async fn start(&self, id: &str, name: &str) -> Result<()> {
@@ -390,7 +449,7 @@ impl Backups<'_> {
         &self,
         id: &str,
         state: BackupState,
-        file: Option<(u64, String)>,
+        file: Option<Saved>,
     ) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
         // Its row says so already.
@@ -400,8 +459,10 @@ impl Backups<'_> {
         let row = backups::Entity::find_by_id(id).one(&*tx).await?;
         let mut row = row.ok_or_else(|| Error::not_found("backup"))?.into_active_model();
         row.state = Set(state);
-        if let Some((size, checksum)) = file {
-            row.size_bytes = Set(Some(size.try_into().unwrap_or(i64::MAX)));
+        if let Some(Saved { size, checksum, plain }) = file {
+            let number = |size: u64| size.try_into().unwrap_or(i64::MAX);
+            row.size_bytes = Set(Some(number(size)));
+            row.plain_bytes = Set(plain.map(number));
             row.checksum = Set(Some(checksum));
         }
         row.update(&*tx).await?;

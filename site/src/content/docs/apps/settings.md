@@ -17,6 +17,7 @@ Open an app and choose **Settings**. The next deploy uses what you save.
 | **Health check path** | A new version goes live when this answers without a server error. The default is `/` |
 | **Seconds to wait for the health check** | The default is 60 |
 | **The app speaks only HTTPS inside** | For a program that refuses plain HTTP at its port. Podnest then asks it over HTTPS and does not check its own certificate. Off by default, and only for an app with one copy. It counts from the next deploy. A domain that leads to another port of the app uses plain HTTP |
+| **The app speaks gRPC** | For an app that speaks HTTP/2 without TLS. See [gRPC](#grpc). Off by default |
 | **Memory in MB** | The default is 512. An app that uses more is restarted |
 | **Processor cores** | Such as `0.5`. Empty means no limit |
 
@@ -36,6 +37,22 @@ before the last program:
 `npm start` and similar tools do not always pass the signal on. Starting the program directly is safer.
 
 A [config file](/docs/apps/ports-and-files/) that begins with `#!` can be the start command.
+
+## gRPC
+
+A gRPC server speaks HTTP/2, and Podnest speaks HTTP/1.1 with apps unless you say otherwise. Tick **The app speaks gRPC**
+in the app's settings and deploy it. Then:
+
+- Clients connect with TLS to the app's address on port 443, such as `grpcurl shop.apps.example.com:443 list`. Calls that
+  send and receive for a long time work too.
+- The app listens on its port without TLS. Podnest brings the certificate.
+- A new version goes live when it speaks HTTP/2. The health check path is not used.
+
+A normal website does not work on the same port. If your server also has a web page or metrics on a second port, give that
+port a domain of its own. It is asked in HTTP/1.1, as before.
+
+These do not work together with gRPC: HTTPS inside, several copies, several servers, the addresses of single deploys, and a Cloudflare
+Tunnel. With the login gate, gRPC clients do not get in, because they cannot sign in like a browser.
 
 ## podnest.toml
 

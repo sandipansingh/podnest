@@ -50,8 +50,8 @@ export function stepsOf({ state, failed_step }: Deploy): Step[] | undefined {
 }
 
 /** What a deploy waits for, if that is more than its turn in a moment. */
-export const waitOf = ({ state, waits_for }: Deploy): string | undefined =>
-  (state === 'queued' && waits_for) || undefined
+export const waitOf = ({ state, waits_for, reason }: Deploy): string | undefined =>
+  state === 'queued' ? reason?.replace(/\.$/, '') || waits_for || undefined : undefined
 
 /** The step of a deploy that still runs, such as `Step 2 of 5: Build`, or what it waits for. */
 export function stepNow(deploy: Deploy): string | undefined {

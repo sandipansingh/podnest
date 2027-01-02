@@ -703,6 +703,64 @@ async fn only_an_owner_of_the_first_team_uses_a_name_without_the_check() {
 }
 
 #[tokio::test]
+async fn another_app_of_the_team_answers_at_a_path() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (shop, api) = (app(&cx, &team, "shop").await, app(&cx, &team, "api").await);
+        let id = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        let part = |path: &str, service: &str| Part {
+            path: path.into(),
+            service_id: service.into(),
+            port: None,
+            strip: true,
+        };
+        let change = |parts: Vec<Part>| ChangeParts { id: id.clone(), parts };
+        let refused = async |parts| {
+            run(&cx, &team.owner, change(parts)).await.map(drop).unwrap_err().public_message()
+        };
+        for path in ["/", "api", "/a/../b", "/.podnest", "/.Podnest/gate", "/a b"] {
+            refused(vec![part(path, &api)]).await;
+        }
+        assert!(refused(vec![part("/a", &api), part("/A/", &api)]).await.contains("twice"));
+        assert!(refused(vec![part("/a", "svc_x")]).await.contains("does not exist"));
+
+        let event = act(&cx, &team.owner, change(vec![part("/api", &api)])).await.1;
+        assert_eq!(parts_of(&rows(&db).await[0]), [part("/api", &api)]);
+
+        // It asks for the same as a domain of that app.
+        let needs = async |parts| {
+            let tx = cx.db.begin_write().await.unwrap();
+            change(parts).needs(&tx).await.unwrap().len()
+        };
+        assert_eq!(needs(vec![part("/api", &api)]).await, 0, "it is there already");
+        assert_eq!(needs(vec![part("/api", &api), part("/v2", &api)]).await, 1);
+
+        // A login gate leads visitors back to the whole site, not to a part of it.
+        let gate = async |on| {
+            let gate = crate::areas::gate::SetLoginGate { service_id: api.clone(), on };
+            act(&cx, &team.owner, gate).await;
+        };
+        gate(true).await;
+        assert!(refused(vec![part("/v2", &api)]).await.contains("login gate"));
+
+        // Removed and brought back, it has its parts again, without those that cannot answer now.
+        let back = async || {
+            let removed = act(&cx, &team.owner, DeleteDomain { id: id.clone() }).await.1;
+            undo(&cx, &team.owner, &removed).await.unwrap();
+            parts_of(&rows(&db).await[0])
+        };
+        gate(false).await;
+        assert_eq!(back().await, [part("/api", &api)]);
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert!(parts_of(&rows(&db).await[0]).is_empty());
+        act(&cx, &team.owner, change(vec![part("/api", &api)])).await;
+        gate(true).await;
+        assert!(back().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn undo_leaves_a_domain_live_that_was_live_before() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;
@@ -712,6 +770,19 @@ async fn undo_leaves_a_domain_live_that_was_live_before() {
         let (_, event) = act(&cx, &team.owner, UseAnyway { id }).await;
         undo(&cx, &team.owner, &event).await.unwrap();
         assert_eq!(rows(&db).await[0].status, ACTIVE);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_of_another_team_gives_no_part() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let others = Team::add(&cx, "other").await;
+        let (shop, theirs) = (app(&cx, &team, "shop").await, app(&cx, &others, "api").await);
+        let id = act(&cx, &team.owner, CreateDomain::new(&shop, "shop.com")).await.0.id;
+        let part = Part { path: "/api".into(), service_id: theirs, port: None, strip: false };
+        assert!(run(&cx, &team.owner, ChangeParts { id, parts: vec![part] }).await.is_err());
     })
     .await;
 }

@@ -6,6 +6,7 @@ import { isStar } from './host'
 export type Domain = components['schemas']['Domain']
 export type DomainDns = components['schemas']['DomainDns']
 export type EditDomain = components['schemas']['EditDomain']
+export type Part = components['schemas']['Part']
 
 /** Where a new domain is on its way to being live. */
 export type Step = 'dns' | 'certificate' | 'done' | 'failed' | 'unknown'
@@ -71,12 +72,16 @@ export function problemOf({ host, problem }: Domain): string | undefined {
 }
 
 /** Where visitors end up, when it is not simply the whole app. */
-export function detailsOf({ redirect_to, path, service, port, headers }: Domain): string[] {
+export function detailsOf(domain: Domain): string[] {
+  const { redirect_to, path, service, port, headers, parts } = domain
   const extra = Object.keys(headers ?? {}).length
   return [
     redirect_to && `Leads visitors to ${redirect_to}`,
     path !== '/' && `Only ${path}`,
     !redirect_to && (service ? nameOf({ service, port }) : port && `Port ${port}`),
+    !redirect_to &&
+      parts.length > 0 &&
+      `Other apps at ${parts.map((part) => part.path).join(', ')}`,
     extra > 0 && `${extra} ${extra === 1 ? 'header' : 'headers'}`,
   ].filter((part) => typeof part === 'string')
 }
@@ -163,6 +168,26 @@ export type Wanted = {
   port?: string
   redirect_to: string
   headers: Headers
+}
+
+/** One line of the list of other apps, as it is typed. */
+export type PartLine = { key: number; path: string; app: string; port: string; strip: boolean }
+
+/** What the lines say, or what is wrong with one. A line without a path is left out. */
+export function readParts(lines: PartLine[]): { parts: Part[]; problem?: string } {
+  const parts: Part[] = []
+  for (const { path: typed, app, port: number, strip } of lines) {
+    if (typed.trim() === '') continue
+    const path = `/${typed.trim().replace(/^\/+|\/+$/g, '')}`
+    if (path === '/') return { parts, problem: 'A path looks like /api.' }
+    if (!app) return { parts, problem: `Choose the app for ${path}.` }
+    if (parts.some((part) => part.path === path)) {
+      return { parts, problem: `The path ${path} is there twice.` }
+    }
+    const port = number.trim() === '' ? null : Number(number)
+    parts.push({ path, service_id: app, port, strip })
+  }
+  return { parts }
 }
 
 /** Only what is different from now. `null` empties a field. */

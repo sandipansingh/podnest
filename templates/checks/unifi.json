@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "11.6.6",
-  "checked_at": "2026-12-31T08:52:14.656Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T19:10:42.000Z",
+  "seconds": 53,
+  "memory_mb": {
+    "unifi-db": 89,
+    "unifi-network-application": 699
+  }
 }

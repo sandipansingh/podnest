@@ -130,6 +130,8 @@ test('a waiting deploy says what it waits for', () => {
   // An older answer can still be on the page when it has started.
   expect(stepNow({ ...waits, state: 'building' })).toBe('Step 2 of 5: Build')
   expect(stepNow(deploy({ state: 'queued' }))).toBe('Step 1 of 5: Wait for its turn')
+  const after = { ...waits, reason: 'It waits until "API" is live.' }
+  expect(stepNow(after)).toBe('It waits until "API" is live')
 })
 
 test("the reason is apart from the app's own lines", () => {

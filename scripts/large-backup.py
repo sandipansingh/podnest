@@ -270,6 +270,11 @@ def run(podnest, pool):
         row = podnest.call("GET", f"/backups/{id}")
         return row if row["state"] in ("done", "failed") else None
 
+    def unused(id):
+        """Podnest checks new backups by itself, and then they cannot be deleted."""
+        jobs = sqlite("SELECT payload FROM jobs WHERE state IN ('waiting', 'running')")
+        return not any(id in job for (job,) in jobs)
+
     def restored():
         """The restore writes the newest job of this service."""
         jobs = sqlite("SELECT state, error FROM jobs WHERE kind='restore' ORDER BY id DESC LIMIT 1")
@@ -299,6 +304,7 @@ def run(podnest, pool):
     meter.report(f"restore {end}")
     compare("after the restore")
     for row in podnest.call("GET", "/backups")["items"]:
+        wait("the backup to be free", lambda: unused(row["id"]))
         podnest.call("DELETE", f"/backups/{row['id']}")
     time.sleep(5)
 

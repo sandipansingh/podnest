@@ -35,10 +35,16 @@ user=$1 database=$2 new=podnest_restore
 export PGOPTIONS="-c lock_timeout=${LOCK_LIMIT}s -c lc_messages=C -c search_path="
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
-start=$folder/start all=$folder/all main=$folder/main late=$folder/late log=$folder/log
-drop() { dropdb -U "$user" --maintenance-db=template1 --if-exists --force "$1"; }
+start=$folder/start all=$folder/all main=$folder/main late=$folder/late own=$folder/own log=$folder/log
+drop() { dropdb -U "$user" --maintenance-db=template1 --if-exists --force -- "$1"; }
 sql() { psql -XqU "$user" -d template1 -v ON_ERROR_STOP=1 -v user="$user" "$@"; }
-fail() { drop "$new"; exit 1; }
+rename() {
+    sql -v from="$1" -v to="$2" <<'SQL'
+ALTER DATABASE :"from" RENAME TO :"to";
+SQL
+}
+name_now=$new
+fail() { drop "$name_now"; exit 1; }
 
 # The list of what the copy holds is at its beginning, and is read until it is whole. A damaged copy has
 # none, and fails below.
@@ -62,10 +68,18 @@ else
 fi
 
 drop "$new"
+# One that was cut off can have left its database under another name.
+mark='An unfinished restore of Podnest. It can be deleted.'
+sql -At -v mark="$mark" -v database="$database" > "$folder/old" <<'SQL'
+SELECT datname FROM pg_database
+    WHERE shobj_description(oid, 'pg_database') = :'mark' AND datname <> :'database';
+SQL
+while IFS= read -r name; do drop "$name"; done < "$folder/old"
 createdb -U "$user" --maintenance-db=template1 --template=template0 "$new"
 # Who may connect is set below, when it is complete.
-sql -v new="$new" <<'SQL'
+sql -v new="$new" -v mark="$mark" <<'SQL'
 REVOKE ALL ON DATABASE :"new" FROM PUBLIC;
+COMMENT ON DATABASE :"new" IS :'mark';
 SQL
 # It sets search_path by itself. Some extensions, such as those of PostGIS, add to the usual one.
 if ! cat "$start" - | PGOPTIONS="${PGOPTIONS% -c search_path=}" \
@@ -84,8 +98,8 @@ SQL
     done
 fi
 
-# What belongs to the database itself is not in a copy: who may connect, how often, and its settings.
-# Without an old one, everybody may, as in every new database.
+# Who may connect is only known from the old database. Without one, everybody may, as in every new
+# database.
 sql -v new="$new" -v database="$database" > /dev/null <<'SQL' || fail
 SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO PUBLIC', :'new')
     WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'database' AND datacl IS NOT NULL) \gexec
@@ -93,11 +107,16 @@ SELECT format('GRANT %s ON DATABASE %I TO %s', a.privilege_type, :'new',
         CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END)
         || CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
     FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = :'database' \gexec
-SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s', :'new', datconnlimit)
-    FROM pg_database WHERE datname = :'database' \gexec
+SQL
+
+# The settings of the old database and how many may connect, as commands for the database $1.
+settings_for() {
+    sql -At -v name="$1" -v database="$database" <<'SQL'
+SELECT format('ALTER DATABASE %I CONNECTION LIMIT %s;', :'name', datconnlimit)
+    FROM pg_database WHERE datname = :'database' AND datconnlimit <> -1;
 -- In some settings, each word of a list is quoted by itself.
-SELECT CASE s.setrole WHEN 0 THEN format('ALTER DATABASE %I', :'new')
-        ELSE format('ALTER ROLE %I IN DATABASE %I', pg_get_userbyid(s.setrole), :'new') END
+SELECT CASE s.setrole WHEN 0 THEN format('ALTER DATABASE %I', :'name')
+        ELSE format('ALTER ROLE %I IN DATABASE %I', pg_get_userbyid(s.setrole), :'name') END
         || format(' SET %s TO ', (SELECT string_agg(quote_ident(part), '.' ORDER BY n)
             FROM unnest(string_to_array(split_part(line, '=', 1), '.')) WITH ORDINALITY p(part, n)))
         || CASE WHEN split_part(line, '=', 1) IN ('search_path', 'temp_tablespaces',
@@ -106,14 +125,88 @@ SELECT CASE s.setrole WHEN 0 THEN format('ALTER DATABASE %I', :'new')
                     THEN replace(substr(m[1], 2, length(m[1]) - 2), '""', '"') ELSE m[1] END), ', ')
                 FROM regexp_matches(substr(line, strpos(line, '=') + 1),
                     '("(?:[^"]|"")*"|[^",\s]+)', 'g') m), quote_literal(''))
-            ELSE quote_literal(substr(line, strpos(line, '=') + 1)) END
+            ELSE quote_literal(substr(line, strpos(line, '=') + 1)) END || ';'
     FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase, unnest(s.setconfig) line
-    WHERE d.datname = :'database' \gexec
+    WHERE d.datname = :'database';
+SQL
+}
+settings_for "$new" > "$folder/before" && settings_for "$database" > "$folder/after" || fail
+sql -f "$folder/before" > /dev/null || fail
+
+# They are in the copy too, for the database of that time and under its name. pg_restore writes the
+# commands, and they run as they are, so the new database gets that name while they do. What was set
+# in the old database counts more, unless that is an empty one, which can have settings of its image.
+from=
+if [ -n "$listed" ] && pg_restore --create --list "$start" |
+    grep -E '^[0-9]+; [0-9]+ [0-9]+ DATABASE PROPERTIES ' > "$own" &&
+    pg_restore --create --no-owner --use-list="$own" -f "$folder/own.sql" "$start"; then
+    from=$(sed -n 's/^;     dbname: //p' "$all" | head -n 1)
+fi
+filled=$(psql -XqAtU "$user" -d "$database" -c "SELECT count(*) FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE relkind IN ('r', 'p', 'v', 'm', 'f') AND nspname !~ '^pg_' AND nspname <> 'information_schema'
+    AND NOT EXISTS (SELECT FROM pg_depend d
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')" 2> /dev/null) ||
+    filled=1
+# Nothing here stops the restore, because the data matters more. A setting that this version does not
+# know any more is left out. $1 has the commands of the old database.
+set_own() {
+    last=
+    while :; do
+        PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=off -c session_preload_libraries= \
+-c local_preload_libraries=" psql -XqU "$user" -d template1 -f "$folder/own.sql" > /dev/null 2> "$log" || true
+        role=$(sed -n 's/^.*ERROR:  role "\(.*\)" does not exist$/\1/p' "$log" | head -n 1)
+        if [ -z "$role" ] || [ "$role" = "$last" ]; then break; fi
+        last=$role
+        sql -v role="$role" <<'SQL' || break
+CREATE ROLE :"role" NOLOGIN;
+SQL
+    done
+    if [ "$filled" != 0 ]; then sql -f "$1" > /dev/null || true; fi
+    # Nobody could delete it at the next restore.
+    sql -v name="$from" <<'SQL' || true
+ALTER DATABASE :"name" IS_TEMPLATE false;
+SQL
+    # A library that is not there keeps everybody out.
+    if ! PGOPTIONS= PGDATABASE="$from" psql -XqU "$user" -c 'SELECT 1' > /dev/null 2>&1; then
+        sql -v name="$from" > /dev/null <<'SQL' || true
+SELECT CASE setrole WHEN 0 THEN format('ALTER DATABASE %I RESET ALL', :'name')
+        ELSE format('ALTER ROLE %I IN DATABASE %I RESET ALL', pg_get_userbyid(setrole), :'name') END
+    FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
+    WHERE d.datname = :'name' \gexec
+SQL
+        sql -f "$1" > /dev/null || true
+    fi
+}
+if [ -n "$from" ] && [ "$from" != "$database" ] &&
+    [ "$(sql -At -v name="$from" <<'SQL'
+SELECT count(*) FROM pg_database WHERE datname = :'name';
+SQL
+    )" = 0 ]; then
+    settings_for "$from" > "$folder/before" || fail
+    rename "$new" "$from" || fail
+    name_now=$from
+    set_own "$folder/before"
+    # An app that still has the old name may have connected, and would keep it from changing back.
+    tries=0
+    until sql -v from="$from" -v to="$new" > /dev/null 2> "$log" <<'SQL'
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'from';
+ALTER DATABASE :"from" RENAME TO :"to";
+SQL
+    do
+        tries=$((tries + 1))
+        if [ "$tries" = 20 ]; then cat "$log" >&2; fail; fi
+        sleep 0.2
+    done
+    name_now=$new
+fi
+# Without this, nobody would take it for a leftover.
+sql -v new="$new" <<'SQL' || fail
+COMMENT ON DATABASE :"new" IS NULL;
 SQL
 drop "$database"
-sql -v new="$new" -v database="$database" <<'SQL'
-ALTER DATABASE :"new" RENAME TO :"database";
-SQL
+rename "$new" "$database"
+if [ "$from" = "$database" ]; then set_own "$folder/after"; fi
 "#;
 
 /// Files from elsewhere name users that are not here, and that is fine for who owns or may use a
@@ -735,6 +828,12 @@ mod tests {
             let stranger = DbSpec { username: "stranger".into(), ..db.clone() };
             assert!(container.query(&stranger, "s", "SELECT 1").is_err());
 
+            // What was set since then counts more than what the copy holds.
+            query(r#"ALTER DATABASE "my-shop" SET timezone = 'Asia/Tokyo'"#);
+            let newer = query(all);
+            container.ok(&Postgres.restore(&db), &copy);
+            assert_eq!(query(all), newer, "{version}");
+
             // As long as nobody took it away, everybody may connect.
             query(r#"GRANT CONNECT ON DATABASE "my-shop" TO PUBLIC"#);
             container.ok(&Postgres.restore(&db), &copy);
@@ -782,6 +881,142 @@ mod tests {
             empty.ok(&Postgres.check(&db), b"");
             assert_eq!(query(&empty, ask).unwrap(), "2", "{image}");
         }
+    }
+
+    /// What was set for a database and its users, and how many may connect.
+    const SETTINGS: &str = r#"SELECT (SELECT json_agg(json_build_array(
+            CASE setrole WHEN 0 THEN '' ELSE pg_get_userbyid(setrole) END, line) ORDER BY setrole, line)
+            FROM pg_db_role_setting s, unnest(setconfig) line WHERE s.setdatabase = d.oid),
+        datconnlimit, datistemplate, shobj_description(oid, 'pg_database')
+        FROM pg_database d WHERE datname = current_database()"#;
+
+    /// They are in every copy, but `pg_restore` leaves them out.
+    #[test]
+    fn a_new_database_gets_the_settings_of_the_old_one() {
+        for (image, version) in
+            [("postgres:15-alpine", "15"), ("postgres:18", "18"), ("postgis/postgis:17-3.5", "17")]
+        {
+            let old = DbSpec { database: "old \"shop".into(), ..sample(version) };
+            let password = old.password.expose();
+            let one = Container::start_image(&old, image);
+            one.query(
+                &old,
+                password,
+                r#"CREATE ROLE "the reader"; CREATE SCHEMA "my app";
+                CREATE TABLE "my app".orders (id int);
+                ALTER DATABASE "old ""shop" SET search_path = "my app", "$user", public;
+                ALTER DATABASE "old ""shop" SET "app.Key" = 'it''s, "this" \ "old ""shop"
+
+ALTER DATABASE "old ""shop" is a word here; ';
+                ALTER ROLE "the reader" IN DATABASE "old ""shop" SET work_mem = '7MB';
+                ALTER DATABASE "old ""shop" SET default_transaction_read_only = on;
+                ALTER DATABASE "old ""shop" CONNECTION LIMIT 33;"#,
+            )
+            .unwrap();
+            let before = one.query(&old, password, SETTINGS).unwrap();
+            assert!(before.contains("the reader") && before.ends_with("|33|f|"), "{before}");
+            let copy = one.ok(&Postgres.dump(&old), b"");
+
+            for name in ["new-shop", "old \"shop"] {
+                let new = DbSpec { database: name.into(), ..old.clone() };
+                let two = Container::start_image(&new, image);
+                let query = |sql: &str| two.query(&new, password, sql).unwrap();
+                two.ok(&Postgres.restore(&new), &copy);
+                assert_eq!(query(SETTINGS), before, "{image} {name}");
+                assert_eq!(query("SELECT count(*) FROM orders"), "0");
+                let others = format!(
+                    "SELECT count(*) FROM pg_database WHERE datname ~ 'shop|restore' AND datname <> '{name}'"
+                );
+                assert_eq!(query(&others), "0");
+                let login = "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'the reader'";
+                assert_eq!(query(login), "f");
+            }
+        }
+    }
+
+    #[test]
+    fn settings_never_keep_a_new_database_closed() {
+        let old = DbSpec { database: "old".into(), ..sample("18") };
+        let password = old.password.expose();
+        let one = Container::start(&old);
+        one.query(
+            &old,
+            password,
+            "CREATE TABLE orders (id int);
+            ALTER DATABASE old SET session_preload_libraries = 'not_there';
+            ALTER DATABASE old IS_TEMPLATE true",
+        )
+        .unwrap();
+        let options = r#"PGOPTIONS="-c session_preload_libraries=" exec pg_dump -Fc -U "$1" "$2""#;
+        let dump = ContainerCommand::new(["sh", "-c", options, "sh", &old.username, &old.database]);
+        let copy = one.ok(&dump, b"");
+
+        for name in ["new", "old"] {
+            let new = DbSpec { database: name.into(), ..old.clone() };
+            let two = Container::start(&new);
+            // Twice, because nobody can delete a template.
+            for _ in 0..2 {
+                two.ok(&Postgres.restore(&new), &copy);
+                let query = |sql: &str| two.query(&new, password, sql).unwrap();
+                assert_eq!(query("SELECT count(*) FROM orders"), "0");
+                assert_eq!(query(SETTINGS), "|-1|f|", "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_app_with_the_old_name_does_not_stop_a_restore() {
+        let old = DbSpec { database: "old".into(), ..sample("18") };
+        let password = old.password.expose();
+        let one = Container::start(&old);
+        one.query(
+            &old,
+            password,
+            "CREATE TABLE orders (id int); ALTER DATABASE old SET work_mem = '7MB'",
+        )
+        .unwrap();
+        let copy = one.ok(&Postgres.dump(&old), b"");
+        let new = DbSpec { database: "new".into(), ..old.clone() };
+        let two = Container::start(&new);
+        // Each stays connected once it gets in.
+        let app = r#"for _ in 1 2 3 4 5 6; do
+            while [ ! -e /tmp/end ]; do
+                psql -qU "$1" -d old -c "\! touch /tmp/was_in" -c "SELECT pg_sleep(60)" || true
+            done &
+        done; wait"#;
+        let app = ContainerCommand::new(["sh", "-c", app, "app", &old.username]);
+        std::thread::scope(|scope| {
+            scope.spawn(|| two.run(&app, b""));
+            let end = ContainerCommand::new(["touch", "/tmp/end"]);
+            let restored: Vec<_> =
+                (0..3).map(|_| two.run(&Postgres.restore(&new), &copy)).collect();
+            two.ok(&end, b"");
+            for out in restored {
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            }
+        });
+        two.ok(&ContainerCommand::new(["test", "-e", "/tmp/was_in"]), b"");
+        assert_eq!(two.query(&new, password, "SHOW work_mem").unwrap(), "7MB");
+        assert_eq!(two.query(&new, password, SETTINGS).unwrap(), r#"[["", "work_mem=7MB"]]|-1|f|"#);
+    }
+
+    #[test]
+    fn a_restore_that_was_cut_off_leaves_nothing_for_long() {
+        let db = sample("18");
+        let password = db.password.expose();
+        let container = Container::start(&db);
+        let query = |sql: &str| container.query(&db, password, sql).unwrap();
+        query("CREATE TABLE orders (id int)");
+        let copy = container.ok(&Postgres.dump(&db), b"");
+        query("CREATE DATABASE left_over");
+        query(
+            "COMMENT ON DATABASE left_over IS 'An unfinished restore of Podnest. It can be deleted.'",
+        );
+        query("CREATE DATABASE other");
+        container.ok(&Postgres.restore(&db), &copy);
+        let names = "SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database
+            WHERE NOT datistemplate AND datname <> 'postgres'";
+        assert_eq!(query(names), format!("other,{}", db.database));
     }
 
     /// These images make extensions in each new database, and some only come back with the usual

@@ -153,8 +153,8 @@ export function noErrors(page: Page) {
     // WebKit also complains about what is still on its way when a page is left, and about a style
     // sheet of Playwright itself, for a screenshot.
     const inWebKit = /^Refused to apply a stylesheet|due to access control checks\.$/
-    // Firefox says it of a font that is still on its way.
-    const inFirefox = /^downloadable font: download failed/
+    // Firefox says it of a font that is still on its way, after "[JavaScript Error: ".
+    const inFirefox = /downloadable font: download failed/
     const expected =
       /Failed to load resource/.test(text) ||
       (isWebKit && inWebKit.test(text)) ||

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    gate,
+    gate, outside_sites,
     site_rules::{Rules, clean_addresses},
     system,
 };
@@ -36,7 +36,7 @@ const KEY: &str = "dashboard.allow_ips";
 /// - the step of the login gate that leads back to an app.
 const OPEN: &str = "assets(?:/\\w[\\w.-]*)+|favicon\\.svg|app-icon-180\\.png|status/[\\w-]+\
                     |api/v1/(?:hooks(?:/[\\w-][\\w.-]*)+|system/health|status/[\\w-]+|branding(?:/logo)?|gate/[a-z]+)";
-/// Only while an app has a login gate: its visitors sign in at the dashboard's address. A company
+/// Only while an app or a program outside Podnest has a login gate: its visitors sign in at the dashboard's address. A company
 /// login and other accounts end at `/`, whose page leads on to the app.
 const SIGN_IN: &str = "||sign-in(?:/[a-z-]+)?|api/v1/(?:sign-in|sso)(?:/[\\w-]+)*";
 
@@ -59,7 +59,8 @@ pub async fn rules(db: &impl ConnectionTrait) -> Result<Rules> {
         Err(Error::Conflict { .. }) => Rules::closed(),
         Err(error) => return Err(error),
     };
-    let has_gate = !gate::all_on(db).await?.is_empty();
+    let has_gate = !gate::all_on(db).await?.is_empty()
+        || outside_sites::all(db).await?.iter().any(|(_, site)| site.gate);
     Ok(Rules { open_paths: Some(open_paths(has_gate)), ..rules })
 }
 
