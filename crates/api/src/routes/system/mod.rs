@@ -74,15 +74,21 @@ pub struct UpdateStatus {
     /// When this was last written.
     #[serde(default)]
     pub at: i64,
+    /// Somebody went back to an older version, which only stops at `failed`. Nothing failed.
+    #[serde(default, skip_serializing)]
+    #[schema(ignore)]
+    went_back: bool,
 }
 
 impl UpdateStatus {
-    /// Of the last update. One that failed is over once its version runs: an update in a terminal does
-    /// not write the file.
+    /// Of the last update. One that failed is over once its version or a newer one runs, because an
+    /// older Podnest does not clear the file after an update in a terminal.
     fn of_update(folder: &Path) -> Option<Self> {
-        let runs_now = |update: &Self| update.tried == env!("CARGO_PKG_VERSION");
-        Self::read(folder, "update", "update")
-            .filter(|update| !(update.state == "failed" && runs_now(update)))
+        let running = env!("CARGO_PKG_VERSION");
+        let is_over = |tried: &str| tried == running || is_newer(running, tried);
+        Self::read(folder, "update", "update").filter(|update| {
+            update.state != "failed" || !update.went_back && !is_over(&update.tried)
+        })
     }
 
     /// From the two files that engine and the server exchange next to engine's socket, such as
@@ -96,6 +102,7 @@ impl UpdateStatus {
                 tried: String::new(),
                 message: format!("The server starts the {what} in a moment."),
                 at: at.as_millis() as i64,
+                went_back: false,
             });
         }
         let text = std::fs::read(folder.join(format!("{name}-status.json"))).ok()?;

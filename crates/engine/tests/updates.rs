@@ -237,6 +237,16 @@ async fn the_first_team_hears_once_about_each_version_that_failed() {
         // Somebody went back from this version, and then forward again on the server.
         says("failed", env!("CARGO_PKG_VERSION"), cx.clock.now_ms());
         updates.look().await;
+        // Or even further.
+        says("failed", "0.0.9", cx.clock.now_ms());
+        updates.look().await;
+        // Going back was on purpose, whatever runs now.
+        let went_back = json!({
+            "state": "failed", "tried": "0.3.0", "message": "Somebody went back from 0.3.0.",
+            "at": cx.clock.now_ms() / 1000, "went_back": true,
+        });
+        std::fs::write(folder.path().join("update-status.json"), went_back.to_string()).unwrap();
+        updates.look().await;
         assert_eq!(told(&cx).await, Vec::<Value>::new());
 
         for _ in 0..3 {

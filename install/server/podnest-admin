@@ -506,6 +506,8 @@ update() {
       fail "The update to $found failed. Podnest is back on $now with its data. The reason is in $why"
     fi
     rm -f "$marker" "$left_out"
+    # Nobody waits for an answer, so what it says is about a try before this one.
+    ! grep -qs '"state":"failed"' "$answer" || rm -f "$answer"
     clean_up_copies
     trap - HUP INT TERM
     say "Podnest is now on version $found. To go back: podnest-admin back"
@@ -557,12 +559,12 @@ replace_caddy() { # image, networks to join
 # Tells the dashboard how an update goes. engine and web read this file. "version" is the installed
 # one. "tried" is the one to install, and empty while it is not known, such as after a failed download.
 tell() { report "$answer" "$(cat "$app/.found" 2>/dev/null)" "$@"; }
-report() { # file, tried, state, one sentence
+report() { # file, tried, state, one sentence, a mark such as "went_back"
   local file=$1 tried=$2 text new
   shift 2
   text=$(printf '%s' "$2" | tr -d '\000-\037"\\')
   new=$(mktemp "$data/status.XXXXXX")
-  printf '{"state":"%s","version":"%s","tried":"%s","message":"%s","at":%s}\n' "$1" "$(setting PODNEST_VERSION)" "$tried" "$text" "$(date +%s)" >"$new"
+  printf '{"state":"%s","version":"%s","tried":"%s","message":"%s","at":%s%s}\n' "$1" "$(setting PODNEST_VERSION)" "$tried" "$text" "$(date +%s)" "${3:+,\"$3\":true}" >"$new"
   chown "$user:$user" "$new"
   mv -T "$new" "$file"
 }
@@ -894,7 +896,7 @@ back() {
   # A version from before "left-out" would update again within minutes. After a failed update it does not,
   # until a person asks. Before its engine starts, because that reads this.
   if is_older "$old" "$now" && ! grep -qs left-out "$app/podnest-admin"; then
-    report "$answer" "$now" failed "Somebody went back from $now. Automatic updates start again after the next update by hand."
+    report "$answer" "$now" failed "Somebody went back from $now. Automatic updates start again after the next update by hand." went_back
   fi
   if ! "$app/podnest-admin" start; then
     rm -f "$answer"
