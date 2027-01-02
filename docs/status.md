@@ -172,8 +172,8 @@ they were never tried with real accounts.
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
 - **A known fault, found with preview 11 on a real server:** when Caddy gets new settings, some visits over HTTP/1.1
-  get an empty answer (160 of 4819 during 20 changes, none over HTTP/2). #796 is a fix, but it needs full rights on
-  the server for a moment, so it waits while a way without them is looked for.
+  get an empty answer (160 of 4819 during 20 changes, none over HTTP/2). #803 is the fix, for preview 14.
+  It replaces #796, which needed full rights on the server.
 - The newest public preview is **0.1.5-preview.13**, made from COMMIT on 2 January.
 - **0.1.5-preview.12** was made from 916aa8ae and is public since 2 January, 06:33 IST.
 - **0.1.5-preview.11** was made from 6f2b0da3 and is public since 2 January, 03:55 IST.
