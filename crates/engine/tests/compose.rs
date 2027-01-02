@@ -811,6 +811,113 @@ fn copies_of_a_service_share_its_visitors() {
     });
 }
 
+/// Most programs keep a connection open for the next visitor. All visitors come through Caddy, so
+/// the copy with that connection would get all of them.
+#[test]
+fn copies_that_keep_connections_open_share_their_visitors() {
+    run(async {
+        let world = World::new().await;
+        let file = |copies: u16| {
+            Secret::from(format!(
+                "services:\n  web:\n    image: caddy:2.11.9-alpine\n    expose: [80]\n    \
+                 command: ['sh', '-c', 'caddy respond --listen :80 $$(hostname)']\n    \
+                 deploy: {{ replicas: {copies} }}\n"
+            ))
+        };
+        let mut stack = Stack::new("");
+        stack.compose = file(3);
+        let shop = Shop::new(&world, "shop", stack).await;
+        shop.works().await;
+        // How many visitors each copy got, the one with the fewest first.
+        let shares = async |at_once: usize| {
+            let mut counts = std::collections::BTreeMap::<String, usize>::new();
+            for _ in 0..90 / at_once {
+                let visits = (0..at_once).map(|_| shop.visit("/"));
+                for (status, who) in futures_util::future::join_all(visits).await {
+                    assert_eq!(status, 200);
+                    *counts.entry(who).or_default() += 1;
+                }
+            }
+            let mut counts: Vec<_> = counts.into_values().collect();
+            counts.sort_unstable();
+            counts
+        };
+        for at_once in [1, 15] {
+            let got = shares(at_once).await;
+            assert!(got.len() == 3 && got[0] >= 12, "{at_once} at once: {got:?}");
+        }
+
+        // One that is gone costs no visitor, and the others take its part.
+        docker(&["rm", "-f", &shop.container("web-copy-2")]);
+        let got = shares(1).await;
+        assert!(got.len() == 2 && got[0] >= 20, "{got:?}");
+        compose::repair(&world.engine).await.unwrap();
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(shares(1).await.len(), 3);
+
+        // Fewer and more of them, while visitors come.
+        for copies in [2, 4] {
+            shop.change(|change| change.compose = Some(file(copies))).await;
+            let done = Cell::new(false);
+            let visits = async {
+                let mut seen = Vec::new();
+                while !done.get() {
+                    seen.push(shop.visit("/").await.0);
+                    sleep(Duration::from_millis(20)).await;
+                }
+                seen
+            };
+            let (seen, _) = tokio::join!(visits, async {
+                shop.works().await;
+                done.set(true);
+            });
+            assert!(seen.iter().all(|status| *status == 200), "{copies}: {seen:?}");
+            sleep(Duration::from_secs(1)).await;
+            let got = shares(1).await;
+            assert!(got.len() == usize::from(copies) && got[0] >= 9, "{copies}: {got:?}");
+        }
+        // Between one and several, Caddy gets new settings. `routes.rs` is about the visitors then.
+        for copies in [1, 3] {
+            shop.change(|change| change.compose = Some(file(copies))).await;
+            shop.works().await;
+            sleep(Duration::from_secs(1)).await;
+            assert_eq!(shares(1).await.len(), usize::from(copies));
+        }
+    });
+}
+
+/// It has nothing to do, so it looks like the best one for the next visitor.
+#[test]
+fn a_copy_that_does_not_listen_costs_no_visitor() {
+    run(async {
+        let world = World::new().await;
+        let serve = "mkdir -p /www/cgi-bin; cd /www/cgi-bin; \
+                     printf '#!/bin/sh\\nsleep 0.3; echo; hostname\\n' > who; chmod +x who; \
+                     httpd -h /www; exec sleep 1000";
+        let file = format!(
+            "services:\n  web:\n    image: busybox:1.37\n    init: true\n    expose: [80]\n    \
+             command: ['sh', '-c', {serve:?}]\n    deploy: {{ replicas: 3 }}\n"
+        );
+        let shop = Shop::new(&world, "shop", Stack::new(file)).await;
+        shop.works().await;
+        assert_eq!(shop.visit("/cgi-bin/who").await.0, 200);
+        // Its container still runs, like while a program starts.
+        shop.sh("web-copy-2", "killall httpd");
+        let visitors = (0..12).map(async |_| {
+            let mut seen = Vec::new();
+            for _ in 0..10 {
+                seen.push(shop.visit("/cgi-bin/who").await);
+            }
+            seen
+        });
+        let seen = futures_util::future::join_all(visitors).await.concat();
+        let lost: Vec<_> = seen.iter().filter(|(status, _)| *status != 200).collect();
+        assert!(lost.is_empty(), "{} of {}: {lost:?}", lost.len(), seen.len());
+        let who: std::collections::BTreeSet<_> = seen.into_iter().map(|(_, who)| who).collect();
+        assert_eq!(who.len(), 2);
+    });
+}
+
 /// Another container asks the server at its address in Docker's network, so it is a stranger there.
 fn from_outside(port: u16) -> String {
     let gateway = "ip route | awk '/default/ { print $3 }'";

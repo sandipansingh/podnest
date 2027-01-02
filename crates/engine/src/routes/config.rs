@@ -51,6 +51,8 @@ pub(super) struct Places<'a> {
     pub shares: &'a Shares,
     /// The containers that speak HTTP/2 without TLS, and at which port.
     pub grpc: &'a HashMap<String, u16>,
+    /// The names that several containers have together, see `among_copies`.
+    pub copies: &'a HashSet<String>,
     /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
     /// Offers HTTP/3 next to the others.
@@ -414,10 +416,16 @@ fn route(site: &Site, tls: &Tls, places: &Places, parted: bool) -> Result<Value>
                 )
             };
             let app = speak(proxy(&placeholder(&name_of(site)), tls), container, port, *https);
-            // The ways to copies speak plain HTTP at their end.
-            let share = |app| if *https { app } else { places.shares.share(container, app) };
-            let with_pages = |app| site_rules::with_pages(&site.rules, app, share);
-            let mut whole = with_pages(app);
+            let with_pages = |app, container: &String, https: bool| {
+                let share = |app| match places.copies.contains(container) {
+                    true => among_copies(app),
+                    // The ways to copies speak plain HTTP at their end.
+                    false if https => app,
+                    false => places.shares.share(container, app),
+                };
+                site_rules::with_pages(&site.rules, app, share)
+            };
+            let mut whole = with_pages(app, container, *https);
             if let (Some(true), Some(path)) = (site.part, &site.path) {
                 check_path(path)?;
                 let strip = json!({
@@ -436,7 +444,8 @@ fn route(site: &Site, tls: &Tls, places: &Places, parted: bool) -> Result<Value>
                 let strip = json!({ "handler": "rewrite", "strip_path_prefix": path });
                 let mut handle: Vec<_> = below.strip.then_some(strip).into_iter().collect();
                 let part = proxy(&placeholder(&below_name(&site.host, number)), tls);
-                handle.push(with_pages(speak(part, &below.container, &below.port, below.https)));
+                let part = speak(part, &below.container, &below.port, below.https);
+                handle.push(with_pages(part, &below.container, below.https));
                 routes.push(json!({
                     "match": [{ "path": [path, format!("{path}/*")] }],
                     "handle": handle,
@@ -537,6 +546,41 @@ fn proxy(dial: &str, tls: &Tls) -> Value {
         request["set"]["X-Forwarded-Proto"] = json!(["https"]);
     }
     proxy
+}
+
+/// For a name that several containers have together. Caddy keeps connections open, by the name it
+/// asked for, so the container with the first one would get nearly all visitors. Here it looks up
+/// where they all are, and each visitor goes to the one that is least busy.
+fn among_copies(mut proxy: Value) -> Value {
+    // The file holds the name with its port, and the lookup wants them one by one.
+    let parts = json!({
+        "handler": "map",
+        "source": proxy["upstreams"][0]["dial"],
+        "destinations": ["{podnest_name}", "{podnest_port}"],
+        "mappings": [{ "input_regexp": "^(.+):([0-9]+)$", "outputs": ["${1}", "${2}"] }]
+    });
+    // If nobody has the name, Caddy goes on with `upstreams` and says what it always says.
+    proxy["dynamic_upstreams"] = json!({
+        "source": "a",
+        "name": "{podnest_name}",
+        "port": "{podnest_port}",
+        "versions": { "ipv4": true },
+        // Docker answers from memory. It is as short as the pause below, so who found a container
+        // that is just gone asks again.
+        "refresh": "100ms"
+    });
+    proxy["load_balancing"] = json!({
+        "selection_policy": { "policy": "least_conn" },
+        "try_duration": "3s",
+        "try_interval": "100ms"
+    });
+    // One that does not listen has nothing to do, so it would be chosen again and again. It is left
+    // out for less time than visitors wait above, so that nobody is turned away if all were gone.
+    proxy["health_checks"] = json!({ "passive": { "fail_duration": "1s", "max_fails": 1 } });
+    proxy["transport"]["protocol"] = json!("http");
+    // Nobody refuses a connection to the address of a container that is gone.
+    proxy["transport"]["dial_timeout"] = json!("1s");
+    json!({ "handler": "subroute", "routes": [{ "handle": [parts, proxy] }] })
 }
 
 /// For an app that speaks only HTTPS. Such an app mostly has a certificate that it made itself, and
@@ -788,6 +832,15 @@ mod tests {
     }
 
     fn config_behind(proxies: &[String], sites: &[Site], tls: &Tls) -> Result<Value> {
+        config_with(&HashSet::new(), proxies, sites, tls)
+    }
+
+    fn config_with(
+        copies: &HashSet<String>,
+        proxies: &[String],
+        sites: &[Site],
+        tls: &Tls,
+    ) -> Result<Value> {
         let (shares, grpc) = Default::default();
         let places = Places {
             web: WEB,
@@ -798,6 +851,7 @@ mod tests {
             certificates: &[],
             shares: &shares,
             grpc: &grpc,
+            copies,
             http3: false,
         };
         super::config(sites, tls, &places)
@@ -862,6 +916,44 @@ mod tests {
             let all = made["apps"]["http"]["servers"]["main"]["routes"].to_string();
             assert_eq!(all.matches("shop.test\"]").count(), routes, "{path}: {all}");
         }
+    }
+
+    #[test]
+    fn copies_are_looked_up_one_by_one() {
+        let to = |https| SiteTarget::App {
+            environment_id: "env_1".into(),
+            container: "door_1".into(),
+            port: 80,
+            https,
+        };
+        let api = Below {
+            path: "/api".into(),
+            strip: false,
+            container: "api".into(),
+            port: 90,
+            https: false,
+        };
+        let handler = |shared: &str, https| {
+            let site = Site { below: vec![api.clone()], ..site("shop.test", to(https)) };
+            let copies = HashSet::from([shared.to_owned()]);
+            let made = config_with(&copies, &[], &[site], &Tls::Off).unwrap();
+            let handle = &made["apps"]["http"]["servers"]["main"]["routes"][1]["handle"];
+            let routes = handle.as_array().unwrap().last().unwrap()["routes"].clone();
+            [&routes[0], &routes[1]].map(|route| route["handle"][0].clone())
+        };
+        for https in [false, true] {
+            let [api, web] = handler("door_1", https);
+            assert_eq!(api["handler"], "reverse_proxy");
+            assert_eq!(api["dynamic_upstreams"], Value::Null);
+            let [parts, web] = [0, 1].map(|step| &web["routes"][0]["handle"][step]);
+            assert_eq!(parts["source"], web["upstreams"][0]["dial"]);
+            assert_eq!(web["dynamic_upstreams"]["source"], "a");
+            assert_eq!(web["transport"]["dial_timeout"], "1s");
+            assert_eq!(web["transport"]["tls"] != Value::Null, https);
+        }
+        let [api, web] = handler("api", false);
+        assert_eq!(api["routes"][0]["handle"][1]["dynamic_upstreams"]["source"], "a");
+        assert_eq!(web["handler"], "reverse_proxy");
     }
 
     #[test]

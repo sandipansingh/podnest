@@ -1,4 +1,9 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -42,6 +47,7 @@ pub struct Caddy {
     /// The apps that run on several servers.
     shares: Shares,
     grpc: HashMap<String, u16>,
+    copies: HashSet<String>,
     http3: bool,
 }
 
@@ -77,6 +83,7 @@ impl Caddy {
             proxies: Vec::new(),
             shares: Shares::default(),
             grpc: HashMap::new(),
+            copies: HashSet::new(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
@@ -135,6 +142,11 @@ impl Caddy {
         Self { grpc, ..self }
     }
 
+    /// The names that several containers have together.
+    pub fn with_copies(self, copies: HashSet<String>) -> Self {
+        Self { copies, ..self }
+    }
+
     /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
     /// through, so it is off unless `PODNEST_HTTP3` is `on`.
     #[must_use]
@@ -179,6 +191,7 @@ impl Caddy {
                 certificates,
                 shares: &self.shares,
                 grpc: &self.grpc,
+                copies: &self.copies,
                 http3: self.http3,
             };
             config(sites, tls, &places)
