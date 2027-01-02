@@ -7645,6 +7645,39 @@
         ],
         "type": "object"
       },
+      "HistoryLimit": {
+        "properties": {
+          "begins_at": {
+            "description": "When the first old records are deleted, 7 days after the choice. In milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "days": {
+            "description": "Empty if the history is kept for good.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "HistoryLimitChanged": {
+        "properties": {
+          "audit_event_id": {
+            "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "audit_event_id"
+        ],
+        "type": "object"
+      },
       "Hole": {
         "description": "A known hole in one program.",
         "properties": {
@@ -10307,6 +10340,19 @@
           "volume_id",
           "path"
         ],
+        "type": "object"
+      },
+      "NewHistoryLimit": {
+        "properties": {
+          "days": {
+            "description": "90, 180, 365 or 730. Empty keeps the history for good.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NewInvite": {
@@ -23061,6 +23107,106 @@
           }
         },
         "summary": "The audit log as a file, oldest first"
+      }
+    },
+    "/audit-events/limit": {
+      "get": {
+        "operationId": "read_history_limit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryLimit"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How long the history is kept"
+      },
+      "put": {
+        "description": "For the whole install. Without this setting it is kept for good. Older records are deleted for\ngood, for the first time 7 days after this change.",
+        "operationId": "set_history_limit",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHistoryLimit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryLimitChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose how long the history is kept",
+        "x-podnest-action": "history_limit.set",
+        "x-podnest-permission": "settings.update"
       }
     },
     "/audit-events/{id}/undo": {
