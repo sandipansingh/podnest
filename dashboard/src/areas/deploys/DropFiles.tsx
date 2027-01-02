@@ -2,11 +2,15 @@ import { FileArchive, FolderUp, FolderCheck, LoaderCircle } from 'lucide-react'
 import { type ComponentProps, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Button, Problem } from '../../ui'
 import { ofDrop, ofField } from './dropped'
-import { choose, type Chosen, type Picked, withoutTop } from './pack'
+import { choose, type Chosen, mayMissHidden, type Picked, withoutTop } from './pack'
 import { unzip } from './zip'
 
 /** Files that are ready to be sent. */
-export type Ready = Chosen & { name: string }
+export type Ready = Chosen & {
+  name: string
+  /** The browser may have left out the files whose names begin with a dot. */
+  noHidden: boolean
+}
 
 async function prepare(all: Picked[]): Promise<Ready> {
   const zip = all.length === 1 && /\.zip$/i.test(all[0]!.path) ? all[0]!.file : undefined
@@ -14,7 +18,7 @@ async function prepare(all: Picked[]): Promise<Ready> {
   const chosen = await choose(files)
   if (chosen.files.length === 0) throw new Error('There are no files to deploy in it.')
   const alone = chosen.files.length === 1 ? chosen.files[0]!.path : 'Your files'
-  return { name: zip?.name ?? name ?? alone, ...chosen }
+  return { name: zip?.name ?? name ?? alone, noHidden: !zip && mayMissHidden(all), ...chosen }
 }
 
 const sizeOf = (files: Picked[]) => {
@@ -154,6 +158,13 @@ export function DropFiles({ ready, change, part }: Props) {
         <p className="text-muted wrap-anywhere">
           {some(ready.noted)} {ready.noted.length > 1 ? 'are' : 'is'} sent with the other files. Do
           not send passwords this way: Env vars keep them secret.
+        </p>
+      )}
+      {ready?.noHidden && (
+        <p role="note" className="text-muted">
+          Safari leaves out files whose names begin with a dot. So everything that your .gitignore
+          names is sent too, also passwords. To keep it here, choose a zip of the folder, or use
+          Chrome or Firefox.
         </p>
       )}
       <Problem error={problem} />

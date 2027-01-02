@@ -3,11 +3,11 @@
 //! Emails go out from here and not through the job queue, because they hold a secret link or code.
 //! If one gets lost in a restart, the person asks again.
 
-mod mail;
+pub mod mail;
 
 use axum::{
     Json,
-    extract::State,
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -16,8 +16,9 @@ use podnest_actions::{
     areas::{
         account::{
             AccountMail, AccountMailRef, AskForNewEmail, ChangeOwnEmail, ChangeOwnName,
-            NewEmailAsked, ResetForgottenPassword, SetAccountMail, account_mail,
-            account_mail_target, email_connections, is_run_by_company, look_at,
+            HelpWithLostPhone, HelpWithPassword, NewEmailAsked, ResetForgottenPassword,
+            SetAccountMail, SetSignInDays, account_mail, account_mail_target, email_connections,
+            is_run_by_company, look_at, sign_in_days, sign_in_days_target,
         },
         password::AccountRef,
     },
@@ -41,6 +42,8 @@ use crate::{
 
 const MINUTE_MS: i64 = 60 * 1000;
 const LINK_LASTS_MS: i64 = 30 * MINUTE_MS;
+/// Longer than the one in an email, because it takes a detour through the Owner.
+const OWNERS_LINK_LASTS_MS: i64 = 24 * 60 * MINUTE_MS;
 const CODE_LASTS_MS: i64 = 15 * MINUTE_MS;
 
 pub fn routes() -> Routes {
@@ -53,6 +56,10 @@ pub fn routes() -> Routes {
         .change::<ChangeOwnEmail>(routes!(change_email))
         .read(routes!(read_account_mail))
         .change::<SetAccountMail>(routes!(set_account_mail))
+        .change::<HelpWithPassword>(routes!(help_with_password))
+        .change::<HelpWithLostPhone>(routes!(help_with_lost_phone))
+        .read(routes!(read_sign_in_days))
+        .change::<SetSignInDays>(routes!(set_sign_in_days))
 }
 
 // --- A forgotten password ----------------------------------------------------------------------
@@ -64,6 +71,23 @@ struct Link {
     email: String,
     /// A hash of the password's hash. So the link ends when the password changes.
     of_password: String,
+    /// The Owner who made it, if it was not sent by email. It is checked again then whether they
+    /// may help this person.
+    #[serde(default)]
+    made_by: Option<String>,
+}
+
+/// An account without a password counts as one with an empty hash.
+fn mark_of(user: &users::Model) -> String {
+    hash_token(user.password_hash.as_ref().map(|hash| hash.as_str()).unwrap_or_default())
+}
+
+/// The address with the link in it.
+fn with_ticket(state: &AppState, page: &str, link: Link, lasts_ms: i64) -> Result<String> {
+    let ticket = ticket::seal(&state.cx, LINK, link, lasts_ms)?;
+    let ticket: String = form_urlencoded::byte_serialize(ticket.as_bytes()).collect();
+    // After the #, so the browser sends it to no server and it is in no log.
+    Ok(format!("{page}#ticket={ticket}"))
 }
 
 const LINK: &str = "forgotten_password";
@@ -126,16 +150,11 @@ async fn forgot_password(
         let notice = match &user.password_hash {
             _ if company => mail::company_account(),
             None => mail::no_password(),
-            Some(hash) => {
-                let link = Link {
-                    user_id: user.id,
-                    email: user.email.clone(),
-                    of_password: hash_token(hash.as_str()),
-                };
-                let ticket = ticket::seal(&state.cx, LINK, link, LINK_LASTS_MS)?;
-                let ticket: String = form_urlencoded::byte_serialize(ticket.as_bytes()).collect();
-                // After the #, so the browser sends it to no server and it is in no log.
-                mail::new_password(format!("{page}#ticket={ticket}"))
+            Some(_) => {
+                let of_password = mark_of(&user);
+                let (user_id, email) = (user.id, user.email.clone());
+                let link = Link { user_id, email, of_password, made_by: None };
+                mail::new_password(with_ticket(&state, &page, link, LINK_LASTS_MS)?)
             }
         };
         mail::send(&state, &connection, &user.email, notice).await
@@ -182,22 +201,98 @@ async fn new_password(
     let Some(link) = link else { return Ok(old()) };
     let user = users::Entity::find_by_id(&link.user_id).one(state.cx.db.read()).await?;
     let fits = |user: &users::Model| {
-        let hash = user.password_hash.as_ref().map(|hash| hash_token(hash.as_str()));
-        user.disabled_at.is_none()
-            && user.email == link.email
-            && hash.as_ref() == Some(&link.of_password)
+        user.disabled_at.is_none() && user.email == link.email && mark_of(user) == link.of_password
     };
     let Some(user) = user.filter(fits) else { return Ok(old()) };
+    // Also for the account, because an address can stand for many visitors, and then none counts. Under
+    // a name of its own, so that it never keeps the person from signing in.
+    let account = format!("new password of {}", user.id);
+    state.tries.check(&[&account], now)?;
+    state.tries.wrong(&[&account], now);
     let hash = user.password_hash.as_ref().map(|hash| hash.as_str().to_owned()).unwrap_or_default();
     let new = hash_password(given.password).await?;
     let (actor, email) = (Actor::person(&user.id, known(&visitor)), user.email.clone());
     // It checks the hash again, so that of two at once only one works.
-    podnest_actions::run(&state.cx, &actor, ResetForgottenPassword::new(user, hash, new)).await?;
+    podnest_actions::run(
+        &state.cx,
+        &actor,
+        ResetForgottenPassword::new(user, hash, new, link.made_by),
+    )
+    .await?;
     // Wrong tries before this were probably the person's own.
     state.tries.clear(&email);
+    state.tries.clear(&account);
     names.iter().for_each(|name| state.tries.right(name));
     mail::tell(&state, email, mail::password_changed()).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// --- Help from the Owner of the install --------------------------------------------------------
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PasswordLink {
+    /// The person's ID.
+    pub id: String,
+    /// Send it to the person. It is shown only this once, and works once, for a day
+    pub url: String,
+}
+
+/// Make a link with which someone chooses a new password
+///
+/// For a person who forgot theirs, where Podnest sends no emails. It needs every right in the first
+/// team and in each team of that person, and a sign-in from the last 10 minutes. It is refused for
+/// Owners, yourself included, and for accounts that a company manages.
+#[utoipa::path(post, path = "/people/{user_id}/password-link", operation_id = "help_with_password",
+    params(("user_id" = String, Path)), responses((status = 200, body = Changed<PasswordLink>)))]
+async fn help_with_password(
+    State(state): State<AppState>,
+    Fresh(caller): Fresh,
+    Path(user_id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<PasswordLink>, ApiError> {
+    let answer = caller.change(&state, plan, HelpWithPassword { user_id: user_id.clone() }).await?;
+    let done = match answer {
+        ChangeAnswer::Done(done) => done,
+        ChangeAnswer::Preview(change) => return Ok(ChangeAnswer::Preview(change)),
+        ChangeAnswer::Waiting { plan_id, change } => {
+            return Ok(ChangeAnswer::Waiting { plan_id, change });
+        }
+    };
+    let user = users::Entity::find_by_id(&user_id).one(state.cx.db.read()).await?;
+    let user = user.ok_or_else(|| Error::not_found("user"))?;
+    let (email, of_password) = (user.email.clone(), mark_of(&user));
+    let link =
+        Link { user_id, email: user.email, of_password, made_by: Some(caller.actor.id.clone()) };
+    // Without a domain, as on a developer's machine, the address of the dashboard goes in front.
+    let page = link_page(&state).unwrap_or_else(|| "/sign-in/new-password".to_owned());
+    let url = with_ticket(&state, &page, link, OWNERS_LINK_LASTS_MS)?;
+    mail::tell(&state, email, mail::owner_made_a_link()).await?;
+    let value = PasswordLink { id: done.value.id, url };
+    Ok(ChangeAnswer::Done(Changed { value, audit_event_id: done.audit_event_id }))
+}
+
+/// Switch off the two-factor codes and passkeys of someone who lost their phone
+///
+/// They are signed out everywhere, and sign in with their password. It needs the same as
+/// `POST /people/{user_id}/password-link`.
+#[utoipa::path(post, path = "/people/{user_id}/reset-two-factor",
+    operation_id = "help_with_lost_phone", params(("user_id" = String, Path)),
+    responses((status = 200, body = Changed<Id>)))]
+async fn help_with_lost_phone(
+    State(state): State<AppState>,
+    Fresh(caller): Fresh,
+    Path(user_id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<AccountRef>, ApiError> {
+    let answer =
+        caller.change(&state, plan, HelpWithLostPhone { user_id: user_id.clone() }).await?;
+    if matches!(answer, ChangeAnswer::Done(_)) {
+        let user = users::Entity::find_by_id(&user_id).one(state.cx.db.read()).await?;
+        if let Some(user) = user {
+            mail::tell(&state, user.email, mail::owner_reset_codes()).await?;
+        }
+    }
+    Ok(answer)
 }
 
 // --- Name and email ----------------------------------------------------------------------------
@@ -407,7 +502,7 @@ pub struct AccountMailId {
 
 /// Choose which email connection writes to people about their account
 ///
-/// It switches on "Forgot password" and changing one's own email. It needs every right in the first
+/// It switches on "Forgot password", changing one's own email and invites by email. It needs every right in the first
 /// team. If the connection is changed later, choose it again.
 #[utoipa::path(put, path = "/account-mail", operation_id = "set_account_mail",
     request_body = SetAccountMailTo, responses((status = 200, body = Changed<AccountMailId>)))]
@@ -418,4 +513,40 @@ async fn set_account_mail(
     Body(given): Body<SetAccountMailTo>,
 ) -> Result<ChangeAnswer<AccountMailRef>, ApiError> {
     caller.change(&state, plan, SetAccountMail::new(given.target_id, given.mark)).await
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SignInDays {
+    /// 1, 7, 30 or 90
+    pub days: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SignInDaysChanged {
+    /// Pass it to `POST /audit-events/{id}/undo` to take the change back.
+    pub audit_event_id: String,
+}
+
+/// How many days people stay signed in
+#[utoipa::path(get, path = "/sign-in-days", operation_id = "read_sign_in_days",
+    responses((status = 200, body = SignInDays)))]
+async fn read_sign_in_days(State(state): State<AppState>, caller: Caller) -> Answer<SignInDays> {
+    let db = state.cx.db.read();
+    caller.require("settings.read", &sign_in_days_target(db).await?)?;
+    Ok(Json(SignInDays { days: sign_in_days(db).await? }))
+}
+
+/// Choose how many days people stay signed in
+///
+/// For everybody here. A shorter time also counts for who is signed in now, a longer one from their
+/// next sign-in on. Without this setting it is 30 days.
+#[utoipa::path(put, path = "/sign-in-days", operation_id = "set_sign_in_days",
+    request_body = SignInDays, responses((status = 200, body = SignInDaysChanged)))]
+async fn set_sign_in_days(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(plan): Query<PlanOnly>,
+    Body(SignInDays { days }): Body<SignInDays>,
+) -> Result<ChangeAnswer<()>, ApiError> {
+    caller.change(&state, plan, SetSignInDays { days }).await
 }

@@ -28,6 +28,17 @@ export MYSQL_PWD
 unset MYSQL_HOST MYSQL_TCP_PORT
 
 client=$(command -v mariadb || command -v mysql)
+if [ -n "${LSIO_FIRST_PARTY:-}" ]; then
+    # In the image of linuxserver.io, the password is only for the network. From here, `root` has none
+    # unless somebody gave it one. While the image sets itself up, it answers like the finished server.
+    if grep -qs -e '--init-file=/tmp/[t]mp' /proc/[0-9]*/cmdline; then
+        echo "The database is not set up yet." >&2
+        exit 1
+    fi
+    if MYSQL_PWD='' "$client" -u root -h localhost -e 'SELECT 1' > /dev/null 2>&1; then
+        user=root MYSQL_PWD=
+    fi
+fi
 # An error is only its reason. MariaDB would repeat the whole command.
 short_errors=()
 [[ $client != */mariadb ]] || short_errors=(--loose-skip-print-query-on-error)
@@ -91,7 +102,11 @@ quoted() {
 case $1 in
 ready)
     # While the image sets itself up, it answers on its socket only.
-    exec "$client" -u "$user" -h 127.0.0.1 --protocol=TCP -e 'SELECT 1'
+    port=$(sql -e 'SELECT @@port')
+    exec "$client" -u "$user" -h 127.0.0.1 -P "$port" --protocol=TCP -e 'SELECT 1'
+    ;;
+main)
+    printf '%s\n%s\n' "$user" "$(either DATABASE)"
     ;;
 look)
     hidden="('information_schema', 'performance_schema', 'mysql', 'sys')"
@@ -109,6 +124,41 @@ SQL
 dump)
     # Compressed, because that also adds a checksum which `load` can test.
     dump | gzip
+    ;;
+import)
+    file=$(mktemp "$spare.XXXXXX")
+    trap 'rm -f "$file"' EXIT
+    cat > "$file"
+    fail() { printf '%s\n' "$1" >&2; exit 1; }
+    name=${names[0]//\`/\`\`}
+    held=$({ LC_ALL=C grep -aoE '^USE `.+`;' "$file" || true; } | sort -u)
+    # The dump programs end with this line, unless they were told to leave comments out.
+    if head -n 5 "$file" | grep -qaE '^-- (MySQL|MariaDB) dump' &&
+        ! tail -n 3 "$file" | grep -qa '^-- Dump completed'; then
+        fail 'The file is not complete. Its end is missing.'
+    fi
+    wanted='.*'
+    if [ "$(printf '%s\n' "$held" | wc -l)" != 1 ]; then
+        if ! grep -qxF "USE \`$name\`;" <<< "$held"; then
+            held=$(sed -E 's/^USE `(.*)`;$/\1/' <<< "$held")
+            fail "The file holds several databases: ${held//$'\n'/, }. None of them is ${names[0]}."
+        fi
+        wanted=$(printf '%s' "$name" | sed -E 's/[][\.*^$/(){}+?|]/\\&/g')
+    fi
+    limit=$(sql -e 'SELECT @@global.max_allowed_packet')
+    trap 'rm -f "$file"; set_limit "$limit"' EXIT
+    set_limit "$largest"
+    sql -e "CREATE DATABASE IF NOT EXISTS \`$name\`"
+    # Only what stands after the name of this database, and before any name. The line with the name that
+    # was read last is kept aside.
+    LC_ALL=C sed -nE -e '/^USE `.+`;[[:space:]]*$/{h;d;}' \
+        -e "x;/^(USE \`$wanted\`;[[:space:]]*)?\$/{x;p;b;};x" "$file" > "$file.one"
+    trap 'rm -f "$file" "$file.one"; set_limit "$limit"' EXIT
+    mv "$file.one" "$file"
+    eval "$PODNEST_IMPORT" | sql "${names[0]}"
+    if [ "$(sql -e 'SHOW TABLES' "${names[0]}" | wc -l)" = 0 ]; then
+        fail 'There are no tables in this file.'
+    fi
     ;;
 prepare)
     # Only in the container of a check: nobody can sign in to these, but a view needs its owner.

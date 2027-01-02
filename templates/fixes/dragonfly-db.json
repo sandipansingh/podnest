@@ -1,0 +1,13 @@
+{
+  "compose": {
+    "services": {
+      "dragonflydb": {
+        "mem_limit": "2g",
+        "environment": [
+          "DFLY_requirepass",
+          "DFLY_proactor_threads=4"
+        ]
+      }
+    }
+  }
+}

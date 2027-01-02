@@ -1,6 +1,19 @@
 import { expect, test } from 'vitest'
 import type { Deploy, Preview, Service } from '../../api/schema'
-import { canHear, linesOf, nameOf, originOf, sourcesFor, stateOf, urlsOf } from './preview'
+import {
+  canHear,
+  changedText,
+  endOf,
+  linesOf,
+  nameOf,
+  ofImage,
+  originOf,
+  sourcesFor,
+  stateOf,
+  urlsOf,
+  varsWith,
+  varsWithout,
+} from './preview'
 
 const preview = (change: Partial<Preview> = {}): Preview => ({
   id: 'prv_1',
@@ -100,4 +113,43 @@ test('only a database beside the app whose data can be hidden is offered', () =>
     service('other', 'postgres', { environment_id: 'f' }),
   ]
   expect(sourcesFor(app, all).map(({ id }) => id)).toEqual(['good'])
+})
+
+test('the offer to undo names what was switched', () => {
+  expect(changedText('Web', { on: false })).toBe('Previews of Web were switched off.')
+  expect(changedText('Web', { comments: false })).toBe(
+    'Comments about previews of Web were switched off.',
+  )
+  expect(changedText('Web', { only_touched: true })).toBe(
+    'Web gets previews only for pull requests that change what it watches.',
+  )
+})
+
+test('the list of env vars for previews is sent whole, without the saved values', () => {
+  const saved = [
+    { name: 'APP_URL', value: 'https://old', secret: false, build_time: true },
+    { name: 'KEY', value: null, secret: true, build_time: false },
+  ]
+  const url = { name: 'APP_URL', value: '${PODNEST_URL}', secret: false, build_time: true }
+  const key = { name: 'KEY', secret: true, build_time: false }
+  expect(varsWith(saved, [url])).toEqual([key, url])
+  expect(varsWithout(saved, 'APP_URL')).toEqual([key])
+})
+
+test('a label is told when it is set and when it is taken away', () => {
+  expect(changedText('Web', { label: 'preview' })).toContain('with the label preview')
+  expect(changedText('Web', { label: '' })).toContain('any label or none')
+})
+
+test('an image gets previews by its tag, and they end by themselves', () => {
+  expect(ofImage({ kind: 'image', repo: 'nginx' })).toBe(true)
+  expect(ofImage({ kind: 'git', repo: 'acme/shop' })).toBe(false)
+  const end = new Date(2027, 0, 15, 12).getTime()
+  expect(endOf(preview({ tag: 'pr-7', closes_at: end }))).toContain('January 15')
+  expect(endOf(preview())).toBeUndefined()
+})
+
+test('it is told which pull requests count by their target', () => {
+  expect(changedText('Web', { any_base: true })).toContain('into any branch')
+  expect(changedText('Web', { any_base: false })).toContain('into its own branch')
 })

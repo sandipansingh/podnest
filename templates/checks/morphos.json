@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:40:17.925Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T06:54:54.386Z",
+  "seconds": 53,
+  "memory_mb": {
+    "morphos-server": 5
+  }
 }

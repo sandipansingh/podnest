@@ -3,7 +3,16 @@ title: TypeScript SDK
 description: A small typed client for the Podnest API.
 ---
 
-The SDK is in the `sdk/` folder of the repository. It is not on npm yet.
+The SDK is in the `sdk/` folder of the repository. It is not on npm yet, so build it and add it to
+your project from there:
+
+```sh
+git clone https://github.com/sandipansingh/podnest
+cd podnest/sdk && npm ci && npm run build
+cd /path/to/your/project && npm install /path/to/podnest/sdk
+```
+
+Then, with an [API key](/docs/teams/api-keys/) in `PODNEST_API_KEY`:
 
 ```ts
 import { createPodnest, done } from "@podnest/sdk";
@@ -20,5 +29,4 @@ const { id } = done(data);
   planned.
 - `all(...)` reads every page of a list.
 - For live logs, pass `parseAs: "stream"` and read the server-sent events yourself.
-
-Build it with `npm ci && npm run build` in `sdk/`.
+- To find the ID of your team, run `podnest api GET /teams`, or read `/teams` with the SDK.

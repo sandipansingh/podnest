@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api, client } from '../../api/client'
 import type { BackupPlan, BackupStore, EditBackupPlan } from '../../api/schema'
 import { Field } from '../../ui'
-import { Select } from '../../ui/fields'
+import { Check, Select } from '../../ui/fields'
 import { ownZone, zoneNames } from '../../ui/zones'
 import { useAskFirst } from '../projects/AskFirst'
 import { FormWindow } from '../teams/parts'
@@ -31,6 +31,7 @@ const fields = [
   'keep_daily',
   'keep_weekly',
   'keep_monthly',
+  'call_url',
 ]
 
 const ZONES = zoneNames()
@@ -57,6 +58,9 @@ export function PlanForm(props: {
   const [zone, setZone] = useState(plan?.time_zone ?? ownZone())
   const [way, setWay] = useState<Way>(wayOf(plan))
   const [numbers, setNumbers] = useState(() => startNumbers(plan))
+
+  const [callUrl, setCallUrl] = useState('')
+  const [forgets, setForgets] = useState(false)
 
   const all = only ? [only] : may
   const whole = sources.get(serviceId ?? '') ?? all.find(({ id }) => id === serviceId)
@@ -91,6 +95,7 @@ export function PlanForm(props: {
       schedule: write(schedule),
       time_zone: zone.trim(),
       ...keepsOf(way, numbers),
+      call_url: forgets ? '' : callUrl.trim() || undefined,
     }
     if (!plan)
       return create.mutate({ body: { service_id: serviceId, ...(part && { part }), ...form } })
@@ -145,6 +150,30 @@ export function PlanForm(props: {
         choose={setWay}
         change={(typed) => setNumbers({ ...numbers, ...typed })}
       />
+      {!forgets && (
+        <Field
+          label="Address to call after each good backup"
+          name="call_url"
+          type="url"
+          autoComplete="off"
+          value={callUrl}
+          error={error}
+          placeholder={plan?.calls ? 'An address is saved' : undefined}
+          hint={
+            plan?.calls
+              ? 'Leave it empty to keep the saved one. Podnest never shows it.'
+              : 'Optional. A service such as healthchecks.io tells you when this call does not come, also when this server is down.'
+          }
+          onChange={(event) => setCallUrl(event.target.value)}
+        />
+      )}
+      {plan?.calls && (
+        <Check
+          label="Call no address any more"
+          checked={forgets}
+          onChange={(event) => setForgets(event.target.checked)}
+        />
+      )}
     </FormWindow>
   )
 }

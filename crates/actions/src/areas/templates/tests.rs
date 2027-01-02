@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
+
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     Db,
     entities::*,
-    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, StoreKind},
+    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServerKind, ServiceKind, StoreKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
@@ -12,16 +14,21 @@ use podnest_db::{
 };
 use serde_json::{Value, json};
 
-use super::*;
+use super::{
+    memory::{give_at_least, total_of_next},
+    *,
+};
 use crate::{
     Action, Actor, ActorKind, Change, Cx, Outcome,
     areas::{
         backups::{ByTime, ChangePlan, CreateStore, PlanEdit},
-        compose::StackSettings,
+        compose::{Project, Shares, Stack, StackSettings, page_addresses},
         connections::{CreateConnection, DeleteConnection},
         deploys::{Rollback, open_env},
+        domains::CreateDomain,
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
         projects::CreateProject,
+        servers::ONLINE,
         teams::limits::{Amounts, ChangeLimit, CreateLimit, NewAmounts},
     },
     preview, run,
@@ -102,6 +109,12 @@ impl Install {
         let mut action = UpdateTemplateService::new(&self.cx, id);
         action.apps_domain = Some("apps.test".into());
         run(&self.cx, &self.team.admin, action).await
+    }
+
+    async fn plan_of_update(&self, id: &str) -> Change {
+        let mut action = UpdateTemplateService::new(&self.cx, id);
+        action.free_mb = Some(1000);
+        preview(&self.cx, &self.team.admin, action).await.unwrap()
     }
 
     async fn service(&self) -> services::Model {
@@ -227,6 +240,192 @@ async fn installing_saves_a_version_and_a_job() {
 
         done(undo(&install.cx, &install.team.admin, &event).await);
         assert!(install.service().await.deleted_at.is_some());
+    })
+    .await;
+}
+
+/// A page and an API at one address, as Rybbit has them.
+fn two_parts(version: &str) -> Definition {
+    let mut template = blog(version, json!([]));
+    template.compose = format!(
+        "services:\n  api: {{ image: 'api:{version}' }}\n  front: {{ image: 'front:{version}' }}\n"
+    );
+    template.files = Vec::new();
+    let web = json!([
+        { "service": "api", "port": 3001, "domain": "HOST", "path": "/api", "strip": true },
+        { "service": "front", "port": 3002, "domain": "HOST" },
+    ]);
+    template.web = serde_json::from_value(web).unwrap();
+    template
+}
+
+#[tokio::test]
+async fn parts_of_a_service_share_one_address() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.list(&two_parts("1")).await;
+        let (made, _) = install.installed().await;
+        assert_eq!(install.env().await["HOST"].expose(), "my-blog.apps.test");
+        let pages = async || {
+            let last = deploys::Entity::find().order_by_desc(deploys::Column::Number);
+            let last = last.one(install.cx.db.read()).await.unwrap().unwrap();
+            StackSettings::read(&last.settings.0).unwrap().web
+        };
+        let web = pages().await;
+        let named: Vec<_> = web.iter().map(|web| (&*web.service, &*web.path)).collect();
+        assert_eq!(named, [("front", "/"), ("api", "/api")]);
+        let shares = Shares { service: "front".into(), port: 3002, strip: true };
+        assert_eq!((&web[0].shares, &web[1].shares), (&None, &Some(shares)));
+        let addresses = page_addresses("my-blog", "apps.test", &web);
+        assert_eq!(addresses[0].as_deref(), Some("my-blog.apps.test"));
+
+        install.goes_live().await;
+        let again = error(install.update(&made.id).await);
+        assert!(again.public_message().contains("newest version"), "{again}");
+
+        // An installation from before this existed gets it with an update to the same version.
+        let last = deploys::Entity::find().order_by_desc(deploys::Column::Number);
+        let last = last.one(install.cx.db.read()).await.unwrap().unwrap();
+        let mut settings = last.settings.0.clone();
+        settings["web"] = json!([
+            { "service": "api", "port": 3001, "path": "/api" },
+            { "service": "front", "port": 3002, "path": "/" },
+        ]);
+        let tx = install.cx.db.begin_write().await.unwrap();
+        let mut old = last.into_active_model();
+        old.settings = Set(Json(settings));
+        old.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        done(install.update(&made.id).await);
+        assert_eq!(pages().await, web);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_own_domain_becomes_the_main_address() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (made, _) = install.installed().await;
+        install.goes_live().await;
+        let (cx, admin) = (&install.cx, &install.team.admin);
+        let action = |host: &str| {
+            let mut action = ChangeTemplateAddress::new(&made.id, host);
+            action.apps_domain = Some("apps.test".into());
+            action
+        };
+        let now = async || {
+            let env = install.env().await;
+            (env["HOST"].expose().to_owned(), env["URL"].expose().to_owned())
+        };
+        let refused = async |host: &str| {
+            error(run(cx, admin, action(host)).await).public_message().to_owned()
+        };
+        assert!(refused("shop.com").await.contains("Add this domain"));
+        let added = CreateDomain::new(made.id.clone(), "shop.com");
+        let domain = done(run(cx, admin, added).await).0.id;
+        assert!(refused("shop.com").await.contains("does not lead here yet"));
+        let change_domain = async |new: domains::ActiveModel| {
+            let tx = cx.db.begin_write().await.unwrap();
+            let row = domains::ActiveModel { id: Set(domain.clone()), ..new };
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        change_domain(domains::ActiveModel { status: Set("active".into()), ..Default::default() })
+            .await;
+        change_domain(domains::ActiveModel { path: Set("/blog".into()), ..Default::default() })
+            .await;
+        assert!(refused("shop.com").await.contains("whole service"));
+        change_domain(domains::ActiveModel { path: Set("/".into()), ..Default::default() }).await;
+        assert!(refused("my-blog.apps.test").await.contains("already"));
+
+        let change = preview(cx, admin, action("Shop.com ")).await.unwrap();
+        assert_eq!(change.before["main_address"], Value::Null);
+        assert_eq!(change.after["main_address"], "shop.com");
+        let (_, event) = done(run(cx, admin, action("shop.com")).await);
+        let wanted = ("shop.com".to_owned(), "https://shop.com/1".to_owned());
+        assert_eq!(now().await, wanted);
+        let job = install.jobs().await.pop().unwrap();
+        assert_eq!((&job["service_id"], install.jobs().await.len()), (&json!(made.id), 2));
+        let settings = TemplateSettings::of(&install.service().await).unwrap();
+        assert_eq!(settings.main_addresses["HOST"], "shop.com");
+        assert!(settings.own.is_empty());
+
+        // Later versions keep it.
+        install.goes_live().await;
+        install.list(&blog("2", json!([]))).await;
+        done(install.update(&made.id).await);
+        assert_eq!(now().await, ("shop.com".to_owned(), "https://shop.com/2".to_owned()));
+        install.goes_live().await;
+
+        done(undo(cx, admin, &event).await);
+        let first = ("my-blog.apps.test".to_owned(), "https://my-blog.apps.test/2".to_owned());
+        assert_eq!(now().await, first);
+        let settings = TemplateSettings::of(&install.service().await).unwrap();
+        assert!(settings.main_addresses.is_empty() && settings.own.is_empty());
+        install.goes_live().await;
+
+        // What a person typed under Env vars comes back too.
+        install.set("HOST", "typed.example").await;
+        let mut secret = ChangeEnvVar::new(install.var("HOST").await.id);
+        secret.secret = Some(true);
+        done(run(cx, admin, secret).await);
+        done(install.update(&made.id).await);
+        install.goes_live().await;
+        let (_, event) = done(run(cx, admin, action("shop.com")).await);
+        install.goes_live().await;
+        done(undo(cx, admin, &event).await);
+        assert_eq!(now().await.0, "typed.example");
+        // It may be secret, so it stands in the env var and nowhere else.
+        assert!(install.var("HOST").await.secret);
+        let settings = TemplateSettings::of(&install.service().await).unwrap();
+        assert!(settings.main_addresses.is_empty() && settings.own.contains("HOST"));
+        let events = audit_events::Entity::find().all(cx.db.read()).await.unwrap();
+        let text = format!("{events:?} {:?}", install.service().await);
+        assert!(!text.contains("typed.example") && text.contains("typed under Env vars"));
+        install.goes_live().await;
+        done(run(cx, admin, action("my-blog.apps.test")).await);
+        assert_eq!(now().await, first);
+    })
+    .await;
+}
+
+/// Podnest's own addresses lead to its own server only.
+#[tokio::test]
+async fn on_another_server_only_an_own_domain_is_the_main_address() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, admin) = (&install.cx, &install.team.admin);
+        let tx = cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("two".into()),
+            name: Set("Two".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("192.0.2.7".into())),
+            roles: Set(Json(json!(["run", "build"]))),
+            status: Set(ONLINE.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let there = || {
+            let mut action = install.action();
+            action.server_id = "two".into();
+            action
+        };
+        let change = preview(cx, admin, there()).await.unwrap();
+        assert_eq!(change.after["addresses"], json!([]));
+        assert!(change.warnings.iter().any(|one| one.contains("another server")));
+        let (made, _) = done(run(cx, admin, there()).await);
+        install.goes_live().await;
+
+        // This name may lead there with a DNS record of its own, but only as a domain.
+        let mut action = ChangeTemplateAddress::new(&made.id, "my-blog.apps.test");
+        action.apps_domain = Some("apps.test".into());
+        let refused = error(run(cx, admin, action).await);
+        assert!(refused.public_message().contains("Add this domain"), "{refused}");
     })
     .await;
 }
@@ -396,7 +595,7 @@ async fn what_an_install_brings_needs_its_own_right() {
             api_keys::Entity::insert(api_keys::ActiveModel {
                 id: Set(id.clone()),
                 team_id: Set(team.id.clone()),
-                user_id: Set(team.owner.id.clone()),
+                user_id: Set(Some(team.owner.id.clone())),
                 name: Set(id.clone()),
                 token_hash: Set(id.clone()),
                 permissions: Set(Json(json!(permissions))),
@@ -737,4 +936,200 @@ async fn the_memory_of_an_installed_service_can_be_raised() {
         assert_eq!(newest().await, 1024);
     })
     .await;
+}
+
+fn with_limit(version: &str, limit: &str) -> Definition {
+    let mut blog = blog(version, json!([]));
+    let limit = format!("    {limit}\n    environment:");
+    blog.compose = blog.compose.replace("    environment:", &limit);
+    blog
+}
+
+#[tokio::test]
+async fn a_chosen_memory_wins_over_a_lower_limit_of_the_template() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let change = |memory_mb| ChangeTemplateMemory { id: id.clone(), memory_mb };
+        done(run(&install.cx, &install.team.admin, change(Some(4096))).await);
+        let total = async || install.service().await.settings.0["total_memory_mb"].clone();
+        for (version, limit, expected) in [
+            ("2", "mem_limit: 2g", 4096),
+            ("3", "deploy: { resources: { limits: { memory: 2g, cpus: '0.5' } } }", 4096),
+            // A higher one of the template stays.
+            ("4", "mem_limit: 6g", 6144),
+        ] {
+            install.list(&with_limit(version, limit)).await;
+            let plan = install.plan_of_update(&id).await;
+            assert_eq!(plan.after["total_memory_mb"], expected, "{limit}");
+            done(install.update(&id).await);
+            install.goes_live().await;
+            assert_eq!(total().await, expected, "{limit}");
+            // Its env vars and files are still there.
+            assert_eq!(install.env().await["MAIL"].expose(), "me@example.com");
+        }
+        // And it can still be raised.
+        done(run(&install.cx, &install.team.admin, change(Some(8192))).await);
+        done(install.update(&id).await);
+        assert_eq!(total().await, 8192);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_update_says_old_and_new_memory() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        install.list(&blog("2", json!([]))).await;
+        let plan = install.plan_of_update(&id).await;
+        assert!(!plan.warnings.join(" ").contains("memory"), "{:?}", plan.warnings);
+
+        let mut large = with_limit("2", "mem_limit: 7g");
+        large.uses_mb = Some(1001);
+        install.list(&large).await;
+        let plan = install.plan_of_update(&id).await;
+        let totals = (&plan.before["total_memory_mb"], &plan.after["total_memory_mb"]);
+        assert_eq!(totals, (&json!(1024), &json!(7168)));
+        assert_eq!(plan.after["too_little_memory"], true);
+        let text = plan.warnings.join(" ");
+        assert!(text.contains("up to 7168 MB of memory. Now it is 1024 MB."), "{text}");
+        assert!(text.contains("less than that free"), "{text}");
+
+        // A team at its limit hears it before anything stops.
+        let amounts = Amounts { memory_mb: Some(1500), ..Default::default() };
+        let limit = CreateLimit::new(ScopeType::Team, &install.team.id, amounts);
+        done(run(&install.cx, &install.team.owner, limit).await);
+        let refused = error(install.update(&id).await);
+        assert!(refused.public_message().contains("1500 MB of memory"), "{refused}");
+        assert_eq!(install.service().await.settings.0["total_memory_mb"], 1024);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_memory_limit_in_an_env_var_counts_with_its_own_default() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        let optional = json!([{ "name": "SIZE", "make": "input" }]);
+        let mut next = blog("2", optional);
+        next.compose = with_limit("2", "mem_limit: ${SIZE:-3g}").compose;
+        install.list(&next).await;
+        assert_eq!(install.plan_of_update(&id).await.after["total_memory_mb"], 3072);
+
+        // A lower number of a person takes nothing away from it.
+        let change = ChangeTemplateMemory { id: id.clone(), memory_mb: Some(2048) };
+        done(run(&install.cx, &install.team.admin, change).await);
+        assert_eq!(install.plan_of_update(&id).await.after["total_memory_mb"], 3072);
+        done(install.update(&id).await);
+        install.goes_live().await;
+
+        // What a person wrote into the env var is sealed, so the plan says no number.
+        let size = CreateEnvVar::new(ScopeType::Service, &id, "SIZE", "5g".into());
+        done(run(&install.cx, &install.team.admin, size).await);
+        next.version = "3".to_owned();
+        install.list(&next).await;
+        let plan = install.plan_of_update(&id).await;
+        assert_eq!(plan.after["total_memory_mb"], Value::Null);
+        assert!(!plan.warnings.join(" ").contains("memory"), "{:?}", plan.warnings);
+        done(install.update(&id).await);
+        assert_eq!(install.service().await.settings.0["total_memory_mb"], 5120);
+    })
+    .await;
+}
+
+#[test]
+fn a_chosen_memory_never_lowers_a_limit_in_an_env_var() {
+    let text = "services:\n  app:\n    image: blog\n    mem_limit: ${SIZE:-3g}\n";
+    for (set, chosen, stays) in [
+        (None, 2048, true),
+        (None, 4096, false),
+        (Some("5g"), 4096, true),
+        (Some("1g"), 2048, false),
+    ] {
+        let mut stack = Stack::new(text);
+        stack.env.extend(set.map(|size: &str| ("SIZE".to_owned(), Secret::from(size))));
+        give_at_least(&mut stack, chosen).unwrap();
+        assert_eq!(stack.compose.expose() == text, stays, "{set:?} {chosen}");
+        if !stays {
+            let project = Project::read(stack.compose.expose(), &|_| None).unwrap();
+            assert_eq!(project.services["app"].memory_mb, Some(chosen));
+        }
+    }
+}
+
+/// Each template of the list whose limits are plain numbers or have a default.
+#[test]
+fn the_plan_counts_the_memory_of_every_template_right() {
+    let list = concat!(env!("CARGO_MANIFEST_DIR"), "/../../templates/catalog");
+    let mut counted = 0;
+    for folder in std::fs::read_dir(list).unwrap() {
+        let folder = folder.unwrap().path();
+        let read = |name: &str| std::fs::read_to_string(folder.join(name));
+        let (Ok(compose), Ok(json)) = (read("compose.yaml"), read("template.json")) else {
+            continue;
+        };
+        let mut json: Value = serde_json::from_str(&json).unwrap();
+        json["compose"] = json!(compose);
+        let Ok(template) = Definition::read(&json.to_string()) else { continue };
+        let value = |name: &str| {
+            let variable = template.variables.iter().find(|v| v.name == name)?;
+            variable.value.clone()
+        };
+        let Ok(project) = Project::read(&compose, &value) else { continue };
+        let open_ports = template.needs.iter().any(|need| need == "ports");
+        let (copies, _) = project.copies(open_ports, &BTreeSet::new());
+        let real = project.totals(template.memory_mb.unwrap_or(1024), false, &copies).0;
+        let said = total_of_next(&template, &BTreeSet::new(), None);
+        assert_eq!(said, Some(real), "{folder:?}");
+        counted += 1;
+    }
+    assert!(counted > 700, "{counted}");
+}
+
+/// A template can say that it needs the server's own network. That gives it nothing.
+#[tokio::test]
+async fn a_template_cannot_take_the_servers_own_network() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let mut wants = blog("1", json!([]));
+        wants.needs = vec!["host_network".into(), "ports".into()];
+        wants.compose = wants.compose.replace("    ports:", "    network_mode: host\n    ports:");
+        install.list(&wants).await;
+        let refused = run(cx, &team.owner, install.action()).await.map(drop).unwrap_err();
+        assert!(refused.public_message().contains("network_mode"), "{refused}");
+        assert_eq!(services::Entity::find().all(cx.db.read()).await.unwrap(), []);
+
+        // Nor can the next version of one that is installed.
+        install.list(&blog("1", json!([]))).await;
+        let id = install.installed().await.0.id;
+        install.goes_live().await;
+        wants.version = "2".into();
+        install.list(&wants).await;
+        let refused = install.update(&id).await.map(drop).unwrap_err();
+        assert!(refused.public_message().contains("network_mode"), "{refused}");
+        assert!(!crate::areas::host_network::may_be_there(cx.db.read(), &id).await.unwrap());
+    })
+    .await;
+}
+
+/// The list of Podnest has a few that ask for it. Each is refused.
+#[test]
+fn no_template_of_the_list_gets_the_servers_own_network() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/catalog");
+    let mut count = 0;
+    for one in std::fs::read_dir(folder).unwrap().flatten() {
+        let text = std::fs::read_to_string(one.path().join("compose.yaml")).unwrap();
+        if text.contains("network_mode: host") {
+            count += 1;
+            let read = Project::read(&text, &|_| Some("1".into()));
+            assert!(read.is_err(), "{}", one.path().display());
+        }
+    }
+    assert!(count > 0, "none was found, so this shows nothing");
 }

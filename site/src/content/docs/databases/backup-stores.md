@@ -34,6 +34,7 @@ For Amazon S3, Cloudflare R2 and other services that speak S3.
 | Folder | Optional, such as `podnest/main` |
 | Access key ID and Secret access key | A key that may list, read, write and delete files in the bucket |
 | Part size in MB | Optional. Empty means 32, enough for files up to 312 GB |
+| Certificate | Only if the server uses a certificate of its own: that one, or the one of the authority that signed it |
 
 ## SFTP
 
@@ -55,6 +56,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 |---|---|
 | Folder address | The WebDAV address of a folder that is already there |
 | User name and Password | If the server asks. With two-factor sign-in, make an app password |
+| Certificate | Only if the server uses a certificate of its own: that one, or the one of the authority that signed it |
 
 In Nextcloud the address looks like
 `https://cloud.example.com/remote.php/dav/files/NAME/backups`.
@@ -95,6 +97,19 @@ normal folder does not work.
 
 If the account may not delete for good there, old backups go to the drive's bin, which Google empties
 after 30 days.
+
+## A server with its own certificate
+
+MinIO or Nextcloud at home often use a certificate that no public authority signed. Podnest then says
+that it does not trust it. Show the certificate with the command below, and paste everything from
+`-----BEGIN CERTIFICATE-----` to `-----END CERTIFICATE-----` into the field **Certificate**. Run the
+command on the server itself, so that nobody in between can show you another one.
+
+```sh
+openssl s_client -connect localhost:9000 </dev/null | openssl x509
+```
+
+Never paste the private key. When the server gets a new certificate, enter the new one.
 
 ## Addresses in a private network
 

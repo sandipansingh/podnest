@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.31.2",
-  "checked_at": "2026-12-31T00:07:33.278Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T08:08:07.765Z",
+  "seconds": 20,
+  "memory_mb": {
+    "filebrowser": 11
+  }
 }

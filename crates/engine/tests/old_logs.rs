@@ -349,7 +349,12 @@ async fn a_new_password_of_a_database_is_hidden_too() {
         // Podnest starts others for a database, too, such as for a move.
         let _helper = App::run(&[("service", &orders)], "echo a helper");
         let _engine = install.engine();
-        for password in ["first-password-1", "second-password-2"] {
+        let all = [
+            ("first-password-1", "one"),
+            ("second-password-2", "two"),
+            ("second-password-2-longer", "three"),
+        ];
+        for (password, end) in all {
             let row = databases::Entity::find().filter(databases::Column::ServiceId.eq(&orders));
             let row = row.one(install.cx.db.read()).await.unwrap().unwrap();
             let mut change = row.clone().into_active_model();
@@ -358,11 +363,12 @@ async fn a_new_password_of_a_database_is_hidden_too() {
             let tx = install.cx.db.begin_write().await.unwrap();
             change.update(&*tx).await.unwrap();
             tx.commit().await.unwrap();
-            app.say(&format!("echo with {password}; echo end of {}", &password[..5]));
-            install.wait_for(&orders, &format!("end of {}", &password[..5])).await;
+            app.say(&format!("echo with {password}; echo end of {end}"));
+            install.wait_for(&orders, &format!("end of {end}")).await;
         }
         let texts = install.texts(&orders);
-        assert_eq!(texts, ["with ***", "end of first", "with ***", "end of secon"]);
+        let with = "with ***";
+        assert_eq!(texts, [with, "end of one", with, "end of two", with, "end of three"]);
         assert!(install.lines(&orders).iter().all(|line| line.deploy_id.is_none()));
     })
     .await;

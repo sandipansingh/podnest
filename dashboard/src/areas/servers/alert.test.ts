@@ -73,6 +73,12 @@ test('an alert says what is wrong, also when the name is not known', () => {
   expect(describeAlert({ ...alert, rule: 'disk.full' }, 'Berlin')).toBe(
     'The disk of Berlin is almost full',
   )
+  expect(describeAlert({ ...alert, rule: 'server.updates_wait' }, 'Berlin')).toBe(
+    'Security updates for Berlin wait for days',
+  )
+  expect(
+    describeAlert({ ...alert, rule: 'server.restart_waits', state: 'closed' }, undefined),
+  ).toBe('A server needed a restart')
   expect(describeAlert({ ...alert, rule: 'tunnel.lost' }, undefined)).toBe(
     'The Cloudflare Tunnel is away',
   )
@@ -98,6 +104,15 @@ test('an alert says what is wrong, also when the name is not known', () => {
   expect(describeAlert({ ...backup, rule: 'backup.failed:db' }, 'Shop')).toBe(
     'The backup of db in Shop fails',
   )
+  expect(describeAlert({ ...backup, rule: 'backup.failed:db:bpl_1' }, 'Shop')).toBe(
+    'The backup of db in Shop fails',
+  )
+  expect(describeAlert({ ...backup, rule: 'backup.shrunk::bpl_1' }, 'Shop')).toBe(
+    'The backup of Shop is much smaller than usual',
+  )
+  expect(describeAlert({ ...backup, rule: 'backup.failed::bpl_1' }, 'Shop')).toBe(
+    'The backup of Shop fails',
+  )
   const cron = { ...alert, rule: 'cron.failed:crn_1' }
   expect(describeAlert(cron, 'Shop')).toBe('A scheduled job of Shop fails')
   expect(describeAlert({ ...cron, state: 'closed' }, undefined)).toBe('A scheduled job failed')
@@ -117,6 +132,11 @@ test('an alert says what runs out', () => {
   expect(said('server.apps_certificate', 'Berlin')).toBe('Apps on Berlin get no new certificate')
   expect(said('app.memory_high', 'Shop')).toBe('Shop runs out of memory')
   expect(said('app.cpu_high', undefined, 'closed')).toBe('An app ran out of processor time')
+})
+
+test('an alert about a registration names the domain', () => {
+  const ending = { rule: 'registration.ending:shop.com', service_id: 'svc_1' } as Alert
+  expect(describeAlert(ending, 'Shop')).toBe('The domain shop.com must be renewed')
 })
 
 test('an alert about a domain names it', () => {

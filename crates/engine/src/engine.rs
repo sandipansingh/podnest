@@ -9,9 +9,11 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::{
     build::Builder,
+    compose,
     deploy::checking::Checking,
     domains::{self, Outside},
     host::Host,
+    outside_sites,
     repair::Memory,
     routes::{Caddy, Certificate, Site, Tls},
     servers::{Places, Servers},
@@ -46,6 +48,9 @@ pub struct Engine {
     /// The image that scans others. Only tests set it, before the first scan.
     #[doc(hidden)]
     pub scanner: OnceLock<String>,
+    /// The image of Podnest itself, without a tag. Only tests set it.
+    #[doc(hidden)]
+    pub own_image: OnceLock<String>,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -53,6 +58,7 @@ pub struct Engine {
     /// already leads visitors to them.
     pub(crate) soon: std::sync::Mutex<HashMap<String, String>>,
     pub(crate) checking: Checking,
+    pub(crate) outside_sites: outside_sites::Memory,
     /// The certificates that the Caddy of a server refused: the ID and the chain.
     pub(crate) refused: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
@@ -82,9 +88,11 @@ impl Engine {
             moving: RwLock::default(),
             taken: std::sync::Mutex::default(),
             scanner: OnceLock::new(),
+            own_image: OnceLock::new(),
             routing: Mutex::default(),
             soon: std::sync::Mutex::default(),
             checking: Checking::default(),
+            outside_sites: outside_sites::Memory::default(),
             refused: Mutex::default(),
         }
     }
@@ -128,7 +136,12 @@ impl Engine {
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
         let caddy = self.caddy(server_id).await?.with_cloudflare(domains::cloudflare(), behind);
+        // They stand in front of this server. Others have their own ways to the internet.
+        let proxies = if server_id == LOCAL_SERVER { self.config.proxies.clone() } else { vec![] };
+        let caddy = caddy.with_proxies(proxies);
         let caddy = caddy.with_shares(spread::of(self, server_id).await?);
+        let caddy = caddy.with_grpc(sites::speaks_grpc(self, server_id).await?);
+        let caddy = caddy.with_copies(compose::shared_names(self, server_id).await?);
         // Trying again what Caddy refused would end busy connections each time, for nothing.
         let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
         let mut all = certificates::of(self, &sites).await?;
@@ -172,8 +185,7 @@ impl Engine {
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {
-        let direct =
-            if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } };
+        let direct = without_tunnel(&self.config);
         // Only this server can have a tunnel.
         if server_id != LOCAL_SERVER {
             return Ok(direct);
@@ -183,5 +195,28 @@ impl Engine {
             return Ok(self.tunnel.tls());
         }
         Ok(direct)
+    }
+}
+
+fn without_tunnel(config: &Config) -> Tls {
+    if config.tls_internal {
+        return Tls::Internal;
+    }
+    Tls::Public { email: config.certificate_email.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_source_of_certificates_needs_an_email_address() {
+        let mut config = Config::default();
+        assert!(matches!(without_tunnel(&config), Tls::Public { email: None }));
+        config.certificate_email = Some("a@b.test".into());
+        let public = without_tunnel(&config);
+        assert!(matches!(public, Tls::Public { email: Some(email) } if email == "a@b.test"));
+        config.tls_internal = true;
+        assert!(matches!(without_tunnel(&config), Tls::Internal));
     }
 }

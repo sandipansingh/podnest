@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "17",
-  "checked_at": "2026-12-31T09:31:26.017Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T06:49:11.788Z",
+  "seconds": 27,
+  "memory_mb": {
+    "forgejo": 113
+  }
 }

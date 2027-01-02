@@ -31,7 +31,7 @@
 
 ## Install
 
-You need a fresh server with Ubuntu 22.04, Ubuntu 24.04 or Debian 12, at least 1 GB of memory, and
+You need a fresh server with Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13, at least 1 GB of memory, and
 ports 80 and 443 open, with an Intel, AMD or ARM processor. So far the line was tried on Ubuntu, not
 yet on Debian. Run this on the server:
 

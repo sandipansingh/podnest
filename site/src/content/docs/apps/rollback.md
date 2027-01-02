@@ -26,6 +26,15 @@ This also works for a [SQLite database](/docs/databases/sqlite/), from version 0
 is back. Other apps that use the file are not stopped, so stop them first, or what they save in the
 meantime can be lost.
 
+## Deploy an older commit
+
+To publish a commit that Podnest never built, or to build one again, open the app's **Deploys** and
+choose **Deploy a commit**. Paste its full ID, as your Git host shows it. It must be on the app's
+branch, or have a tag that the app follows.
+
+Unlike going back, this is a new build with the settings and env vars of now, and automatic deploys
+do not pause.
+
 ## Go back by itself
 
 Podnest can go back without you when a new version gives visitors errors. This is experimental,

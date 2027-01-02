@@ -28,6 +28,7 @@ use crate::{
     areas::{
         backups::refuse_while_going_back,
         deploys::switch_group,
+        host_network,
         moves::is_moving,
         ports,
         servers::{ONLINE, check_place},
@@ -284,11 +285,24 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
              highest number of copies out of its settings first.",
         ));
     }
+    if copies > 0 && service.settings.0["https_inside"] == true {
+        return Err(Error::conflict(
+            "This app speaks HTTPS inside, and that works only on one server. Switch it off in its \
+             settings first.",
+        ));
+    }
+    if copies > 0 && service.settings.0["grpc"] == true {
+        return Err(Error::conflict("An app that speaks gRPC can only run on one server."));
+    }
     if has_volumes(&**tx, &service.id).await? {
         return Err(Error::conflict(
             "This app keeps data in a volume. A volume is on one server only, so each copy would \
              have other data. Move the data to a database or to S3 storage first.",
         ));
+    }
+    if copies > 0 {
+        let message = "This app uses the network of its server, so it can only run there.";
+        host_network::refuse(&**tx, &service.id, message).await?;
     }
     if is_moving(&**tx, &service.id).await? {
         return Err(Error::conflict(
@@ -327,9 +341,33 @@ pub(super) async fn refuse_servers(tx: &WriteTx, service_id: &str) -> Result<()>
     ))
 }
 
+/// Fails if an app that speaks only HTTPS inside has copies on other servers.
+pub(super) async fn refuse_servers_with_https(tx: &WriteTx, service_id: &str) -> Result<()> {
+    if copies_of(&**tx, service_id).await?.is_empty() {
+        return Ok(());
+    }
+    Err(Error::conflict(
+        "This app runs on several servers, and HTTPS inside works only on one. Take the app back to \
+         one server first.",
+    ))
+}
+
+/// Fails if an app that speaks gRPC would have copies on other servers.
+pub(super) async fn refuse_grpc(tx: &WriteTx, service_id: &str) -> Result<()> {
+    if copies_of(&**tx, service_id).await?.is_empty() {
+        return Ok(());
+    }
+    Err(Error::conflict(
+        "This app runs on several servers, and an app that speaks gRPC can only run on one. Take \
+         the app back to one server first.",
+    ))
+}
+
 /// Whether only one copy of an app may run on a server, whatever its settings say.
 pub async fn is_single(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
-    Ok(has_volumes(db, service_id).await? || !ports::of(db, service_id).await?.is_empty())
+    Ok(has_volumes(db, service_id).await?
+        || !ports::of(db, service_id).await?.is_empty()
+        || host_network::may_be_there(db, service_id).await?)
 }
 
 /// Those in the bin do not count. They cannot come back while the app has copies.

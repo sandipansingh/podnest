@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4.9.18",
-  "checked_at": "2026-12-30T23:33:34.346Z",
-  "seconds": 29
+  "checked_at": "2027-01-01T06:45:58.701Z",
+  "seconds": 33,
+  "memory_mb": {
+    "dashy": 45
+  }
 }

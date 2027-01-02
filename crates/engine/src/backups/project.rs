@@ -3,7 +3,13 @@
 //! It stops while they are copied, because a file that changes halfway is worth nothing.
 //! That is also what makes the copy of a database in a project a good one.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+};
 
 use podnest_actions::areas::{
     backups::volumes_of,
@@ -19,19 +25,27 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     values::Json,
 };
+use podnest_integrations::backup_stores::BackupStore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    time::timeout,
+};
+use tokio_util::io::InspectReader;
 
 use super::{
     Backups, BoxRead,
     feed::{Fed, feed},
+    make::PATIENCE,
+    packed,
 };
 use crate::{
     Engine, commands,
     compose::{self, COMPOSE},
     deploy::{self, DEPLOY, SERVICE},
-    host::{HELPER_IMAGE, Host},
+    host::{HELPER_IMAGE, Host, RESERVED_BYTES, SpaceOf},
+    templates::Copies,
 };
 
 /// Where the helper sees the volumes, each in a folder with its ID.
@@ -79,7 +93,11 @@ pub(super) fn kind_name(service: &services::Model) -> &'static str {
 /// The first line of a backup. The rest is a tar archive with a folder for each of these.
 #[derive(Serialize, Deserialize)]
 struct Contents {
+    /// 1: the archive as it is. 2: as `packed` makes it smaller.
     podnest_volumes: u32,
+    /// What the files need on a disk, about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bytes: Option<u64>,
     volumes: Vec<Volume>,
 }
 
@@ -90,16 +108,26 @@ struct Volume {
 }
 
 impl Contents {
+    /// And its archive, however it was saved.
     async fn read(data: BoxRead) -> Result<(Self, BoxRead)> {
         let wrong = || Error::conflict("This backup does not hold the files of volumes.");
         let mut data = BufReader::new(data);
         let mut line = Vec::new();
-        (&mut data).take(LONGEST_LINE).read_until(b'\n', &mut line).await?;
+        let read = (&mut data).take(LONGEST_LINE).read_until(b'\n', &mut line).await;
+        // In words, because a small backup that is damaged already breaks off here.
+        read.map_err(|error| Error::conflict(format!("The backup could not be read: {error}")))?;
         let contents: Self = serde_json::from_slice(&line).map_err(|_| wrong())?;
-        if contents.podnest_volumes != 1 {
-            return Err(wrong());
-        }
-        Ok((contents, Box::pin(data)))
+        let data: BoxRead = match contents.podnest_volumes {
+            1 => Box::pin(data),
+            2 => packed::unpack(Box::pin(data)),
+            _ => return Err(wrong()),
+        };
+        Ok((contents, data))
+    }
+
+    /// What its files take on a disk, if the backup itself is this large.
+    fn needs(&self, saved: u64) -> u64 {
+        self.bytes.unwrap_or_default().max(saved)
     }
 
     /// Which volume of today each one belongs to. A project that was made again from a copy has the
@@ -137,12 +165,38 @@ pub(super) fn helper(name: String, service: &services::Model) -> ContainerSpec {
     }
 }
 
+fn helper_of(service_id: &str) -> String {
+    format!("backup-{service_id}")
+}
+
+/// As Docker knows them.
+fn names(volumes: &[volumes::Model]) -> Vec<String> {
+    volumes.iter().map(|row| row.id.clone()).collect()
+}
+
+/// Whether this much can be written without taking the last space of the disk.
+fn fits(place: &str, size: u64, free: u64) -> Result<()> {
+    let free = free.saturating_sub(RESERVED_BYTES);
+    if size <= free {
+        return Ok(());
+    }
+    let gb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+    Err(Error::conflict(format!(
+        "{place} has no room for these files. They need {:.1} GB, and {:.1} GB can be used. Free \
+         some space and try again.",
+        gb(size),
+        gb(free)
+    )))
+}
+
 /// An app or project whose containers are stopped. The lock keeps repair and deploys away until this is
 /// dropped.
 struct Resting {
     host: Arc<dyn Host>,
     service: services::Model,
     volumes: Vec<volumes::Model>,
+    /// What the files need, about. Only if they are read, and if somebody could count them.
+    bytes: Option<u64>,
     _lock: tokio::sync::OwnedMutexGuard<()>,
 }
 
@@ -150,9 +204,21 @@ struct Resting {
 pub(super) struct Copying {
     project: Resting,
     helper: String,
+    /// How much of the archive was read before it is made smaller.
+    plain: Arc<AtomicU64>,
 }
 
 impl Copying {
+    /// What its files need, about. Nothing if nobody could count them.
+    pub fn bytes(&self) -> Option<u64> {
+        self.project.bytes
+    }
+
+    /// Counts the archive before it is made smaller. Nothing if it is saved as it is.
+    pub fn plain(&self) -> Option<Arc<AtomicU64>> {
+        self.bytes().map(|_| self.plain.clone())
+    }
+
     pub async fn end(self) -> Result<()> {
         self.project.host.remove(&self.helper).await
     }
@@ -164,7 +230,38 @@ impl Backups<'_> {
         service.ok_or_else(|| Error::not_found("service"))
     }
 
-    async fn rest(&self, service_id: &str) -> Result<Resting> {
+    /// Fails if the files of this backup would fill the server's disk. Those of now make room first, but
+    /// only in the volumes that it holds: a newer one stays as it is.
+    ///
+    /// Known limit: millions of tiny files take more on a disk than in an archive, because a disk gives
+    /// each at least one block. The reserve of `fits` covers about half a million.
+    pub(super) async fn check_volumes(
+        &self,
+        service: &services::Model,
+        backup: &backups::Model,
+    ) -> Result<()> {
+        let host = self.engine.host(&service.server_id).await?;
+        let volumes = volumes_of(self.engine.cx.db.read(), &service.id).await?;
+        let (contents, _) = Contents::read(self.read(&backup.id).await?).await?;
+        let volumes: Vec<String> =
+            contents.places(&volumes)?.into_values().map(str::to_owned).collect();
+        let (service_id, environment_id) = (&*service.id, &*service.environment_id);
+        let of = SpaceOf { service_id, environment_id, volumes: &volumes };
+        let used: u64 = match host.space(of).await {
+            Ok(used) => used.volumes.values().sum(),
+            // Too many files to count. That is no reason to refuse somebody their data.
+            Err(error) => {
+                tracing::warn!("nobody knows whether {} fits: {error}", backup.id);
+                return Ok(());
+            }
+        };
+        let saved = backup.size_bytes.unwrap_or_default().try_into().unwrap_or_default();
+        let free = host.disk().await?.free_bytes.saturating_add(used);
+        fits("The server", contents.needs(saved), free)
+    }
+
+    /// `place` is where its files will go, if they are read.
+    async fn rest(&self, service_id: &str, place: Option<&dyn BackupStore>) -> Result<Resting> {
         let lock = compose::lock(service_id).await;
         let service = self.service(service_id).await?;
         let volumes = volumes_of(self.engine.cx.db.read(), service_id).await?;
@@ -174,24 +271,60 @@ impl Backups<'_> {
         let host = self.engine.host(&service.server_id).await?;
         // Everything that can fail comes before it stops.
         host.pull_image(HELPER_IMAGE).await?;
+        let mut bytes = None;
+        if let Some(place) = place {
+            // Only with the lock, because an update of a one-click service uses the same helper.
+            let environment_id = &service.environment_id;
+            let files = Copies { host: &*host, environment_id, service_id };
+            let free = place.free_bytes().await;
+            let longest = if free.is_some() { self.longest_rest } else { self.longest_count };
+            // A file with holes is as long in the backup as it says it is.
+            let size = match timeout(longest, files.size(&names(&volumes))).await {
+                Ok(size) => size,
+                Err(_) => {
+                    // A container that waits for a dead disk may not go either.
+                    timeout(PATIENCE, files.remove(&[])).await.ok();
+                    Err(Error::conflict("Counting the files took too long."))
+                }
+            };
+            bytes = match (size, free) {
+                // Nobody knows before how much smaller they become, and they may not at all.
+                (Ok(size), Some(free)) => {
+                    fits("The place for backups", size, free)?;
+                    Some(size)
+                }
+                (Ok(size), None) => Some(size),
+                (Err(error), Some(_)) => return Err(error),
+                (Err(error), None) => {
+                    tracing::warn!("nobody knows how large {service_id} is: {error}");
+                    None
+                }
+            };
+        }
         if is_project(&service) {
             compose::stop(self.engine, service_id).await?;
         } else {
             stop_app(self.engine, &*host, service_id).await?;
         }
-        Ok(Resting { host, service, volumes, _lock: lock })
+        Ok(Resting { host, service, volumes, bytes, _lock: lock })
     }
 
     /// Stops a project, and returns its files. It rests until `Copying::end`, which must be called
     /// however the copy goes. After that, `wake` starts it again. If engine ends before that,
     /// repair does.
-    pub(super) async fn copy_project(&self, service_id: &str) -> Result<(Copying, BoxRead)> {
-        let project = self.rest(service_id).await?;
+    pub(super) async fn copy_project(
+        &self,
+        service_id: &str,
+        place: &dyn BackupStore,
+    ) -> Result<(Copying, BoxRead)> {
+        let project = self.rest(service_id, Some(place)).await?;
         let mounts = project.volumes.iter().map(|row| (&*row.id, &*row.id)).collect();
         let helper = project.helper(&mounts, true).await?;
         let volumes = project.volumes.iter();
         let contents = Contents {
-            podnest_volumes: 1,
+            // Without the size, a restore could not tell whether smaller files fit.
+            podnest_volumes: if project.bytes.is_some() { 2 } else { 1 },
+            bytes: project.bytes,
             volumes: volumes
                 .map(|row| Volume { id: row.id.clone(), name: row.name.clone() })
                 .collect(),
@@ -200,9 +333,20 @@ impl Backups<'_> {
         first.push(b'\n');
         let command = ["sh", "-c", PACK].map(String::from);
         let files = project.host.exec_stream(&helper, &command, None).await;
-        let copying = Copying { project, helper };
+        let plain = Arc::new(AtomicU64::new(0));
+        let copying = Copying { project, helper, plain: plain.clone() };
         match files {
-            Ok(files) => Ok((copying, Box::pin(std::io::Cursor::new(first).chain(files)))),
+            Ok(files) => {
+                let files = if contents.bytes.is_some() {
+                    let count = move |read: &[u8]| {
+                        plain.fetch_add(read.len() as u64, Relaxed);
+                    };
+                    packed::pack(Box::pin(InspectReader::new(files, count)))
+                } else {
+                    files
+                };
+                Ok((copying, Box::pin(std::io::Cursor::new(first).chain(files))))
+            }
             Err(error) => {
                 copying.end().await?;
                 Err(error)
@@ -210,12 +354,28 @@ impl Backups<'_> {
         }
     }
 
+    /// Lets a service run again whose copy was dropped halfway, without `Copying::end`.
+    pub(super) async fn end_rest(&self, row: &backups::Model) -> Result<()> {
+        let Some(id) = &row.service_id else { return Ok(()) };
+        let service = self.service(id).await?;
+        if !is_of_files(row, &service) {
+            return Ok(());
+        }
+        // Other work uses a helper with the same name, but only with the lock.
+        let lock = compose::lock_soon(id).await?;
+        let host = self.engine.host(&service.server_id).await?;
+        let removed = host.remove(&helper_of(id)).await;
+        drop(lock);
+        self.wake(id).await?;
+        removed
+    }
+
     /// Puts the files of a backup in place of those in the volumes. Call `wake` afterwards.
     pub(super) async fn load_project(&self, service_id: &str, data: BoxRead) -> Result<()> {
         let (contents, files) = Contents::read(data).await?;
         // Looked at once before anything stops, and again when nobody can change them any more.
         contents.places(&volumes_of(self.engine.cx.db.read(), service_id).await?)?;
-        let project = self.rest(service_id).await?;
+        let project = self.rest(service_id, None).await?;
         let mounts = contents.places(&project.volumes)?;
         let helper = project.helper(&mounts, false).await?;
         let mut command = ["sh", "-c", UNPACK, "sh"].map(String::from).to_vec();
@@ -320,7 +480,7 @@ impl Resting {
                 (SERVICE.to_owned(), id.clone()),
                 (COMPOSE.to_owned(), "backup".to_owned()),
             ]),
-            ..helper(format!("backup-{id}"), &self.service)
+            ..helper(helper_of(id), &self.service)
         };
         self.host.remove(&spec.name).await?;
         self.host.start(&spec).await
@@ -334,4 +494,29 @@ pub(super) fn set_stopped(service: services::Model, stopped: bool) -> services::
     let mut row = service.into_active_model();
     row.settings = Set(Json(settings));
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn read(data: &'static [u8]) -> Result<(Contents, Vec<u8>)> {
+        let (contents, mut files) = Contents::read(Box::pin(data)).await?;
+        let mut all = Vec::new();
+        files.read_to_end(&mut all).await?;
+        Ok((contents, all))
+    }
+
+    #[tokio::test]
+    async fn both_kinds_are_read_and_others_refused() {
+        let (old, files) = read(b"{\"podnest_volumes\":1,\"volumes\":[]}\nfiles").await.unwrap();
+        assert_eq!((old.needs(5), &*files), (5, &b"files"[..]));
+        // The size on the disk counts, not what the backup takes.
+        let new = b"{\"podnest_volumes\":2,\"bytes\":900,\"volumes\":[]}\n\0\0\0\0\x05files";
+        let (new, files) = read(new).await.unwrap();
+        assert_eq!((new.needs(5), new.needs(1000), &*files), (900, 1000, &b"files"[..]));
+        for bad in [&b"{\"podnest_volumes\":3,\"volumes\":[]}\n"[..], b"PGDMP", b""] {
+            assert!(matches!(read(bad).await, Err(Error::Conflict { .. })));
+        }
+    }
 }

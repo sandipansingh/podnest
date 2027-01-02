@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "7.26.0",
-  "checked_at": "2026-12-31T09:17:25.829Z",
-  "seconds": 49
+  "checked_at": "2027-01-01T07:24:09.740Z",
+  "seconds": 45,
+  "memory_mb": {
+    "calibre": 137
+  }
 }

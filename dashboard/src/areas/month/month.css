@@ -1,0 +1,25 @@
+/* On paper there is only the page itself, dark on white. */
+@media print {
+  body:has(.month) {
+    color-scheme: light;
+    --page: #fff;
+    --panel: #fff;
+    --raised: #fff;
+    --text: #111;
+    --text-muted: #555;
+    --line: #ccc;
+    --line-strong: #999;
+    background: #fff;
+
+    & aside,
+    & :has(+ main),
+    & .screen > :has(h1),
+    & .not-on-paper {
+      display: none;
+    }
+    & tr,
+    & li {
+      break-inside: avoid;
+    }
+  }
+}

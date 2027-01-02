@@ -28,7 +28,9 @@ if [ -z "$RULES" ]; then
 fi
 
 if ! has nft && has apt-get; then
-  { apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends nftables; } >&2
+  # Over SSH, this script comes in as input, which the programs of a package must not read away.
+  apt_get() { DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=60 "$@" </dev/null >&2; }
+  apt_get update && apt_get install -y --no-install-recommends nftables
 fi
 has nft || { echo "This server has no nftables. Install it first." >&2; exit 1; }
 

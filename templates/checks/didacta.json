@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.0.1-alpha.107",
-  "checked_at": "2026-12-31T09:21:48.494Z",
-  "seconds": 54
+  "checked_at": "2027-01-01T07:48:22.267Z",
+  "seconds": 75,
+  "memory_mb": {
+    "didacta": 347,
+    "postgres": 41,
+    "redis": 7
+  }
 }

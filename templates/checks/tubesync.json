@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.19.4",
-  "checked_at": "2026-12-31T08:49:30.640Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T12:01:39.000Z",
+  "seconds": 40,
+  "memory_mb": {
+    "tubesync": 838
+  }
 }

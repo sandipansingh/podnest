@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, type Podnest, setUp, test } from './podnest.ts'
+import { copied, expect, type Podnest, setUp, test } from './podnest.ts'
 
 async function start(page: Page, podnest: Podnest) {
   await setUp(page, podnest)
@@ -32,15 +32,18 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   await expect(password).toBeVisible()
   const secret = (await password.textContent()) ?? ''
   await expect(page.getByText(`postgres://app:${secret}@shop-db:5432/app`)).toBeVisible()
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.getByRole('button', { name: 'Copy Password' }).click()
   await expect(page.getByRole('status').filter({ hasText: /^Copied$/ })).toBeAttached()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret)
+  expect(await copied(page)).toBe(secret)
   await page.getByRole('link', { name: 'Open the database' }).click()
   await expect(page.getByRole('heading', { name: 'Shop DB' })).toBeVisible()
+  // With one server, its name says nothing.
+  await expect(page.getByText('Memory limit', { exact: true })).toBeVisible()
+  await expect(page.getByText('Server', { exact: true })).toHaveCount(0)
   await expect(page.getByText('postgres://app:PASSWORD@shop-db:5432/app')).toBeVisible()
   await expect(page.getByText(secret)).toHaveCount(0)
   await expect(page.getByText(`podnest login ${podnest.url}`)).toBeVisible()
+  await expect(page.getByText('podnest db shop-db', { exact: true })).toBeVisible()
   await expect(page.getByText('podnest dev', { exact: true })).toBeVisible()
 
   await parts(page).getByRole('link', { name: 'Settings' }).click()
@@ -92,6 +95,44 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   await expect(page.getByRole('link', { name: 'Orders' })).toBeVisible()
 })
 
+test('vector search is chosen by name, and fits the version', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await page.getByRole('link', { name: 'New database' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Shop DB')
+  await page.getByText('More choices').click()
+  const extras = page.getByLabel('Extras')
+  await extras.selectOption('Vector search (pgvector)')
+  await page.getByRole('radio', { name: 'MySQL' }).check({ force: true })
+  await expect(extras).toHaveCount(0)
+  await page.getByRole('radio', { name: 'PostgreSQL' }).check({ force: true })
+  await extras.selectOption('Vector search (pgvector)')
+  // The choice stays, with the image of the other version.
+  await page.getByLabel('Version').selectOption('17')
+  await expect(extras).toHaveValue('pgvector/pgvector:pg17')
+  const sent = page.waitForRequest((request) => request.method() === 'POST')
+  await page.getByRole('button', { name: 'Create database' }).click()
+  expect((await sent).postDataJSON()).toMatchObject({
+    database: { engine: 'postgres', version: '17' },
+    settings: { image: 'pgvector/pgvector:pg17' },
+  })
+  await page.getByRole('link', { name: 'Open the database' }).click()
+
+  await parts(page).getByRole('link', { name: 'Settings' }).click()
+  await expect(extras).toHaveValue('pgvector/pgvector:pg17')
+  await expect(page.getByLabel('Own image', { exact: true })).toHaveCount(0)
+  await extras.selectOption('Own image')
+  const own = page.getByLabel('Own image', { exact: true })
+  await own.fill('someone/postgres:17')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText('First run DROP EXTENSION IF EXISTS vector in the database')
+  await question.getByRole('button', { name: 'Save and restart' }).click()
+  await expect(question).toHaveCount(0)
+  await page.reload()
+  await expect(extras).toHaveValue('own')
+  await expect(own).toHaveValue('someone/postgres:17')
+})
+
 test('a problem is shown at its field, also when that was hidden', async ({ page, podnest }) => {
   await start(page, podnest)
   await page.getByRole('link', { name: 'New database' }).click()
@@ -140,6 +181,7 @@ test('opening a database to the internet warns first', async ({ page, podnest })
   await expect(question).not.toContainText('Switch TLS on in every program')
   await question.getByLabel('Encrypt connections (TLS)').check()
   await question.getByRole('button', { name: 'Open to the internet' }).click()
+  await expect(question).toBeHidden()
   await expect(page.getByText('Open on port 20000')).toBeVisible()
   await expect(page.getByText('Switch TLS on in every program')).toBeVisible()
   const download = page.waitForEvent('download')
@@ -330,6 +372,12 @@ test('the certificate names the address, and a new one names another', async ({ 
   await question.getByRole('button', { name: 'New certificate' }).click()
   await expect(question).toContainText('This is not a domain.')
   await question.getByLabel('Another address').fill('db.shop.com')
+  await question.getByRole('button', { name: 'New certificate' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('It is good for db.shop.com.')).toBeVisible()
+  // The next one keeps the address, unless somebody takes it away.
+  await page.getByRole('button', { name: 'New certificate' }).click()
+  await expect(question.getByLabel('Another address')).toHaveValue('db.shop.com')
   await question.getByRole('button', { name: 'New certificate' }).click()
   await expect(question).toHaveCount(0)
   await expect(page.getByText('It is good for db.shop.com.')).toBeVisible()

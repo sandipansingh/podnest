@@ -10,8 +10,8 @@ use super::{
     link::{Link, quote},
 };
 
-/// The same version as in install/server/versions.env.
-const IMAGE: &str = "caddy:2.11.9-alpine";
+/// The same version as in install/server/versions.env. For when Podnest's own Caddy is not there.
+pub(crate) const IMAGE: &str = "caddy:2.11.9-alpine";
 const SCRIPT: &str = include_str!("set_up.sh");
 /// The same files that the installer puts on Podnest's own server.
 const FIREWALL: [(&str, &str); 4] = [
@@ -81,10 +81,12 @@ impl Places {
     }
 }
 
-pub async fn set_up(link: &Link, places: &Places) -> Result<()> {
+/// A Caddy that was made from another image than `image` is replaced. Without one, it stays.
+pub async fn set_up(link: &Link, places: &Places, image: Option<&str>) -> Result<()> {
     let start = start_config().to_string();
     let settings = [
-        ("IMAGE", IMAGE),
+        ("IMAGE", image.unwrap_or(IMAGE)),
+        ("REPLACE", if image.is_some() { "yes" } else { "" }),
         ("START", &start),
         ("CADDY", &places.caddy),
         ("NETWORK", &places.network),
@@ -140,6 +142,21 @@ fn start_config() -> serde_json::Value {
 mod tests {
     use super::*;
 
+    /// A cloud must not rent out a server that one of these scripts then refuses.
+    #[test]
+    fn the_scripts_and_the_clouds_know_the_same_systems() {
+        let known = podnest_integrations::clouds::SYSTEMS.map(|s| format!("\"{s}\"")).join(" | ");
+        for script in [SCRIPT, include_str!("../../../../install/install.sh")] {
+            assert!(script.contains(&format!("    {known}) ;;\n")), "{known}");
+        }
+    }
+
+    #[test]
+    fn caddy_has_the_version_of_the_installer() {
+        let file = include_str!("../../../../install/server/versions.env");
+        assert!(file.lines().any(|line| line == format!("CADDY_IMAGE={IMAGE}")));
+    }
+
     #[test]
     fn web_has_the_name_that_the_installer_gives_it() {
         let file = include_str!("../../../../install/server/compose.yml");
@@ -148,5 +165,28 @@ mod tests {
         assert!(file.contains("container_name: podnest-web\n"));
         assert!(file.contains("\n  database:\n    internal: true\n"));
         assert_eq!(Places::default().web, format!("podnest-web.{project}_database:3000"));
+    }
+
+    /// Otherwise Ubuntu restarts every program whose library was replaced, such as a database.
+    #[test]
+    fn docker_is_installed_without_restarting_other_programs() {
+        for script in [SCRIPT, include_str!("../../../../install/install.sh")] {
+            assert!(script.contains(" NEEDRESTART_SUSPEND=1"));
+            assert!(!script.contains("NEEDRESTART_MODE"));
+        }
+    }
+
+    /// The page tells people how to take away what this puts on a server.
+    #[test]
+    fn the_docs_know_the_names_of_what_stays_on_a_removed_server() {
+        let page = include_str!("../../../../site/src/content/docs/servers/remove-a-server.md");
+        let Places { caddy, network, run, data, gate, .. } = Places::default();
+        for line in [
+            format!("docker rm -f {caddy}\n"),
+            format!("docker network rm {network}\n"),
+            format!(" {data} {gate} {run}\n"),
+        ] {
+            assert!(page.contains(&line), "{line}");
+        }
     }
 }

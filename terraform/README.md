@@ -10,7 +10,7 @@ One provider for all three. It is not in any registry yet, so build it yourself.
 | `podnest_env_var` | An environment variable of an app | `app_id/variable_id` |
 | `data.podnest_environment` | Reads an environment of a project made elsewhere | |
 
-Apps can be set up, but not deployed yet: deploys are not built in the server.
+It sets apps up, but does not deploy them. Use the dashboard or `podnest deploy -s <name>` for that.
 
 ## Build
 
@@ -22,7 +22,7 @@ go build -o ~/.podnest/bin/terraform-provider-podnest .
 ## Sign in
 
 Set `PODNEST_ENDPOINT` (the dashboard's address) and `PODNEST_TOKEN` (an API key). Or set
-`endpoint` and `token` in the `provider` block. The server cannot make API keys yet.
+`endpoint` and `token` in the `provider` block. Make the key in the dashboard.
 
 ## Terraform and OpenTofu
 

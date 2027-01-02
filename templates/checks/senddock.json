@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.8.3",
-  "checked_at": "2026-12-31T08:27:52.799Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T07:32:40.278Z",
+  "seconds": 42,
+  "memory_mb": {
+    "postgres": 39,
+    "redis": 4,
+    "senddock": 7
+  }
 }

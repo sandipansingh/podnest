@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2.6.14",
-  "checked_at": "2026-12-31T08:56:25.881Z",
-  "seconds": 80
+  "checked_at": "2027-01-01T07:09:59.151Z",
+  "seconds": 87,
+  "memory_mb": {
+    "wallabag": 91,
+    "wallabag-db": 103,
+    "wallabag-redis": 5
+  }
 }

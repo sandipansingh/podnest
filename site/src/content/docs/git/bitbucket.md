@@ -17,14 +17,8 @@ Open **Connections**, choose **New connection**, pick **Bitbucket** and fill in 
 
 ## Add the webhook
 
-The dashboard does not show the webhook address yet. Its form is:
-
-```
-https://<your dashboard>/api/v1/hooks/git/<connection id>
-```
-
-To find the connection id, sign in to the dashboard and open
-`https://<your dashboard>/api/v1/connections` in the same browser.
+The dashboard shows the webhook address when you save the connection. Later you find it under
+**Connections**, **Change**.
 
 Add it in the repository's webhooks with the same text as **Secret**. Choose pushes and pull request
 created, updated, merged and declined.

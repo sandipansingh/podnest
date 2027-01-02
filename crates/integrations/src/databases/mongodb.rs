@@ -35,6 +35,12 @@ struct MongoDb;
 /// the certificate are not in the volume, so they are never copied with the data, and their folder
 /// stays with root. MongoDB does not start with TLS unless it is given a chain to trust. It only uses
 /// that to check certificates of clients, which apps do not send, so it gets its own chain.
+///
+/// MongoDB 8 uses a part of Linux that changed in 6.19. There it refuses to start, and its first
+/// versions crash and can damage data: <https://www.mongodb.com/docs/v8.0/administration/production-notes/>
+/// With `rseq=1` it leaves that part alone, which costs some speed:
+/// <https://github.com/docker-library/mongo/discussions/748>. Linux is asked at every start, because
+/// it can be a newer one after the server was restarted.
 const START: &str = r#"
 set -e
 printf 'mongosh:\n  enableTelemetry: false\n' > /etc/mongosh.conf
@@ -62,6 +68,11 @@ if [ -n "$PODNEST_OPTIONS" ]; then
     printf '%s\n' "$PODNEST_OPTIONS" > /etc/podnest-mongod.conf
     unset PODNEST_OPTIONS
     set -- --config /etc/podnest-mongod.conf "$@"
+fi
+linux=$(uname -r)
+rest=${linux#*.}
+if [ "$((${linux%%.*} * 1000 + ${rest%%[!0-9]*}))" -ge 6019 ]; then
+    export GLIBC_TUNABLES=glibc.pthread.rseq=1
 fi
 exec docker-entrypoint.sh mongod --auth "$@"
 "#;
@@ -350,6 +361,28 @@ mod tests {
         assert!(!spec.env.keys().any(|name| name.starts_with("MONGO_INITDB")));
     }
 
+    /// See `START`. Only its words for the program change with Linux, so no such Linux is needed.
+    #[test]
+    fn it_runs_on_a_linux_that_mongodb_does_not_fit() {
+        for (linux, wanted) in [
+            ("6.8.0-90-generic", "0"),
+            ("6.18.44", "0"),
+            ("6.19.0", "1"),
+            ("6.19-rc1", "1"),
+            ("7.0.0-14-generic", "1"),
+            ("7.1.3", "1"),
+            ("10.2", "1"),
+        ] {
+            let fake = "printf '#!/bin/sh\\necho %s\\n' \"$1\" > /usr/local/bin/uname
+                printf '#!/bin/sh\\necho \"$GLIBC_TUNABLES\"\\n' > /usr/local/bin/docker-entrypoint.sh
+                chmod +x /usr/local/bin/uname
+                exec sh -c \"$2\"";
+            let image = "mongo:8.0";
+            let found = docker(&["run", "--rm", image, "sh", "-c", fake, "fake", linux, START]);
+            assert_eq!(found, format!("glibc.pthread.rseq={wanted}"), "{linux}");
+        }
+    }
+
     fn docker(args: &[&str]) -> String {
         let out = Command::new("docker").args(args).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -369,7 +402,10 @@ mod tests {
             let volume = docker(&["volume", "create"]);
             let mount = format!("{volume}:{}", spec.mounts[0].target);
             let mut command = Command::new("docker");
-            command.args(["run", "-d", "-v", &mount]);
+            // As in Podnest. At its first start, MongoDB runs twice, and sometimes the second one
+            // finds the port still taken by the first and ends.
+            assert!(spec.restart);
+            command.args(["run", "-d", "--restart", "unless-stopped", "-v", &mount]);
             for (name, value) in &spec.env {
                 command.arg("-e").arg(format!("{name}={}", value.expose()));
             }
@@ -390,7 +426,16 @@ mod tests {
                 }
                 sleep(Duration::from_millis(500));
             }
-            panic!("MongoDB did not start");
+            let state = docker(&["inspect", "-f", "{{json .State}}", &self.id]);
+            let logs =
+                Command::new("docker").args(["logs", "-n", "40", &self.id]).output().unwrap();
+            let asked = self.run(&MongoDb.ready(db), b"");
+            panic!(
+                "MongoDB did not start: {state}\n{}{}\nIts answer: {}",
+                String::from_utf8_lossy(&logs.stdout),
+                String::from_utf8_lossy(&logs.stderr),
+                String::from_utf8_lossy(&asked.stderr),
+            );
         }
 
         fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {

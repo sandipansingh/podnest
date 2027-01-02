@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.10.7",
-  "checked_at": "2026-12-31T07:34:23.892Z",
-  "seconds": 38
+  "checked_at": "2027-01-01T07:21:58.043Z",
+  "seconds": 38,
+  "memory_mb": {
+    "db": 80,
+    "marblesend": 24,
+    "worker": 1
+  }
 }

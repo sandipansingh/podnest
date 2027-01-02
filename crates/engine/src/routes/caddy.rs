@@ -1,4 +1,9 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -20,7 +25,7 @@ use tokio::{
 use super::{
     Certificate, Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
-    targets,
+    proxies, targets,
 };
 use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
 
@@ -38,8 +43,11 @@ pub struct Caddy {
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
     cloudflare: Option<Cloudflare>,
+    proxies: Vec<String>,
     /// The apps that run on several servers.
     shares: Shares,
+    grpc: HashMap<String, u16>,
+    copies: HashSet<String>,
     http3: bool,
 }
 
@@ -72,7 +80,10 @@ impl Caddy {
             here: String::new(),
             web: None,
             cloudflare: None,
+            proxies: Vec::new(),
             shares: Shares::default(),
+            grpc: HashMap::new(),
+            copies: HashSet::new(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
@@ -112,10 +123,28 @@ impl Caddy {
         Self { cloudflare, ..self }
     }
 
+    /// Believes these addresses and ranges about every visitor, and that one came with HTTPS. They
+    /// are the owner's own web server or CDN in front of this server. Docker's networks that Caddy is
+    /// in do not count, also if a range holds them.
+    #[must_use]
+    pub fn with_proxies(self, proxies: Vec<String>) -> Self {
+        Self { proxies, ..self }
+    }
+
     /// For a server with apps that run on several servers.
     #[must_use]
     pub fn with_shares(self, shares: Shares) -> Self {
         Self { shares, ..self }
+    }
+
+    /// The containers of apps that speak HTTP/2 without TLS, as gRPC servers do, and at which port.
+    pub fn with_grpc(self, grpc: HashMap<String, u16>) -> Self {
+        Self { grpc, ..self }
+    }
+
+    /// The names that several containers have together.
+    pub fn with_copies(self, copies: HashSet<String>) -> Self {
+        Self { copies, ..self }
     }
 
     /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
@@ -147,14 +176,22 @@ impl Caddy {
         let docker = self.docker()?;
         let ask = sites.iter().any(|site| asks_for_address(&site.rules));
         let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let proxies = if self.proxies.is_empty() {
+            Vec::new()
+        } else {
+            proxies::outside(&self.proxies, &self.networks(&docker).await?)
+        };
         let new = |certificates: &[Certificate]| {
             let places = Places {
                 web: self.web.as_deref().unwrap_or(WEB),
                 here: &self.here,
                 unknown: &unknown,
                 cloudflare: self.cloudflare.as_ref(),
+                proxies: &proxies,
                 certificates,
                 shares: &self.shares,
+                grpc: &self.grpc,
+                copies: &self.copies,
                 http3: self.http3,
             };
             config(sites, tls, &places)
@@ -322,6 +359,12 @@ impl Caddy {
             anyhow::Ok(ours.fold(0, |sum, one| one.num_requests.saturating_add(sum)))
         };
         ask.await.context("asking Caddy for the open requests").internal()
+    }
+
+    /// The image it was made from, by the name that was asked for. `None` if it is not there.
+    pub(crate) async fn image(&self) -> Result<Option<String>> {
+        let found = crate::doctor::inspect(&self.docker()?, &self.container).await?;
+        Ok(found.and_then(|found| found.config?.image))
     }
 
     pub(crate) fn docker(&self) -> Result<Docker> {

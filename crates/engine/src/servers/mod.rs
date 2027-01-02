@@ -8,6 +8,7 @@ mod door;
 mod gate;
 mod host;
 mod link;
+mod new_key;
 pub(crate) mod processor;
 mod rent;
 mod set_up;
@@ -41,6 +42,7 @@ pub use host::SshHost;
 pub use link::{Login, first_contact};
 pub(crate) use link::{Shell, quote};
 #[doc(hidden)]
+pub(crate) use set_up::IMAGE as CADDY_IMAGE;
 pub use set_up::Places;
 
 use crate::{host::Host, monitoring::Hosts, routes::Caddy};
@@ -71,6 +73,8 @@ pub struct Servers {
     misses: Mutex<HashMap<String, Missing>>,
     /// When a server gets its next check by itself: `NEVER` once a check has worked.
     next_check: Mutex<HashMap<String, i64>>,
+    /// The image of Podnest's own Caddy when a check last worked, by the server's ID.
+    fronts: Mutex<HashMap<String, String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -97,6 +101,7 @@ impl Servers {
             open: Mutex::default(),
             misses: Mutex::default(),
             next_check: Mutex::default(),
+            fronts: Mutex::default(),
         }
     }
 
@@ -107,7 +112,7 @@ impl Servers {
 
     /// Docker on a server. It does not connect yet.
     pub async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
-        Ok(match self.remote(&self.row(server_id).await?)? {
+        Ok(match self.remote(&self.row(server_id).await?).await? {
             Some(host) => host,
             None => self.local.clone(),
         })
@@ -115,7 +120,7 @@ impl Servers {
 
     /// The Caddy that receives the visitors of a server.
     pub async fn caddy(&self, server_id: &str) -> Result<Caddy> {
-        Ok(match self.remote(&self.row(server_id).await?)? {
+        Ok(match self.remote(&self.row(server_id).await?).await? {
             Some(host) => host.caddy(),
             None => self.local_caddy.clone(),
         })
@@ -124,7 +129,7 @@ impl Servers {
     /// Lets the Caddy of another server ask `web` who may open these apps. Podnest's own Caddy
     /// reaches `web` by itself.
     pub async fn let_ask(&self, server_id: &str, gated: HashSet<String>) -> Result<()> {
-        if let Some(host) = self.remote(&self.row(server_id).await?)? {
+        if let Some(host) = self.remote(&self.row(server_id).await?).await? {
             host.let_ask(gated);
         }
         Ok(())
@@ -137,16 +142,22 @@ impl Servers {
 
     /// The SSH side of a server, for what Docker cannot do. `None` for the server Podnest runs on.
     pub(crate) async fn ssh(&self, server_id: &str) -> Result<Option<Arc<SshHost>>> {
-        self.remote(&self.row(server_id).await?)
+        self.remote(&self.row(server_id).await?).await
     }
 
     /// After an update of Podnest, a server gets what is new for it, such as firewall rules. So does
     /// one that did not answer for a moment: it may have restarted, and without systemd its rules
     /// are gone then. If the job fails, the server shows why, and the next one comes in an hour.
-    async fn refresh(&self, row: &servers::Model) -> Result<()> {
+    ///
+    /// `front` is the image of Podnest's own Caddy. That one is replaced only after a person's yes,
+    /// because it interrupts visitors, and the other servers follow it.
+    async fn refresh(&self, row: &servers::Model, front: Option<&str>) -> Result<()> {
         let now = self.cx.clock.now_ms();
         let next = lock(&self.next_check)?.get(&row.id).copied();
-        if row.kind == ServerKind::Local || next.is_some_and(|next| now < next) {
+        let has = lock(&self.fronts)?.get(&row.id).cloned();
+        let new_front =
+            next == Some(NEVER) && front.is_some_and(|front| has.as_deref() != Some(front));
+        if row.kind == ServerKind::Local || !new_front && next.is_some_and(|next| now < next) {
             return Ok(());
         }
         let tx = self.cx.db.begin_write().await?;
@@ -160,18 +171,26 @@ impl Servers {
         Ok(())
     }
 
+    /// What Podnest's own Caddy was made from. `None` if nobody can tell right now.
+    async fn front_image(&self) -> Option<String> {
+        self.local_caddy.image().await.unwrap_or_else(|error| {
+            tracing::warn!("the image of Podnest's own Caddy is not known: {error}");
+            None
+        })
+    }
+
     async fn row(&self, server_id: &str) -> Result<servers::Model> {
         let row = servers::Entity::find_by_id(server_id).one(self.cx.db.read()).await?;
         row.ok_or_else(|| Error::not_found("server"))
     }
 
     /// `None` for the server Podnest runs on.
-    fn remote(&self, row: &servers::Model) -> Result<Option<Arc<SshHost>>> {
+    async fn remote(&self, row: &servers::Model) -> Result<Option<Arc<SshHost>>> {
         if row.kind == ServerKind::Local {
             return Ok(None);
         }
         let credentials = Credentials::open(&self.cx.secrets, row)?;
-        let login = login(row, &credentials)?.ok_or_else(|| {
+        let login = self.login(row, &credentials).await?.ok_or_else(|| {
             Error::conflict(format!(
                 "Podnest has not connected to the server {} yet. Check it first.",
                 row.name
@@ -185,6 +204,31 @@ impl Servers {
         let host = Arc::new(SshHost::with_places(login, &self.config, self.places.clone())?);
         open.insert(row.id.clone(), host.clone());
         Ok(Some(host))
+    }
+
+    /// `None` while the server's own key is not known.
+    async fn login(
+        &self,
+        row: &servers::Model,
+        credentials: &Credentials,
+    ) -> Result<Option<Login>> {
+        let Some(mut login) = login(row, credentials)? else { return Ok(None) };
+        login.via = self.via(row).await?.map(Box::new);
+        Ok(Some(login))
+    }
+
+    /// The server that this one is reached through.
+    async fn via(&self, row: &servers::Model) -> Result<Option<Login>> {
+        let Some(via_id) = &row.via_id else { return Ok(None) };
+        let via = self.row(via_id).await?;
+        let login = login(&via, &Credentials::open(&self.cx.secrets, &via)?)?;
+        Ok(Some(login.ok_or_else(|| {
+            Error::conflict(format!(
+                "Podnest reaches {} through the server {}, and has not connected to that one yet. \
+                 Check it first.",
+                row.name, via.name
+            ))
+        })?))
     }
 
     /// Connects to a server and makes it ready for apps. This is what the job of
@@ -205,17 +249,24 @@ impl Servers {
             let save = SaveHostKey { id: row.id.clone(), host_key };
             run(&self.cx, &Actor::system("engine"), save).await?;
             let now = self.row(server_id).await?;
-            if address(&now)? != address(&row)? {
+            if address(&now)? != address(&row)? || now.via_id != row.via_id {
                 return Err(Error::conflict("The server was changed meanwhile. Check it again."));
             }
             row = now;
         }
-        let host = self.remote(&row)?.context("an SSH server")?;
-        host.set_up().await?;
+        row = self.change_key(row).await?;
+        let host = self.remote(&row).await?.context("an SSH server")?;
+        let front = self.front_image().await;
+        host.set_up(front.as_deref()).await?;
+        if let Some(front) = front {
+            lock(&self.fronts)?.insert(row.id.clone(), front);
+        }
         lock(&self.next_check)?.insert(row.id.clone(), NEVER);
         host.disk().await?;
         lock(&self.misses)?.remove(server_id);
-        self.save(&row, ONLINE).await
+        self.save(&row, ONLINE).await?;
+        // Last, because an old key that stays is no reason to do without the server.
+        self.remove_old_keys(&row).await
     }
 
     /// Looks at every server and saves whether it answers. Call it every `LOOK_EVERY`, and not
@@ -226,12 +277,15 @@ impl Servers {
         lock(&self.open)?.retain(|id, _| exists(id));
         lock(&self.misses)?.retain(|id, _| exists(id));
         lock(&self.next_check)?.retain(|id, _| exists(id));
+        lock(&self.fronts)?.retain(|id, _| exists(id));
+        let others = rows.iter().any(|row| row.kind != ServerKind::Local);
+        let front = if others { self.front_image().await } else { None };
 
         // Until a person had it checked, nobody expects an answer.
         let known = rows.iter().filter(|row| row.status != WAITING);
         let looks = known.map(async |row| {
             let answer = async {
-                match self.remote(row)? {
+                match self.remote(row).await? {
                     Some(host) => host.disk().await,
                     None => self.local.disk().await,
                 }
@@ -243,7 +297,7 @@ impl Servers {
             let status = match answer {
                 Ok(_) => {
                     lock(&self.misses)?.remove(&row.id);
-                    if let Err(error) = self.refresh(row).await {
+                    if let Err(error) = self.refresh(row, front.as_deref()).await {
                         tracing::error!("the server {} waits for its check: {error}", row.name);
                     }
                     ONLINE
@@ -301,7 +355,7 @@ impl Servers {
     }
 }
 
-/// `None` while the server's own key is not known.
+/// Without the server in between. `None` while the server's own key is not known.
 fn login(row: &servers::Model, credentials: &Credentials) -> Result<Option<Login>> {
     let Some(host_key) = credentials.host_key.clone() else { return Ok(None) };
     let (host, port) = address(row)?;
@@ -311,6 +365,7 @@ fn login(row: &servers::Model, credentials: &Credentials) -> Result<Option<Login
         user: row.username.clone().context("a server without a user")?,
         private_key: credentials.private_key.clone(),
         host_key,
+        via: None,
     }))
 }
 

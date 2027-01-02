@@ -28,8 +28,21 @@ pub trait CloudProvider: Send + Sync {
 pub struct CloudOptions {
     pub locations: Vec<Choice>,
     pub sizes: Vec<CloudSize>,
-    /// Only Ubuntu and Debian, because Podnest runs on those.
+    /// Only systems that Podnest can set up, see `can_set_up`.
     pub images: Vec<Choice>,
+}
+
+/// The systems on which Podnest can install Docker, as `ID VERSION_ID` of their `/etc/os-release`.
+/// `install.sh` and engine's `set_up.sh` have the same list. Add one only after it was tried.
+pub const SYSTEMS: [&str; 5] =
+    ["ubuntu 22.04", "ubuntu 24.04", "ubuntu 26.04", "debian 12", "debian 13"];
+
+/// Whether Podnest can set up a server with this image, such as `Ubuntu 24.04 (LTS) x64`. Any other
+/// one would be paid for and then refused.
+fn can_set_up(name: &str) -> bool {
+    let mut words = name.split_whitespace();
+    let (Some(system), Some(version)) = (words.next(), words.next()) else { return false };
+    SYSTEMS.contains(&format!("{} {version}", system.to_lowercase()).as_str())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

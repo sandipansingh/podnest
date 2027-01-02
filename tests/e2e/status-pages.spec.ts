@@ -61,6 +61,17 @@ test('a team makes a status page, and visitors see only what it chose', async ({
   await question.getByRole('button', { name: 'Make it public' }).click()
   await expect(page.getByText('Everyone who has the address can see this page.')).toBeVisible()
 
+  // The badge is a real picture, and somebody without an account gets it too.
+  const badge = page.getByRole('img', { name: 'The badge of this page' })
+  await expect
+    .poll(() => badge.evaluate((picture: HTMLImageElement) => picture.naturalWidth))
+    .toBeGreaterThan(50)
+  const picture = address.replace('/status/', '/api/v1/status/') + '/badge.svg'
+  await expect(page.getByText(`[![Status](${picture})](${address})`)).toBeVisible()
+  const drawn = await visitor.request.get(picture)
+  expect(drawn.headers()['content-type']).toBe('image/svg+xml')
+  expect(await drawn.text()).toContain('status: problem')
+
   await visitor.reload()
   await expect(visitor.getByRole('heading', { name: 'My Shop' })).toBeVisible()
   await expect(visitor.getByRole('status')).toHaveText('We are looking into a problem')
@@ -77,6 +88,8 @@ test('a team makes a status page, and visitors see only what it chose', async ({
   await page.getByRole('button', { name: 'Switch off' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Switch off' }).click()
   await expect(page.getByText('Nobody can see this page yet.')).toBeVisible()
+  await expect(badge).toHaveCount(0)
+  expect((await visitor.request.get(picture)).status()).toBe(404)
   await visitor.reload()
   await expect(visitor.getByRole('heading', { name: 'There is no status page here' })).toBeVisible()
 

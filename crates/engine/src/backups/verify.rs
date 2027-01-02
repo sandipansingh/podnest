@@ -441,23 +441,14 @@ impl Backups<'_> {
         stop: &CancellationToken,
     ) -> Result<Verdict> {
         let mut trial = Trial::find(self.engine, service, part).await?;
-        if host.image_id(&trial.spec.image).await?.is_none() {
-            return Err(Error::conflict(
-                "The image of this database is not on the server any more. Deploy the project again.",
-            ));
-        }
-        trial.spec.name = name(id);
-        trial.spec.labels.insert(CHECK.to_owned(), id.to_owned());
         let wanted = trial.spec.memory_mb;
-        trial.spec.memory_mb = memory(host, wanted).await?;
+        prepare_part(host, &mut trial, id).await?;
         let mut last = None;
         // As above, only the second refusal counts.
         for _ in 0..2 {
             remove(host, id).await?;
             let ready = trial.kind.ready();
-            // Not stopped halfway, because Docker would go on, and nobody would remove it.
-            host.start(&trial.spec).await?;
-            answers_soon(host, &trial.spec.name, &ready, stop).await?;
+            start_part(host, &trial, stop).await?;
             let cut_off = Arc::new(AtomicBool::new(false));
             let data = note_errors(self.read(&row.id).await?, cut_off.clone());
             let load = async {
@@ -611,6 +602,29 @@ impl Source {
             answer => answer,
         }
     }
+}
+
+/// The container of a check for a database inside a project gets its name and its memory.
+pub(super) async fn prepare_part(host: &dyn Host, trial: &mut Trial, id: &str) -> Result<()> {
+    if host.image_id(&trial.spec.image).await?.is_none() {
+        return Err(Error::conflict(
+            "The image of this database is not on the server any more. Deploy the project again.",
+        ));
+    }
+    trial.spec.name = name(id);
+    trial.spec.labels.insert(CHECK.to_owned(), id.to_owned());
+    trial.spec.memory_mb = memory(host, trial.spec.memory_mb).await?;
+    Ok(())
+}
+
+pub(super) async fn start_part(
+    host: &dyn Host,
+    trial: &Trial,
+    stop: &CancellationToken,
+) -> Result<()> {
+    // Not stopped halfway, because Docker would go on, and nobody would remove it.
+    host.start(&trial.spec).await?;
+    answers_soon(host, &trial.spec.name, &trial.kind.ready(), stop).await
 }
 
 /// Waits until a new, empty database answers.

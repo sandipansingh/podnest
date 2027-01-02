@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "zulip": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

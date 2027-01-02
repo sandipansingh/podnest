@@ -3,6 +3,7 @@
 //! An AI needs approval for a change to a file. It cannot open a terminal or read a file at all,
 //! because nobody could approve that before it happened.
 
+mod more;
 pub mod on_server;
 mod path;
 #[cfg(test)]
@@ -27,6 +28,7 @@ use crate::{
     register_action,
 };
 
+pub use more::{LARGEST_UPLOAD, MAKE_FOLDER, MakeFolder, RENAME, RenameFile, UploadFile};
 pub use path::FilePath;
 
 /// The handlers in `engine`.
@@ -165,7 +167,7 @@ impl Action for WriteFile {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+        compose::needs_inside(&**tx, &found.service).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -224,7 +226,7 @@ impl Action for DeleteFile {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+        compose::needs_inside(&**tx, &found.service).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

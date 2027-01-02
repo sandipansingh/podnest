@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "4.16.0",
-  "checked_at": "2026-12-31T09:04:26.445Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T10:18:33.554Z",
+  "seconds": 39,
+  "memory_mb": {
+    "db": 76,
+    "zitadel": 73
+  }
 }

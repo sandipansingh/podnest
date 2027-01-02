@@ -9,7 +9,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -66,6 +66,9 @@ pub struct Host {
     pub refuses: Arc<AtomicBool>,
     pub tests: Tests,
     pub pulls: Pulls,
+    pub deployments: Deployments,
+    /// The host's own number for the repository. 0 if it does not say it.
+    pub number: Arc<AtomicU64>,
 }
 
 /// The end is empty while the test runs.
@@ -109,6 +112,61 @@ impl Tests {
     }
 }
 
+/// What GitHub shows with the button "View deployment", the oldest first.
+#[derive(Clone, Default)]
+pub struct Deployments(Arc<Mutex<Vec<Deployment>>>, Arc<AtomicBool>);
+
+#[derive(Clone)]
+struct Deployment {
+    about: Value,
+    /// The newest first.
+    states: Vec<Value>,
+}
+
+impl Deployments {
+    /// The commit, the newest state and the address of each.
+    pub fn all(&self) -> Vec<(String, String, String)> {
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let all = self.0.lock().unwrap();
+        let all = all.iter().map(|one| {
+            let state = one.states.first().cloned().unwrap_or_default();
+            (text(&one.about["ref"]), text(&state["state"]), text(&state["environment_url"]))
+        });
+        all.collect()
+    }
+
+    pub fn was_asked(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
+    fn answer(&self, method: &Method, rest: &str, query: &str, body: &[u8]) -> Value {
+        self.1.store(true, Ordering::Relaxed);
+        let mut all = self.0.lock().unwrap();
+        let told = || serde_json::from_slice::<Value>(body).unwrap();
+        let show = |(id, one): (usize, &Deployment)| json!({ "id": id, "sha": one.about["ref"] });
+        let id = rest.trim_start_matches('/').strip_suffix("/statuses");
+        match (method.as_str(), id.map(|id| id.parse::<usize>().unwrap())) {
+            ("GET", None) => {
+                let task = |one: &Deployment| {
+                    let task = one.about["task"].as_str().unwrap().replace(':', "%3A");
+                    query.contains(&format!("task={task}&"))
+                };
+                all.iter().enumerate().filter(|(_, one)| task(one)).map(show).rev().collect()
+            }
+            ("POST", None) => {
+                all.push(Deployment { about: told(), states: Vec::new() });
+                show((all.len() - 1, all.last().unwrap()))
+            }
+            ("GET", Some(id)) => json!(all[id].states),
+            (_, Some(id)) => {
+                all[id].states.insert(0, told());
+                json!({})
+            }
+            _ => panic!("GitHub has no {method} {rest}"),
+        }
+    }
+}
+
 /// The pull requests that GitHub knows of: whether each is open, and when it changed.
 pub type Pulls = Arc<Mutex<HashMap<u64, (bool, &'static str)>>>;
 
@@ -126,6 +184,9 @@ pub struct Serves {
     pub refuses: Arc<AtomicBool>,
     pub tests: Tests,
     pub pulls: Pulls,
+    pub deployments: Deployments,
+    /// The host's own number for the repository. 0 if it does not say it.
+    pub number: Arc<AtomicU64>,
 }
 
 impl Host {
@@ -138,6 +199,8 @@ impl Host {
         let refuses = Arc::new(AtomicBool::new(false));
         let tests = Tests::default();
         let pulls = Pulls::default();
+        let deployments = Deployments::default();
+        let number = Arc::new(AtomicU64::new(4711));
         let serves = Serves {
             root,
             down: down.clone(),
@@ -146,12 +209,14 @@ impl Host {
             refuses: refuses.clone(),
             tests: tests.clone(),
             pulls: pulls.clone(),
+            deployments: deployments.clone(),
+            number: number.clone(),
         };
         let router = Router::new().fallback(answer).with_state(serves);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Self { address, down, statuses, comments, refuses, tests, pulls }
+        Self { address, down, statuses, comments, refuses, tests, pulls, deployments, number }
     }
 }
 
@@ -180,13 +245,26 @@ pub async fn answer(
         }
         return axum::Json(json!({ "token": TOKEN })).into_response();
     }
-    if method == Method::POST && path.contains("/statuses") {
+    let deployments = "/api/v3/repos/acme/shop/deployments";
+    let is_state = path.contains("/statuses") && !path.starts_with(deployments);
+    if method == Method::POST && is_state {
         if serves.refuses.load(Ordering::Relaxed) {
             return StatusCode::FORBIDDEN.into_response();
         }
         let body = serde_json::from_slice(&body).unwrap();
         serves.statuses.lock().unwrap().push((path.to_owned(), body));
         return axum::Json(json!({})).into_response();
+    }
+    if path.ends_with("/hooks") {
+        if method == Method::GET {
+            return axum::Json(json!([])).into_response();
+        }
+        if serves.refuses.load(Ordering::Relaxed) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let body = serde_json::from_slice(&body).unwrap();
+        serves.comments.lock().unwrap().push((format!("{method} {path}"), body));
+        return axum::Json(json!({ "id": 12 })).into_response();
     }
     if ["/comments", "/notes", "/threads"].iter().any(|part| path.contains(part)) {
         if serves.refuses.load(Ordering::Relaxed) {
@@ -201,6 +279,10 @@ pub async fn answer(
     {
         return axum::Json(serves.tests.answer(commit, what)).into_response();
     }
+    if let Some(rest) = path.strip_prefix(deployments) {
+        let query = uri.query().unwrap_or_default();
+        return axum::Json(serves.deployments.answer(&method, rest, query, &body)).into_response();
+    }
     if let Some(number) = path.strip_prefix("/api/v3/repos/acme/shop/pulls/") {
         let known = serves.pulls.lock().unwrap().get(&number.parse().unwrap()).copied();
         if serves.refuses.load(Ordering::Relaxed) {
@@ -209,6 +291,23 @@ pub async fn answer(
         let Some((open, at)) = known else { return StatusCode::NOT_FOUND.into_response() };
         let state = if open { "open" } else { "closed" };
         return axum::Json(json!({ "state": state, "updated_at": at })).into_response();
+    }
+    let whole = [
+        "/api/v3/repos/acme/shop",
+        "/api/v4/projects/acme%2Fshop",
+        "/api/v1/repos/acme/shop",
+        "/2.0/repositories/acme/shop",
+        "/acme/_apis/git/repositories/shop",
+    ];
+    if whole.contains(&path) {
+        let number = serves.number.load(Ordering::Relaxed);
+        if number == 0 {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        // Two of them write it as a text.
+        let id =
+            if path.contains("_apis") { json!(format!("{number}-uuid")) } else { json!(number) };
+        return axum::Json(json!({ "id": id, "uuid": format!("{{{number}}}") })).into_response();
     }
     if path == "/api/v3/repos/acme/shop/actions/runs" {
         return axum::Json(json!({ "workflow_runs": [] })).into_response();

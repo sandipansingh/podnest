@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "3.15.0",
-  "checked_at": "2026-12-31T07:24:28.213Z",
-  "seconds": 75
+  "checked_at": "2027-01-01T07:26:58.461Z",
+  "seconds": 79,
+  "memory_mb": {
+    "leantime": 133,
+    "mysql": 431,
+    "redis": 6
+  }
 }

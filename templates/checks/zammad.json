@@ -1,6 +1,18 @@
 {
   "ok": true,
   "version": "7.1.3-0006",
-  "checked_at": "2026-12-31T09:05:59.913Z",
-  "seconds": 121
+  "checked_at": "2027-01-01T12:05:05.000Z",
+  "seconds": 116,
+  "memory_mb": {
+    "zammad": 26,
+    "zammad-backup": 23,
+    "zammad-elasticsearch": 1445,
+    "zammad-init": 334,
+    "zammad-memcached": 13,
+    "zammad-postgresql": 120,
+    "zammad-railsserver": 266,
+    "zammad-redis": 7,
+    "zammad-scheduler": 391,
+    "zammad-websocket": 257
+  }
 }

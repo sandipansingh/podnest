@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
-use crate::{Target, areas::connections::target_of};
+use crate::{
+    Target,
+    areas::{connections::target_of, repo_ids},
+};
 
 /// Where the code of a service comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -186,6 +189,9 @@ impl SourceSpec {
     }
 
     pub(crate) async fn save(&self, tx: &WriteTx, id: &str, service_id: &str) -> Result<()> {
+        if Self::find(&**tx, service_id).await?.is_some_and(|now| !now.is_same_code(self)) {
+            repo_ids::forget(tx, service_id).await?;
+        }
         Self::remove(tx, service_id).await?;
         sources::Entity::insert(sources::ActiveModel {
             id: Set(id.to_owned()),

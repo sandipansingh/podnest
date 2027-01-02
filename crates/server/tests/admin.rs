@@ -9,6 +9,7 @@ use std::{
 use podnest_actions::{
     Actor, Cx, LOCAL_SERVER,
     areas::{
+        dashboard_addresses::{SetDashboardAddresses, read},
         projects::CreateProject,
         services::CreateService,
         system::ChangeEmail,
@@ -259,6 +260,27 @@ async fn it_switches_a_lost_tunnel_off() {
         assert!(!done.text.contains(token));
         assert!(wanted(&install.cx).await.unwrap().is_none());
         assert_eq!(first_broken_record(&install.cx.db).await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_opens_a_dashboard_that_only_lost_addresses_could_open() {
+    both_urls(async |url| {
+        let install = Install::new(url).await;
+        let owner = &install.team.owner;
+        let lost = "203.0.113.7".to_owned();
+        let only =
+            SetDashboardAddresses { allow: vec![lost.clone()], from: Some(lost.parse().unwrap()) };
+        run(&install.cx, owner, only).await.unwrap();
+        assert_eq!(read(install.cx.db.read()).await.unwrap(), [lost]);
+
+        let done = install.admin(&["open-dashboard"], "");
+        assert!(done.ok, "{}", done.text);
+        assert!(read(install.cx.db.read()).await.unwrap().is_empty());
+        // Nobody brings the list back by accident.
+        let record = install.last_record().await;
+        undo(&install.cx, owner, &record.id).await.unwrap_err();
     })
     .await;
 }

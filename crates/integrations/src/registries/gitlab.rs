@@ -3,7 +3,7 @@
 
 use super::{
     ImageRegistry,
-    plain::{Plain, address},
+    plain::{ONLY_FOR, Plain, address},
 };
 use crate::{Field, Label, Provider, Settings};
 
@@ -31,6 +31,7 @@ inventory::submit! {
                 "Token",
                 "A personal, project, group or deploy token with only the scope read_registry.",
             ),
+            ONLY_FOR,
         ],
         open: |settings| Ok(Box::new(open(&settings)?)),
     }

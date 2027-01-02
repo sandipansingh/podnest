@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "26.10",
-  "checked_at": "2026-12-31T00:08:04.979Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T08:09:04.225Z",
+  "seconds": 53,
+  "memory_mb": {
+    "fileflows": 95
+  }
 }

@@ -3,6 +3,9 @@
 //! A key belongs to a person and narrows down what that person may do; `Access` checks both on
 //! every request. Making and changing one needs a `me.…` permission, which only the person has and
 //! never a key. Otherwise a key could make itself a stronger one.
+//!
+//! A key of the team belongs to no person, so it goes on when its maker leaves. Only who may do
+//! everything in the team makes one, and never a key. Nobody can change it afterwards.
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
@@ -115,7 +118,7 @@ impl Action for CreateApiKey {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(self.id.clone()),
             team_id: Set(self.team_id.clone()),
-            user_id: Set(self.user_id.clone()),
+            user_id: Set(Some(self.user_id.clone())),
             name: Set(name),
             token_hash: Set(self.token_hash.clone()),
             permissions: Set(Json(permissions)),
@@ -126,6 +129,93 @@ impl Action for CreateApiKey {
         })
         .exec_without_returning(&**tx)
         .await?;
+        Ok((KeyRef { id: self.id.clone() }, undo))
+    }
+}
+
+/// Makes a key that belongs to the team. The caller makes the token, and only its hash gets here.
+#[derive(Serialize, Deserialize)]
+pub struct CreateTeamKey {
+    pub id: String,
+    pub token_hash: String,
+    pub team_id: String,
+    pub name: String,
+    pub permissions: Vec<String>,
+    /// Empty means the whole team.
+    pub project_id: Option<String>,
+    pub expires_at: Option<i64>,
+    pub for_ai: bool,
+}
+
+register_action!(CreateTeamKey);
+
+#[async_trait]
+impl Action for CreateTeamKey {
+    const NAME: &'static str = "api_keys.create_for_team";
+    const PERMISSION: &'static str = "api_keys.create";
+    const RISK: Risk = Risk::Risky;
+    type Output = KeyRef;
+
+    async fn target(&self, _tx: &WriteTx) -> Result<Target> {
+        Ok(Target {
+            team_id: self.team_id.clone(),
+            project_id: None,
+            environment_id: None,
+            kind: "API key",
+            id: Some(self.id.clone()),
+        })
+    }
+
+    /// Whoever leaves the team may still know the token. So only an Owner decides to have one.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(vec![("*".to_owned(), self.target(tx).await?)])
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        if let Some(project_id) = &self.project_id {
+            check_project(tx, &self.team_id, project_id).await?;
+        }
+        let permissions = clean_permissions(&self.permissions)?;
+        let mut after = describe(
+            &self.id,
+            &clean_name(&self.name)?,
+            &json!(permissions),
+            self.project_id.as_deref(),
+            self.expires_at,
+            self.for_ai,
+        );
+        after["of_team"] = json!(true);
+        let warnings = vec![
+            "This key goes on working when its maker leaves the team. Delete it if somebody who \
+             left may know it."
+                .to_owned(),
+        ];
+        Ok(Change { after, warnings, ..Default::default() })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(KeyRef, Undo)> {
+        if self.expires_at.is_some_and(|end| end <= cx.clock.now_ms()) {
+            return Err(Error::invalid("expires_at", "The key would already be expired."));
+        }
+        api_keys::Entity::insert(api_keys::ActiveModel {
+            id: Set(self.id.clone()),
+            team_id: Set(self.team_id.clone()),
+            user_id: Set(None),
+            name: Set(clean_name(&self.name)?),
+            token_hash: Set(self.token_hash.clone()),
+            permissions: Set(Json(json!(clean_permissions(&self.permissions)?))),
+            project_id: Set(self.project_id.clone()),
+            expires_at: Set(self.expires_at),
+            for_ai: Set(self.for_ai),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        let undo = Undo::Run {
+            action: DeleteApiKey::NAME,
+            args: json!({ "id": self.id }),
+            expects: describe_row(&find(tx, &self.id).await?),
+        };
         Ok((KeyRef { id: self.id.clone() }, undo))
     }
 }
@@ -150,7 +240,7 @@ impl Action for EditApiKey {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         let key = find(tx, &self.id).await?;
-        Ok(own(&key.team_id, &key.user_id, key.project_id.as_deref()))
+        Ok(own(&key.team_id, person_of(&key)?, key.project_id.as_deref()))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -158,7 +248,7 @@ impl Action for EditApiKey {
         if self.permissions.is_some() {
             let permissions = self.permissions_after(&key)?;
             let project = key.project_id.as_deref();
-            check_power(tx, &key.team_id, &key.user_id, project, &permissions).await?;
+            check_power(tx, &key.team_id, person_of(&key)?, project, &permissions).await?;
         }
         Ok(Change { before: describe_row(&key), after: self.after(&key)?, warnings: Vec::new() })
     }
@@ -255,7 +345,7 @@ impl Action for DeleteOwnApiKey {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         let key = find(tx, &self.id).await?;
-        Ok(own(&key.team_id, &key.user_id, key.project_id.as_deref()))
+        Ok(own(&key.team_id, person_of(&key)?, key.project_id.as_deref()))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -304,20 +394,30 @@ fn own(team_id: &str, user_id: &str, project_id: Option<&str>) -> Target {
     }
 }
 
+fn person_of(key: &api_keys::Model) -> Result<&str> {
+    key.user_id.as_deref().ok_or_else(|| {
+        Error::conflict("This key belongs to the team and stays as it is. Make a new one instead.")
+    })
+}
+
 async fn find(tx: &WriteTx, id: &str) -> Result<api_keys::Model> {
     let key = api_keys::Entity::find_by_id(id).one(&**tx).await?;
     key.ok_or_else(|| Error::not_found("API key"))
 }
 
 fn describe_row(key: &api_keys::Model) -> Value {
-    describe(
+    let mut shown = describe(
         &key.id,
         &key.name,
         &key.permissions.0,
         key.project_id.as_deref(),
         key.expires_at,
         key.for_ai,
-    )
+    );
+    if key.user_id.is_none() {
+        shown["of_team"] = json!(true);
+    }
+    shown
 }
 
 fn describe(
@@ -369,6 +469,15 @@ fn clean_permissions(permissions: &[String]) -> Result<Vec<String>> {
     Ok(permissions)
 }
 
+async fn check_project(tx: &WriteTx, team_id: &str, project_id: &str) -> Result<()> {
+    let project = projects::Entity::find_by_id(project_id)
+        .filter(projects::Column::TeamId.eq(team_id))
+        .filter(projects::Column::DeletedAt.is_null())
+        .one(&**tx)
+        .await?;
+    if project.is_some() { Ok(()) } else { Err(Error::not_found("project")) }
+}
+
 /// Refuses to give a key what its person may not do. `Access` would not let the key do it anyway,
 /// but later the person could get a better role, and the key would silently get stronger.
 async fn check_power(
@@ -392,14 +501,7 @@ async fn check_power(
     };
     let mut places = vec![whole.clone()];
     if let Some(project_id) = project_id {
-        let project = projects::Entity::find_by_id(project_id)
-            .filter(projects::Column::TeamId.eq(team_id))
-            .filter(projects::Column::DeletedAt.is_null())
-            .one(&**tx)
-            .await?;
-        if project.is_none() {
-            return Err(Error::not_found("project"));
-        }
+        check_project(tx, team_id, project_id).await?;
         // Whoever has a role in one environment only may make a key for its project. The key still
         // reaches only that environment.
         let environments = members::Entity::find()

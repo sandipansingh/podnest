@@ -11,10 +11,11 @@ import { Choices } from '../../ui/Tabs'
 import { Steps, Window } from '../../ui/Window'
 import type { Team } from '../connections/data'
 import { formOf } from '../projects/settings'
-import { useCheck, useRefreshServers, useServer } from './data'
+import { useCheck, useRefreshServers, useServer, useServers } from './data'
 import { State } from './parts'
-import { commandFor, newServerOf } from './server'
+import { commandFor, newServerOf, waysTo } from './server'
 import Servers from './Servers'
+import { Through } from './Through'
 
 const EVERY_TEAM = 'every'
 /** A window focuses what it finds first when it opens, unless a field asks for it. */
@@ -103,14 +104,16 @@ function Form({ ownKey, teams, close, done }: WaysProps & { ownKey: boolean }) {
     },
   })
   const { error } = create
+  const servers = useServers()
+  const [team, setTeam] = useState(teams[0]?.id ?? EVERY_TEAM)
+  const team_id = team === EVERY_TEAM ? null : team
   return (
     <form
       className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault()
         const form = formOf(event.currentTarget)
-        const team = form.team_id === EVERY_TEAM ? null : (form.team_id ?? null)
-        create.mutate({ body: newServerOf(form, team) })
+        create.mutate({ body: newServerOf(form, team_id) })
       }}
     >
       <p className="text-muted">
@@ -158,23 +161,35 @@ function Form({ ownKey, teams, close, done }: WaysProps & { ownKey: boolean }) {
       <Select
         label="Who can use it"
         name="team_id"
+        value={team}
+        onChange={(event) => setTeam(event.target.value)}
         hint="Only an owner of the first team can add a server for every team."
         error={error}
       >
-        {teams.map((team) => (
-          <option key={team.id} value={team.id}>
-            {team.name}
+        {teams.map(({ id, name }) => (
+          <option key={id} value={id}>
+            {name}
           </option>
         ))}
         <option value={EVERY_TEAM}>Every team</option>
       </Select>
+      <Through key={team} ways={waysTo(servers.data ?? [], team_id)} error={error} />
       <Problem
         error={error}
-        fields={['name', 'host', 'username', 'port', 'team_id', ...(ownKey ? ['private_key'] : [])]}
+        fields={[
+          'name',
+          'host',
+          'username',
+          'port',
+          'team_id',
+          'via_id',
+          ...(ownKey ? ['private_key'] : []),
+        ]}
       />
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-4 border-t border-line pt-4">
         <p className="min-w-0 flex-1 basis-64 text-[13px] text-muted">
-          Works with Ubuntu 22.04 and 24.04, Debian 12, or any Linux that has Docker 28 or newer.
+          Works with Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, or any Linux that has Docker
+          28 or newer.
         </p>
         <Button look="plain" onClick={close}>
           Cancel

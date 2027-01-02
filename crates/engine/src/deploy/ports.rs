@@ -12,7 +12,7 @@ use podnest_actions::areas::{
     ports::{self, AppPort, PortProtocol, save_problem},
     services::Found,
 };
-use podnest_core::{ContainerSpec, Error, Port, Result};
+use podnest_core::{ContainerSpec, Error, Port, Result, before_port};
 use podnest_db::{
     entities::{deploys, jobs},
     kinds::JobState,
@@ -35,7 +35,10 @@ const PORTS: &str = "dev.podnest.ports";
 fn label(ports: &[AppPort]) -> String {
     let one = |port: &AppPort| {
         let end = if port.protocol == PortProtocol::Udp { "/udp" } else { "" };
-        let start = if port.local_only { "127.0.0.1:" } else { "" };
+        let start = match port.address {
+            _ if port.local_only => "127.0.0.1:".to_owned(),
+            address => address.map(before_port).unwrap_or_default(),
+        };
         format!("{start}{}:{}{end}", port.server, port.container)
     };
     ports.iter().map(one).collect::<Vec<_>>().join(",")
@@ -62,6 +65,7 @@ fn set(spec: &mut ContainerSpec, ports: &[AppPort]) {
         server: port.server,
         udp: port.protocol == PortProtocol::Udp,
         local_only: port.local_only,
+        address: port.address,
     };
     spec.ports = ports.iter().map(port).collect();
     spec.labels.insert(PORTS.to_owned(), label(ports));
@@ -130,32 +134,17 @@ async fn is_wrong(
 }
 
 /// Gives the live version its ports, or takes away those it should not have any more. Returns why it
-/// runs without them. The caller may hold `compose::lock` of the app already.
+/// runs without them. The caller holds `compose::lock` of the app.
 pub(super) async fn follow(
     engine: &Engine,
     host: &dyn Host,
     found: &Found,
     row: &deploys::Model,
-    held: Option<&OwnedMutexGuard<()>>,
+    held: &OwnedMutexGuard<()>,
 ) -> Result<Option<String>> {
     if !is_wrong(engine, host, found, row).await? {
         return Ok(None);
     }
-    let own;
-    let held = match held {
-        Some(held) => held,
-        None => {
-            own = compose::lock_soon(&found.service.id).await?;
-            // Whoever had it may have started, stopped or moved the app.
-            let now = Found::find_active(engine.cx.db.read(), &found.service.id).await?.service;
-            if now.server_id != found.service.server_id
-                || !is_wrong(engine, host, found, row).await?
-            {
-                return Ok(None);
-            }
-            &own
-        }
-    };
     // A restore holds the lock only in parts, so the files may be half. The repair does this later.
     if is_restoring(engine.cx.db.read(), &found.service.id).await? {
         return Ok(None);
@@ -198,7 +187,7 @@ pub(crate) async fn repair(
     if is_going_back(db, id).await? {
         return Ok(());
     }
-    follow(engine, host, found, row, Some(&held)).await.map(drop)
+    follow(engine, host, found, row, &held).await.map(drop)
 }
 
 /// Only Docker can tell, so this opens the ports for a moment with a container that does nothing.

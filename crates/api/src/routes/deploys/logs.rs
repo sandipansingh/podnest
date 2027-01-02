@@ -11,10 +11,7 @@ use std::{
 use axum::{
     extract::{Path, State},
     http::request::Parts,
-    response::{
-        Sse,
-        sse::{Event, KeepAlive},
-    },
+    response::{Sse, sse::Event},
 };
 use futures_util::{Stream, stream};
 use podnest_actions::areas::{
@@ -28,7 +25,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
 
-use crate::{ApiError, AppState, Caller};
+use crate::{ApiError, AppState, Caller, answer};
 
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 /// Someone who may not read the log any more must not go on reading it.
@@ -76,7 +73,7 @@ pub async fn logs(
             }
         }
     });
-    Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+    Ok(answer::live(events))
 }
 
 enum Read {

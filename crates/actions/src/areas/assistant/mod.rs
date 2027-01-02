@@ -44,6 +44,9 @@ pub struct Account {
     /// The team's connection with the key. The address stays the one that was approved here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
+    /// More headers of that connection, each a name and a value. They are never saved here.
+    #[serde(skip)]
+    pub headers: Vec<(String, Secret)>,
 }
 
 /// The team's assistant with its key, if it is on.
@@ -80,6 +83,7 @@ pub async fn through(
         model: model.to_owned(),
         key: chat.key.unwrap_or_else(|| Secret::from("")),
         connection_id: Some(row.id),
+        headers: chat.headers,
     };
     account.checked(first_team)
 }
@@ -299,7 +303,8 @@ impl Account {
             return wrong("This address is too long.");
         }
         let connection_id = self.connection_id.clone();
-        Ok(Self { url, model: model.to_owned(), key: key.into(), connection_id })
+        let headers = self.headers.clone();
+        Ok(Self { url, model: model.to_owned(), key: key.into(), connection_id, headers })
     }
 }
 
@@ -338,7 +343,7 @@ impl Action for AskAssistant {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(format!("key_assistant_{}_{}", self.team_id, self.user_id)),
             team_id: Set(self.team_id.clone()),
-            user_id: Set(self.user_id.clone()),
+            user_id: Set(Some(self.user_id.clone())),
             name: Set("Assistant".to_owned()),
             token_hash: Set(self.token_hash.clone()),
             // Never more than the person may do, see `Access`.

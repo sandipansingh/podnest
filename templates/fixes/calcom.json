@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "calcom": {
+        "mem_limit": "2g"
+      }
+    }
+  }
+}

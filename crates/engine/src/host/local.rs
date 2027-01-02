@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    net::IpAddr,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -31,7 +32,7 @@ use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{
     Config, ContainerCommand, ContainerSpec, Error, Extras, HealthTest, LogLine, OrInternal, Port,
-    Result, Stream, VolumePart,
+    Result, Stream, VolumePart, before_port,
 };
 use podnest_integrations::registries::Login;
 use tokio::sync::OnceCell;
@@ -40,10 +41,10 @@ use tokio_util::io::{ReaderStream, StreamReader};
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
     Files, Folders, Health, Host, MANAGED, ServerUsage, SpaceOf, SpaceUsed, Task, apart, beside,
-    check::{check, check_labels, check_name},
+    check::{LOW_PORTS, check, check_labels, check_name},
     exec::Running,
-    logs::Lines,
-    on_server, registry, space,
+    logs::{Lines, to_ms},
+    on_server, owner, registry, space,
     usage::{of_container, of_server},
 };
 use crate::{
@@ -62,8 +63,6 @@ pub(crate) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
-/// A registry that sends very slowly must not block a server's deploys.
-const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 /// Docker answers only after it has read a whole image.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Stops an app that starts processes without end. Real apps stay far below.
@@ -168,6 +167,7 @@ impl LocalHost {
             attach_stdout: Some(true),
             attach_stderr: Some(true),
             cmd: Some(command.args.clone()),
+            user: command.user.clone(),
             env: Some(command.env.iter().map(|(k, v)| format!("{k}={}", v.expose())).collect()),
             ..Default::default()
         };
@@ -256,6 +256,15 @@ impl LocalHost {
         )))
     }
 
+    /// Gives the files of volumes to the owners that the container asks for.
+    async fn give_volumes(&self, spec: &ContainerSpec) -> Result<()> {
+        if spec.extras.owners.0.is_empty() {
+            return Ok(());
+        }
+        self.pull_image(beside::IMAGE).await?;
+        owner::give_all(self.docker().await?, &spec.extras.owners.0).await
+    }
+
     /// `true` if the network exists as asked.
     async fn has_network(&self, name: &str, subnet: &str) -> Result<bool> {
         let docker = self.docker().await?;
@@ -306,7 +315,7 @@ impl Host for LocalHost {
         let docker = self.docker().await?;
         let network = network_name(&spec.environment_id);
         // Docker's own message would only come after the container is made.
-        if !spec.offline {
+        if !spec.offline && spec.host_network.is_none() {
             docker
                 .inspect_network(&network, None::<InspectNetworkOptions>)
                 .await
@@ -320,6 +329,9 @@ impl Host for LocalHost {
         let mut all_labels = check_labels(&spec.labels, &image_labels)?;
         // Podnest's own labels win, so that nobody can hide a container from it.
         all_labels.extend(labels(&spec.environment_id));
+        // Also never one that somebody wrote into a Compose file.
+        all_labels.remove(super::HOST_NETWORK);
+        all_labels.extend(spec.host_network.clone().map(|id| (super::HOST_NETWORK.to_owned(), id)));
         let named = spec.mounts.iter().map(|mount| &mount.source);
         let named = named.filter(|source| !source.starts_with('/'));
         for volume in named.chain(spec.extras.parts.iter().map(|part| &part.volume)) {
@@ -334,6 +346,13 @@ impl Host for LocalHost {
             .create_container(Some(options), body(spec, network, all_labels, runtime))
             .await
             .map_err(|error| explain(error, "image"))?;
+        // Docker has copied the files of the image into an empty volume by now.
+        if let Err(error) = self.give_volumes(spec).await {
+            if let Err(error) = self.remove(&created.id).await {
+                tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
+            }
+            return Err(error);
+        }
         if let Err(error) = docker.start_container(&created.id, None).await {
             // Otherwise its name would be taken at the next try.
             if let Err(error) = self.remove(&created.id).await {
@@ -344,6 +363,11 @@ impl Host for LocalHost {
                 return Err(Error::conflict(format!(
                     "The server's port {} is already in use. Please choose another one.",
                     port.server
+                )));
+            }
+            if let Some(address) = missing_address(&reason, &spec.ports) {
+                return Err(Error::conflict(format!(
+                    "The server does not have the address {address} now. Is the VPN on?"
                 )));
             }
             return Err(match status(&error) {
@@ -469,7 +493,13 @@ impl Host for LocalHost {
     async fn run_beside(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
         let (id, name) = self.find_id(id).await?;
         self.pull_image(beside::IMAGE).await?;
-        beside::run(self.docker().await?, &id, &name, command).await
+        beside::run(self.docker().await?, beside::IMAGE, &id, &name, command).await
+    }
+
+    async fn run_beside_with_https(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        let (id, name) = self.find_id(id).await?;
+        self.pull_image(beside::WITH_HTTPS).await?;
+        beside::run(self.docker().await?, beside::WITH_HTTPS, &id, &name, command).await
     }
 
     async fn run_apart(&self, wanted: &Apart) -> Result<ExecOutput> {
@@ -708,6 +738,13 @@ impl Host for LocalHost {
         }
     }
 
+    async fn name_image(&self, image: &str, name: &str) -> Result<()> {
+        let (repo, tag) = name.rsplit_once(':').context("the second name has no tag")?;
+        let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
+        let named = self.docker().await?.tag_image(image, Some(options)).await;
+        named.map_err(|error| explain(error, "image"))
+    }
+
     async fn remove_image(&self, image: &str) -> Result<()> {
         match self.docker().await?.remove_image(image, None::<RemoveImageOptions>, None).await {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "image")),
@@ -716,9 +753,7 @@ impl Host for LocalHost {
     }
 
     async fn platform(&self) -> Result<Option<String>> {
-        let docker = self.docker().await?.version().await;
-        let docker = docker.map_err(|error| explain(error, "server"))?;
-        Ok(docker.os.zip(docker.arch).map(|(os, arch)| format!("{os}/{arch}")))
+        platform_of(self.docker().await?).await
     }
 
     async fn gpus(&self) -> Result<ServerGpus> {
@@ -727,19 +762,17 @@ impl Host for LocalHost {
     }
 
     async fn disk(&self) -> Result<DiskSpace> {
+        let images = self.image_disk().await?;
+        let Some(data_dir) = self.data_dir.ancestors().find(|dir| dir.exists()) else {
+            return Ok(images);
+        };
+        let data = space_of(data_dir)?;
+        Ok(if data.free_bytes < images.free_bytes { data } else { images })
+    }
+
+    async fn image_disk(&self) -> Result<DiskSpace> {
         let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
-        // Inside a container, only the data folder is a folder of the server itself.
-        let docker_dir = info.docker_root_dir.map(PathBuf::from).filter(|dir| dir.exists());
-        let data_dir = self.data_dir.ancestors().find(|dir| dir.exists()).map(PathBuf::from);
-        let disks = docker_dir.into_iter().chain(data_dir).map(|dir| {
-            let disk = rustix::fs::statvfs(&dir).internal()?;
-            Ok(DiskSpace {
-                total_bytes: disk.f_blocks * disk.f_frsize,
-                free_bytes: disk.f_bavail * disk.f_frsize,
-            })
-        });
-        let disks = disks.collect::<Result<Vec<_>>>()?;
-        Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
+        space_of(seen(info.docker_root_dir.as_deref().map(Path::new)))
     }
 
     async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
@@ -829,12 +862,17 @@ fn body(
         .iter()
         .filter(|(name, _)| others(name))
         .map(|(name, value)| format!("{name}={}", value.expose()));
-    let ports = spec.ports.iter().map(|port| {
-        let host_ip = port.local_only.then(|| "127.0.0.1".to_owned());
+    let mut ports: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
+    for port in &spec.ports {
+        let host_ip = match port.address {
+            _ if port.local_only => Some("127.0.0.1".to_owned()),
+            address => address.map(|address| address.to_string()),
+        };
         let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip };
         let protocol = if port.udp { "udp" } else { "tcp" };
-        (format!("{}/{protocol}", port.container), Some(vec![binding]))
-    });
+        let of_container = ports.entry(format!("{}/{protocol}", port.container)).or_default();
+        of_container.get_or_insert_default().push(binding);
+    }
     let extras = &spec.extras;
     let links = extras.links.iter().map(|(container, name)| format!("{container}:{name}"));
     let endpoint = EndpointSettings {
@@ -844,6 +882,9 @@ fn body(
     };
     let mut drop_rights: Vec<String> = RIGHTS_NO_APP_HAS.map(str::to_owned).into();
     drop_rights.extend(extras.drop_rights.iter().cloned());
+    if spec.host_network.is_some() {
+        drop_rights.push(LOW_PORTS.to_owned());
+    }
     let mounts = spec.mounts.iter().map(to_mount).chain(extras.parts.iter().map(to_part));
     let restart = match extras.only_after_failure {
         true => RestartPolicyNameEnum::ON_FAILURE,
@@ -864,14 +905,18 @@ fn body(
         open_stdin: Some(extras.stdin),
         stop_signal: extras.stop_signal.clone(),
         stop_timeout: extras.stop_seconds.map(Into::into),
-        exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
+        exposed_ports: Some(ports.keys().cloned().collect()),
         host_config: Some(HostConfig {
-            network_mode: Some(if spec.offline { "none".to_owned() } else { network.clone() }),
+            network_mode: Some(match (spec.offline, spec.host_network.is_some()) {
+                (true, _) => "none".to_owned(),
+                (_, true) => "host".to_owned(),
+                _ => network.clone(),
+            }),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
             mounts: Some(mounts.collect()),
-            port_bindings: Some(ports.clone().collect()),
+            port_bindings: Some(ports.clone()),
             privileged: Some(false),
             security_opt: Some(vec!["no-new-privileges".into()]),
             cap_drop: Some(drop_rights),
@@ -897,8 +942,8 @@ fn body(
             }),
             ..Default::default()
         }),
-        networking_config: (!spec.offline).then(|| NetworkingConfig {
-            endpoints_config: Some(HashMap::from([(network, endpoint)])),
+        networking_config: (!spec.offline && spec.host_network.is_none()).then(|| {
+            NetworkingConfig { endpoints_config: Some(HashMap::from([(network, endpoint)])) }
         }),
         ..Default::default()
     }
@@ -969,10 +1014,12 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
     let running = state.running == Some(true) && state.restarting != Some(true);
     // Docker writes the year 1 for "never".
     let started = state.started_at.as_ref().is_some_and(|time| !time.starts_with("0001-"));
-    let labels = found.config.and_then(|config| config.labels).unwrap_or_default();
+    let config = found.config.unwrap_or_default();
+    let labels = config.labels.unwrap_or_default();
     ContainerState {
         id: found.id.unwrap_or_default(),
         name: found.name.unwrap_or_default().trim_start_matches('/').to_owned(),
+        made_ms: found.created.as_deref().and_then(to_ms).unwrap_or_default(),
         running,
         restarting: state.restarting == Some(true),
         exit_code: state.exit_code.filter(|_| started && !running),
@@ -987,6 +1034,7 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
             },
         ),
         labels: labels.into_iter().collect::<BTreeMap<_, _>>(),
+        stop_seconds: config.stop_timeout.and_then(|seconds| seconds.try_into().ok()),
     }
 }
 
@@ -1004,6 +1052,13 @@ fn message(error: &DockerError) -> String {
     }
 }
 
+/// The address that Docker could not use, because no network card has it.
+fn missing_address(reason: &str, ports: &[Port]) -> Option<IpAddr> {
+    let missing = reason.contains("cannot assign requested address");
+    let mut all = ports.iter().filter_map(|port| port.address);
+    all.find(|address| missing && reason.contains(&before_port(*address)))
+}
+
 /// The port that Docker could not open because something else has it.
 fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
     if !["already allocated", "already in use"].iter().any(|taken| reason.contains(taken)) {
@@ -1014,9 +1069,13 @@ fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
         let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
         rest[..end].parse().ok()
     };
-    let addresses = ["0.0.0.0:", "[::]:", ":::", "127.0.0.1:"].into_iter();
-    let named: Vec<u16> =
-        addresses.flat_map(|any| reason.split(any).skip(1)).filter_map(start).collect();
+    let own = ports.iter().filter_map(|port| port.address).map(before_port);
+    let addresses = ["0.0.0.0:", "[::]:", ":::", "127.0.0.1:"].map(str::to_owned);
+    let named: Vec<u16> = addresses
+        .into_iter()
+        .chain(own)
+        .flat_map(|any| reason.split(&any).skip(1).filter_map(start).collect::<Vec<_>>())
+        .collect();
     ports.iter().find(|port| named.contains(&port.server))
 }
 
@@ -1032,6 +1091,20 @@ fn explain(error: DockerError, what: &str) -> Error {
         Some(400) => Error::invalid(what, message(&error)),
         _ => Error::Internal(anyhow::Error::new(error).context("Docker")),
     }
+}
+
+/// Docker's folder if it can be seen. It is hidden inside a container, but what the container itself
+/// writes lies there, so its own root tells how full that disk is.
+fn seen(docker_dir: Option<&Path>) -> &Path {
+    docker_dir.filter(|dir| dir.exists()).unwrap_or(Path::new("/"))
+}
+
+fn space_of(dir: &Path) -> Result<DiskSpace> {
+    let disk = rustix::fs::statvfs(dir).internal()?;
+    Ok(DiskSpace {
+        total_bytes: disk.f_blocks * disk.f_frsize,
+        free_bytes: disk.f_bavail * disk.f_frsize,
+    })
 }
 
 /// The images of apps have names that only Podnest may use. Otherwise a team could start the app of
@@ -1064,6 +1137,11 @@ async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
     }
 }
 
+async fn platform_of(docker: &Docker) -> Result<Option<String>> {
+    let version = docker.version().await.map_err(|error| explain(error, "server"))?;
+    Ok(version.os.zip(version.arch).map(|(os, arch)| format!("{os}/{arch}")))
+}
+
 /// Downloads an image, even if there is one with this name already.
 async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
     let has_login = login.is_some();
@@ -1092,7 +1170,7 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
             }
         }
     };
-    let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
+    let Ok(result) = tokio::time::timeout(registry::LONGEST_DOWNLOAD, progress).await else {
         return Err(refused(image, "could not be downloaded within 30 minutes."));
     };
     let Err(error) = result else { return Ok(()) };
@@ -1103,6 +1181,10 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
     if registry::is_limit(&reason) {
         tracing::warn!("{image} could not be downloaded: {reason}");
         return Err(registry::limited(image, has_login));
+    }
+    if registry::is_for_others(&reason) {
+        let platform = platform_of(docker).await.unwrap_or_default();
+        return Err(registry::for_others(image, platform.as_deref()));
     }
     // Docker 28 says the last one when a private registry of one's own gets no login.
     let unknown = ["not found", "pull access denied", "no basic auth credentials"]
@@ -1124,6 +1206,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_hidden_folder_of_docker_is_measured_from_inside() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(seen(Some(folder.path())), folder.path());
+        assert_eq!(seen(Some(&folder.path().join("hidden"))), Path::new("/"));
+        assert_eq!(seen(None), Path::new("/"));
+    }
+
+    #[test]
     fn a_taken_port_is_found_in_what_docker_says() {
         let ports =
             [80, 8080, 5432].map(|server| Port { container: 80, server, ..Port::default() });
@@ -1140,6 +1230,19 @@ mod tests {
         ] {
             let found = taken_port(reason, &ports).map(|port| port.server);
             assert_eq!(found, Some(5432), "{reason}");
+        }
+        for address in ["100.64.0.7", "fd7a::7"] {
+            let address: IpAddr = address.parse().unwrap();
+            let ports = [Port { server: 5432, address: Some(address), ..Port::default() }];
+            let said = |why: &str| {
+                format!("failed to bind host port {}5432/tcp: {why}", before_port(address))
+            };
+            let taken = said("address already in use");
+            assert_eq!(taken_port(&taken, &ports), Some(&ports[0]));
+            assert_eq!(missing_address(&taken, &ports), None);
+            let missing = said("cannot assign requested address");
+            assert_eq!(taken_port(&missing, &ports), None);
+            assert_eq!(missing_address(&missing, &ports), Some(address));
         }
         for reason in [
             "Bind for 0.0.0.0:15432 failed: port is already allocated",
@@ -1158,6 +1261,14 @@ mod tests {
         for other in [None, Some("runc"), Some("runsc")] {
             assert_eq!(runtime(other), None);
         }
+    }
+
+    #[test]
+    fn docker_gets_the_whole_time_to_stop() {
+        let mut spec = ContainerSpec::default();
+        spec.extras.stop_seconds = Some(600);
+        let body = body(&spec, String::new(), HashMap::new(), None);
+        assert_eq!(body.stop_timeout, Some(600));
     }
 
     #[test]

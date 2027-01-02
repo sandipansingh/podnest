@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2.13.0",
-  "checked_at": "2026-12-30T23:33:27.765Z",
-  "seconds": 73
+  "checked_at": "2027-01-01T08:22:13.207Z",
+  "seconds": 81,
+  "memory_mb": {
+    "cypht": 54,
+    "cypht-db": 82,
+    "cypht-redis": 5
+  }
 }

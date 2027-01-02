@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "0.3.0",
-  "checked_at": "2026-12-30T23:08:37.127Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T06:44:43.060Z",
+  "seconds": 46,
+  "memory_mb": {
+    "buzz": 12,
+    "minio": 98,
+    "minio-init": 0,
+    "postgres": 65,
+    "redis": 5
+  }
 }

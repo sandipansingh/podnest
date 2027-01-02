@@ -152,6 +152,10 @@ impl Machine {
         args.extend(options.iter().flat_map(|option| ["-o", option]));
         // The first one counts.
         args.extend(["-o", "PermitRootLogin=prohibit-password"]);
+        // Tests show it wrong keys on purpose, and it would soon refuse every connection.
+        args.extend(["-o", "PerSourcePenalties=no"]);
+        // As older versions do without being told.
+        args.extend(["-o", "AuthorizedKeysFile=.ssh/authorized_keys .ssh/authorized_keys2"]);
         docker(&args);
         machine.wait().await;
         machine
@@ -226,6 +230,7 @@ impl Machine {
             user: user.into(),
             private_key: Secret::from(docker(&["exec", &self.name, "cat", "/client"]) + "\n"),
             host_key: first_contact(&self.host, self.port).await.unwrap(),
+            via: None,
         }
     }
 

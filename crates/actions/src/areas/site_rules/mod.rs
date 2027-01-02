@@ -9,7 +9,7 @@ pub mod certificates;
 mod check;
 mod redirects;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::Context;
 use async_trait::async_trait;
@@ -32,7 +32,12 @@ pub use redirects::Redirect;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{domains::check_headers, gate::APPLY, services::Found},
+    areas::{
+        domains::{ACTIVE, check_headers, star_covers},
+        gate::APPLY,
+        services::Found,
+        visitor_access::{self, Shared},
+    },
     register_action,
 };
 
@@ -74,6 +79,9 @@ pub struct Rules {
     /// Search engines may list the free addresses. They may always list a domain of a person.
     pub searchable: bool,
     pub login: Option<Login>,
+    /// A pattern for addresses that everybody may open, whatever `allow_ips` and `block_ips` say.
+    /// Only the dashboard has one, see `dashboard_addresses`.
+    pub open_paths: Option<String>,
 }
 
 impl Rules {
@@ -100,6 +108,16 @@ impl Login {
         // Caddy knows it too. A higher cost would also be paid for every wrong try.
         let hash = bcrypt::hash(password.expose(), 10).internal()?;
         Ok(Self { username, hash: hash.into() })
+    }
+
+    /// For one that was made elsewhere, such as in the request of an API.
+    pub(super) fn check(&self) -> Result<()> {
+        check::username(&self.username)?;
+        check::hash(&self.hash)
+    }
+
+    pub(super) fn shown(&self) -> ShownLogin {
+        ShownLogin { username: self.username.clone(), version: self.version() }
     }
 
     /// Changes with the password and tells nothing about it, because the hash has a random part.
@@ -189,8 +207,14 @@ impl Shown {
             bots,
             searchable,
             login,
+            open_paths: None,
         }
     }
+}
+
+/// Addresses and ranges as people type them, each in one way only and without repeats.
+pub(super) fn clean_addresses(field: &str, texts: &[String]) -> Result<Vec<String>> {
+    check::addresses(field, texts)
 }
 
 fn short(text: &str) -> String {
@@ -234,8 +258,47 @@ fn whole(cx: &Cx, service_id: &str, row: &settings::Model) -> Result<Rules> {
     Ok(shown.with(login))
 }
 
-/// The rules of all services that have any, by the ID of the service. `engine` asks this when it
-/// builds the routes.
+/// The name that visitors need with a password, which can be that of the environment or project.
+pub async fn login_of(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<ShownLogin>> {
+    if let Some(own) = read(db, service_id).await?.login {
+        return Ok(Some(own));
+    }
+    Ok(match visitor_access::of_service(db, service_id).await? {
+        Some((_, Shared::Password { login })) => Some(login),
+        _ => None,
+    })
+}
+
+/// The services whose visitors need a password, like `login_of`.
+pub async fn with_password(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
+    let rows = rows.all(db).await?;
+    let own = rows.iter().filter(|row| shown(row).login.is_some());
+    let own = own.filter_map(|row| Some(row.key.strip_prefix(KEY)?.to_owned()));
+    let shared = visitor_access::All::load(db, None).await?;
+    Ok(own.chain(shared.with_password().map(|(id, _)| id.clone())).collect())
+}
+
+/// Gives a service a password of its own, unless it has one.
+pub(super) async fn give_login(
+    cx: &Cx,
+    tx: &WriteTx,
+    service_id: &str,
+    login: Login,
+) -> Result<()> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(key(service_id)));
+    let rules = match row.one(&**tx).await? {
+        None => Rules::default(),
+        Some(row) => whole(cx, service_id, &row)?,
+    };
+    if rules.login.is_some() {
+        return Ok(());
+    }
+    save(cx, tx, service_id, Rules { login: Some(login), ..rules }).await
+}
+
+/// The rules of all services that have any, by the ID of the service, with the passwords of their
+/// environments and projects. `engine` asks this when it builds the routes.
 pub async fn all(cx: &Cx) -> Result<HashMap<String, Rules>> {
     let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
     let rows = rows.all(cx.db.read()).await?;
@@ -248,7 +311,22 @@ pub async fn all(cx: &Cx) -> Result<HashMap<String, Rules>> {
         });
         Some((id.to_owned(), rules))
     };
-    Ok(rows.iter().filter_map(read).collect())
+    let mut all: HashMap<String, Rules> = rows.iter().filter_map(read).collect();
+    let shared = visitor_access::All::load(cx.db.read(), None).await?;
+    for (id, scope) in shared.with_password() {
+        let rules = all.entry(id.clone()).or_default();
+        if rules.login.is_some() {
+            continue;
+        }
+        match shared.login(cx, scope) {
+            Ok(login) => rules.login = Some(login),
+            Err(error) => {
+                tracing::error!("the shared password for {id} cannot be read: {error}");
+                *rules = Rules::closed();
+            }
+        }
+    }
+    Ok(all)
 }
 
 /// For every action that makes a copy of a service, or brings one up to date. Without it, everyone
@@ -314,9 +392,9 @@ fn show(rules: Rules) -> Shown {
         bots,
         searchable,
         login,
+        open_paths: _,
     } = rules;
-    let login =
-        login.map(|login| ShownLogin { version: login.version(), username: login.username });
+    let login = login.map(|login| login.shown());
     Shown {
         maintenance,
         pages,
@@ -393,8 +471,7 @@ impl ChangeSiteRules {
             None => Ok(now),
         };
         if let Some(Some(login)) = &self.login {
-            check::username(&login.username)?;
-            check::hash(&login.hash)?;
+            login.check()?;
         }
         Ok(Rules {
             maintenance: self.maintenance.unwrap_or(now.maintenance),
@@ -413,13 +490,60 @@ impl ChangeSiteRules {
             },
             searchable: self.searchable.unwrap_or(now.searchable),
             login: self.login.clone().unwrap_or(now.login),
+            open_paths: None,
         })
     }
 }
 
-async fn hosts(tx: &WriteTx, service_id: &str) -> Result<Vec<String>> {
+/// The names of a service, and those of `redirects` that one of its stars covers.
+async fn hosts(tx: &WriteTx, service_id: &str, redirects: &[Redirect]) -> Result<Vec<String>> {
     let rows = domains::Entity::find().filter(domains::Column::ServiceId.eq(service_id));
-    Ok(rows.all(&**tx).await?.into_iter().map(|domain| domain.host).collect())
+    let mut hosts: Vec<_> = rows.all(&**tx).await?.into_iter().map(|domain| domain.host).collect();
+    for to in redirects.iter().filter_map(Redirect::other_host).collect::<BTreeSet<_>>() {
+        if leads_here(tx, service_id, &hosts, &to).await? && !hosts.contains(&to) {
+            hosts.push(to);
+        }
+    }
+    Ok(hosts)
+}
+
+/// Whether visitors of `to` end up at the service that has `hosts`.
+async fn leads_here(tx: &WriteTx, service_id: &str, hosts: &[String], to: &str) -> Result<bool> {
+    if hosts.iter().any(|host| host == to) {
+        return Ok(true);
+    }
+    if !hosts.iter().any(|host| star_covers(host, to)) {
+        return Ok(false);
+    }
+    let others = domains::Entity::find()
+        .filter(domains::Column::Host.eq(to))
+        .filter(domains::Column::ServiceId.ne(service_id))
+        .filter(domains::Column::Status.eq(ACTIVE));
+    Ok(others.one(&**tx).await?.is_none())
+}
+
+/// Refuses a new domain that a redirect of its own service leads to, if visitors would then go round
+/// for ever. Redirects that have nothing to do with it do not hold it up.
+pub(super) async fn check_domain(tx: &WriteTx, service_id: &str, new: &str) -> Result<()> {
+    let redirects = read(&**tx, service_id).await?.redirects;
+    let (name, mut to_it) = (new.to_owned(), None);
+    for to in redirects.iter().filter_map(Redirect::other_host).collect::<BTreeSet<_>>() {
+        if leads_here(tx, service_id, std::slice::from_ref(&name), &to).await? {
+            to_it = Some(to);
+        }
+    }
+    let Some(to) = to_it else { return Ok(()) };
+    let mut hosts = hosts(tx, service_id, &redirects).await?;
+    hosts.push(to.clone());
+    let Some(first) = redirects::circle(&redirects, &hosts) else { return Ok(()) };
+    Err(Error::invalid(
+        "host",
+        format!(
+            "The redirect from {} leads to {to}, so visitors would go round in a circle. Change or \
+             remove that redirect first.",
+            first.from
+        ),
+    ))
 }
 
 register_action!(ChangeSiteRules);
@@ -442,7 +566,8 @@ impl Action for ChangeSiteRules {
             return Err(Error::conflict("A database has no web address, so it needs no rules."));
         }
         let before = read(&**tx, &service.id).await?;
-        let hosts = hosts(tx, &service.id).await?;
+        let redirects = self.redirects.as_deref().unwrap_or_default();
+        let hosts = hosts(tx, &service.id, redirects).await?;
         let mut after = show(self.over(before.clone().with(None), &hosts)?);
         if self.login.is_none() {
             after.login = before.login.clone();
@@ -452,7 +577,11 @@ impl Action for ChangeSiteRules {
             warnings.push("Visitors see the maintenance page instead of the app.");
         }
         match (&before.login, &after.login) {
-            (Some(_), None) => warnings.push("Visitors get in without a password."),
+            (Some(_), None) => match visitor_access::of_service(&**tx, &service.id).await? {
+                Some((_, Shared::Password { .. })) => warnings
+                    .push("Visitors need the password of its environment or project from then on."),
+                _ => warnings.push("Visitors get in without a password."),
+            },
             (None, Some(_)) => {
                 warnings.push("Visitors need the password, and so do other programs.");
             }
@@ -516,7 +645,9 @@ impl Action for ChangeSiteRules {
                 }
             },
         };
-        let after = self.over(before.clone(), &hosts(tx, &self.service_id).await?)?;
+        let redirects = self.redirects.as_deref().unwrap_or_default();
+        let hosts = hosts(tx, &self.service_id, redirects).await?;
+        let after = self.over(before.clone(), &hosts)?;
         let opposite = Self {
             service_id: self.service_id.clone(),
             maintenance: self.maintenance.map(|_| before.maintenance),

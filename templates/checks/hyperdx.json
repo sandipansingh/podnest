@@ -1,8 +1,12 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "2.38.0",
-  "checked_at": "2026-12-31T09:36:36.261Z",
-  "seconds": 29,
-  "reason": "did not start: dependency failed to start: container pn-hyperdx-mongodb-1 is unhealthy",
-  "log": "mongodb-1     | {\"t\":{\"$date\":\"2026-12-31T09:36:30.711Z\"},\"s\":\"F\",  \"c\":\"CONTROL\",  \"id\":12257600,\"ctx\":\"main\",\"msg\":\"MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information.\"}\nmongodb-1     | {\"t\":{\"$date\":\"2026-12-31T09:36:30.953Z\"},\"s\":\"F\",  \"c\":\"CONTROL\",  \"id\":12257600,\"ctx\":\"main\",\"msg\":\"MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information.\"}\nclickhouse-1  | /entrypoint.sh: create new user 'hyperdx' instead 'default'\nmongodb-1     | {\"t\":{\"$date\":\"2026-12-31T09:36:31.300Z\"},\"s\":\"F\",  \"c\":\"CONTROL\",  \"id\":12257600,\"ctx\":\"main\",\"msg\":\"MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information.\"}\nclickhouse-1  | Processing configuration file '/etc/clickhouse-server/config.xml'.\nclickhouse-1  | Merging configuration file '/etc/clickhouse-server/config.d/docker_related_config.xml'.\nclickhouse-1  | Merging configuration file '/etc/clickhouse-server/config.d/hyperdx.xml'.\nclickhouse-1  | Logging warning to /var/log/clickhouse-server/clickhouse-server.log\nclickhouse-1  | Logging errors to /var/log/clickhouse-server/clickhouse-server.err.log\nmongodb-1     | {\"t\":{\"$date\":\"2026-12-31T09:36:31.828Z\"},\"s\":\"F\",  \"c\":\"CONTROL\",  \"id\":12257600,\"ctx\":\"main\",\"msg\":\"MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information.\"}\nmongodb-1     | {\"t\":{\"$date\":\"2026-12-31T09:36:32.761Z\"},\"s\":\"F\",  \"c\":\"CONTROL\",  \"id\":12257600,\"ctx\":\"main\",\"msg\":\"MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information.\"}\nmongodb-1     | {\"t\":{\"$date\":\"2026-12-31T09:36:34.503Z\"},\"s\":\"F\",  \"c\":\"CONTROL\",  \"id\":12257600,\"ctx\":\"main\",\"msg\":\"MongoDB cannot start: Linux kernel versions 6.19 and newer has a known incompatibility with this version of MongoDB. See https://jira.mongodb.org/browse/SERVER-121912 for more information.\"}\n"
+  "checked_at": "2027-01-01T18:45:04.000Z",
+  "seconds": 73,
+  "memory_mb": {
+    "clickhouse": 188,
+    "hyperdx": 346,
+    "mongodb": 104,
+    "otel-collector": 37
+  }
 }

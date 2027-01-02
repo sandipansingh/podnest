@@ -142,6 +142,7 @@ async fn caddy_learns_where_a_deploy_runs() {
         assert_eq!(status, 204);
         assert_eq!(headers["x-podnest-deploy"], id);
         assert_eq!(headers["x-podnest-port"], "3000");
+        assert_eq!(headers["x-podnest-scheme"], "http");
         assert!(headers["x-podnest-environment"].to_str().unwrap().starts_with("env_"));
 
         let shown = world.web.call(&world.owner, &format!("GET /deploys/{id}"), Value::Null).await;
@@ -162,6 +163,8 @@ async fn capitals_in_the_settings_do_not_matter() {
         let config = Config {
             apps_domain: Some("Apps.Example.com".into()),
             tls_internal: true,
+            certificate_email: None,
+            proxies: Vec::new(),
             ..Config::default()
         };
         let addresses = Addresses::load(db, &config, 0, []).await.unwrap();
@@ -182,6 +185,8 @@ async fn public_addresses_wait_for_the_shared_certificate() {
         let public = Config {
             apps_domain: Some("apps.example.com".into()),
             tls_internal: false,
+            certificate_email: None,
+            proxies: Vec::new(),
             ..Config::default()
         };
         let opens = async |now| {

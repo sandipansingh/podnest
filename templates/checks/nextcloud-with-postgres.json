@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "35.0.3",
-  "checked_at": "2026-12-31T07:47:31.476Z",
-  "seconds": 77
+  "checked_at": "2027-01-01T06:57:09.272Z",
+  "seconds": 81,
+  "memory_mb": {
+    "nextcloud": 157,
+    "nextcloud-db": 32,
+    "redis": 5
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "25.8.7",
-  "checked_at": "2026-12-31T07:26:41.716Z",
-  "seconds": 95
+  "checked_at": "2027-01-01T07:59:04.755Z",
+  "seconds": 93,
+  "memory_mb": {
+    "libreoffice": 98
+  }
 }

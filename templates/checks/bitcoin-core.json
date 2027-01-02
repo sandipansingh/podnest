@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "32",
-  "checked_at": "2026-12-30T23:01:09.024Z",
-  "seconds": 18
+  "checked_at": "2027-01-01T07:17:06.223Z",
+  "seconds": 20,
+  "memory_mb": {
+    "bitcoin-core": 44
+  }
 }

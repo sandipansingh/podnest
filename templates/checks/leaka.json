@@ -1,6 +1,15 @@
 {
   "ok": true,
   "version": "0.1.1",
-  "checked_at": "2026-12-31T07:24:26.895Z",
-  "seconds": 92
+  "checked_at": "2027-01-01T07:28:54.346Z",
+  "seconds": 92,
+  "memory_mb": {
+    "backend": 105,
+    "demo-app": 33,
+    "frontend": 68,
+    "leaka": 6,
+    "postgres": 35,
+    "redis": 5,
+    "worker": 181
+  }
 }

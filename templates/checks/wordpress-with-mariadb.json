@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "7.1.4",
-  "checked_at": "2026-12-30T22:13:12.310Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T07:12:01.863Z",
+  "seconds": 58,
+  "memory_mb": {
+    "mariadb": 117,
+    "wordpress": 53
+  }
 }

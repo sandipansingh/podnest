@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:23:20.389Z",
-  "seconds": 59
+  "checked_at": "2027-01-01T07:19:14.168Z",
+  "seconds": 64,
+  "memory_mb": {
+    "client": 12,
+    "mongo": 116,
+    "server": 195
+  }
 }

@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "3.18.0",
-  "checked_at": "2026-12-31T07:50:58.773Z",
-  "seconds": 96
+  "checked_at": "2027-01-01T18:46:25.000Z",
+  "seconds": 101,
+  "memory_mb": {
+    "api": 524,
+    "mongodb": 283,
+    "novu": 18,
+    "redis": 6,
+    "worker": 411,
+    "ws": 424
+  }
 }

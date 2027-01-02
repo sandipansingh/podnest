@@ -191,6 +191,16 @@ pub struct DatabaseOverview {
     pub state: DatabaseState,
     /// Why the last change failed. After an update that failed, the version from before goes on
     pub problem: Option<String>,
+    /// Set if its data is not in its volume, so it would be lost with its container. Podnest then
+    /// refuses changes to it. Make a backup, and restore it into a new database
+    pub misplaced: Option<MisplacedData>,
+}
+
+/// An image that keeps the data in another folder than the version that is set
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct MisplacedData {
+    /// The main version that the new database needs. Empty if the image does not say it
+    pub version: Option<String>,
 }
 
 impl From<databases::Overview> for DatabaseOverview {
@@ -210,6 +220,7 @@ impl From<databases::Overview> for DatabaseOverview {
             version: found.version,
             state,
             problem: found.problem,
+            misplaced: found.misplaced.map(|found| MisplacedData { version: found.version }),
         }
     }
 }

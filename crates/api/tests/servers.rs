@@ -1,12 +1,20 @@
 mod common;
 
 use common::{Web, request};
-use podnest_actions::{LOCAL_SERVER, testing::Team};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::servers::{Credentials, SaveHostKey},
+    run,
+    testing::Team,
+};
 use podnest_api::guard;
 use podnest_db::{
-    entities::{api_keys, jobs, usage_samples},
+    entities::{api_keys, jobs, servers, usage_samples},
     kinds::{JobKind, JobState},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, sea_query::Expr},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
+    },
     testing::both,
 };
 use serde_json::{Value, json};
@@ -34,11 +42,13 @@ async fn a_server_is_added_changed_deleted_and_brought_back() {
         assert_eq!((&server["fingerprint"], &server["problem"]), (&Value::Null, &Value::Null));
         assert!(!server.to_string().contains("PRIVATE KEY"));
 
-        let edit = json!({ "name": "Paris", "port": 2222, "builds_at_once": 3 });
+        let edit = json!({ "name": "Paris", "port": 2222, "builds_at_once": 3, "build_memory_mb": 3000, "build_minutes": 90 });
         web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
         let server = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
         assert_eq!((&server["name"], &server["port"]), (&json!("Paris"), &json!(2222)));
         assert_eq!(server["builds_at_once"], 3);
+        let edit = json!({ "build_minutes": null });
+        web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
 
         let done = web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
         web.call(&owner, &format!("GET {one}"), Value::Null).await.fails(404, "not_found");
@@ -46,6 +56,8 @@ async fn a_server_is_added_changed_deleted_and_brought_back() {
         web.call(&owner, &undo, Value::Null).await.is(200);
         let back = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
         assert_eq!(back["public_key"], server["public_key"]);
+        assert_eq!((&server["build_memory_mb"], &server["build_minutes"]), (&json!(3000), &json!(90)));
+        assert_eq!((&back["build_memory_mb"], &back["build_minutes"]), (&json!(3000), &Value::Null));
     })
     .await;
 }
@@ -116,6 +128,66 @@ async fn a_new_key_can_be_trusted() {
 }
 
 #[tokio::test]
+async fn another_key_waits_and_its_private_half_is_never_shown() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (owner, member) = (web.session(&team.owner).await, web.session(&team.member).await);
+        let id = add(&web, &owner, Some(&team), "203.0.113.7").await;
+        let (line, read) = (format!("POST /servers/{id}/change-key"), format!("GET /servers/{id}"));
+        let body = json!({ "remove_old": true });
+        web.call(&owner, &line, body.clone()).await.fails(409, "conflict");
+        let tx = web.cx.db.begin_write().await.unwrap();
+        let online = servers::Entity::update_many()
+            .col_expr(servers::Column::Status, Expr::value("online"))
+            .filter(servers::Column::Id.eq(&id));
+        online.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        // Nobody knows the server's own key yet, and without that Podnest never signs in.
+        web.call(&owner, &line, body.clone()).await.fails(409, "conflict");
+        let host_key = Credentials::generate().unwrap().public_key;
+        let save = SaveHostKey { id: id.clone(), host_key };
+        run(&web.cx, &team.owner, save).await.unwrap();
+
+        web.call(&member, &line, body.clone()).await.fails(403, "forbidden");
+        let wrong = json!({ "remove_old": true, "private_key": "nonsense" });
+        web.call(&owner, &line, wrong).await.fails(400, "invalid");
+        let before = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(before["next_public_key"], Value::Null);
+        web.call(&owner, &line, body).await.is(200);
+        let now = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!((&now["public_key"], &now["checking"]), (&before["public_key"], &json!(true)));
+        assert!(now["next_public_key"].as_str().unwrap().starts_with("ssh-ed25519 "));
+        assert!(!now.to_string().contains("PRIVATE KEY"));
+        let local = format!("POST /servers/{LOCAL_SERVER}/change-key");
+        web.call(&owner, &local, json!({ "remove_old": false })).await.fails(409, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_in_a_network_of_its_own_names_the_one_in_between() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let door = add(&web, &owner, None, "203.0.113.7").await;
+        let new = json!({ "name": "Inside", "host": "10.0.0.2", "via_id": door });
+        let done = web.call(&owner, "POST /servers", new).await.is(200);
+        let (read, change) = (
+            format!("GET /servers/{}", done["id"].as_str().unwrap()),
+            format!("PATCH /servers/{}", done["id"].as_str().unwrap()),
+        );
+        let server = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(server["via_id"], json!(door));
+        let wrong = json!({ "via_id": "srv_no" });
+        web.call(&owner, &change, wrong).await.fails(400, "invalid");
+        web.call(&owner, &change, json!({ "via_id": "" })).await.is(200);
+        let server = web.call(&owner, &read, Value::Null).await.is(200);
+        assert_eq!(server["via_id"], Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn usage_is_shown_newest_first_and_only_to_the_servers_team() {
     both(|db| async move {
         let (web, first) = Web::with_team(db).await;
@@ -136,6 +208,8 @@ async fn usage_is_shown_newest_first_and_only_to_the_servers_team() {
                 cpu_total_milli: Set((at == 2).then_some(4000)),
                 memory_total_bytes: Set((at == 2).then_some(50)),
                 disk_total_bytes: Set((at == 2).then_some(60)),
+                swap_bytes: Set((at == 2).then_some(7)),
+                swap_total_bytes: Set((at == 2).then_some(70)),
             };
             let insert = usage_samples::Entity::insert(sample);
             insert.exec_without_returning(web.cx.db.usage()).await.unwrap();
@@ -146,10 +220,16 @@ async fn usage_is_shown_newest_first_and_only_to_the_servers_team() {
             (&page["items"][0]["at"], &page["items"][0]["cpu_milli"]),
             (&json!(2), &json!(200))
         );
-        let totals = ["cpu_total_milli", "memory_total_bytes", "disk_total_bytes"];
+        let totals = [
+            "cpu_total_milli",
+            "memory_total_bytes",
+            "disk_total_bytes",
+            "swap_bytes",
+            "swap_total_bytes",
+        ];
         assert_eq!(
             totals.map(|name| &page["items"][0][name]),
-            [4000, 50, 60].map(Value::from).each_ref()
+            [4000, 50, 60, 7, 70].map(Value::from).each_ref()
         );
         let next = format!("{path}&after={}", page["next"].as_str().unwrap());
         let page = web.call(&owner, &next, Value::Null).await.is(200);
@@ -162,6 +242,82 @@ async fn usage_is_shown_newest_first_and_only_to_the_servers_team() {
         let refused = web.call(&stranger, &path, Value::Null).await;
         assert!([403, 404].contains(&refused.status), "{}", refused.text);
         web.call(&owner, "GET /servers/srv_none/usage", Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_heaviest_apps_of_a_server_come_first() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let other = Team::add(&web.cx, "other").await;
+        let (owner, stranger) = (web.session(&team.owner).await, web.session(&other.owner).await);
+        let second = add(&web, &owner, None, "203.0.113.7").await;
+        let app = async |cookie: &str, team: &Team, name: &str| {
+            let project = web.new_project(cookie, team, name).await;
+            let line = format!("GET /environments?project_id={project}");
+            let environments = web.call(cookie, &line, Value::Null).await.is(200);
+            let environment = &environments["items"][0]["id"];
+            let new = json!({ "environment_id": environment, "kind": "app", "name": name });
+            let made = web.call(cookie, "POST /services", new).await.is(200);
+            made["id"].as_str().unwrap().to_owned()
+        };
+        let light = app(&owner, &team, "Light").await;
+        let heavy = app(&owner, &team, "Heavy").await;
+        let quiet = app(&owner, &team, "Quiet").await;
+        let theirs = app(&stranger, &other, "Theirs").await;
+        // A copy of the light one runs on the second server.
+        let tx = web.cx.db.begin_write().await.unwrap();
+        let server = servers::Entity::find_by_id(&second).one(&*tx).await.unwrap().unwrap();
+        let mut server = server.into_active_model();
+        server.status = Set("online".into());
+        server.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let copy = json!({ "server_ids": [second] });
+        web.call(&owner, &format!("PUT /services/{light}/servers"), copy).await.is(200);
+
+        let now = web.cx.clock.now_ms();
+        let samples = [
+            (&light, 1, 100, 10),
+            (&heavy, 2, 1, 999),
+            (&heavy, 1, 50, 500),
+            (&theirs, 1, 900, 900),
+            // It was measured too long ago.
+            (&quiet, 5, 900, 900),
+        ];
+        for (at, (service, minutes, cpu, memory)) in samples.into_iter().enumerate() {
+            let sample = usage_samples::ActiveModel {
+                id: Set(format!("use_{at}")),
+                service_id: Set(Some(service.clone())),
+                server_id: Set(None),
+                at: Set(now - minutes * 60_000),
+                cpu_milli: Set(cpu),
+                memory_bytes: Set(memory),
+                disk_bytes: Set(0),
+                net_in: Set(0),
+                net_out: Set(0),
+                ..Default::default()
+            };
+            let insert = usage_samples::Entity::insert(sample);
+            insert.exec_without_returning(web.cx.db.usage()).await.unwrap();
+        }
+        let found = async |cookie: &str, server: &str| {
+            let line = format!("GET /servers/{server}/heaviest");
+            let all = web.call(cookie, &line, Value::Null).await.is(200);
+            let of = |one: &Value| {
+                let id = one["service_id"].as_str().unwrap().to_owned();
+                (id, one["cpu_milli"].as_i64().unwrap(), one["memory_bytes"].as_i64().unwrap())
+            };
+            all["items"].as_array().unwrap().iter().map(of).collect::<Vec<_>>()
+        };
+        let (light, heavy) = ((light, 100, 10), (heavy, 50, 500));
+        assert_eq!(found(&owner, LOCAL_SERVER).await, [heavy, light.clone()]);
+        assert_eq!(found(&owner, &second).await, [light]);
+        assert_eq!(found(&stranger, LOCAL_SERVER).await, [(theirs, 900, 900)]);
+
+        let private = add(&web, &owner, Some(&team), "203.0.113.8").await;
+        let line = format!("GET /servers/{private}/heaviest");
+        web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
     })
     .await;
 }

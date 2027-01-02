@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.16.11",
-  "checked_at": "2026-12-31T08:28:20.344Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T08:05:22.936Z",
+  "seconds": 22,
+  "memory_mb": {
+    "shaarli": 14
+  }
 }

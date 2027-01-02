@@ -89,11 +89,17 @@ pub(crate) fn logging(mut logging: Value, services: Vec<String>) -> Value {
 
 /// What a request passes right before the app, once nothing keeps it out: it counts as a visit, and
 /// if the app sleeps, `wake` holds it until the app runs.
-pub(crate) fn steps(site: &Site, sleep: &Sleep, wake: Value) -> [Value; 2] {
+pub(crate) fn steps(site: &Site, sleep: &Sleep, wake: Value, parted: bool) -> [Value; 2] {
     let visit = match &site.log {
         Some(_) => json!({
             "handler": "vars",
             "access_logger_names": [request_log(), log_name(&sleep.service_id)]
+        }),
+        // The name of the host may stand for another app.
+        None if parted => json!({
+            "handler": "vars",
+            "log_skip": false,
+            "access_logger_names": [log_name(&sleep.service_id)]
         }),
         None => json!({ "handler": "vars", "log_skip": false }),
     };

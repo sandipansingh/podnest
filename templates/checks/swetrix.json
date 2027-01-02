@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "1.31.8-alpine",
-  "checked_at": "2026-12-31T08:44:08.814Z",
-  "seconds": 78
+  "checked_at": "2027-01-01T07:06:21.236Z",
+  "seconds": 108,
+  "memory_mb": {
+    "clickhouse": 108,
+    "nginx-proxy": 6,
+    "redis": 7,
+    "swetrix": 211,
+    "swetrix-api": 295
+  }
 }

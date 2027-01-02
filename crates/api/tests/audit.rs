@@ -483,3 +483,33 @@ async fn a_limited_key_reads_only_its_own_records() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn only_the_first_teams_owner_chooses_how_long_the_history_is_kept() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let other = Team::add(&web.cx, "other").await;
+        let new = json!({ "days": 90 });
+        for (person, status, code) in [
+            (&team.admin, 403, "forbidden"),
+            (&team.member, 403, "forbidden"),
+            (&other.owner, 404, "not_found"),
+        ] {
+            let session = web.session(person).await;
+            web.call(&session, "PUT /audit-events/limit", new.clone()).await.fails(status, code);
+        }
+        let owner = web.session(&team.owner).await;
+        let read = async || web.call(&owner, "GET /audit-events/limit", Value::Null).await.is(200);
+        assert_eq!(read().await, json!({ "days": null, "begins_at": null }));
+        let wrong = web.call(&owner, "PUT /audit-events/limit", json!({ "days": 1 })).await;
+        assert_eq!(wrong.is(400)["error"]["field"], "days");
+        let done = web.call(&owner, "PUT /audit-events/limit", new).await.is(200);
+        let now = read().await;
+        assert_eq!(now["days"], 90);
+        assert!(now["begins_at"].as_i64().is_some());
+        let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        web.call(&owner, &undo, Value::Null).await.is(200);
+        assert_eq!(read().await["days"], Value::Null);
+    })
+    .await;
+}

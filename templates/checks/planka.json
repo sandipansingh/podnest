@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.3.1",
-  "checked_at": "2026-12-31T08:09:05.022Z",
-  "seconds": 44
+  "checked_at": "2027-01-01T07:37:48.543Z",
+  "seconds": 52,
+  "memory_mb": {
+    "planka": 137,
+    "postgres": 30
+  }
 }

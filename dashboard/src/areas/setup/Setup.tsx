@@ -15,7 +15,13 @@ export default function Setup() {
   const send = (form: FormData) => {
     const text = (name: string) => String(form.get(name) ?? '')
     setup.mutate({
-      body: { token, name: text('name'), email: text('email'), password: text('password') },
+      body: {
+        token,
+        name: text('name'),
+        email: text('email'),
+        password: text('password'),
+        team_name: text('team_name'),
+      },
     })
   }
 
@@ -46,6 +52,14 @@ export default function Setup() {
           minLength={10}
           required
           hint="At least 10 characters."
+          error={setup.error}
+        />
+        <Field
+          label="Team name"
+          name="team_name"
+          autoComplete="organization"
+          maxLength={200}
+          hint="Your company or group. Empty means your own name. You can change it later."
           error={setup.error}
         />
         <Problem error={setup.error} fields={['name', 'email', 'password']} />

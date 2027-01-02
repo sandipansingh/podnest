@@ -17,7 +17,7 @@ use podnest_db::{
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, PaginatorTrait, QueryFilter, sea_query::Expr,
+        IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect, QueryTrait, sea_query::Expr,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,13 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{compose, server_safety::more_on_own_server, services::Found},
+    areas::{
+        commands::{open_of_team, services_of_team},
+        compose,
+        server_safety::more_on_own_server,
+        services::{Found, check_user},
+        teams::limits,
+    },
     instance_team, register_action,
 };
 
@@ -40,10 +46,14 @@ pub const IN_DATABASE: &str = "databases.update";
 /// Whoever has it can do everything on a server. A role gets it from the first team only.
 pub const ON_SERVER: &str = "servers.run";
 /// The states of a run that has not ended.
-pub const OPEN: [CronState; 2] = [CronState::Waiting, CronState::Running];
+pub const OPEN: [CronState; 3] = [CronState::Waiting, CronState::Running, CronState::Stopping];
+/// What a run says that somebody stopped.
+pub const STOPPED: &str = "It was stopped by a person.";
 
 /// Runs of one job that may go on at once, with `overlap`. A server has room for 20 of all jobs.
 const MOST_AT_ONCE: u64 = 4;
+/// Jobs and commands of one team that have a container of their own, half of the places of a server.
+const MOST_CONTAINERS: u64 = 10;
 const KIND: &str = "scheduled job";
 const LONGEST_COMMAND: usize = 10_000;
 const DAY_MINUTES: i64 = 24 * 60;
@@ -59,6 +69,16 @@ pub struct CronSpec {
     pub command: String,
     /// The service inside a Compose project. Others have none.
     pub part: Option<String>,
+    /// The user inside the container. Empty means that of the container.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Starts the command as a program of its own, in a fresh copy of the container, for an image
+    /// that has no `/bin/sh`.
+    #[serde(default)]
+    pub no_shell: bool,
+    /// Runs in a fresh copy of the container, so a deploy does not cut it off.
+    #[serde(default)]
+    pub own_copy: bool,
     /// Whether it may start while the last run still goes on.
     pub overlap: bool,
     /// Whether to run once, late, when its time passed while the server was off.
@@ -79,6 +99,9 @@ impl CronSpec {
             time_zone: "UTC".to_owned(),
             command: command.into(),
             part: None,
+            user: None,
+            no_shell: false,
+            own_copy: false,
             overlap: false,
             run_if_missed: false,
             limit_minutes: 60,
@@ -93,6 +116,9 @@ impl CronSpec {
             time_zone: row.time_zone.clone(),
             command: row.command.clone(),
             part: row.part.clone(),
+            user: row.run_as.clone(),
+            no_shell: row.no_shell,
+            own_copy: row.own_copy,
             overlap: row.overlap,
             run_if_missed: row.run_if_missed,
             limit_minutes: row.limit_minutes,
@@ -127,10 +153,26 @@ impl CronSpec {
             }
             _ => {}
         }
+        let user = self.user.as_deref().map(str::trim).filter(|user| !user.is_empty());
+        if let Some(user) = user {
+            if matches!(owner, Owner::Server { .. }) {
+                return wrong("user", "A command on a server runs as root. Use su or sudo in it.");
+            }
+            check_user(user)?;
+        }
+        for (on, field) in [(self.no_shell, "no_shell"), (self.own_copy, "own_copy")] {
+            if on && !owner.can_copy() {
+                return wrong(field, "Only an app or a Compose project can have such a job.");
+            }
+        }
+        if self.no_shell {
+            words(command)?;
+        }
         Ok(Self {
             name: clean_name(&self.name)?,
             command: command.to_owned(),
             part: part.map(str::to_owned),
+            user: user.map(str::to_owned),
             ..self.clone()
         })
     }
@@ -142,6 +184,16 @@ impl CronSpec {
     }
 }
 
+/// The program and its arguments in a command that runs without a shell.
+pub fn words(command: &str) -> Result<Vec<String>> {
+    let words = compose::split_words(command);
+    let words = words.ok_or_else(|| Error::invalid("command", "A quote in it stays open."))?;
+    match words.first() {
+        Some(program) if !program.is_empty() => Ok(words),
+        _ => Err(Error::invalid("command", "It does not start with the name of a program.")),
+    }
+}
+
 /// Makes two actions out of each one below, because a server needs another permission than a service.
 /// Each finds only the jobs of its own kind.
 pub trait Place: Send + Sync + 'static {
@@ -150,6 +202,7 @@ pub trait Place: Send + Sync + 'static {
     const CHANGE: &'static str;
     const DELETE: &'static str;
     const RUN: &'static str;
+    const STOP: &'static str;
     /// The service and the server that a new job gets.
     fn ids(id: &str) -> (Option<&str>, Option<&str>);
     fn has(owner: &Owner) -> bool;
@@ -164,6 +217,7 @@ impl Place for InService {
     const CHANGE: &'static str = "crons.change";
     const DELETE: &'static str = "crons.delete";
     const RUN: &'static str = "crons.run";
+    const STOP: &'static str = "crons.stop";
 
     fn ids(id: &str) -> (Option<&str>, Option<&str>) {
         (Some(id), None)
@@ -180,6 +234,7 @@ impl Place for OnServer {
     const CHANGE: &'static str = "servers.crons.change";
     const DELETE: &'static str = "servers.crons.delete";
     const RUN: &'static str = "servers.crons.run";
+    const STOP: &'static str = "servers.crons.stop";
 
     fn ids(id: &str) -> (Option<&str>, Option<&str>) {
         (None, Some(id))
@@ -248,14 +303,19 @@ impl Owner {
         if found.service.kind == ServiceKind::Database {
             return Ok(self.needs_to_stop(cron_id));
         }
-        Ok(compose::needs_inside(&**tx, &found.service).await?.into_iter().collect())
+        compose::needs_inside(&**tx, &found.service).await
     }
 
-    /// To delete a job or switch it off. That gives nobody a folder.
+    /// To delete a job, switch it off or stop a run. That gives nobody a folder.
     fn needs_to_stop(&self, cron_id: &str) -> Vec<(String, Target)> {
         let database = matches!(self, Self::Service(found)
             if found.service.kind == ServiceKind::Database);
         database.then(|| (IN_DATABASE.to_owned(), self.target(cron_id))).into_iter().collect()
+    }
+
+    /// Whether `engine` can make a container like the one that runs.
+    fn can_copy(&self) -> bool {
+        matches!(self, Self::Service(found) if found.service.kind != ServiceKind::Database)
     }
 
     /// Several containers are one service, so somebody has to choose.
@@ -333,6 +393,9 @@ impl<P: Place> Action for CreateAt<P> {
             run_if_missed: spec.run_if_missed,
             enabled: spec.enabled,
             part: spec.part,
+            run_as: spec.user,
+            no_shell: spec.no_shell,
+            own_copy: spec.own_copy,
             overlap: spec.overlap,
             limit_minutes: spec.limit_minutes,
             next_at,
@@ -355,6 +418,10 @@ pub struct ChangeAt<P> {
     pub time_zone: Option<String>,
     pub command: Option<String>,
     pub part: Option<String>,
+    /// An empty text goes back to the user of the container.
+    pub user: Option<String>,
+    pub no_shell: Option<bool>,
+    pub own_copy: Option<bool>,
     pub overlap: Option<bool>,
     pub run_if_missed: Option<bool>,
     pub limit_minutes: Option<i64>,
@@ -375,6 +442,9 @@ impl<P: Place> ChangeAt<P> {
             time_zone: None,
             command: None,
             part: None,
+            user: None,
+            no_shell: None,
+            own_copy: None,
             overlap: None,
             run_if_missed: None,
             limit_minutes: None,
@@ -390,6 +460,9 @@ impl<P: Place> ChangeAt<P> {
             && self.time_zone.is_none()
             && self.command.is_none()
             && self.part.is_none()
+            && self.user.is_none()
+            && self.no_shell.is_none()
+            && self.own_copy.is_none()
             && self.overlap.is_none()
             && self.run_if_missed.is_none()
             && self.limit_minutes.is_none()
@@ -402,6 +475,9 @@ impl<P: Place> ChangeAt<P> {
             time_zone: self.time_zone.clone().unwrap_or(old.time_zone),
             command: self.command.clone().unwrap_or(old.command),
             part: self.part.clone().or(old.part),
+            user: self.user.clone().or(old.user),
+            no_shell: self.no_shell.unwrap_or(old.no_shell),
+            own_copy: self.own_copy.unwrap_or(old.own_copy),
             overlap: self.overlap.unwrap_or(old.overlap),
             run_if_missed: self.run_if_missed.unwrap_or(old.run_if_missed),
             limit_minutes: self.limit_minutes.unwrap_or(old.limit_minutes),
@@ -436,6 +512,7 @@ impl<P: Place> Action for ChangeAt<P> {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (row, owner) = find::<P>(tx, &self.id).await?;
         let spec = self.new_spec(CronSpec::of(&row)).check(&owner)?;
+        refuse_another_user(tx, &row, &spec).await?;
         Ok(Change {
             before: describe_row(&row),
             after: describe(&spec, row.service_id.as_deref(), row.server_id.as_deref()),
@@ -447,6 +524,7 @@ impl<P: Place> Action for ChangeAt<P> {
         let (old, owner) = find::<P>(tx, &self.id).await?;
         let before = CronSpec::of(&old);
         let spec = self.new_spec(before.clone()).check(&owner)?;
+        refuse_another_user(tx, &old, &spec).await?;
         // Another name must not make a run disappear that is due right now.
         let same_times = spec.enabled == before.enabled
             && spec.schedule == before.schedule
@@ -458,6 +536,9 @@ impl<P: Place> Action for ChangeAt<P> {
         row.time_zone = Set(spec.time_zone);
         row.command = Set(spec.command);
         row.part = Set(spec.part);
+        row.run_as = Set(spec.user);
+        row.no_shell = Set(spec.no_shell);
+        row.own_copy = Set(spec.own_copy);
         row.overlap = Set(spec.overlap);
         row.run_if_missed = Set(spec.run_if_missed);
         row.limit_minutes = Set(spec.limit_minutes);
@@ -466,6 +547,8 @@ impl<P: Place> Action for ChangeAt<P> {
         let expects = describe_row(&row.update(&**tx).await?);
         let mut args = json!(before);
         args["id"] = json!(self.id);
+        // Without it, undo would leave the new one.
+        args["user"] = json!(before.user.unwrap_or_default());
         Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
     }
 }
@@ -526,12 +609,7 @@ impl<P: Place> Action for DeleteAt<P> {
             .filter(cron_runs::Column::State.is_in(OPEN))
             .all(&**tx)
             .await?;
-        jobs::Entity::update_many()
-            .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
-            .filter(jobs::Column::Id.is_in(open.into_iter().filter_map(|run| run.job_id)))
-            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
-            .exec(&**tx)
-            .await?;
+        cancel(tx, open.into_iter().filter_map(|run| run.job_id)).await?;
         crons::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         let args = json!({
             "id": row.id,
@@ -597,6 +675,99 @@ impl<P: Place> Action for RunAt<P> {
     }
 }
 
+/// Stops one run that waits or goes on. The job stays, and runs again at its next time.
+#[derive(Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct StopAt<P> {
+    /// The run.
+    id: String,
+    #[serde(skip)]
+    place: PhantomData<P>,
+}
+
+pub type StopCron = StopAt<InService>;
+pub type StopServerCron = StopAt<OnServer>;
+
+impl<P: Place> StopAt<P> {
+    pub fn new(run_id: impl Into<String>) -> Self {
+        Self { id: run_id.into(), place: PhantomData }
+    }
+
+    async fn find(&self, tx: &WriteTx) -> Result<(cron_runs::Model, crons::Model, Owner)> {
+        let run = cron_runs::Entity::find_by_id(&self.id).one(&**tx).await?;
+        let run = run.ok_or_else(|| Error::not_found("run"))?;
+        let (cron, owner) = find::<P>(tx, &run.cron_id).await?;
+        Ok((run, cron, owner))
+    }
+}
+
+register_action!(StopCron);
+register_action!(StopServerCron);
+
+#[async_trait]
+impl<P: Place> Action for StopAt<P> {
+    const NAME: &'static str = P::STOP;
+    const PERMISSION: &'static str = P::PERMISSION;
+    /// A command that ends halfway can leave half of its work.
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let (_, cron, owner) = self.find(tx).await?;
+        Ok(owner.target(&cron.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let (_, cron, owner) = self.find(tx).await?;
+        Ok(owner.needs_to_stop(&cron.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let (run, cron, _) = self.find(tx).await?;
+        // Several runs of one job can go on at once.
+        let show = |state| json!({ "name": cron.name, "command": cron.command, "run": run.id, "state": state });
+        match run.state {
+            CronState::Waiting | CronState::Running => Ok(Change {
+                before: show(run.state),
+                after: show(CronState::Stopped),
+                warnings: vec!["What it did until now stays.".to_owned()],
+            }),
+            CronState::Stopping => Err(Error::conflict("It is being stopped already.")),
+            _ => Err(Error::conflict("This run is over already.")),
+        }
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let (run, _, _) = self.find(tx).await?;
+        let waits = run.state == CronState::Waiting;
+        let job_id = run.job_id.clone();
+        let mut run = run.into_active_model();
+        if waits {
+            // `engine` starts it only while it still waits, so it never runs now.
+            run.state = Set(CronState::Stopped);
+            run.finished_at = Set(Some(cx.clock.now_ms()));
+            run.message = Set(Some(STOPPED.to_owned()));
+            cancel(tx, job_id).await?;
+        } else {
+            run.state = Set(CronState::Stopping);
+        }
+        run.update(&**tx).await?;
+        let reason = "Run the job again instead.".to_owned();
+        Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+/// Cancels the jobs in the queue that belong to runs.
+async fn cancel(tx: &WriteTx, job_ids: impl IntoIterator<Item = String>) -> Result<()> {
+    jobs::Entity::update_many()
+        .col_expr(jobs::Column::State, Expr::value(JobState::Canceled))
+        .filter(jobs::Column::Id.is_in(job_ids))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .exec(&**tx)
+        .await?;
+    Ok(())
+}
+
 /// Saves a run together with its job, and returns the ID of the run. Only for `RunCron` and for
 /// `engine`, which must check [`is_full`] before.
 pub async fn enqueue(
@@ -634,6 +805,39 @@ pub async fn enqueue(
 pub async fn is_full(tx: &WriteTx, cron: &crons::Model) -> Result<bool> {
     let most = if cron.overlap { MOST_AT_ONCE } else { 1 };
     Ok(open_runs(tx, &cron.id).await? >= most)
+}
+
+/// Fails if a run that got a container of its own does not fit beside what runs already. Call it
+/// after saving what the container may use, in the same change.
+pub async fn hold_own_container(tx: &WriteTx, found: &Found) -> Result<()> {
+    let team = &found.place.project.team_id;
+    let jobs = crons::Entity::find()
+        .select_only()
+        .column(crons::Column::Id)
+        .filter(crons::Column::ServiceId.in_subquery(services_of_team(team)))
+        .into_query();
+    let runs = cron_runs::Entity::find()
+        .filter(cron_runs::Column::CronId.in_subquery(jobs))
+        .filter(cron_runs::Column::State.is_in(OPEN))
+        .filter(cron_runs::Column::MemoryMb.is_not_null())
+        .count(&**tx)
+        .await?;
+    if runs + open_of_team(tx, team).await? > MOST_CONTAINERS {
+        return Err(Error::conflict(format!(
+            "{MOST_CONTAINERS} jobs and commands of this team run in containers of their own already."
+        )));
+    }
+    limits::hold(tx, &found.service.environment_id, None).await
+}
+
+/// Only its own user sees the processes of a run, so `engine` could not stop it any more.
+async fn refuse_another_user(tx: &WriteTx, old: &crons::Model, new: &CronSpec) -> Result<()> {
+    if old.run_as != new.user && open_runs(tx, &old.id).await? > 0 {
+        return Err(Error::conflict(
+            "It is running now. Wait until it is done, or stop it, before you choose another user.",
+        ));
+    }
+    Ok(())
 }
 
 /// How many wait or go on.

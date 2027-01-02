@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v2.6.0",
-  "checked_at": "2026-12-31T07:04:17.082Z",
-  "seconds": 69
+  "checked_at": "2027-01-01T08:17:33.818Z",
+  "seconds": 70,
+  "memory_mb": {
+    "mixpost": 373,
+    "mysql": 381,
+    "redis": 7
+  }
 }

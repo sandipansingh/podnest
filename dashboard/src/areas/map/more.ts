@@ -1,6 +1,7 @@
 import { api } from '../../api/client'
 import type { Deploy, Service } from '../../api/schema'
 import { useServices } from '../projects/data'
+import { troubleOf } from '../projects/words'
 import type { Look } from '../../ui/Status'
 import type { Item } from './facts'
 
@@ -39,7 +40,10 @@ const DATABASE: Record<string, [string, Look]> = {
 /** An app has a state from its deploys, and a database its own. */
 export function stateOf(item: Item, { service }: More): { word: string; look: Look } | undefined {
   if (item.status) return item.status
-  const [word, look] = DATABASE[service?.database?.state ?? ''] ?? []
+  const { state } = service?.database ?? {}
+  const trouble = service && troubleOf(state !== 'stopped', service)
+  if (trouble) return trouble
+  const [word, look] = DATABASE[state ?? ''] ?? []
   return word && look ? { word, look } : undefined
 }
 

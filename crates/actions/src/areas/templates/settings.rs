@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use podnest_core::{OrInternal, Result};
 use podnest_db::entities::services;
@@ -17,18 +17,25 @@ pub struct TemplateSettings {
     /// The connections to registries whose images it may use, by their IDs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub registries: Vec<String>,
-    /// How much memory each container without a limit of its own gets, if a person chose it.
+    /// How much memory each container gets at least, if a person chose it. A higher limit in the
+    /// template stays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
+    /// The domains that it uses in its links and sign-ins in place of an address from Podnest, by the
+    /// env var that holds them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub main_addresses: BTreeMap<String, String>,
     /// There from right before the data is copied until the update has ended, so a crash in between
     /// is noticed. While it is there and not `over`, only the update may start the service.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<UpdateMark>,
-    /// A person stopped it. `compose.stop` and `compose.restart` write these two.
+    /// A person stopped it. `compose.stop` and `compose.restart` write these three.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restarted_at: Option<i64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts_restarted_at: BTreeMap<String, i64>,
     /// What the whole version may use, for the limits of a team. `count_version` writes these two.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_memory_mb: Option<u64>,

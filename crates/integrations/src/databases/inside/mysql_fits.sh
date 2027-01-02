@@ -6,9 +6,11 @@ longest_line() {
     gzip -dc "$1" | LC_ALL=C tr -c '\n' x | LC_ALL=C wc -L
 }
 
-# Fails with the reason if the server cannot take a command of $1 bytes. $2 is the most that it takes.
+# Fails with the reason if the server cannot take a command with a line of $1 bytes. $2 is the most that
+# it takes. MariaDB writes the beginning of a command on a line of its own: a few words, and the name of
+# the table with at most 64 letters.
 fits() {
-    local longest=$1 most=$2 mb=1048576 from=/sys/fs/cgroup end='Nothing was changed.'
+    local longest=$(($1 + 1024)) most=$2 mb=1048576 from=/sys/fs/cgroup end='Nothing was changed.'
     local size=$(($1 / 1048576 + 1)) limit swap used=0 free=0 name value rest
     if [ "$longest" -ge "$most" ]; then
         echo "A row of the copy needs $size MB in one command, and this database takes $((most / mb))" \
@@ -37,9 +39,8 @@ fits() {
         [ "$name" != SwapFree: ] || free=$((value * 1024))
     done < /proc/meminfo
     if [ "$swap" = max ] || [ "$swap" -gt "$free" ]; then swap=$free; fi
-    # Measured with MySQL 8.4 and MariaDB 11.8: the server takes 6 times the command and its
-    # client 2 times. The rest is for what apps do meanwhile. Without that much, Linux ends the server
-    # in the middle.
+    # Measured with MySQL 8.4 and MariaDB 11.8: the server takes 6 times the command, its client and
+    # `sed` 2 times each. Without that much, Linux ends the server in the middle.
     if [ $((used + 10 * longest)) -gt $((limit + swap)) ]; then
         echo "A row of the copy has $size MB, and this database has too little memory to take it back." \
             "Give it at least $(((used + 10 * longest) / mb + 1)) MB, and try again. $end" >&2

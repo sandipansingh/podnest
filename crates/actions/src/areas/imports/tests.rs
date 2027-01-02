@@ -62,7 +62,7 @@ fn shop() -> Found {
     web.env = vec![
         var("DATABASE_URL", "postgresql://shop:hunter2-hunter2@shop-db-x1y2z3:5432/shop"),
         var("OTHER", "http://my-shop-db-x1y2z3/ shop-db-x1y2z3x shop-db-x1y2z3."),
-        var("bad-name", "1"),
+        var("1bad-name", "1"),
     ];
     let mut database = postgres("Main DB", "hunter2-hunter2");
     database.old_address = Some("shop-db-x1y2z3".into());
@@ -203,7 +203,7 @@ async fn an_app_finds_its_database_under_the_new_address() {
         );
         let live = item(&shown, "Web", "Live");
         assert_eq!(live["env_vars"], json!(["DATABASE_URL", "OTHER"]));
-        assert!(live["notes"].to_string().contains("bad-name"), "{live}");
+        assert!(live["notes"].to_string().contains("1bad-name"), "{live}");
 
         // Environments cannot reach each other here.
         let staging = item(&shown, "Web", "staging")["notes"].to_string();
@@ -591,7 +591,7 @@ async fn a_compose_stack_comes_over_with_its_files_and_env_vars() {
             var("KEY", "hunter2-key"),
             var("DATABASE_URL", "postgresql://shop@shop-db/shop"),
             var("NEXT", "http://web-next-1:3000"),
-            var("bad-name", "1"),
+            var("1bad-name", "1"),
             var("TAG", "8"),
         ];
         tools.protected = true;
@@ -619,7 +619,7 @@ async fn a_compose_stack_comes_over_with_its_files_and_env_vars() {
         assert_eq!(item["env_vars"], json!(["TAG", "KEY", "DATABASE_URL", "NEXT"]));
         assert_eq!(item["settings"]["images"]["web"], "shop:${TAG}");
         assert_eq!(item["settings"]["files"], json!(["files/app.conf"]));
-        for note in ["bad-name", "twice", "8080", "NEXT names Next", "login gate", "tools--web"] {
+        for note in ["1bad-name", "twice", "8080", "NEXT names Next", "login gate", "tools--web"] {
             assert!(notes(item).contains(note), "{note}: {item}");
         }
 
@@ -932,4 +932,34 @@ fn labels_that_may_keep_strangers_out_are_noticed() {
     ] {
         assert!(!asks_for_login(&labels), "{labels}");
     }
+}
+
+/// Whoever imports it, and also if it comes from another Podnest.
+#[tokio::test]
+async fn an_import_never_gives_the_servers_own_network() {
+    use podnest_db::entities::settings;
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        for from_podnest in [false, true] {
+            for (name, value) in [
+                ("host_network", json!(true)),
+                ("network_mode", json!("host")),
+                ("docker", json!({ "network_mode": "host" })),
+            ] {
+                let mut web = app("Web");
+                let What::App { settings, .. } = &mut web.what else { unreachable!() };
+                settings.insert(name.into(), value);
+                let found = Found { from_podnest, ..one(web) };
+                let shown = preview(&cx, &team.owner, RunImport::new(&team.id, found.clone()));
+                let shown = shown.await.unwrap();
+                assert_eq!(item(&shown, "Web", "production")["state"], "left_out", "{name}");
+                done(&cx, &team.owner, found, &team).await;
+            }
+        }
+        assert_eq!(services::Entity::find().count(db.read()).await.unwrap(), 0);
+        let on = settings::Column::Key.starts_with("host_network:");
+        let on = settings::Entity::find().filter(on).count(db.read()).await.unwrap();
+        assert_eq!(on, 0);
+    })
+    .await;
 }

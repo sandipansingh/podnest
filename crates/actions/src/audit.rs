@@ -3,15 +3,18 @@ use std::fmt::Write;
 use podnest_core::{Clock, Result, SystemClock, new_id};
 use podnest_db::{
     Db, WriteTx,
-    entities::audit_events,
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
+    entities::{audit_events, audit_start},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+        QuerySelect,
+    },
     values::{Json, Sealed},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::Actor;
+use crate::{Actor, ActorKind};
 
 /// What a change is about, and where it belongs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,11 +107,31 @@ pub(crate) async fn record_at(
     Ok(id)
 }
 
+/// The record about deleting old ones.
+pub(crate) const SHORTENED: &str = "history.shorten";
+
+/// The number and fingerprint of the newest record that was deleted because of its age, or 0.
+pub(crate) async fn start(db: &impl ConnectionTrait) -> Result<(i64, String)> {
+    let start = audit_start::Entity::find().one(db).await?;
+    Ok(start.map_or_else(Default::default, |start| (start.sequence, start.fingerprint)))
+}
+
 /// Checks the whole audit log. Returns the number of the first record that was changed, or that
-/// follows a missing one.
+/// follows a missing one. Old records may be missing, if one that is still there says so.
 pub async fn first_broken_record(db: &Db) -> Result<Option<i64>> {
-    let mut sequence = 0;
-    let mut previous = String::new();
+    loop {
+        let from = start(db.read()).await?;
+        let broken = broken_after(db, &from).await?;
+        // Old ones may have gone while this was reading.
+        if start(db.read()).await? == from {
+            return Ok(broken);
+        }
+    }
+}
+
+async fn broken_after(db: &Db, (start, fingerprint_there): &(i64, String)) -> Result<Option<i64>> {
+    let (mut sequence, mut previous) = (*start, fingerprint_there.clone());
+    let mut says_so = *start == 0;
     loop {
         let rows = audit_events::Entity::find()
             .filter(audit_events::Column::Sequence.gt(sequence))
@@ -117,12 +140,18 @@ pub async fn first_broken_record(db: &Db) -> Result<Option<i64>> {
             .all(db.read())
             .await?;
         if rows.is_empty() {
-            return Ok(None);
+            return Ok((!says_so).then_some(start + 1));
         }
         for row in rows {
             let in_order = row.sequence == sequence + 1 && row.previous_fingerprint == previous;
             if !in_order || row.fingerprint != fingerprint(&row) {
                 return Ok(Some(row.sequence));
+            }
+            if row.action == SHORTENED
+                && row.actor_type == ActorKind::System.as_str()
+                && let Some(Json(after)) = &row.after
+            {
+                says_so |= after["up_to"] == *start && after["fingerprint"] == **fingerprint_there;
             }
             sequence = row.sequence;
             previous = row.fingerprint;

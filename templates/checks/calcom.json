@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v6.2.0",
-  "checked_at": "2026-12-30T23:10:58.103Z",
-  "seconds": 104
+  "checked_at": "2027-01-01T11:35:09.820Z",
+  "seconds": 129,
+  "memory_mb": {
+    "calcom": 927,
+    "postgres": 49
+  }
 }

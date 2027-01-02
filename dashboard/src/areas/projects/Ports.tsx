@@ -52,7 +52,15 @@ type Line = {
   container: string
   server: string
   protocol: PortProtocol
-  localOnly: boolean
+  openTo: OpenTo
+  address: string
+}
+
+type OpenTo = 'everyone' | 'server' | 'address'
+
+const openToOf = (port: AppPort): OpenTo => {
+  if (port.address) return 'address'
+  return port.local_only ? 'server' : 'everyone'
 }
 
 const lineOf = (port: AppPort, key: number): Line => ({
@@ -60,13 +68,15 @@ const lineOf = (port: AppPort, key: number): Line => ({
   container: String(port.container),
   server: String(port.server),
   protocol: port.protocol,
-  localOnly: port.local_only ?? false,
+  openTo: openToOf(port),
+  address: port.address ?? '',
 })
 
-const wantedOf = ({ container, server, protocol, localOnly }: Line): WantedPort => ({
+const wantedOf = ({ container, server, protocol, openTo, address }: Line): WantedPort => ({
   container: Number(container),
   protocol,
-  local_only: localOnly,
+  local_only: openTo === 'server',
+  ...(openTo === 'address' && { address: address.trim() }),
   ...(server && { server: Number(server) }),
 })
 
@@ -89,7 +99,10 @@ function Form({ app, saved, mayEdit }: { app: Service; saved: AppPort[]; mayEdit
     setLines(lines.map((line) => (line.key === key ? { ...line, ...part } : line)))
   const add = () => {
     const key = Math.max(-1, ...lines.map((line) => line.key)) + 1
-    setLines([...lines, { key, container: '', server: '', protocol: 'tcp', localOnly: false }])
+    setLines([
+      ...lines,
+      { key, container: '', server: '', protocol: 'tcp', openTo: 'everyone', address: '' },
+    ])
   }
   const same =
     JSON.stringify(lines.map(wantedOf)) === JSON.stringify(saved.map(lineOf).map(wantedOf))
@@ -113,7 +126,13 @@ function Form({ app, saved, mayEdit }: { app: Service; saved: AppPort[]; mayEdit
               remove={() => setLines(lines.filter(({ key }) => key !== line.key))}
             />
           ))}
-          {lines.some((line) => line.localOnly) && (
+          {lines.some((line) => line.openTo === 'address') && (
+            <p className="text-muted">
+              Use this for a VPN such as Tailscale or WireGuard. Write the address that the server
+              has there. While it does not have that address, the app runs without its ports.
+            </p>
+          )}
+          {lines.some((line) => line.openTo === 'server') && (
             <p className="text-muted">
               A port that is open to only this server answers there at 127.0.0.1. From your
               computer, go through an SSH tunnel.
@@ -150,6 +169,7 @@ type OneProps = {
 function OnePort({ line, number, change, remove }: OneProps) {
   const kind = useId()
   const openTo = useId()
+  const address = useId()
   return (
     <fieldset
       aria-label={`Port ${number}`}
@@ -188,13 +208,29 @@ function OnePort({ line, number, change, remove }: OneProps) {
         <Dropdown
           id={openTo}
           className={`h-10 ${box}`}
-          value={line.localOnly ? 'server' : 'everyone'}
-          onChange={(event) => change({ localOnly: event.target.value === 'server' })}
+          value={line.openTo}
+          onChange={(event) => change({ openTo: event.target.value as OpenTo })}
         >
           <option value="everyone">Everyone</option>
           <option value="server">Only this server</option>
+          <option value="address">One address</option>
         </Dropdown>
       </div>
+      {line.openTo === 'address' && (
+        <div className="flex w-44 flex-col gap-2">
+          <label htmlFor={address} className="font-medium">
+            Address
+          </label>
+          <input
+            id={address}
+            required
+            placeholder="100.101.102.103"
+            className={`h-10 ${box}`}
+            value={line.address}
+            onChange={(event) => change({ address: event.target.value })}
+          />
+        </div>
+      )}
       <Button
         look="danger-soft"
         className="h-10"

@@ -25,8 +25,11 @@ Railpack and Nixpacks find the commands by themselves. To use others, fill in:
 | **Build command** | `npm run build` | Replaces the command that builds the app |
 | **Output folder** | `dist` | For a website: after the build, only this folder is served. Pages without a file of their own, such as `/about`, open `index.html` |
 
-- With a Dockerfile, these three do nothing. The Dockerfile holds its own commands.
+- With a Dockerfile, these three do nothing. The Dockerfile holds its own commands, and
+  [asks for the env vars](/docs/apps/env-vars/#in-a-dockerfile) that its build needs.
 - With Railpack, the output folder is for apps with a `package.json`, or with only files.
+- With Nixpacks, a website that has a `404.html` in its output folder shows that page instead, with the
+  status 404. Railpack always opens `index.html`.
 - The commands are shown in the build log, so do not write secrets in them. They can use env vars.
 - An env var such as `RAILPACK_BUILD_CMD` or `NIXPACKS_BUILD_CMD` goes before the field.
 
@@ -37,9 +40,29 @@ stage (after `AS`) in **Stage**.
 (such as React or Vue with a router), switch on **Single-page app**: such pages then open
 `index.html`.
 
-For a repository with several apps, set **Folder of the app**, such as `apps/web`.
+After a deploy, visitors see the new pages at once: for files that have a date but no `Cache-Control`
+or `Expires`, Podnest tells browsers to ask each time whether they changed. To let browsers keep some
+for longer, send your own `Cache-Control` from the app.
+
+For a repository with several apps, set **Folder of the app**, such as `apps/web`. The build then gets
+only this folder.
+
+If the apps share packages, such as in a pnpm, npm, Yarn or Bun workspace, leave the folder empty and
+tell Podnest what to run instead:
+
+| Field | Example |
+|---|---|
+| **Build command** | `pnpm --filter web build` |
+| **Start command** | `pnpm --filter web start` |
+
+With a Dockerfile, leave the folder empty too and write its path, such as `apps/web/Dockerfile`. If
+the build misses a lock file above the folder, the build log says so.
 
 ## Where to build
+
+A server builds one app at a time, and the others wait. So a build is stopped after one hour, and it
+gets half of the server's memory (at least 1 GB, at most 8 GB). To change this, open the server, choose
+**Settings**, and set **Longest build** or **Memory for a build**.
 
 Apps are built on Podnest's own server. In the app's **Settings**, under **Where to build**, you can
 choose another place:
@@ -53,14 +76,13 @@ choose another place:
 
 1. Add the server, open it, choose **Settings**, and tick **Builds apps**. For a server that only
    builds, take away the tick on **Runs apps, databases and other services**.
-2. In the app's settings, choose **On a build server**, and deploy.
+2. In the settings of the app or the Compose project, choose **On a build server**, and deploy.
 
 - It needs the same kind of processor as the server of the app, or the deploy fails and says so.
 - **Use only a server that you trust.** Its administrators can read the code, the env vars of the
   build and the logins for private base images.
 - The code still passes through Podnest's own server first.
-- If the build server is lost, the deploy fails and the live version stays. A build there ends after
-  one hour.
+- If the build server is lost, the deploy fails and the live version stays.
 - If Podnest's own server has **Builds apps** switched off, a build server builds every app and
   Compose project.
 
@@ -95,6 +117,18 @@ not with **Build on GitHub**.
 
 **Patch** takes the text of a `git diff`, which changes the code before each build. Do not put
 secrets in it.
+
+## The Git folder
+
+A build does not see the folder `.git`. If your Dockerfile runs something like `git rev-parse HEAD`,
+switch on **Keep the Git folder for the build** in the app's settings.
+
+- It holds only the commit that is deployed: no earlier commits, no branches, no tags, and no address or
+  sign-in.
+- It is kept only for a Dockerfile, and only if the app is not in a folder of the repository.
+- `.dockerignore` must not name `.git`. If you copy all files into a folder that visitors can see, leave
+  `.git` out there, or everyone can read your code.
+- If you only need the ID of the commit, [use the env var](/docs/apps/env-vars/) instead.
 
 ## Limits
 

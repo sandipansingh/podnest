@@ -44,12 +44,17 @@ const FULLER: u64 = 3;
 /// A server that needs longer for one answer is left alone.
 const ANSWER: Duration = Duration::from_secs(20);
 const SERVERS_AT_ONCE: usize = 20;
-/// If all apps gave up a version and this did not come free, versions are not what fills the disk.
+/// If all apps gave up a version and this did not come free, versions may not be what fills the disk.
 const WORTH_BYTES: u64 = 50 * 1024 * 1024;
+/// So many times in a row. Once proves little: the next version, or an image that somebody made from
+/// this one, can still hold the same files.
+const USELESS_ROUNDS: usize = 2;
 /// Of a message from a server, which can be of another team.
 const LONGEST_PROBLEM: usize = 300;
 const NOT_THE_VERSIONS: &str = "Old versions are not what fills this disk, so the others stay. Look at \
                                 the volumes, or at files outside of Podnest.";
+const NOTHING_LEFT: &str = "The disk is still too full, and nothing is left that Podnest may delete now by \
+                            itself. Look at the volumes, or at files outside of Podnest.";
 /// Of one cleaning.
 const LONGEST: Duration = Duration::from_secs(30 * 60);
 
@@ -134,7 +139,7 @@ async fn needs_room(
 }
 
 async fn disk_of(engine: &Engine, server_id: &str) -> Result<DiskSpace> {
-    let ask = async { engine.host(server_id).await?.disk().await };
+    let ask = async { engine.host(server_id).await?.image_disk().await };
     let late = |_| Error::conflict("The server takes too long to say how full its disk is.");
     timeout(ANSWER, ask).await.map_err(late)?
 }
@@ -145,6 +150,11 @@ fn is_full(disk: &DiskSpace, percent: u8) -> bool {
 
 fn has_room(disk: &DiskSpace, percent: u8) -> bool {
     used_percent(disk) <= u64::from(percent).saturating_sub(BELOW) && disk.free_bytes >= FREE_BYTES
+}
+
+/// A disk that cannot be read counts as enough, so that nothing goes without need.
+fn is_enough(disk: &Result<DiskSpace>, percent: u8) -> bool {
+    disk.as_ref().map_or(true, |disk| has_room(disk, percent))
 }
 
 fn is_due(last: Option<&LastCleaning>, disk: &DiskSpace, now_ms: i64) -> bool {
@@ -225,6 +235,10 @@ impl Work<'_> {
         }
         let versions = self.versions().await;
         self.note("earlier versions", versions);
+        if disk_of(self.engine, self.server_id).await.is_ok_and(|disk| is_full(&disk, self.percent))
+        {
+            self.problem.get_or_insert(NOTHING_LEFT.to_owned());
+        }
     }
 
     fn note(&mut self, what: &str, result: Result<()>) {
@@ -236,13 +250,10 @@ impl Work<'_> {
 
     /// Whether to stop here. Also if the disk cannot be read: then nothing more is deleted.
     async fn is_enough(&mut self) -> bool {
-        match disk_of(self.engine, self.server_id).await {
-            Ok(disk) => has_room(&disk, self.percent),
-            Err(error) => {
-                self.note("the rest", Err(error));
-                true
-            }
-        }
+        let disk = disk_of(self.engine, self.server_id).await;
+        let enough = is_enough(&disk, self.percent);
+        self.note("the rest", disk.map(drop));
+        enough
     }
 
     /// Every app gives up its oldest version before any app gives up a second one of its last ones:
@@ -250,6 +261,7 @@ impl Work<'_> {
     async fn versions(&mut self) -> Result<()> {
         let services = versions::with_earlier(self.engine, self.server_id).await?;
         let longest = services.iter().map(|(_, count)| *count).max().unwrap_or_default();
+        let mut useless = 0;
         for most in (1..longest).rev() {
             let before = disk_of(self.engine, self.server_id).await?.free_bytes;
             let count = self.gone.len();
@@ -263,16 +275,17 @@ impl Work<'_> {
                         continue;
                     }
                 }
-                if disk_of(self.engine, self.server_id)
-                    .await
-                    .is_ok_and(|disk| has_room(&disk, self.percent))
-                {
+                if self.is_enough().await {
                     return Ok(());
                 }
             }
             let freed =
                 disk_of(self.engine, self.server_id).await?.free_bytes.saturating_sub(before);
-            if self.gone.len() > count && freed < WORTH_BYTES {
+            if self.gone.len() == count {
+                continue;
+            }
+            useless = if freed < WORTH_BYTES { useless + 1 } else { 0 };
+            if useless == USELESS_ROUNDS {
                 self.problem.get_or_insert(NOT_THE_VERSIONS.to_owned());
                 return Ok(());
             }
@@ -307,6 +320,12 @@ mod tests {
         assert!(has_room(&disk(100, 20), 85));
         // Builds stop on such a small disk before it is 85% full.
         assert!(is_full(&disk(10, 1), 95) && !has_room(&disk(10, 1), 95));
+    }
+
+    #[test]
+    fn nothing_more_goes_if_the_disk_cannot_be_read() {
+        assert!(is_enough(&Err(Error::conflict("no answer")), 85));
+        assert!(is_enough(&Ok(disk(100, 20)), 85) && !is_enough(&Ok(disk(100, 12)), 85));
     }
 
     #[test]

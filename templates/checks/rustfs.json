@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:23:16.528Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:56:22.724Z",
+  "seconds": 26,
+  "memory_mb": {
+    "rustfs": 39
+  }
 }

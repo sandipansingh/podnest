@@ -16,6 +16,7 @@ import { Warnings } from '../copies/Warnings'
 import { useRefresh } from '../projects/data'
 import { Face, Filter, Named, Section, time, When } from '../teams/parts'
 import { Changes, Exact } from './Changes'
+import { Keeping } from './Keeping'
 import { exportAddress, readSearch, type Search } from './search'
 import { actionInWords } from './words'
 
@@ -133,6 +134,7 @@ export default function History() {
         </Button>
       )}
       {can('audit.read') && <Check />}
+      {can('settings.read') && <Keeping />}
       {open && <Details key={open.id} event={open} close={() => setOpen(undefined)} />}
     </Screen>
   )
