@@ -15,6 +15,7 @@ use podnest_db::{
         services, teams, volumes,
     },
     kinds::{EnvironmentKind, ServerKind, ServiceKind, VolumeKind},
+    queue::{JobKind, NewJob, enqueue},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
     values::Json,
@@ -32,7 +33,7 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UnixListener, UnixStream},
-    time::Instant,
+    time::{Instant, sleep},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -503,6 +504,61 @@ impl Drop for Shop {
             }
         }
     }
+}
+
+/// A person who reads the log must not think that a database was broken.
+#[tokio::test]
+async fn only_what_was_broken_counts_as_repaired() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        let repair = async || {
+            let done = shop.databases.repair(&shop.server).await.unwrap();
+            assert!(done.failed.is_empty(), "{done:?}");
+            done.repaired
+        };
+        let save = async |job: NewJob| {
+            let tx = shop.db.begin_write().await.unwrap();
+            let id = enqueue(&tx, job).await.unwrap();
+            tx.commit().await.unwrap();
+            id
+        };
+        // A new one is left to its job, also while that waits for its turn.
+        let waiting = save(NewJob {
+            kind: JobKind::Update,
+            payload: json!({}),
+            server_id: shop.server.clone(),
+            group_key: Some(shop.service.clone()),
+            run_at_ms: 0,
+        });
+        let waiting = waiting.await;
+        assert_eq!(repair().await, [""; 0]);
+        assert!(shop.container().await.is_none());
+        shop.apply().await.unwrap();
+
+        // One that ran before must not wait for the job.
+        docker(&["rm", "-f", &shop.name]).unwrap();
+        assert_eq!(repair().await, [""; 0]);
+        assert!(shop.container().await.is_some());
+
+        // Nobody asked for anything.
+        let tx = shop.db.begin_write().await.unwrap();
+        jobs::Entity::delete_by_id(waiting).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        docker(&["rm", "-f", &shop.name]).unwrap();
+        assert_eq!(repair().await, [&*shop.service]);
+        assert!(shop.container().await.is_some());
+
+        // A look that began just before somebody's change was done finds nothing left to do.
+        docker(&["rm", "-f", &shop.name]).unwrap();
+        let late = async {
+            sleep(Duration::from_millis(20)).await;
+            repair().await
+        };
+        let (applied, repaired) = tokio::join!(shop.apply(), late);
+        applied.unwrap();
+        assert!(repaired.is_empty(), "{repaired:?}");
+    })
+    .await;
 }
 
 /// No other test uses these images, so this one can remove them first. That a real server has
