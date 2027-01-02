@@ -9,6 +9,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         audit::{KEPT_MS, Removed},
+        environments::{CreateEnvironment, DeleteEnvironment},
         projects::{CreateProject, DeleteProject},
         services::{DeleteService, RestoreService},
     },
@@ -24,7 +25,7 @@ use podnest_engine::{
     deploy::SERVICE,
     host::ENVIRONMENT,
     network,
-    purge::{purge, try_again},
+    purge::{old_networks, purge, try_again},
     work::Every,
 };
 use tokio_util::sync::CancellationToken;
@@ -379,5 +380,86 @@ fn an_app_that_moved_to_another_environment_stays() {
         removed.environments.clear();
         purge(&world.engine, LOCAL_SERVER, &removed, &stop).await.unwrap();
         assert_eq!(app.left(), (0, false, false, true));
+    });
+}
+
+#[test]
+fn a_deleted_environment_gives_its_network_back() {
+    run(async {
+        let mut world = World::new().await;
+        let own = world.environment.clone();
+        let stay = app(&world, "stay").await;
+        let project = environments::Entity::find_by_id(&own).one(world.cx.db.read()).await;
+        let project = project.unwrap().unwrap().project_id;
+        let test = CreateEnvironment::new(project, "test");
+        let test = world.act(test).await.id;
+        let _second = Second(test.clone());
+        world.environment = test.clone();
+        let gone = app(&world, "gone").await;
+        world.environment = own;
+
+        world.act(DeleteEnvironment { id: test }).await;
+        world.finish().await;
+        old_networks(&world.engine).await.unwrap();
+        assert_eq!(gone.left(), ALL);
+        empty(&world).await;
+        world.finish().await;
+        assert_eq!(gone.left(), NOTHING);
+        assert_eq!(stay.left(), ALL);
+        assert_eq!(world.visit("stay.apps.test", "/").await.unwrap(), (200, "stay".into()));
+    });
+}
+
+#[test]
+fn a_network_that_no_job_knows_goes_too() {
+    run(async {
+        let mut world = World::new().await;
+        let own = world.environment.clone();
+        let live = app(&world, "live").await;
+        let (project, environment, _second) = second_project(&world).await;
+        world.environment = environment;
+        let binned = app(&world, "binned").await;
+        world.environment = own;
+        world.act(DeleteProject { id: project }).await;
+        world.finish().await;
+
+        let caddy = world.caddy();
+        let make = |labels: &[&str], with_caddy: bool| {
+            let id = new_id("env");
+            let name = network::network_name(&id);
+            let labels = labels.iter().flat_map(|label| ["--label", label]);
+            let args: Vec<_> =
+                ["network", "create"].into_iter().chain(labels).chain([&*name]).collect();
+            docker(&args);
+            if with_caddy {
+                docker(&["network", "connect", &name, &caddy]);
+            }
+            (Second(id), name)
+        };
+        let ours = ["dev.podnest.managed=true"];
+        let (_a, old) = make(&ours, true);
+        let (_b, used) = make(&ours, true);
+        let user = docker(&["run", "-d", "--rm", "--network", &used, IMAGE, "sleep", "600"]);
+        let (_c, without_caddy) = make(&ours, false);
+        let (_d, foreign) = make(&[], true);
+
+        // After a gap, the database may be an older copy. For a day nothing goes.
+        world.team.clock.advance(DAY / 8);
+        let mut all = inventory::iter::<Every>.into_iter();
+        let bin = all.find(|every| every.name == "bin").unwrap();
+        for _ in 0..24 {
+            (bin.run)(world.engine.clone()).await.unwrap();
+            old_networks(&world.engine).await.unwrap();
+            assert!(there("network", &old));
+            world.team.clock.advance(DAY / 24);
+        }
+        (bin.run)(world.engine.clone()).await.unwrap();
+
+        old_networks(&world.engine).await.unwrap();
+        let left = [&old, &used, &without_caddy, &foreign].map(|name| there("network", name));
+        docker(&["rm", "-f", &user]);
+        assert_eq!(left, [false, true, true, true]);
+        assert_eq!((live.left(), binned.left()), (ALL, ALL));
+        assert_eq!(world.visit("live.apps.test", "/").await.unwrap(), (200, "live".into()));
     });
 }

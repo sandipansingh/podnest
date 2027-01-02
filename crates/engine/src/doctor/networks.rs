@@ -15,9 +15,9 @@ use bollard::{
 use podnest_actions::LOCAL_SERVER;
 use podnest_core::{OrInternal, Result};
 use podnest_db::{
-    entities::services,
+    entities::{environments, services},
     kinds::ServiceKind,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect},
 };
 
 use super::{Finding, bad, good, inspect};
@@ -30,6 +30,9 @@ use crate::{
 
 const NAME: &str = "networks";
 const DATABASES: &str = "databases";
+const ROOM: &str = "network_room";
+/// A person is told when fewer environments than this fit. There is room for about 500.
+const FEW: usize = 50;
 
 /// What is not connected.
 #[derive(Default)]
@@ -127,6 +130,29 @@ pub async fn look_databases(engine: &Engine, docker: &Docker) -> Result<Finding>
     Ok(bad(DATABASES, message, &by_hand, false))
 }
 
+/// Whether new environments still get an address range.
+pub async fn look_room(engine: &Engine) -> Result<Finding> {
+    let taken: Vec<String> = environments::Entity::find()
+        .select_only()
+        .column(environments::Column::NetworkSubnet)
+        .filter(environments::Column::NetworkSubnet.is_not_null())
+        .into_tuple()
+        .all(engine.cx.db.read())
+        .await?;
+    Ok(room(network::ranges_left(&taken)?))
+}
+
+fn room(left: usize) -> Finding {
+    if left >= FEW {
+        return good(ROOM, "There is room for more environments.");
+    }
+    let message = match left {
+        0 => "New environments cannot start, because all address ranges are in use.".to_owned(),
+        left => format!("The address ranges are running out. New environments that fit: {left}."),
+    };
+    bad(ROOM, message, network::MAKE_ROOM, false)
+}
+
 struct Running {
     name: String,
     /// The ID of its service.
@@ -183,4 +209,18 @@ async fn find(engine: &Engine, docker: &Docker) -> Result<Broken> {
         })
         .collect();
     Ok(broken)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_hears_before_the_ranges_run_out() {
+        assert!(room(FEW).ok);
+        let few = room(FEW - 1);
+        assert!(!few.ok && !few.can_fix && few.message.contains("49"), "{few:?}");
+        assert!(few.fix.unwrap().contains("the bin"));
+        assert!(room(0).message.contains("cannot start"));
+    }
 }

@@ -310,6 +310,20 @@ impl Caddy {
         })
     }
 
+    /// The IDs of the environments whose networks Caddy is in, also while it is stopped.
+    pub(crate) async fn environments(&self) -> Result<Vec<String>> {
+        let found = self.docker()?.inspect_container(&self.container, None).await;
+        let found = found.with_context(|| format!("looking at {}", self.container)).internal()?;
+        let networks = found.network_settings.and_then(|settings| settings.networks);
+        let names = networks.unwrap_or_default().into_keys();
+        // `network_name` with any ID. What else has a network, such as runners, has other IDs.
+        let all = network_name("");
+        Ok(names
+            .filter_map(|name| name.strip_prefix(&all).map(str::to_owned))
+            .filter(|id| id.starts_with("env_"))
+            .collect())
+    }
+
     /// Takes Caddy out of an environment that is gone, and removes its network. `false` if other
     /// containers still run in it. Doing it again changes nothing.
     pub async fn leave(&self, environment_id: &str) -> Result<bool> {
