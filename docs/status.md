@@ -51,6 +51,14 @@ certificate for all apps from Cloudflare DNS. A push to a real GitHub repository
 later. **Everything else that talks to an outside service is experimental:** it was tested against
 stand-ins, not with real accounts.
 
+## New in preview 13
+
+- **Copies of a Compose service** share their visitors (#793), a fault that the real server showed with preview 11.
+- **An app in the server's own network** (#774), off by default. Only apps of the first team, with the permission
+  `servers.host_network`, which `servers.*` does not include (#802).
+- **Smaller:** a limit for how long the history is kept (#799), new databases start two at a time (#797), and going
+  back never runs two versions of an app that stops its old one first (#792).
+
 ## New in preview 12
 
 `batch/core-73` holds `core-69` and the small work after it. Little of it was tried on a real server:
@@ -163,10 +171,11 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- **Two faults found with preview 11 on a real server**, for preview 13. When Caddy gets new settings, some visits
-  over HTTP/1.1 get an empty answer (160 of 4819 during 20 changes, none over HTTP/2). Copies of a Compose service
-  don't always share the visitors.
-- The newest public preview is **0.1.5-preview.12**, made from 916aa8ae on 2 January.
+- **A known fault, found with preview 11 on a real server:** when Caddy gets new settings, some visits over HTTP/1.1
+  get an empty answer (160 of 4819 during 20 changes, none over HTTP/2). #796 is a fix, but it needs full rights on
+  the server for a moment, so it waits while a way without them is looked for.
+- The newest public preview is **0.1.5-preview.13**, made from COMMIT on 2 January.
+- **0.1.5-preview.12** was made from 916aa8ae and is public since 2 January, 06:33 IST.
 - **0.1.5-preview.11** was made from 6f2b0da3 and is public since 2 January, 03:55 IST.
 - **0.1.5-preview.10** was made from dda5f6b0 and is public since 2 January, 00:29 IST: preview 9 and #747, so a
   backup of a database with the image `postgis/postgis` can be restored again.
