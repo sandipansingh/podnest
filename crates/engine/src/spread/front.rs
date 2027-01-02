@@ -125,7 +125,8 @@ pub(crate) fn pass_on(way: &Way, unknown: &[String]) -> Value {
             // A WebSocket needs it.
             "versions": ["1.1"],
             "dial_timeout": "5s",
-            "tls": { "server_name": NAME, "ca": trust(&way.key) }
+            // One that is stuck still takes connections, and says nothing.
+            "tls": { "server_name": NAME, "ca": trust(&way.key), "handshake_timeout": "5s" }
         }
     }));
     let away = static_page(&StaticPage {

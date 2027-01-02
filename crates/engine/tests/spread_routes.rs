@@ -865,7 +865,13 @@ a = http.client.HTTPResponse(c); a.begin(); print(a.status, a.read().decode())",
     assert!(from_inside(0, HOST, "/").starts_with("403"));
     behind.apply(&there(Rules::default()), &Tls::Internal).await.unwrap();
 
-    docker(&["stop", "-t", "1", &world.caddy(1)]);
-    let (status, page) = world.visit("/").await;
-    assert!(status == 502 && page.contains("cannot be reached now"), "{status} {page}");
+    // Stuck, and then away.
+    for how in ["pause", "kill"] {
+        docker(&[how, &world.caddy(1)]);
+        let (status, page) = world.visit("/").await;
+        assert!(status == 502 && page.contains("cannot be reached now"), "{how}: {status} {page}");
+        if how == "pause" {
+            docker(&["unpause", &world.caddy(1)]);
+        }
+    }
 }

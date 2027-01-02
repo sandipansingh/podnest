@@ -99,7 +99,7 @@ off at first.
   away until their domains lead to their own server.
 
 Changing this can take the websites away for some minutes, until the new certificates are there. It
-was tested with two web servers on one machine, not yet with two real servers.
+was tested with two whole servers played on one machine, not yet with two rented ones.
 
 ## Rent a server
 
