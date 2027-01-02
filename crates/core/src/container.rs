@@ -24,6 +24,11 @@ pub struct ContainerSpec {
     /// Gives it no network at all, so that it reaches nothing and nothing reaches it, not even in
     /// its own environment. It must have no `aliases` and no `ports`.
     pub offline: bool,
+    /// Puts it in the server's own network instead of one of Docker's, where it reaches everything that
+    /// the server reaches. Set it only after checking that the person who chose it has the permission
+    /// `servers.host_network`. It must have no `aliases`, no `ports` and no links. The value is the ID
+    /// of the app that has it, so that all its containers there can be found.
+    pub host_network: Option<String>,
     /// Extra names it answers to inside its environment's network.
     pub aliases: Vec<String>,
     pub mounts: Vec<Mount>,

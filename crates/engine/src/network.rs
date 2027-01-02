@@ -149,6 +149,11 @@ pub async fn ensure(db: &Db, host: &dyn Host, environment_id: &str) -> Result<()
 
 /// The environment's range, and whether it was given one just now.
 async fn range(db: &Db, id: &str, in_use: &[String]) -> Result<(String, bool)> {
+    // Most have one, and then nobody has to wait for other changes.
+    let before = environments::Entity::find_by_id(id).one(db.read()).await?;
+    if let Some(subnet) = before.and_then(|environment| environment.network_subnet) {
+        return Ok((subnet, false));
+    }
     let tx = db.begin_write().await?;
     let environment = environments::Entity::find_by_id(id).one(&*tx).await?;
     let environment = environment.ok_or_else(|| Error::not_found("environment"))?;
@@ -233,6 +238,8 @@ pub(crate) fn ends(range: &str) -> Result<(u32, u32)> {
 mod tests {
     use podnest_actions::{Cx, testing::Team};
     use podnest_core::new_id;
+    use std::time::Duration;
+    use tokio::time::timeout;
 
     use super::*;
 
@@ -321,8 +328,10 @@ mod tests {
 
         let (subnet, new) = range(&cx.db, &id, &[]).await.unwrap();
         assert!(new);
-        // It keeps the range.
-        assert_eq!(range(&cx.db, &id, &[]).await.unwrap(), (subnet.clone(), false));
+        // It keeps the range, and whoever asks does not wait for somebody else's change.
+        let _busy = cx.db.begin_write().await.unwrap();
+        let again = timeout(Duration::from_secs(2), range(&cx.db, &id, &[])).await;
+        assert_eq!(again.expect("it does not wait").unwrap(), (subnet.clone(), false));
         subnet
     }
 

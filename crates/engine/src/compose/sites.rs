@@ -1,5 +1,7 @@
 //! The addresses of Compose projects.
 
+use std::collections::HashSet;
+
 use podnest_actions::areas::compose::{StackSettings, Web, page_addresses};
 use podnest_core::Result;
 use podnest_db::{
@@ -38,6 +40,20 @@ fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTa
         (&service.environment_id, door.unwrap_or_else(name))
     };
     SiteTarget::App { environment_id: network.clone(), container, port: web.port, https: web.https }
+}
+
+/// The names by which Caddy reaches the services that run several times.
+pub(crate) async fn shared_names(engine: &Engine, server_id: &str) -> Result<HashSet<String>> {
+    let mut names = HashSet::new();
+    for (service, deploy) in seen_at(engine, server_id).await? {
+        let copies = StackSettings::read(&deploy.settings.0).unwrap_or_default().copies;
+        for web in pages(&deploy).iter().filter(|web| copies.contains_key(&web.service)) {
+            if let SiteTarget::App { container, .. } = target(&service, &deploy, web) {
+                names.insert(container);
+            }
+        }
+    }
+    Ok(names)
 }
 
 /// The other pages that answer a part of this one's address.

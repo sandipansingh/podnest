@@ -55,6 +55,7 @@ pub struct Caddy {
     shares: Shares,
     plain: HashSet<String>,
     grpc: HashMap<String, u16>,
+    copies: HashSet<String>,
     front: Option<Key>,
     http3: bool,
 }
@@ -92,6 +93,7 @@ impl Caddy {
             shares: Shares::default(),
             plain: HashSet::new(),
             grpc: HashMap::new(),
+            copies: HashSet::new(),
             front: None,
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
@@ -156,6 +158,11 @@ impl Caddy {
         Self { grpc, ..self }
     }
 
+    /// The names that several containers have together.
+    pub fn with_copies(self, copies: HashSet<String>) -> Self {
+        Self { copies, ..self }
+    }
+
     /// For a server whose visitors come through another one. `key` is what the two know each other by.
     #[must_use]
     pub fn with_front(self, key: Option<Key>) -> Self {
@@ -212,6 +219,7 @@ impl Caddy {
                 shares: &self.shares,
                 plain: &self.plain,
                 grpc: &self.grpc,
+                copies: &self.copies,
                 front: self.front.as_ref(),
                 http3: self.http3,
             };

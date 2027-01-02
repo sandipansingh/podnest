@@ -48,6 +48,9 @@ sudo podnest-admin back
 This also puts Podnest's own database back, so deploys and settings made since the update are undone.
 Files and databases of your apps are not touched. It prints the command that brings today back.
 
-**Going back from 0.1.5-preview.12 to an older version:** backups of files that were made with preview 12
-are not listed there, and the older version can't restore them. They are not deleted. Update again to use
-them.
+**Backups made since the update** are no longer listed after you go back, because the list is part of
+Podnest's own database. Their files stay where they are. Updating again does not list them. Only the command
+that `podnest-admin back` prints does, such as `podnest-admin back --to ..._undone`. So write it down.
+
+**From 0.1.5-preview.12 to an older version:** the older version can't restore backups of files that were made
+with preview 12. It refuses them and does not change them.

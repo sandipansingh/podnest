@@ -81,11 +81,12 @@ its socket. A second line, `automatic`, means that nobody asked. The server then
 not start, or that somebody went back from, and waits for the next one. Its name is in `updates/left-out`.
 A version from before this file is told that the update failed, which ends its automatic updates until the next
 update by hand. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
-`update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
-`message` and `at`. `version` is the installed one. `tried` is the one to install, and empty until it is
-known. `web` sees that folder read-only, but it shares the database with
-`engine`. So whatever makes `engine` write a request must go through `podnest_actions::run`, which checks the
-permission.
+`update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`, `message` and `at`. After
+going back to such an old version, `went_back` is there too, and later versions then know that nothing failed.
+An update in a terminal that went well deletes an answer that says `failed`. `version` is the installed one.
+`tried` is the one to install, and empty until it is known. `web` sees that folder read-only, but it shares the
+database with `engine`. So whatever makes `engine` write a request must go through `podnest_actions::run`, which
+checks the permission.
 
 The settings change the domains in the same way. `engine` writes `domains-request`, with the domain of the
 dashboard in the first line and the one of the apps in the second. `podnest-admin requested-domains` checks both

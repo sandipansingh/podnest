@@ -26,6 +26,7 @@ const DONE: Record<string, string> = {
   resume: 'resumed',
   reveal: 'value shown',
   rollback: 'rolled back',
+  shorten: 'shortened',
   update: 'changed',
 }
 

@@ -27,6 +27,18 @@ fn docker(args: &[&str]) {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
+/// Registries refuse a download now and then. Only the download is tried again.
+fn pull(image: &str) {
+    for wait in [1, 5, 20, 60] {
+        let out = Command::new("docker").args(["pull", "-q", image]).output().unwrap();
+        if out.status.success() {
+            return;
+        }
+        sleep(Duration::from_secs(wait));
+    }
+    docker(&["pull", "-q", image]);
+}
+
 struct Folder {
     path: PathBuf,
     project: &'static str,
@@ -97,7 +109,7 @@ async fn an_exported_compose_project_runs_with_plain_docker_compose() {
     let folder = tempfile::tempdir().unwrap();
     let url = format!("sqlite://{}/podnest.db", folder.path().display());
     let shop = Shop::new(Db::connect(&url).await.unwrap()).await;
-    docker(&["pull", "-q", "busybox:1.37"]);
+    pull("busybox:1.37");
     shop.stack("Blog", stack()).await;
     // Another project and an app that use the same names.
     shop.stack("Other", stack()).await;
@@ -142,7 +154,7 @@ async fn runs(project: &'static str, engines: &[&str]) {
     let command = "echo \"$TEXT\" > /tmp/index.html && exec httpd -f -p $PORT -h /tmp";
     let settings = json!({ "port": 3000, "start_command": command });
     let image = format!("podnest-app/{project}:1");
-    docker(&["pull", "-q", "busybox:1.37"]);
+    pull("busybox:1.37");
     docker(&["tag", "busybox:1.37", &image]);
     let web = shop.app("Web", Some(&image), settings).await;
     shop.var(super::ScopeType::Service, &web, "TEXT", "one $PORT", true).await;
