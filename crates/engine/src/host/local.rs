@@ -1113,7 +1113,7 @@ fn refused(image: &str, reason: &str) -> Error {
 
 /// Whether there is an image with this name. The ID of one does not count, because it can be the
 /// app of another team.
-async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
+pub(super) async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
     if image.is_empty() {
         return Ok(false);
     }
@@ -1133,7 +1133,7 @@ async fn platform_of(docker: &Docker) -> Result<Option<String>> {
 }
 
 /// Downloads an image, even if there is one with this name already.
-async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
+pub(super) async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
     let has_login = login.is_some();
     if image.is_empty() {
         return Err(refused(image, "has no name."));
