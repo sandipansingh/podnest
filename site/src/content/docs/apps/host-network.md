@@ -6,7 +6,7 @@ sidebar:
 ---
 
 :::caution
-Experimental, and off for every app. Most apps never need this. To open a port, use
+New in version 0.1.5-preview.13. Experimental, and off for every app. Most apps never need this. To open a port, use
 [Ports](/docs/apps/ports-and-files/) instead.
 :::
 
