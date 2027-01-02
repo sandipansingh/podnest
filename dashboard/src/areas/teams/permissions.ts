@@ -52,7 +52,7 @@ const VERBS: Record<string, string> = {
   run: 'run commands',
   purge: 'delete forever',
   // Whoever has one of these controls the whole server.
-  'servers.*': 'everything (full control)',
+  'servers.*': 'everything but its network in apps (full control)',
   'servers.mount': 'use its folders (full control)',
   'servers.host_network': 'use its network in apps (reaches all apps)',
   'servers.run': 'run commands as root',

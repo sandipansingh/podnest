@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Role } from '../../api/access'
+import { BY_NAME, type Role } from '../../api/access'
 import { holds, inWords, mayGive, things, toggle } from './permissions'
 
 const role = (permissions: string[], project_id?: string): Role => ({
@@ -15,6 +15,10 @@ test('a wildcard holds what it covers, and nothing more', () => {
   expect(holds(['*.read'], 'projects.read')).toBe(true)
   expect(holds(['*.read'], 'projects.update')).toBe(false)
   expect(holds(['projects.*'], 'projects.delete')).toBe(true)
+  expect(holds(['servers.*'], 'servers.mount')).toBe(true)
+  expect(holds(['servers.*'], 'servers.host_network')).toBe(false)
+  expect(holds(['*'], 'servers.host_network')).toBe(true)
+  expect(holds(['servers.host_network'], 'servers.host_network')).toBe(true)
   expect(holds(['projects.read'], 'projects.*')).toBe(false)
   expect(holds(['projects.read'], '*.read')).toBe(false)
   expect(holds(['*.read'], '*')).toBe(false)
@@ -38,7 +42,10 @@ test('permissions are said in words', () => {
   expect(inWords('deploys.rollback')).toBe('Deploys: go back')
   expect(inWords('sandboxes.run')).toBe('Sandboxes: run commands')
   expect(inWords('servers.run')).toBe('Servers: run commands as root')
-  expect(inWords('servers.*')).toBe('Servers: everything (full control)')
+  expect(inWords('servers.*')).toBe('Servers: everything but its network in apps (full control)')
+  expect(inWords('servers.host_network')).toBe(
+    'Servers: use its network in apps (reaches all apps)',
+  )
   // One that this page does not know yet is still shown.
   expect(inWords('robots.dance')).toBe('robots.dance')
 })
@@ -48,6 +55,11 @@ test('a wider permission takes the place of those it covers', () => {
   expect(toggle(['projects.read', 'deploys.create'], '*.read')).toEqual([
     '*.read',
     'deploys.create',
+  ])
+  // What has to be named stays beside the wide one.
+  expect(toggle(['servers.host_network', 'servers.read'], 'servers.*')).toEqual([
+    'servers.*',
+    'servers.host_network',
   ])
   expect(toggle(['*.read'], '*.read')).toEqual([])
   expect(toggle(['robots.dance'], 'projects.read')).toEqual(['projects.read', 'robots.dance'])
@@ -118,4 +130,22 @@ test('every permission that the server asks for has a box, and no box is for not
   const missing = [...wanted].filter((one) => !offered.includes(one) && !WITHOUT_BOX.includes(one))
   expect(missing.toSorted()).toEqual([])
   expect(offered.filter((one) => !named.has(one))).toEqual([])
+})
+
+test('what must be given by its name is the same here and on the server', () => {
+  const [code = ''] = Object.values(
+    import.meta.glob<string>('../../../../crates/actions/src/permission.rs', {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    }),
+  )
+  const list = /const BY_NAME: \[&str; \d+\] = \[([^\]]*)\]/.exec(code)?.[1] ?? ''
+  expect([...list.matchAll(/"([^"]+)"/g)].map(([, name]) => name)).toEqual(BY_NAME)
+  for (const name of BY_NAME) {
+    const [thing, verb] = name.split('.')
+    for (const wide of [`${thing}.*`, `*.${verb}`, '*.read'])
+      expect(holds([wide], name)).toBe(false)
+    for (const full of ['*', '*.*', name]) expect(holds([full], name)).toBe(true)
+  }
 })
