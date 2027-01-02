@@ -446,8 +446,12 @@ async fn a_new_site_ends_busy_connections_only_with_an_answer() {
     assert_eq!((closed, lost), (0, 0));
 }
 
-/// Waits before it asks, and then reads the whole answer.
-async fn ask_slowly(mut socket: impl AsyncRead + AsyncWrite + Unpin, wait: u64) -> String {
+/// Waits before it asks, and then reads the whole answer. `led` if it has to lead to HTTPS.
+async fn ask_slowly(
+    mut socket: impl AsyncRead + AsyncWrite + Unpin,
+    wait: u64,
+    led: bool,
+) -> String {
     sleep(Duration::from_millis(wait)).await;
     let ask = b"GET / HTTP/1.1\r\nHost: site.test\r\nConnection: close\r\n\r\n";
     let mut answer = Vec::new();
@@ -457,34 +461,46 @@ async fn ask_slowly(mut socket: impl AsyncRead + AsyncWrite + Unpin, wait: u64) 
     };
     let how = timeout(Duration::from_secs(10), all).await;
     let answer = String::from_utf8_lossy(&answer);
-    if answer.starts_with("HTTP/1.1 200 ") && answer.ends_with("one") {
+    let right = if led {
+        answer.starts_with("HTTP/1.1 308 ")
+    } else {
+        answer.starts_with("HTTP/1.1 200 ") && answer.ends_with("one")
+    };
+    if right {
         return String::new();
     }
     format!("{how:?} {answer:?}")
 }
 
 /// 30 visitors, each on new connections, who wait up to 60 ms between the steps of a visit, as if
-/// they were far away. With `tls`, over HTTPS. Returns what was wrong with those without an answer.
+/// they were far away. With `tls`, each second one comes over HTTPS, and the others are led to it.
+/// Returns what was wrong with those without an answer.
 async fn visited_slowly(
     world: &World,
     tls: Option<TlsConnector>,
     work: impl Future<Output = ()>,
 ) -> Vec<String> {
-    let address = ("127.0.0.1", world.port(if tls.is_some() { 443 } else { 80 }));
+    let [plain, https] = [world.port(80), world.port(443)];
     let stop = AtomicBool::new(false);
-    let one = async |wait: u64| {
+    let one = async |wait: u64, second: bool| {
+        let with = tls.as_ref().filter(|_| second);
+        let address = ("127.0.0.1", if with.is_some() { https } else { plain });
         let socket = TcpStream::connect(address).await.map_err(|e| format!("connect: {e}"))?;
-        let Some(tls) = &tls else { return Ok::<_, String>(ask_slowly(socket, wait).await) };
+        let Some(with) = with else {
+            return Ok::<_, String>(ask_slowly(socket, wait, tls.is_some()).await);
+        };
         sleep(Duration::from_millis(wait)).await;
         let name = "site.test".try_into().unwrap();
-        let socket = tls.connect(name, socket).await.map_err(|e| format!("HTTPS: {e}"))?;
-        Ok(ask_slowly(socket, wait).await)
+        let socket = with.connect(name, socket).await.map_err(|e| format!("HTTPS: {e}"))?;
+        Ok(ask_slowly(socket, wait, false).await)
     };
     let visitor = async |first: u64| {
         let (mut count, mut wrong) = (0, Vec::new());
         while !stop.load(Ordering::Relaxed) {
             count += 1;
-            wrong.push(one((first * 7 + count) % 60).await.unwrap_or_else(|error| error));
+            wrong.push(
+                one((first * 7 + count) % 60, first % 2 == 0).await.unwrap_or_else(|error| error),
+            );
         }
         wrong
     };

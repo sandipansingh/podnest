@@ -76,6 +76,13 @@ impl Ports {
                 if server["listen"] == json!([format!(":{usual}")]) {
                     let second = format!(":{}", self.beside(usual));
                     server["listen"] = json!([format!(":{usual}"), second]);
+                    // Caddy itself decides by the port whether a server speaks HTTPS, and only if
+                    // it has no other ones.
+                    if usual == 80 {
+                        server["automatic_https"] = json!({ "disable": true });
+                    } else {
+                        server["tls_connection_policies"] = json!([{}]);
+                    }
                     if usual == 443 && server.get("protocols").is_none() {
                         // The rule is for TCP, and nobody may be told this port for HTTP/3.
                         server["listen_protocols"] = json!([null, ["h1", "h2"]]);
