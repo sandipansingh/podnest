@@ -88,7 +88,7 @@ const screens = [
 
 const faq = [
   ['Is Podnest really free?', 'Yes. There is no paid edition, no license key and no telemetry. Company login, SCIM, own roles and the full history are included. The code is under the Apache 2.0 license.'],
-  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : INSTALLS ? `Yes, as an early preview. Use a fresh server with Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and keep nothing important on it yet. The public beta is planned for ${BETA}.` : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
+  ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : INSTALLS ? `Yes, as an early preview. Use a fresh server with Ubuntu 22.04, 24.04 or 26.04, or Debian 12 or 13, and keep nothing important on it yet. The public beta is planned for ${BETA}.` : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
   ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. Its own parts needed about 125 MB of memory together after some use, measured on an Intel server and not counting Docker.'],
   ['Do my sites stay up when Podnest is updated?', 'They are meant to. Your apps run in their own containers and do not need the dashboard to answer visitors.'],
   ['Which apps can I run?', 'Anything that runs in a container. Common frameworks are built without a Dockerfile, and one-click services need no code at all.'],
@@ -127,7 +127,7 @@ const faq = [
     <div class="wrap">
       <h2 class="title words" data-fall>Follow one push down to your server.</h2>
       <ol class="way-down" data-way>
-        <li class="shaft" aria-hidden="true"><span class="lift"><Pod color="green" w={100} h={100} /></span><b data-lift>5ade1a9</b></li>
+        <li class="shaft" aria-hidden="true"><span class="track"><span class="lift" data-lift><span class="ride"><Pod color="green" w={100} h={100} /></span><b>5ade1a9</b></span></span></li>
         <li class="stop" data-lift-says="5ade1a9"><time>0 s</time><div><h3>You push</h3><p>From GitHub, GitLab, Bitbucket, Gitea, Forgejo or any Git address. A finished image works too.</p>
           <div class="say"><span>~/shop $</span> git push origin main</div><div class="marks">{hosts.map((of) => <span><Mark of={of} size={20} /></span>)}</div></div></li>
         <li class="stop" data-lift-says="Next.js"><time>4 s</time><div><h3>Podnest looks at the code</h3><p>It finds a Next.js app and knows how to build it. Your own Dockerfile wins if there is one. If it fits in a container, it runs.</p>

@@ -37,6 +37,8 @@ pub struct Volume {
     pub server_path: Option<String>,
     /// The app cannot write there
     pub read_only: bool,
+    /// Who owns its files, such as `1000:1000`. Nothing if nobody chose it
+    pub owner: Option<String>,
 }
 
 /// A small file, such as the configuration of a program
@@ -79,12 +81,17 @@ pub struct NewVolume {
     pub name: String,
     /// The folder in the app whose files have to stay, such as `/app/uploads`
     pub mount_path: String,
+    /// The numbers of the user and the group that get its files, such as `1000:1000`. One number is
+    /// both. Docker decides if it is left out
+    pub owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct EditVolume {
     pub name: Option<String>,
     pub mount_path: Option<String>,
+    /// As for a new volume. An empty text means that Podnest leaves the files alone
+    pub owner: Option<String>,
 }
 
 pub fn add(routes: Routes) -> Routes {
@@ -109,6 +116,7 @@ impl From<entities::volumes::Model> for Volume {
                 None => row.kind == VolumeKind::File,
             },
             server_path: folder.map(|(path, _)| path),
+            owner: volumes::owner_text(&row),
             id: row.id,
             name: row.name,
             mount_path: row.mount_path,
@@ -158,7 +166,8 @@ async fn create(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewVolume>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    caller.change(&state, plan, CreateVolume::new(id, new.name, new.mount_path)).await
+    let action = CreateVolume::new(id, new.name, new.mount_path).owned_by(new.owner);
+    caller.change(&state, plan, action).await
 }
 
 /// Rename a volume, or show it to the app at another place
@@ -172,7 +181,13 @@ async fn change(
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditVolume>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    let action = ChangeVolume { service_id, id, name: edit.name, mount_path: edit.mount_path };
+    let action = ChangeVolume {
+        service_id,
+        id,
+        name: edit.name,
+        mount_path: edit.mount_path,
+        owner: edit.owner,
+    };
     caller.change(&state, plan, action).await
 }
 

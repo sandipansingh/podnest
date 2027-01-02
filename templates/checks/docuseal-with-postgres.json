@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.3.6",
-  "checked_at": "2026-12-30T23:46:01.086Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T06:48:46.178Z",
+  "seconds": 49,
+  "memory_mb": {
+    "docuseal": 167,
+    "postgresql": 38
+  }
 }

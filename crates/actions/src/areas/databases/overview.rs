@@ -117,6 +117,8 @@ pub struct Overview {
     pub state: State,
     /// Why it failed, for a person.
     pub problem: Option<String>,
+    /// Set if its data would be lost with its container.
+    pub misplaced: Option<Misplaced>,
 }
 
 /// By the service's ID. Services that are no databases are left out.
@@ -149,6 +151,7 @@ pub async fn overviews(
         .order_by_asc(databases::Column::Id)
         .all(db)
         .await?;
+    let mut misplaced = misplaced(db, ids()).await?;
     let mut found = HashMap::new();
     for row in rows {
         let stopped = Settings::read(services[row.service_id.as_str()])?.stopped;
@@ -171,6 +174,7 @@ pub async fn overviews(
             Some((JobState::Waiting | JobState::Running, ..)) => (State::Starting, None),
             _ => (State::Running, None),
         };
+        let misplaced = misplaced.remove(&row.service_id);
         let name = providers::<dyn DatabaseEngine>().find(|kind| kind.id == row.engine);
         found.insert(
             row.service_id,
@@ -181,6 +185,7 @@ pub async fn overviews(
                 version: row.version,
                 state,
                 problem,
+                misplaced,
             },
         );
     }

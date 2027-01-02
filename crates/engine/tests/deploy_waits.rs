@@ -7,10 +7,12 @@ mod world;
 use std::{sync::atomic::Ordering, time::Duration};
 
 use git_host::Shop;
-use podnest_actions::areas::deploy_waits::{Held, HeldState, SetDeployWait, held};
+use podnest_actions::areas::deploy_waits::{
+    Held, HeldState, SetDeployWait, apps::SetAppsBefore, held,
+};
 use podnest_db::{
     entities::jobs,
-    kinds::{DeployTrigger, JobState},
+    kinds::{DeployState, DeployTrigger, JobState},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
 };
@@ -299,5 +301,44 @@ fn a_commit_that_was_live_before_waits_like_any_other() {
         minutes(&shop, 2).await;
         shop.shows("/", "one").await;
         assert_eq!(held_of(&shop).await, None);
+    });
+}
+
+#[test]
+fn an_app_goes_live_after_the_one_that_it_waits_for() {
+    run(async {
+        let world = World::new().await;
+        let (web, api) = (world.app("web").await, world.app("api").await);
+        world
+            .act(SetAppsBefore { service_id: web.id.clone(), services: vec![api.id.clone()] })
+            .await;
+        web.push_text("web");
+        api.push_text("api");
+        // The app that waits is asked first.
+        let first = web.queue().await;
+        let second = api.queue().await;
+        world.finish().await;
+        assert_eq!(world.deploy(&second).await.state, DeployState::Ready);
+        let waits = world.deploy(&first).await;
+        assert_eq!(waits.state, DeployState::Queued);
+        assert!(waits.reason.unwrap().contains("until \"api\" is live"));
+        world.team.clock.advance(Duration::from_secs(10));
+        world.finish().await;
+        let one = world.deploy(&first).await;
+        assert_eq!((one.state, one.reason), (DeployState::Ready, None));
+        assert_eq!(web.visit("/").await.1, "web");
+
+        api.push(&[("Dockerfile", "FROM busybox:1.37\nRUN exit 3\n")]);
+        let second = web.queue().await;
+        let broken = api.queue().await;
+        world.finish().await;
+        assert_eq!(world.deploy(&broken).await.state, DeployState::Failed);
+        world.team.clock.advance(Duration::from_secs(10));
+        world.finish().await;
+        let two = world.deploy(&second).await;
+        assert_eq!(two.state, DeployState::Failed);
+        assert!(two.reason.unwrap().contains("\"api\" did not go live"));
+        assert_eq!(web.live().await, Some(first));
+        assert!(world.log(&second).await.iter().any(|line| line.contains("did not go live")));
     });
 }

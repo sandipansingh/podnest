@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:40:30.906Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T06:56:21.629Z",
+  "seconds": 25,
+  "memory_mb": {
+    "mumble-server": 6
+  }
 }

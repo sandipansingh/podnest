@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.1.2",
-  "checked_at": "2026-12-31T07:57:17.905Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T08:32:03.584Z",
+  "seconds": 34,
+  "memory_mb": {
+    "openobserve": 247
+  }
 }

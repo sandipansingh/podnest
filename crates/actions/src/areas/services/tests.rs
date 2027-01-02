@@ -274,6 +274,10 @@ async fn who_can_open_an_app_is_a_choice_that_counts_at_once() {
 fn a_choice_that_nobody_can_read_keeps_visitors_out() {
     assert_eq!(Reach::read(&json!({})), Reach::Public);
     assert_eq!(Reach::read(&json!({ "reach": "nobody" })), Reach::Nobody);
+    let only_jobs = |reach| AppSettings::read(&json!({ "reach": reach, "only_jobs": true }));
+    assert!(only_jobs("nobody").unwrap().only_jobs);
+    let refused = only_jobs("public").unwrap_err().public_message();
+    assert!(refused.contains("only has scheduled jobs"), "{refused}");
     assert_ne!(Reach::read(&json!({ "reach": "from a newer version" })), Reach::Public);
 }
 

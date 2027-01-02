@@ -53,6 +53,8 @@ pub struct NewServiceDuplicate {
     pub name: String,
     /// Empty means the environment of the original.
     pub environment_id: Option<String>,
+    /// Empty means the server of the original.
+    pub server_id: Option<String>,
 }
 
 /// Copy an app or a database
@@ -68,6 +70,7 @@ pub async fn service(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut copy = DuplicateService::new(id, new.name);
     copy.environment_id = new.environment_id;
+    copy.server_id = new.server_id;
     caller.change(&state, plan, copy).await
 }
 

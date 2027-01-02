@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "0.7.6-hotfix.1",
-  "checked_at": "2026-12-31T08:42:18.119Z",
-  "seconds": 66
+  "checked_at": "2027-01-01T07:07:37.528Z",
+  "seconds": 77,
+  "memory_mb": {
+    "postgresql": 41,
+    "valkey": 5,
+    "web": 369,
+    "worker": 366
+  }
 }

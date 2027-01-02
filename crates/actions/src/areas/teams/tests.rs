@@ -3,6 +3,7 @@ use std::fmt::Debug;
 use crate::{
     Actor, ActorKind, Cx, Outcome, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, Ref,
     areas::{
+        deploys::ENDING,
         environments::{CreateEnvironment, DeleteEnvironment},
         projects::{CreateProject, DeleteProject},
         services::{ChangeService, CreateService, DeleteService},
@@ -23,7 +24,8 @@ use podnest_core::{Error, new_id};
 use podnest_db::{
     Db,
     entities::*,
-    kinds::{EnvironmentKind, ScopeType, ServiceKind},
+    kinds::{DeployState, DeployTrigger, EnvironmentKind, ScopeType, ServiceKind},
+    queue::{JobKind, NewJob, enqueue},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
     },
@@ -677,6 +679,71 @@ async fn limits_count_everything_below_them() {
 }
 
 #[tokio::test]
+async fn an_old_version_that_finishes_its_work_counts_too() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (_, environment_id) = project(&cx, &team, "Shop").await;
+        let app = async |name: &str| {
+            let mut new = CreateService::new(&environment_id, ServiceKind::App, name);
+            new.settings = serde_json::from_value(json!({ "memory_mb": 300 })).unwrap();
+            let id = id(run(&cx, &team.owner, new).await);
+            services::Entity::find_by_id(id).one(db.read()).await.unwrap().unwrap()
+        };
+        let old = async |service: &services::Model, number: i64| {
+            let id = format!("dep_{}_{number}", service.id);
+            let tx = db.begin_write().await.unwrap();
+            let row = deploys::ActiveModel {
+                id: Set(id.clone()),
+                service_id: Set(service.id.clone()),
+                number: Set(number),
+                state: Set(DeployState::Ready),
+                url_id: Set(id.clone()),
+                settings: Set(podnest_db::values::Json(json!({ "memory_mb": 200 }))),
+                trigger: Set(DeployTrigger::Manual),
+                ..Default::default()
+            };
+            deploys::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            deploys::Entity::find_by_id(id).one(db.read()).await.unwrap().unwrap()
+        };
+        let (shop, blog) = (app("Shop").await, app("Blog").await);
+        let fits = async |service: &services::Model, old: &deploys::Model| {
+            let tx = db.begin_write().await.unwrap();
+            limits::fits_beside(&tx, service, old).await.unwrap()
+        };
+        let (one, two) = (old(&shop, 1).await, old(&blog, 1).await);
+        assert!(fits(&shop, &one).await, "there is no limit");
+        // The limit of an app is for the app itself.
+        let own = CreateLimit::new(ScopeType::Service, &shop.id, Amounts::memory(300));
+        run(&cx, &team.owner, own).await.unwrap();
+        assert!(fits(&shop, &one).await);
+        let limit = CreateLimit::new(ScopeType::Team, &team.id, Amounts::memory(800));
+        run(&cx, &team.owner, limit).await.unwrap();
+        assert!(fits(&shop, &one).await);
+
+        // One of another app finishes its work already.
+        let tx = db.begin_write().await.unwrap();
+        let job = NewJob {
+            kind: JobKind::Check,
+            payload: json!({ "handler": ENDING, "deploy_id": two.id }),
+            server_id: shop.server_id.clone(),
+            group_key: Some(format!("{ENDING}:{}:{}", blog.id, two.id)),
+            run_at_ms: 0,
+        };
+        enqueue(&tx, job).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(!fits(&shop, &one).await);
+        sql(&db, "UPDATE limits SET memory_mb = 1000 WHERE scope_type = 'team'").await;
+        assert!(fits(&shop, &one).await);
+        // Nothing else is refused because of it.
+        sql(&db, "UPDATE limits SET memory_mb = 600 WHERE scope_type = 'team'").await;
+        let tx = db.begin_write().await.unwrap();
+        limits::hold(&tx, &environment_id, None).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_role_that_something_still_gives_is_not_deleted() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;
@@ -853,4 +920,8 @@ fn a_compose_project_grows_with_its_total() {
     assert!(!limits::grows(&old, &total(900, json!(1000))));
     assert!(limits::grows(&old, &total(1001, json!(2000))));
     assert!(limits::grows(&old, &total(1000, Value::Null)));
+    // An app that only has scheduled jobs needs nothing in between, and a program of its own again.
+    let app = json!({ "memory_mb": 512 });
+    let jobs = json!({ "memory_mb": 512, "only_jobs": true });
+    assert!(limits::grows(&jobs, &app) && !limits::grows(&app, &jobs));
 }

@@ -5,7 +5,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use podnest_core::{ContainerSpec, Error, Extras, Port, Result, container::is_private_folder};
+use podnest_core::{
+    ContainerSpec, Error, Extras, Port, Result, VolumeOwner, container::is_private_folder,
+};
 
 use crate::gpu::look::is_card_id;
 
@@ -33,6 +35,9 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
             "A container without a network cannot have names or ports in it.",
         ));
     }
+    if spec.host_network.is_some() {
+        check_host_network(spec, known)?;
+    }
     if spec.memory_mb > MOST_MEMORY_MB {
         return Err(Error::invalid("memory_mb", "No app can have more than 4 TB of memory."));
     }
@@ -44,6 +49,10 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
         if port.container == 0 || port.server == 0 {
             return Err(Error::invalid("ports", "A port is a number from 1 to 65535."));
         }
+        let every = port.address.is_some_and(|address| address.is_unspecified());
+        if every || (port.local_only && port.address.is_some()) {
+            return Err(Error::invalid("ports", "A port has one address of the server."));
+        }
         // Refused even while Caddy is stopped, because it could not start again.
         if [80, 443].contains(&port.server) {
             return Err(Error::invalid(
@@ -51,10 +60,7 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
                 format!("The server's port {} is needed for all websites.", port.server),
             ));
         }
-        let twice = |other: &Port| {
-            other.udp == port.udp
-                && (other.server == port.server || other.container == port.container)
-        };
+        let twice = |other: &Port| (other.server, other.udp) == (port.server, port.udp);
         if spec.ports[..i].iter().any(twice) {
             return Err(Error::invalid("ports", "A port can be opened only once."));
         }
@@ -86,8 +92,36 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
             check_volume(&mount.source)?;
         }
     }
+    // Anything else was not checked for the environment that it belongs to.
+    let mounted = |volume: &str| spec.mounts.iter().any(|mount| mount.source == volume);
+    for VolumeOwner { volume, .. } in &spec.extras.owners.0 {
+        check_volume(volume)?;
+        if !mounted(volume) {
+            return Err(Error::invalid("mounts", "Only a volume of the container has an owner."));
+        }
+    }
     check_extras(&spec.extras)
 }
+
+/// Docker refuses some of this too, but not all, and its messages are not for people.
+fn check_host_network(spec: &ContainerSpec, known: bool) -> Result<()> {
+    let wrong = |why: &str| Err(Error::invalid("host_network", why));
+    if known || spec.offline {
+        return wrong("A container in the server's own network has no names and ports of its own.");
+    }
+    // They would count for the whole server.
+    if !spec.extras.sysctls.is_empty() {
+        return wrong("A container in the server's own network cannot change network settings.");
+    }
+    if spec.extras.keep_rights.iter().any(|right| right == LOW_PORTS) {
+        return wrong("A container in the server's own network cannot open ports below 1024.");
+    }
+    Ok(())
+}
+
+/// The right to open ports below 1024. In the server's own network that could be those of SSH, of
+/// all websites or of a name server.
+pub(super) const LOW_PORTS: &str = "NET_BIND_SERVICE";
 
 /// Rights every container has by itself. A project may drop all rights and keep some of these.
 const USUAL_RIGHTS: &[&str] = &[
@@ -224,6 +258,30 @@ mod tests {
         check(&ContainerSpec { ports, ..spec() }, &[]).unwrap_err();
     }
 
+    #[test]
+    fn a_container_in_the_servers_network_gives_up_what_would_count_for_the_server() {
+        let spec = || ContainerSpec {
+            name: "home".into(),
+            memory_mb: 64,
+            host_network: Some("svc_1".into()),
+            ..Default::default()
+        };
+        check(&spec(), &[]).unwrap();
+        let wrong: [&dyn Fn(&mut ContainerSpec); 6] = [
+            &|spec| spec.offline = true,
+            &|spec| spec.aliases = vec!["home".into()],
+            &|spec| spec.ports = vec![Port { container: 1, server: 8123, ..Port::default() }],
+            &|spec| spec.extras.links = vec![("db-1".into(), "db".into())],
+            &|spec| spec.extras.sysctls = [("net.ipv4.ip_forward".into(), "1".into())].into(),
+            &|spec| spec.extras.keep_rights = vec![LOW_PORTS.into()],
+        ];
+        for (n, change) in wrong.into_iter().enumerate() {
+            let mut spec = spec();
+            change(&mut spec);
+            assert_eq!(check(&spec, &[]).unwrap_err().code(), "invalid", "{n}");
+        }
+    }
+
     fn mounting(source: &str) -> Result<()> {
         mounting_as(source, true, true)
     }
@@ -339,7 +397,9 @@ mod tests {
             )
         };
         opening(&[(5432, 5432), (8080, 15432)]).unwrap();
-        for ports in [[(1, 2000), (2, 2000)], [(1, 2000), (1, 2001)]] {
+        // One port of a container can have several on the server.
+        opening(&[(1, 2000), (1, 2001)]).unwrap();
+        for ports in [[(1, 2000), (2, 2000)], [(1, 2000), (1, 2000)]] {
             assert_eq!(opening(&ports).unwrap_err().code(), "invalid");
         }
     }

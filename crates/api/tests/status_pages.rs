@@ -63,6 +63,10 @@ impl Shop {
         self.web.call("", &format!("GET /status/{}", self.page), Value::Null).await
     }
 
+    async fn badge(&self) -> Reply {
+        self.web.call("", &format!("GET /status/{}/badge.svg", self.page), Value::Null).await
+    }
+
     fn now(&self) -> i64 {
         self.web.cx.clock.now_ms()
     }
@@ -112,6 +116,40 @@ async fn a_visitor_sees_only_what_was_chosen_and_typed() {
         let names: Vec<_> = app.keys().map(String::as_str).collect();
         assert_eq!(names, ["days", "name", "state", "uptime"]);
         assert_eq!(app["name"], "Website");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_badge_says_what_the_page_says() {
+    both(|db| async move {
+        let mut shop = Shop::new(db).await;
+        for (ok, state, words) in [
+            (None, NOT_MEASURED, "not measured"),
+            (Some(true), "up", "up"),
+            (Some(false), "down", "down"),
+        ] {
+            shop.team.clock.advance(Duration::from_secs(40));
+            if let Some(ok) = ok {
+                shop.checked(&shop.app, shop.now(), ok).await;
+            }
+            // The badge comes first, so it does not live from the answer that the page kept.
+            let badge = shop.badge().await;
+            assert_eq!(badge.status, 200, "{}", badge.text);
+            assert!(badge.text.starts_with("<svg "), "{}", badge.text);
+            assert!(badge.text.contains(&format!("<title>status: {words}</title>")));
+            assert!(!badge.text.contains("Shop") && !badge.text.contains("Website"));
+            assert_eq!(shop.visit().await.is(200)["state"], state);
+        }
+        // Without a page that is on, there is no badge.
+        shop.owner = shop.web.session(&shop.team.owner).await;
+        shop.edit(json!({ "on": false })).await;
+        assert_eq!(shop.badge().await.status, 404);
+        shop.edit(json!({ "on": true })).await;
+        assert_eq!(shop.badge().await.status, 200);
+        let line = format!("DELETE /status-pages/{}", shop.page);
+        shop.web.call(&shop.owner, &line, Value::Null).await.is(200);
+        assert_eq!(shop.badge().await.status, 404);
     })
     .await;
 }

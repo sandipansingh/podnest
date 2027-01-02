@@ -16,6 +16,9 @@ pub struct Model {
     pub headers: Json,
     pub access_rules: Json,
     pub status: String,
+    pub service: Option<String>,
+    pub is_off: bool,
+    pub parts: Json,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]

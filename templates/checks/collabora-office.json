@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:18:09.798Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T08:14:03.793Z",
+  "seconds": 40,
+  "memory_mb": {
+    "collabora": 491
+  }
 }

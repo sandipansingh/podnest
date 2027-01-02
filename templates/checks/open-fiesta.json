@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:04:46.149Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T06:57:29.441Z",
+  "seconds": 32,
+  "memory_mb": {
+    "ai_fiesta": 43
+  }
 }

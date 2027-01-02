@@ -8,7 +8,11 @@ export const GROUPS = [
     label:
       'An app keeps crashing, hangs, runs out of memory or processor time, takes too much disk space or has a new security hole, or is fine again',
   },
-  { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
+  {
+    event: 'backup.*',
+    label:
+      'A backup failed, leaves something out, is suddenly much smaller or cannot be restored, or works again',
+  },
   { event: 'deploy.*', label: 'A deploy failed or went back, or an image has a newer version' },
   {
     event: 'server.*',
@@ -21,7 +25,7 @@ export const GROUPS = [
   {
     event: 'domain.*',
     label:
-      'A domain does not lead here, has no certificate or one that ends soon, or is fine again',
+      'A domain does not lead here, must be renewed, has no certificate or one that ends soon, or is fine again',
   },
 ] as const
 
@@ -81,12 +85,17 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   }
   const runsOut = RUNS_OUT[alert.rule]
   if (runsOut) return `${name ?? runsOut[0]} ${closed ? 'ran' : 'runs'} out of ${runsOut[1]}`
-  // A database inside a project has its name after a colon, and a scheduled job its ID.
+  // After a colon stands what it is about, such as the ID of a scheduled job. A backup has the
+  // database inside a project there, which may be empty, and then the plan.
   const [rule, part] = alert.rule.split(/:(.*)/)
-  if (rule === 'backup.failed') {
+  if (rule === 'backup.failed' || rule === 'backup.shrunk') {
     // Without a service it is Podnest's own backup.
     const whole = name ?? (alert.service_id ? 'a service' : 'Podnest itself')
-    const what = part ? `${part} in ${whole}` : whole
+    const database = part?.split(':')[0]
+    const what = database ? `${database} in ${whole}` : whole
+    if (rule === 'backup.shrunk') {
+      return `The backup of ${what} ${closed ? 'was' : 'is'} much smaller than usual`
+    }
     return `The backup of ${what} ${closed ? 'failed' : 'fails'}`
   }
   if (rule === 'domain.away') {
@@ -97,11 +106,20 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   if (rule === 'domain.certificate_ending' || rule === 'domain.certificate_last_days') {
     return `A certificate${name ? ` of ${name}` : ''} ${closed ? 'almost ended' : 'ends soon'}`
   }
+  if (rule === 'registration.ending' || rule === 'registration.last_days') {
+    return `The domain ${part} ${closed ? 'almost ended' : 'must be renewed'}`
+  }
   if (rule === 'cron.failed') {
     return `A scheduled job${name ? ` of ${name}` : ''} ${closed ? 'failed' : 'fails'}`
   }
   if (alert.rule === 'server.lost') {
     return `${name ?? 'A server'} ${closed ? 'did' : 'does'} not answer`
+  }
+  if (alert.rule === 'server.updates_wait') {
+    return `Security updates for ${name ?? 'a server'} ${closed ? 'waited' : 'wait'} for days`
+  }
+  if (alert.rule === 'server.restart_waits') {
+    return `${name ?? 'A server'} ${closed ? 'needed' : 'needs'} a restart`
   }
   if (alert.rule === 'server.dashboard_certificate') {
     return `The dashboard ${closed ? 'got' : 'gets'} no new certificate`

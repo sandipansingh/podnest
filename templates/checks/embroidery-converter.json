@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.0.0",
-  "checked_at": "2026-12-31T09:26:11.466Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:17:27.590Z",
+  "seconds": 31,
+  "memory_mb": {
+    "embroidery-converter": 5
+  }
 }

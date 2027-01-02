@@ -99,6 +99,13 @@ test('how long a deploy took counts from its start, not from waiting', () => {
   expect(lasted(deploy({ state: 'queued' }), 99_000)).toBeUndefined()
 })
 
+test('a command that failed after going live is no error for visitors', () => {
+  const reason = 'The command after going live failed with exit code 3. This version stays live.'
+  const words = 'The command after going live failed'
+  expect(troubleOf(deploy({ live: true, live_at: 5, reason }))).toBe(words)
+  expect(troubleOf(deploy({ live_at: 5, reason }))).toBe(words)
+})
+
 test('times are told in plain words', () => {
   const minute = 60_000
   expect(ago(0, 20_000)).toBe('just now')
@@ -123,6 +130,8 @@ test('a waiting deploy says what it waits for', () => {
   // An older answer can still be on the page when it has started.
   expect(stepNow({ ...waits, state: 'building' })).toBe('Step 2 of 5: Build')
   expect(stepNow(deploy({ state: 'queued' }))).toBe('Step 1 of 5: Wait for its turn')
+  const after = { ...waits, reason: 'It waits until "API" is live.' }
+  expect(stepNow(after)).toBe('It waits until "API" is live')
 })
 
 test("the reason is apart from the app's own lines", () => {

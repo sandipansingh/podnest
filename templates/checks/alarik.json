@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:08:45.438Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T07:46:35.279Z",
+  "seconds": 37,
+  "memory_mb": {
+    "alarik": 12,
+    "console": 25
+  }
 }

@@ -12,11 +12,11 @@ use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     backups::refuse_while_going_back,
     commands::{OPEN, RUN},
-    deploys::{Hidden, open_env},
+    deploys::{EnvValue, Hidden, open_env},
     services::Found,
     volumes,
 };
-use podnest_core::{ContainerSpec, Error, Extras, Result};
+use podnest_core::{ContainerSpec, Error, Extras, Result, Secret};
 use podnest_db::{
     WriteTx,
     entities::{command_runs, deploys, jobs, services},
@@ -30,7 +30,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Engine, backups, compose,
+    Engine, backups, compose, crons,
     deploy::{self, SERVICE},
     host::{ContainerState, ENVIRONMENT, Host},
     network,
@@ -39,7 +39,7 @@ use crate::{
 use output::Output;
 
 /// The label with the ID of the run on its container.
-const COMMAND: &str = "dev.podnest.command";
+pub(crate) const COMMAND: &str = "dev.podnest.command";
 /// Nobody expects a command that starts much later, such as when a server is back after a day.
 const LATE_MS: i64 = 15 * 60 * 1000;
 /// How long a command may take to end by itself when it is asked to.
@@ -66,7 +66,7 @@ inventory::submit! {
     Every { name: "commands", seconds: 30, run: |engine| Box::pin(async move { end_lost(&engine).await }) }
 }
 
-const NO_SHELL: &str = "Commands need /bin/sh, and this app does not have it.";
+pub(crate) const NO_SHELL: &str = "Commands need /bin/sh, and this app does not have it.";
 
 /// How a run ended.
 struct Ended {
@@ -135,33 +135,68 @@ async fn start(
         held = compose::lock_soon(&row.service_id) => held?,
         () = stop.cancelled() => return Ok(false),
     };
-    let db = engine.cx.db.read();
     if engine.cx.clock.now_ms() - row.created_at > LATE_MS {
         return Err(Error::conflict(
             "Podnest could not start it within 15 minutes, so it did not run.",
         ));
     }
-    let found = Found::find_active(db, &row.service_id).await?;
-    if found.service.server_id != job.server_id {
-        return Err(Error::conflict("The app moved to another server. Run the command again."));
+    let (found, live) = live_version(engine, &row.service_id, &job.server_id).await?;
+    if found.service.kind != ServiceKind::App {
+        return Err(Error::conflict("Only an app can run a command in a fresh copy."));
     }
-    refuse_while_going_back(db, &row.service_id).await?;
-    if backups::is_restoring(db, &row.service_id).await? {
-        return Err(Error::conflict("The files of this app are being restored. Try again later."));
-    }
-    let live = found.service.live_deploy_id.as_deref();
-    let live = live.filter(|_| found.service.kind == ServiceKind::App);
-    let live = live.ok_or_else(|| Error::conflict("No version of this app is live."))?;
-    let live = deploy::find(engine, live).await?;
-    let spec = spec(engine, &found, &live, row).await?;
-    network::ensure(&engine.cx.db, &**host, &spec.environment_id).await?;
-    let files = volumes::of(db, &row.service_id).await?;
-    deploy::files::put(engine, &**host, &found, &files).await?;
+    let own = [(COMMAND.to_owned(), row.id.clone())];
+    let spec = copy(engine, &found, &live, &row.id, &row.command, own).await?;
+    prepare(engine, &**host, &found, &spec).await?;
     if !begin(engine, row, live.number).await? {
         return Ok(false);
     }
-    match host.start(&spec).await {
-        Ok(_) => Ok(true),
+    launch(engine, &**host, &live, &spec).await?;
+    Ok(true)
+}
+
+/// The version that a command gets a copy of. Fails while nothing may write to the app's files. The
+/// caller holds `compose::lock` of the app until the container is there.
+pub(crate) async fn live_version(
+    engine: &Engine,
+    service_id: &str,
+    server_id: &str,
+) -> Result<(Found, deploys::Model)> {
+    let db = engine.cx.db.read();
+    let found = Found::find_active(db, service_id).await?;
+    if found.service.server_id != server_id {
+        return Err(Error::conflict("The app moved to another server. Run the command again."));
+    }
+    refuse_while_going_back(db, service_id).await?;
+    if backups::is_restoring(db, service_id).await? {
+        return Err(Error::conflict("The files of this app are being restored. Try again later."));
+    }
+    let live = found.service.live_deploy_id.as_deref();
+    let live = live.ok_or_else(|| Error::conflict("No version of this app is live."))?;
+    let live = deploy::find(engine, live).await?;
+    Ok((found, live))
+}
+
+/// Makes what the container of a command needs.
+pub(crate) async fn prepare(
+    engine: &Engine,
+    host: &dyn Host,
+    found: &Found,
+    spec: &ContainerSpec,
+) -> Result<()> {
+    network::ensure(&engine.cx.db, host, &spec.environment_id).await?;
+    let files = volumes::of(engine.cx.db.read(), &found.service.id).await?;
+    deploy::files::put(engine, host, found, &files).await
+}
+
+/// Starts the container of a command, and says in words for people why that did not work.
+pub(crate) async fn launch(
+    engine: &Engine,
+    host: &dyn Host,
+    live: &deploys::Model,
+    spec: &ContainerSpec,
+) -> Result<()> {
+    match host.start(spec).await {
+        Ok(_) => Ok(()),
         Err(Error::NotFound { what }) if what == "image" => Err(Error::conflict(
             "The live version is not on the server any more. Please deploy it again.",
         )),
@@ -170,7 +205,7 @@ async fn start(
             let no_shell = said.contains("/bin/sh") && said.contains("no such file");
             Err(match no_shell {
                 true => Error::conflict(NO_SHELL),
-                false => Error::conflict(hidden(engine, &live).await?.hide(&said)),
+                false => Error::conflict(hidden(engine, live).await?.hide(&said)),
             })
         }
     }
@@ -192,46 +227,61 @@ async fn begin(engine: &Engine, row: &command_runs::Model, version: i64) -> Resu
 }
 
 /// Like the app itself, with its env vars, volumes and limits. But it runs once, nobody can visit it,
-/// and nothing finds it by the name of the app.
-async fn spec(
+/// and nothing finds it by the name of the app. `own` are labels that say what it is for.
+pub(crate) async fn copy(
     engine: &Engine,
     found: &Found,
     live: &deploys::Model,
-    row: &command_runs::Model,
+    name: &str,
+    command: &str,
+    own: impl IntoIterator<Item = (String, String)>,
 ) -> Result<ContainerSpec> {
     let mut app = deploy::spec(engine, found, live).await?;
     // The app gets the new password of a database when it starts again. Its version must not change
     // while it runs, so only the command knows it now.
     let newer = deploy::newer_env(engine, found, live).await?.unwrap_or_default();
-    let of_databases = newer.iter().filter(|(_, value)| value.database.is_some());
+    let can_be_new = |value: &EnvValue| value.database.is_some() || value.template.is_some();
+    let of_databases = newer.iter().filter(|(_, value)| can_be_new(value));
     app.env.extend(of_databases.map(|(name, value)| (name.clone(), value.value.clone())));
     Ok(ContainerSpec {
-        name: row.id.clone(),
         entrypoint: Some(vec!["/bin/sh".into(), "-c".into()]),
-        command: Some(vec![row.command.clone()]),
-        aliases: vec![],
-        ports: vec![],
-        // Without the label of a deploy, or it would pass for the app.
-        labels: [
-            (COMMAND.to_owned(), row.id.clone()),
-            (SERVICE.to_owned(), found.service.id.clone()),
-        ]
-        .into(),
-        restart: false,
-        // A shell as the first process does not hear that it should stop.
-        extras: Extras { init: true, ..app.extras.clone() },
-        ..app
+        command: Some(vec![command.to_owned()]),
+        ..alone(app, name, &found.service.id, own)
     })
 }
 
-/// All values of the env vars that the command sees, and those that the app itself still has.
+/// Makes the container of a command out of that of its app.
+pub(crate) fn alone(
+    app: ContainerSpec,
+    name: &str,
+    service_id: &str,
+    own: impl IntoIterator<Item = (String, String)>,
+) -> ContainerSpec {
+    ContainerSpec {
+        name: name.to_owned(),
+        aliases: vec![],
+        ports: vec![],
+        // Without the label of a deploy, or it would pass for the app.
+        labels: own.into_iter().chain([(SERVICE.to_owned(), service_id.to_owned())]).collect(),
+        restart: false,
+        // A shell as the first process does not hear that it should stop.
+        extras: Extras { init: true, health: None, ..app.extras.clone() },
+        ..app
+    }
+}
+
 async fn hidden(engine: &Engine, live: &deploys::Model) -> Result<Hidden> {
+    Ok(Hidden::new(secrets(engine, live).await?))
+}
+
+/// All values of the env vars that the command sees, and those that the app itself still has.
+pub(crate) async fn secrets(engine: &Engine, live: &deploys::Model) -> Result<Vec<Secret>> {
     let mut values: Vec<_> = deploy::values(&open_env(&engine.cx, live)?).into_values().collect();
     let found = Found::find(engine.cx.db.read(), &live.service_id).await?;
     if let Some(newer) = deploy::newer_env(engine, &found, live).await? {
         values.extend(deploy::values(&newer).into_values());
     }
-    Ok(Hidden::new(values))
+    Ok(values)
 }
 
 /// What has to happen to a command that runs.
@@ -312,7 +362,8 @@ impl Follow<'_> {
             || {
                 Ended::failed(
                     "Its container is gone, so nobody knows how it ended. This happens when the app \
-                     moves to another server, or the server restarts at the wrong moment.",
+                     moves to another server or leaves the server's own network, or the server \
+                     restarts at the wrong moment.",
                 )
             },
             |state| match state.exit_code {
@@ -403,20 +454,27 @@ impl Follow<'_> {
 }
 
 fn how(state: &ContainerState) -> Ended {
-    let failed = |message: String| Ended { exit_code: state.exit_code, ..Ended::failed(message) };
-    match state.exit_code {
-        Some(0) => Ended { state: CommandState::Done, exit_code: Some(0), message: None },
-        _ if state.out_of_memory => {
-            failed("It needed more memory than the app may use, so it was ended.".to_owned())
-        }
-        _ if state.perhaps_out_of_memory() => failed(
-            "It was killed, most likely because it needed more memory than the app may use."
-                .to_owned(),
-        ),
-        Some(code) => failed(format!("The command ended with code {code}.")),
-        // Podnest or Docker ended between making the container and starting it.
-        None => failed("It was interrupted before the command could start.".to_owned()),
+    match problem(state) {
+        None => Ended { state: CommandState::Done, exit_code: Some(0), message: None },
+        Some(message) => Ended { exit_code: state.exit_code, ..Ended::failed(message) },
     }
+}
+
+/// Why a command in a container that is over did not end well.
+pub(crate) fn problem(state: &ContainerState) -> Option<String> {
+    Some(match state.exit_code {
+        Some(0) => return None,
+        _ if state.out_of_memory => {
+            "It needed more memory than the app may use, so it was ended.".to_owned()
+        }
+        _ if state.perhaps_out_of_memory() => {
+            "It was killed, most likely because it needed more memory than the app may use."
+                .to_owned()
+        }
+        Some(code) => format!("The command ended with code {code}."),
+        // Podnest or Docker ended between making the container and starting it.
+        None => "It was interrupted before the command could start.".to_owned(),
+    })
 }
 
 /// An open run, to change it.
@@ -489,8 +547,12 @@ pub(crate) async fn end_forgotten(
 ) -> Result<()> {
     for state in containers {
         let Some(id) = run_of(state) else { continue };
-        let over = match find(engine, id).await? {
-            Some(row) => !OPEN.contains(&row.state),
+        let open = match crons::copy::is_one(state) {
+            true => crons::copy::is_open(engine, id).await?,
+            false => find(engine, id).await?.map(|row| OPEN.contains(&row.state)),
+        };
+        let over = match open {
+            Some(open) => !open,
             // The row is gone with the history of its app, such as after a move to another team.
             // One of an unknown app may belong to another install that uses the same Docker.
             None => state.name == id && is_known(engine, state).await?,
@@ -509,7 +571,8 @@ async fn is_known(engine: &Engine, state: &ContainerState) -> Result<bool> {
     Ok(row.is_some())
 }
 
-/// The run that a container was made for. An image can have the label too, but `Host` empties it.
+/// The run that a container was made for, also if it is one of a scheduled job. An image can have the
+/// label too, but `Host` empties it.
 pub(crate) fn run_of(state: &ContainerState) -> Option<&str> {
     state.labels.get(COMMAND).map(String::as_str).filter(|id| !id.is_empty())
 }
@@ -533,7 +596,8 @@ pub(crate) async fn leave(engine: &Engine, host: &dyn Host, found: &Found) -> Re
     let open = command_runs::Entity::find()
         .filter(command_runs::Column::ServiceId.eq(id))
         .filter(command_runs::Column::State.is_in(OPEN));
-    if open.one(engine.cx.db.read()).await?.is_none() {
+    let db = engine.cx.db.read();
+    if open.one(db).await?.is_none() && !crons::copy::has_open(engine, id).await? {
         return Ok(());
     }
     // One that starts at this moment is in the list afterwards. The next ones see the new place.
@@ -555,6 +619,11 @@ async fn stop_all(
     for state in containers {
         let own = state.labels.get(SERVICE).is_some_and(|id| id == service_id);
         let Some(id) = run_of(state).filter(|_| own && state.running) else { continue };
+        if crons::copy::is_one(state) {
+            // Whoever follows it sees that it ended, and says that it was cut off.
+            stop(host, id).await?;
+            continue;
+        }
         let tx = engine.cx.db.begin_write().await?;
         open(id)
             .filter(command_runs::Column::State.eq(CommandState::Running))
@@ -568,14 +637,14 @@ async fn stop_all(
     Ok(())
 }
 
-async fn stop(host: &dyn Host, id: &str) -> Result<()> {
+pub(crate) async fn stop(host: &dyn Host, id: &str) -> Result<()> {
     match host.stop(id, GRACE).await {
         Err(Error::NotFound { .. }) => Ok(()),
         stopped => stopped,
     }
 }
 
-async fn remove(host: &dyn Host, id: &str) -> Result<()> {
+pub(crate) async fn remove(host: &dyn Host, id: &str) -> Result<()> {
     if host.state(id).await?.is_some_and(|state| state.running) {
         stop(host, id).await?;
     }

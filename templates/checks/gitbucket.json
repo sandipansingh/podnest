@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4.48.0",
-  "checked_at": "2026-12-31T07:11:53.600Z",
-  "seconds": 35
+  "checked_at": "2027-01-01T08:18:09.059Z",
+  "seconds": 29,
+  "memory_mb": {
+    "gitbucket": 186
+  }
 }

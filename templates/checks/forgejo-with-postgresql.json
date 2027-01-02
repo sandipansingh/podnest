@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "17",
-  "checked_at": "2026-12-31T09:32:07.444Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T06:52:07.142Z",
+  "seconds": 37,
+  "memory_mb": {
+    "forgejo": 101,
+    "postgresql": 25
+  }
 }

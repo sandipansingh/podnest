@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { GitPoll as Poll, Project, Service } from '../../api/schema'
+import type { AppSettings, GitPoll as Poll, Project, Service } from '../../api/schema'
 import { Button, Load, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { offerUndo } from '../../ui/changes'
@@ -22,12 +22,19 @@ export function GitPoll({ service, project }: Props) {
     { enabled: git, refetchInterval: ({ state }) => (state.data?.every_minutes ? 30_000 : false) },
   )
   if (!git) return null
+  const settings = service.settings as Partial<AppSettings>
   return (
     <Section
       title="Without a webhook"
       about="For a repository without a connection, or a Podnest that its Git host cannot reach, such as at home or behind a VPN."
     >
       <Panel>
+        {service.kind === 'app' && settings.deploy_by_hand && (
+          <p className="mb-5">
+            Podnest does not look now, because this app is deployed only when somebody presses
+            Deploy.
+          </p>
+        )}
         <Load query={poll}>
           {(saved) => (
             // A new value from the server, for example after an undo, starts the form again.

@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "4.14.8",
-  "checked_at": "2026-12-31T08:57:49.872Z",
-  "seconds": 88
+  "checked_at": "2027-01-01T12:04:46.000Z",
+  "seconds": 92,
+  "memory_mb": {
+    "wazuh": 298,
+    "wazuh-certs": 0,
+    "wazuh-indexer-init": 0,
+    "wazuh.indexer": 1429,
+    "wazuh.manager": 323
+  }
 }

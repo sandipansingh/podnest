@@ -15,7 +15,8 @@ use podnest_actions::{
     Cx,
     areas::{
         server_safety::{
-            self, ChangeServerSafety, LookAtServer, NamedPort, PendingKind, Protocol, Report, Step,
+            self, ChangeServerSafety, LookAtServer, NamedPort, PendingKind, Protocol, Report,
+            SetDailyLook, Step,
         },
         servers::{AddServer, SaveHostKey},
     },
@@ -138,6 +139,7 @@ impl Server {
             user: "root".into(),
             private_key: Secret::from(docker(&["exec", &self.0, "cat", key]) + "\n"),
             host_key: first_contact(&host, 22).await.unwrap(),
+            via: None,
             host,
         };
         SshHost::new(login, &Config::from_env().unwrap()).unwrap()
@@ -696,6 +698,10 @@ async fn looks_and_changes_go_through_the_queue() {
         let found = server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
         assert!(found.system.starts_with("Debian") && !found.can_change, "{found:?}");
 
+        // Without systemd every look of a day would fail, so nobody can order them.
+        let daily = SetDailyLook { server_id: id.clone(), on: true };
+        assert!(run(&cx, &team.owner, daily).await.is_err());
+
         // As if the server had lost its systemd since the last look.
         let tx = cx.db.begin_write().await.unwrap();
         let before = Report { can_change: true, ..found.clone() };
@@ -708,6 +714,37 @@ async fn looks_and_changes_go_through_the_queue() {
         // It looked again, so people see how the server is now.
         let now = server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
         assert!(!now.can_change);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daily_look_asks_the_server_for_new_versions() {
+    let server = Server::only_ssh().await;
+    server.pretend_systemd();
+    let asked = "/var/lib/podnest-safety/updates-checked";
+    both(async |db| {
+        let (cx, team) = Team::new(db).await;
+        docker(&["exec", &server.0, "rm", "-f", asked]);
+        let Login { host, private_key, host_key, .. } =
+            server.host("/podnest").await.login().clone();
+        let add = AddServer::new(None, "Second", host, 22, "root", Some(private_key)).unwrap();
+        let id = add.id().to_owned();
+        run(&cx, &team.owner, add).await.unwrap();
+        run(&cx, &team.owner, SaveHostKey { id: id.clone(), host_key }).await.unwrap();
+        let work = work(&cx);
+        let look = LookAtServer { server_id: id.clone(), refresh: false };
+        run(&cx, &team.owner, look).await.unwrap();
+        assert_eq!(finish(&cx, &work).await, None);
+        assert!(!server.has(asked));
+
+        let daily = SetDailyLook { server_id: id.clone(), on: true };
+        run(&cx, &team.owner, daily).await.unwrap();
+        assert_eq!(finish(&cx, &work).await, None);
+        assert!(server.has(asked));
+        let found = server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
+        assert!(found.updates.known, "{found:?}");
+        assert!(server_safety::daily(cx.db.read(), &id).await.unwrap().is_some());
     })
     .await;
 }

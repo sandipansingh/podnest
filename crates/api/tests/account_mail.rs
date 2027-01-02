@@ -8,12 +8,14 @@ use std::{
 };
 
 use common::{Reply, Web};
-use podnest_actions::{Actor, ROLE_ADMIN, ROLE_MEMBER, testing::Team};
+use podnest_actions::{Actor, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, testing::Team};
 use podnest_core::new_id;
 use podnest_db::{
     Db,
-    entities::{audit_events, jobs, roles, scim_users, undo_steps, users},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    entities::{audit_events, jobs, members, roles, scim_users, undo_steps, users},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     testing::both,
     values::Json,
 };
@@ -119,6 +121,21 @@ fn readable(text: &str) -> String {
 fn after<'a>(text: &'a str, start: &str) -> &'a str {
     let rest = text.split_once(start).unwrap_or_else(|| panic!("no {start} in {text}")).1;
     rest.split_whitespace().next().unwrap()
+}
+
+async fn join(web: &Web, team: &str, user: &str, role: &str) {
+    let tx = web.cx.db.begin_write().await.unwrap();
+    members::Entity::insert(members::ActiveModel {
+        id: Set(new_id("mbr")),
+        team_id: Set(team.to_owned()),
+        user_id: Set(user.to_owned()),
+        role_id: Set(role.to_owned()),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 struct Install {
@@ -630,6 +647,266 @@ async fn the_owner_sees_where_emails_go_but_no_secret() {
     .await;
 }
 
+#[tokio::test]
+async fn the_owner_helps_somebody_who_forgot_their_password() {
+    both(|db| async move {
+        let install = Install::without_mail(db.clone()).await;
+        let owner = install.web.fresh_session(&install.team.owner).await;
+        let member = &install.team.member;
+        let old = install.web.session(member).await;
+        let path = format!("/people/{}/password-link", member.id);
+        let plan = install.post(&owner, &format!("{path}?plan=true"), Value::Null).await;
+        assert!(!plan.text.contains("ticket"), "{}", plan.text);
+
+        let made = install.post(&owner, &path, Value::Null).await.is(200);
+        let url = made["url"].as_str().unwrap().to_owned();
+        let link = after(&url, "https://deploy.example.com/sign-in/new-password#");
+        let ticket = form_urlencoded::parse(link.as_bytes()).next().unwrap().1.into_owned();
+        // Making it changes nothing yet.
+        install.web.call(&old, "GET /me", Value::Null).await.is(200);
+        assert_eq!(install.new_password(&ticket, NEW).await.status, 204);
+        install.web.call(&old, "GET /me", Value::Null).await.fails(401, "signed_out");
+        install.sign_in(MEMBER, NEW).await.is(200);
+        install.new_password(&ticket, "yet another password").await.fails(403, "forbidden");
+
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        assert!(events.iter().any(|event| event.action == "people.password_link"));
+        assert!(!format!("{events:?}").contains(&ticket));
+
+        // Also somebody who never had one. It ends after a day.
+        install.change_user(&member.id, |user| user.password_hash = Set(None)).await;
+        let links = [
+            install.post(&owner, &path, Value::Null).await.is(200),
+            install.post(&owner, &path, Value::Null).await.is(200),
+        ]
+        .map(|made| {
+            let url = made["url"].as_str().unwrap();
+            form_urlencoded::parse(after(url, "#").as_bytes()).next().unwrap().1.into_owned()
+        });
+        assert_eq!(install.new_password(&links[0], NEW).await.status, 204);
+        install.new_password(&links[1], NEW).await.fails(403, "forbidden");
+        let made = install.post(&owner, &path, Value::Null).await.is(200);
+        let ticket = after(made["url"].as_str().unwrap(), "#");
+        let ticket = form_urlencoded::parse(ticket.as_bytes()).next().unwrap().1.into_owned();
+        install.team.clock.advance(Duration::from_secs(24 * 60 * 60));
+        install.new_password(&ticket, "yet another password").await.fails(403, "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_owner_of_every_team_helps_and_never_another_owner() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (team, web) = (&install.team, &install.web);
+        let owner = web.fresh_session(&team.owner).await;
+        let paths = |person: &Actor| {
+            ["password-link", "reset-two-factor"]
+                .map(|what| format!("/people/{}/{what}", person.id))
+        };
+        // An Owner of another team, an Admin and the person themselves do not get in.
+        let other = Team::add(&web.cx, "other").await;
+        for path in paths(&team.member) {
+            for (person, status, code) in [
+                (&team.admin, 403, "forbidden"),
+                (&team.member, 403, "forbidden"),
+                (&other.owner, 404, "not_found"),
+            ] {
+                let session = web.fresh_session(person).await;
+                install.post(&session, &path, Value::Null).await.fails(status, code);
+            }
+            let old = web.session(&team.owner).await;
+            install.post(&old, &path, Value::Null).await.fails(403, "sign_in_again");
+            let new = json!({ "team_id": team.id, "name": "All", "permissions": ["*"] });
+            let key = web.call(&owner, "POST /api-keys", new).await.is(200);
+            let key = format!("Bearer {}", key["token"].as_str().unwrap());
+            let mut ask = common::request("", &format!("POST {path}"), Value::Null);
+            ask.headers_mut().insert("authorization", key.parse().unwrap());
+            web.send(ask).await.fails(409, "conflict");
+        }
+        for path in paths(&team.owner) {
+            install.post(&owner, &path, Value::Null).await.fails(409, "conflict");
+        }
+        // A person who is also in a team of somebody else. The Owner does not see that team.
+        join(web, &other.id, &team.member.id, ROLE_MEMBER).await;
+        for path in paths(&team.member) {
+            install.post(&owner, &path, Value::Null).await.fails(404, "not_found");
+        }
+        for path in paths(&other.member) {
+            install.post(&owner, &path, Value::Null).await.fails(404, "not_found");
+        }
+
+        // Somebody who became an Owner after the link was made.
+        let made = install.post(&owner, &paths(&team.admin)[0], Value::Null).await.is(200);
+        let ticket = after(made["url"].as_str().unwrap(), "#");
+        let ticket = form_urlencoded::parse(ticket.as_bytes()).next().unwrap().1.into_owned();
+        let third = Team::add(&web.cx, "third").await;
+        join(web, &third.id, &team.admin.id, ROLE_OWNER).await;
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+        let told = install.mail.get(0).await;
+        assert_eq!(told.to, "role_admin@team.example");
+        assert!(told.text.contains("link for a new password was made"), "{}", told.text);
+    })
+    .await;
+}
+
+/// The link works for a day, and much can happen on that day.
+#[tokio::test]
+async fn a_link_of_the_owner_ends_with_their_rights() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (team, web) = (&install.team, &install.web);
+        let path = format!("/people/{}/password-link", team.member.id);
+        let link_of = async |owner: &Actor| {
+            let session = web.fresh_session(owner).await;
+            let made = install.post(&session, &path, Value::Null).await.is(200);
+            let ticket = after(made["url"].as_str().unwrap(), "#");
+            form_urlencoded::parse(ticket.as_bytes()).next().unwrap().1.into_owned()
+        };
+        // The maker is switched off, or no Owner any more.
+        let second = Team::add(&web.cx, "second").await;
+        join(web, &team.id, &second.owner.id, ROLE_OWNER).await;
+        let ticket = link_of(&second.owner).await;
+        let set = async |disabled_at| {
+            let tx = web.cx.db.begin_write().await.unwrap();
+            let user = users::Entity::find_by_id(&second.owner.id).one(&*tx).await.unwrap();
+            let mut user = user.unwrap().into_active_model();
+            user.disabled_at = Set(disabled_at);
+            user.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        set(Some(1)).await;
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+        set(None).await;
+        let tx = web.cx.db.begin_write().await.unwrap();
+        members::Entity::delete_many()
+            .filter(members::Column::TeamId.eq(&team.id))
+            .filter(members::Column::UserId.eq(&second.owner.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+
+        // The person joined a team in which the maker may do nothing.
+        let ticket = link_of(&team.owner).await;
+        let other = Team::add(&web.cx, "other").await;
+        join(web, &other.id, &team.member.id, ROLE_MEMBER).await;
+        install.new_password(&ticket, NEW).await.fails(409, "conflict");
+        install.sign_in(MEMBER, PASSWORD).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_company_account_is_not_helped_by_the_owner() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.made_by_scim(&install.team.member.id).await;
+        let owner = install.web.fresh_session(&install.team.owner).await;
+        for what in ["password-link", "reset-two-factor"] {
+            let path = format!("/people/{}/{what}", install.team.member.id);
+            install.post(&owner, &path, Value::Null).await.fails(409, "conflict");
+        }
+        install.mail.stays_at(0).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_owner_helps_somebody_who_lost_their_phone() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let member = &install.team.member;
+        let owner = install.web.fresh_session(&install.team.owner).await;
+        let path = format!("/people/{}/reset-two-factor", member.id);
+        install.post(&owner, &path, Value::Null).await.fails(409, "conflict");
+
+        let session = install.web.fresh_session(member).await;
+        let new = install.post(&session, "/me/two-factor", Value::Null).await.is(200);
+        let secret = totp_rs::Secret::try_from_base32(new["secret"].as_str().unwrap()).unwrap();
+        let totp = totp_rs::Builder::new().with_secret(secret).build_noncompliant();
+        let now = install.web.cx.clock.now_ms() as u64 / 1000;
+        let confirm = json!({ "id": new["id"], "code": totp.generate(now).to_string() });
+        install.post(&session, "/me/two-factor/confirm", confirm).await.is(200);
+        assert_eq!(install.sign_in(MEMBER, PASSWORD).await.status, 202);
+
+        install.post(&owner, &path, Value::Null).await.is(200);
+        install.web.call(&session, "GET /me", Value::Null).await.fails(401, "signed_out");
+        install.sign_in(MEMBER, PASSWORD).await.is(200);
+        assert!(install.mail.get(0).await.text.contains("were switched off"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_invite_arrives_by_email_if_somebody_asks_for_it() {
+    both(|db| async move {
+        let install = Install::new(db.clone()).await;
+        let owner = install.web.session(&install.team.owner).await;
+        let new = |email: &str, send: bool| {
+            let (team, role) = (&install.team.id, ROLE_MEMBER);
+            json!({ "team_id": team, "email": email, "role_id": role, "send_email": send })
+        };
+        install.post(&owner, "/invites", new("quiet@example.com", false)).await.is(200);
+        let plan = install.post(&owner, "/invites?plan=true", new("new@example.com", true)).await;
+        assert_eq!(plan.is(200)["change"]["after"]["email_sent"], true);
+        install.mail.stays_at(0).await;
+
+        let made = install.post(&owner, "/invites", new(" New@Example.com", true)).await.is(200);
+        let mail = install.mail.get(0).await;
+        assert_eq!(mail.to, "new@example.com");
+        let link = made["url"].as_str().unwrap();
+        assert!(mail.text.contains(link), "{}", mail.text);
+        assert!(mail.text.contains("Subject: You are invited to Podnest"), "{}", mail.text);
+        let token = link.split_once("token=").unwrap().1;
+        let join = json!({ "token": token, "name": "New", "password": NEW });
+        install.post("", "/sign-in/invite", join).await.is(200);
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        assert!(!format!("{events:?}").contains(token));
+
+        // Nobody who may not invite can have emails sent, or use up those of somebody else.
+        let member = install.web.session(&install.team.member).await;
+        for _ in 0..3 {
+            let refused = install.post(&member, "/invites", new("more@example.com", true)).await;
+            refused.fails(403, "forbidden");
+        }
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let refused = events.iter().filter(|event| event.action == "invites.create.refused");
+        assert_eq!(refused.count(), 3, "{events:?}");
+        for _ in 0..3 {
+            install.post(&owner, "/invites", new("more@example.com", true)).await.is(200);
+        }
+        let more = install.post(&owner, "/invites", new("more@example.com", true)).await;
+        more.fails(429, "too_many");
+        install.mail.get(3).await;
+        install.mail.stays_at(4).await;
+        // The link alone still works.
+        install.post(&owner, "/invites", new("more@example.com", false)).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_invite_by_email_needs_the_connection_and_a_domain() {
+    both(|db| async move {
+        let mut install = Install::without_mail(db).await;
+        let owner = install.web.session(&install.team.owner).await;
+        let new = json!({
+            "team_id": install.team.id, "email": "new@example.com", "role_id": ROLE_MEMBER,
+            "send_email": true,
+        });
+        install.post(&owner, "/invites", new.clone()).await.fails(409, "conflict");
+        install.choose(&install.team.owner, json!(install.target)).await.is(200);
+        install.web = Web::with_config(&install.web.cx, |config| config.dashboard_domain = None);
+        install.post(&owner, "/invites", new).await.fails(409, "conflict");
+        let list = install.web.call(&owner, "GET /invites", Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]));
+        install.mail.stays_at(0).await;
+    })
+    .await;
+}
+
 /// Each try is slow to hash, and only two at once are, for everybody who signs in.
 #[tokio::test]
 async fn a_good_link_sent_often_at_once_counts_too() {
@@ -645,6 +922,23 @@ async fn a_good_link_sent_often_at_once_counts_too() {
         let answers = futures_util::future::join_all((0..15).map(|_| send())).await;
         let count = |status| answers.iter().filter(|answer| answer.status == status).count();
         assert_eq!((count(204), count(429)), (1, 5));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn one_link_is_tried_ten_times_also_without_an_address() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let ticket = install.ticket(MEMBER, 0).await;
+        for _ in 0..10 {
+            install.new_password(&ticket, "short").await.fails(400, "invalid");
+        }
+        install.new_password(&ticket, NEW).await.fails(429, "too_many");
+        // Signing in and the links of others go on.
+        install.sign_in(MEMBER, "wrong").await.fails(401, "signed_out");
+        let other = install.ticket(OWNER, 1).await;
+        assert_eq!(install.new_password(&other, NEW).await.status, 204);
     })
     .await;
 }

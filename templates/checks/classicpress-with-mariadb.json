@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2.7.4-php8.5-apache",
-  "checked_at": "2026-12-30T23:18:51.125Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:13:18.652Z",
+  "seconds": 49,
+  "memory_mb": {
+    "classicpress": 45,
+    "mariadb": 104
+  }
 }

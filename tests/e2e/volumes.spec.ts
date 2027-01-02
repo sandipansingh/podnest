@@ -28,8 +28,14 @@ test('an app gets a volume, which is changed, deleted and brought back', async (
 
   await page.getByRole('button', { name: 'Change Uploads' }).click()
   await folder.fill('/app/pictures')
+  const owner = page.getByLabel('Owner of the files')
+  await owner.fill('node')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(owner).toHaveAttribute('aria-invalid', 'true')
+  await owner.fill('1000')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('/app/pictures', { exact: true })).toBeVisible()
+  await expect(page.getByText('Files belong to 1000:1000')).toBeVisible()
 
   await page.getByRole('button', { name: 'Delete Uploads' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete volume' }).click()

@@ -187,7 +187,7 @@ async fn a_planned_route_says_so() {
             web.call("", &format!("GET {path}"), Value::Null).await.fails(501, "not_built_yet");
         }
         web.call("", "GET /nothing", Value::Null).await.fails(404, "not_found");
-        web.call("", "DELETE /me", Value::Null).await.fails(405, "invalid");
+        web.call("", "PUT /me", Value::Null).await.fails(405, "invalid");
     })
     .await;
 }

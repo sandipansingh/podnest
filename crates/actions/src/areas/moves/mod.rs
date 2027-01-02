@@ -22,7 +22,7 @@ use crate::{
         backups::refuse_while_going_back,
         deploy_times::is_deploying,
         deploys::{is_stopped, switch_group},
-        ports,
+        host_network, ports,
         servers::{OFFLINE, WAITING, check_place},
         services::Found,
         swarm,
@@ -65,10 +65,23 @@ pub async fn all_left(db: &impl ConnectionTrait) -> Result<Vec<(String, Left)>> 
     Ok(all)
 }
 
-/// How many apps a server still serves although they moved away. It must not go before them.
-pub async fn left_on(db: &impl ConnectionTrait, server_id: &str) -> Result<usize> {
-    let all = all_left(db).await?;
-    Ok(all.iter().filter(|(_, left)| left.server_id == server_id).count())
+/// The services that moved away from a server, which still has something of them. It must not go
+/// before them while it can be cleaned up.
+pub async fn left_on(db: &impl ConnectionTrait, server_id: &str) -> Result<Vec<String>> {
+    let all = all_left(db).await?.into_iter();
+    Ok(all.filter(|(_, left)| left.server_id == server_id).map(|(id, _)| id).collect())
+}
+
+/// Lets `engine` forget at its next look what a server still has, because the server goes too.
+pub(super) async fn end_left_on(tx: &WriteTx, server_id: &str) -> Result<()> {
+    for service_id in left_on(&**tx, server_id).await? {
+        let mut all = left(&**tx, &service_id).await?;
+        for left in all.iter_mut().filter(|left| left.server_id == server_id) {
+            left.until_ms = 0;
+        }
+        save_left(tx, &service_id, &all).await?;
+    }
+    Ok(())
 }
 
 /// The servers that one app has left.
@@ -152,6 +165,9 @@ pub async fn last_move(db: &impl ConnectionTrait, service_id: &str) -> Result<La
 /// An app can have the folder of a database that is a file, such as SQLite. Then both must stay on one
 /// server, or the app would go on writing into the old copy.
 pub async fn refuse_shared(db: &impl ConnectionTrait, service_id: &str) -> Result<()> {
+    let message =
+        "It uses the network of its server, which cannot move with it. Switch that off first.";
+    host_network::refuse(db, service_id, message).await?;
     let folders = || {
         volumes::Entity::find()
             .filter(volumes::Column::Kind.eq(VolumeKind::Database))

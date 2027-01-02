@@ -8,6 +8,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { AskBeforeLeaving, FreshForm } from '../../ui/unsaved'
 import { DeployKey } from '../deploy-keys/DeployKey'
 import { DeployHooks } from '../deploys/DeployHooks'
+import { DeployAfter } from '../deploy-waits/DeployAfter'
 import { DeployWait } from '../deploy-waits/DeployWait'
 import { GitPoll } from '../git-polls/GitPoll'
 import { AppCopies } from '../copies/AppCopies'
@@ -20,6 +21,7 @@ import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
 import { DockerSettings } from './DockerSettings'
 import { GraphicsCards } from './GraphicsCards'
+import { HostNetwork } from './HostNetwork'
 import { newText } from './dockerfile'
 import { DeletePart, FieldGroup } from './parts'
 import { SavedDockerfile } from './PastedDockerfile'
@@ -57,8 +59,10 @@ export default function AppSettings({ app, project }: Props) {
       <Ports app={app} project={project} />
       <DockerSettings app={app} project={project} />
       <GraphicsCards app={app} project={project} />
+      <HostNetwork app={app} project={project} />
       <GitPoll service={app} project={project} />
       <DeployWait app={app} project={project} />
+      <DeployAfter app={app} project={project} />
       <DeployHooks app={app} project={project} />
       <NoteAndIcon app={app} team_id={project.team_id} tile={{ of: marksOf(app) }} />
       <AppTags app={app} project={project} />
@@ -146,7 +150,13 @@ function SettingsForm({ app, teamId, mayEdit, changed, setChanged }: FormProps) 
             </div>
           )}
           {git && <GitFields source={app.source ?? undefined} error={error} />}
-          {git && app.source && <DeployWhen source={app.source} error={error} />}
+          {git && app.source && (
+            <DeployWhen
+              source={app.source}
+              byHand={settings.deploy_by_hand ?? false}
+              error={error}
+            />
+          )}
           {kind !== 'image' && (
             <BuildPlace
               saved={settings.build_on ?? 'server'}

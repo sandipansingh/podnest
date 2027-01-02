@@ -1,14 +1,24 @@
 //! Opening a database to the internet, and closing it again.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, net::IpAddr};
 
 use podnest_core::SecretBox;
 use podnest_db::entities::certificates;
 use podnest_integrations::databases::Tls;
-use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
+use rcgen::{
+    BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair, KeyUsagePurpose,
+};
+use x509_parser::{
+    pem::Pem,
+    prelude::{FromDer, GeneralName, X509Certificate},
+};
 
 use super::*;
-use crate::areas::ports::{PortProtocol, taken};
+use crate::areas::{
+    domains::read_host,
+    ports::{PortProtocol, taken},
+};
 
 /// Below are the ports of the server's own programs.
 const PORTS: std::ops::RangeInclusive<i64> = 1024..=65_535;
@@ -25,6 +35,9 @@ pub struct SetPublicAccess {
     pub port: Option<i64>,
     /// Empty means on, if this kind of database can.
     pub tls: Option<bool>,
+    /// The dashboard's domain. Programs use it if the server has no address of its own.
+    #[serde(default)]
+    pub dashboard: Option<String>,
 }
 
 register_action!(SetPublicAccess);
@@ -125,7 +138,8 @@ impl Action for SetPublicAccess {
         let found = find_active(&**tx, &self.id).await?;
         let Access { port, tls, .. } = self.access(tx, &found).await?;
         if tls && certificate(&**tx, &found.service.id).await?.is_none() {
-            make_certificate(cx, tx, &found).await?;
+            let names = names(&**tx, &found, self.dashboard.as_deref()).await?;
+            make_certificate(cx, tx, &found, names).await?;
         }
         let Found { service, database, .. } = found;
         let undo = Undo::Run {
@@ -175,28 +189,163 @@ fn key_place(certificate_id: &str) -> String {
     format!("certificates.key:{certificate_id}")
 }
 
-/// It is its own authority: whoever has the certificate can check that they talk to this database.
-/// A public authority would need a name of its own for every database.
-async fn make_certificate(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<()> {
-    let id = certificate_id(&found.service.id);
-    let mut params = CertificateParams::new(vec![found.service.slug.clone()]).internal()?;
-    params.distinguished_name.push(DnType::CommonName, &found.service.slug);
-    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    params.not_before = rcgen::date_time_ymd(2026, 1, 1);
-    params.not_after = rcgen::date_time_ymd(LAST_YEAR, 12, 31);
-    let expires_at = params.not_after.unix_timestamp() * 1000;
+/// The names that a new certificate is good for: the one for apps, and the address that people see.
+async fn names(
+    db: &impl ConnectionTrait,
+    found: &Found,
+    dashboard: Option<&str>,
+) -> Result<Vec<String>> {
+    let server = servers::Entity::find_by_id(&found.service.server_id).one(db).await?;
+    let host = server.and_then(|server| server.host).or(dashboard.map(Into::into));
+    let mut names = vec![found.service.slug.clone()];
+    // A certificate cannot hold everything that works as an address at home, such as `localhost`.
+    names.extend(host.and_then(|host| read_address("address", &host).ok()));
+    Ok(names)
+}
+
+/// A domain or an IP address.
+fn read_address(field: &str, text: &str) -> Result<String> {
+    let text = text.trim();
+    match text.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
+        Ok(ip) => Ok(ip.to_string()),
+        Err(_) => read_host(field, text),
+    }
+}
+
+/// A certificate for these names, with the one of its own small authority below it. Whoever has that
+/// one can check that they talk to this database. A public authority would need a name of its own for
+/// every database. The authority's key is thrown away, so it never signs anything else.
+pub fn new_tls(names: Vec<String>) -> Result<Tls> {
+    let years = |params: &mut CertificateParams| {
+        params.not_before = rcgen::date_time_ymd(2026, 1, 1);
+        params.not_after = rcgen::date_time_ymd(LAST_YEAR, 12, 31);
+    };
+    let name = names.first().cloned().unwrap_or_default();
+    let mut root = CertificateParams::new(Vec::new()).internal()?;
+    years(&mut root);
+    root.distinguished_name.push(DnType::CommonName, format!("{name} authority"));
+    root.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    root.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    let root = CertifiedIssuer::self_signed(root, KeyPair::generate().internal()?).internal()?;
+
+    let mut own = CertificateParams::new(names).internal()?;
+    years(&mut own);
+    own.distinguished_name.push(DnType::CommonName, name);
+    own.is_ca = IsCa::ExplicitNoCa;
+    own.use_authority_key_identifier_extension = true;
+    own.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+    own.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let key = KeyPair::generate().internal()?;
-    let chain = params.self_signed(&key).internal()?.pem();
-    let sealed = cx.secrets.seal(key.serialize_pem().as_bytes(), &key_place(&id))?;
+    let own = own.signed_by(&key, &root).internal()?;
+    Ok(Tls { cert: format!("{}{}", own.pem(), root.pem()), key: Secret::from(key.serialize_pem()) })
+}
+
+/// What a program needs to check a database: the last one of its chain. Older databases have only one,
+/// which signed itself.
+pub(super) fn to_trust(chain: &str) -> String {
+    let last = chain.rfind("-----BEGIN CERTIFICATE-----").unwrap_or_default();
+    chain[last..].to_owned()
+}
+
+/// The names that the certificate of a database is good for.
+pub(super) fn names_in(chain: &str) -> Vec<String> {
+    let Some(Ok(pem)) = Pem::iter_from_buffer(chain.as_bytes()).next() else { return Vec::new() };
+    let Ok((_, certificate)) = X509Certificate::from_der(&pem.contents) else { return Vec::new() };
+    let Ok(Some(found)) = certificate.subject_alternative_name() else { return Vec::new() };
+    let names = found.value.general_names.iter().filter_map(|name| match name {
+        GeneralName::DNSName(name) => Some((*name).to_owned()),
+        GeneralName::IPAddress(ip) => match ip.len() {
+            4 => <[u8; 4]>::try_from(*ip).ok().map(|ip| IpAddr::from(ip).to_string()),
+            _ => <[u8; 16]>::try_from(*ip).ok().map(|ip| IpAddr::from(ip).to_string()),
+        },
+        _ => None,
+    });
+    names.collect()
+}
+
+/// Takes the place of the one it had, if it had one.
+async fn make_certificate(cx: &Cx, tx: &WriteTx, found: &Found, names: Vec<String>) -> Result<()> {
+    let id = certificate_id(&found.service.id);
+    let Tls { cert, key } = new_tls(names)?;
+    let sealed = cx.secrets.seal(key.expose().as_bytes(), &key_place(&id))?;
+    certificates::Entity::delete_by_id(&id).exec(&**tx).await?;
     certificates::Entity::insert(certificates::ActiveModel {
         id: Set(id),
         team_id: Set(found.project.team_id.clone()),
         name: Set(certificate_name(&found.service.id)),
-        chain: Set(chain),
+        chain: Set(cert),
         key_sealed: Set(sealed.into()),
-        expires_at: Set(expires_at),
+        expires_at: Set(rcgen::date_time_ymd(LAST_YEAR, 12, 31).unix_timestamp() * 1000),
     })
     .exec_without_returning(&**tx)
     .await?;
     Ok(())
+}
+
+/// Gives an open database another certificate, such as after the server got another address. Nothing
+/// else does that, because programs may trust the one of now.
+#[derive(Serialize, Deserialize)]
+pub struct RenewCertificate {
+    pub id: String,
+    /// One more that programs use, such as a domain that points to the server.
+    pub address: Option<String>,
+    /// The dashboard's domain, as in `SetPublicAccess`.
+    pub dashboard: Option<String>,
+}
+
+impl RenewCertificate {
+    async fn names(&self, tx: &WriteTx, found: &Found) -> Result<Vec<String>> {
+        let mut names = names(&**tx, found, self.dashboard.as_deref()).await?;
+        if let Some(address) = &self.address {
+            let address = read_address("address", address)?;
+            if !names.contains(&address) {
+                names.push(address);
+            }
+        }
+        Ok(names)
+    }
+}
+
+register_action!(RenewCertificate);
+
+#[async_trait]
+impl Action for RenewCertificate {
+    const NAME: &'static str = "databases.renew_certificate";
+    const PERMISSION: &'static str = "databases.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(find_active(&**tx, &self.id).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let found = find_active(&**tx, &self.id).await?;
+        let old = match found.database.tls {
+            true => certificate(&**tx, &self.id).await?,
+            false => None,
+        };
+        let Some(old) = old else {
+            return Err(Error::conflict("This database is not open to the internet with TLS."));
+        };
+        Ok(Change {
+            before: json!({ "certificate_for": names_in(&old.chain) }),
+            after: json!({ "certificate_for": self.names(tx, &found).await? }),
+            warnings: vec![
+                "Programs that check the certificate of now cannot connect until they get the new \
+                 one. Download it afterwards."
+                    .to_owned(),
+                "The database restarts, so apps lose it for a moment.".to_owned(),
+            ],
+        })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let found = find_active(&**tx, &self.id).await?;
+        let names = self.names(tx, &found).await?;
+        make_certificate(cx, tx, &found, names).await?;
+        upgrade::start_again(cx, tx, &self.id).await?;
+        let reason = "The old certificate is gone. Make a new one again instead.".to_owned();
+        Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
 }

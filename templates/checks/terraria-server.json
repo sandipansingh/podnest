@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.4.5.8",
-  "checked_at": "2026-12-31T08:46:10.532Z",
-  "seconds": 21
+  "checked_at": "2027-01-01T08:28:30.147Z",
+  "seconds": 21,
+  "memory_mb": {
+    "terraria-server": 769
+  }
 }

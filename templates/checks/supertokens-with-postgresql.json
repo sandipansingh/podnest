@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "12.5.0",
-  "checked_at": "2026-12-31T08:40:41.547Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T08:33:55.622Z",
+  "seconds": 46,
+  "memory_mb": {
+    "postgres": 45,
+    "supertokens": 170
+  }
 }

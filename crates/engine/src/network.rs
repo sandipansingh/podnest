@@ -16,13 +16,16 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 
-use crate::host::Host;
+use crate::host::{ContainerState, ENVIRONMENT, Host};
 
 /// All of Podnest's networks are in 10.211.0.0/16. Docker's own ranges run out after about 30
 /// networks; this one has room for 1,024 of 64 addresses each.
 const FIRST: u32 = u32::from_be_bytes([10, 211, 0, 0]);
 const SIZE: u32 = 64;
 const COUNT: u32 = 1024;
+/// How many containers fit: an address each for the network itself, for messages to all, for the
+/// server and for Caddy are taken.
+const ROOM: usize = SIZE as usize - 4;
 const BRIDGE_NAME: &str = "com.docker.network.bridge.name";
 /// The networks from this number on may use the server's private network.
 const PRIVATE_TOO: u32 = COUNT / 2;
@@ -41,6 +44,26 @@ pub enum Reach {
     /// Also other machines in the server's private network. Only for the team of the install, and not
     /// for its previews.
     PrivateNetwork,
+}
+
+/// How many more containers fit into an environment after `coming` have started and those in `going`
+/// have stopped. Fails if they do not all fit.
+pub(crate) fn room_after(
+    all: &[ContainerState],
+    environment_id: &str,
+    going: impl Fn(&ContainerState) -> bool,
+    coming: usize,
+) -> Result<usize> {
+    let stay = all.iter().filter(|state| {
+        let here = state.labels.get(ENVIRONMENT).is_some_and(|id| id == environment_id);
+        here && (state.running || state.restarting) && !going(state)
+    });
+    ROOM.checked_sub(stay.count() + coming).ok_or_else(|| {
+        Error::conflict(format!(
+            "This environment has room for {ROOM} containers. Put this project in an environment \
+             of its own, or use fewer services."
+        ))
+    })
 }
 
 /// Makes the network of the builder if it is missing.
@@ -126,6 +149,11 @@ pub async fn ensure(db: &Db, host: &dyn Host, environment_id: &str) -> Result<()
 
 /// The environment's range, and whether it was given one just now.
 async fn range(db: &Db, id: &str, in_use: &[String]) -> Result<(String, bool)> {
+    // Most have one, and then nobody has to wait for other changes.
+    let before = environments::Entity::find_by_id(id).one(db.read()).await?;
+    if let Some(subnet) = before.and_then(|environment| environment.network_subnet) {
+        return Ok((subnet, false));
+    }
     let tx = db.begin_write().await?;
     let environment = environments::Entity::find_by_id(id).one(&*tx).await?;
     let environment = environment.ok_or_else(|| Error::not_found("environment"))?;
@@ -191,7 +219,7 @@ pub fn next_subnet(taken: &[String], reach: Reach) -> Result<String> {
 }
 
 /// The first and last address of a range. IPv6 ranges never overlap ours, so they are empty.
-fn ends(range: &str) -> Result<(u32, u32)> {
+pub(crate) fn ends(range: &str) -> Result<(u32, u32)> {
     let wrong = || Error::invalid("subnet", format!("\"{range}\" is not an address range."));
     let (address, bits) = range.split_once('/').ok_or_else(wrong)?;
     let bits: u32 = bits.parse().map_err(|_| wrong())?;
@@ -210,8 +238,28 @@ fn ends(range: &str) -> Result<(u32, u32)> {
 mod tests {
     use podnest_actions::{Cx, testing::Team};
     use podnest_core::new_id;
+    use std::time::Duration;
+    use tokio::time::timeout;
 
     use super::*;
+
+    #[test]
+    fn an_environment_has_room_for_sixty_containers() {
+        let state = |name: usize, environment: &str| ContainerState {
+            name: name.to_string(),
+            running: true,
+            labels: [(ENVIRONMENT.to_owned(), environment.to_owned())].into(),
+            ..ContainerState::default()
+        };
+        let mut all: Vec<_> = (0..20).map(|name| state(name, "one")).collect();
+        all.extend((0..50).map(|name| state(name, "two")));
+        all.push(ContainerState { running: false, ..state(99, "one") });
+        let room = |coming| room_after(&all, "one", |state| state.name == "0", coming);
+        assert_eq!(room(41).unwrap(), 0);
+        assert_eq!(room(1).unwrap(), 40);
+        let error = room(42).unwrap_err().public_message();
+        assert!(error.contains("room for 60 containers"), "{error}");
+    }
 
     #[test]
     fn each_environment_has_its_own_network_name() {
@@ -280,8 +328,10 @@ mod tests {
 
         let (subnet, new) = range(&cx.db, &id, &[]).await.unwrap();
         assert!(new);
-        // It keeps the range.
-        assert_eq!(range(&cx.db, &id, &[]).await.unwrap(), (subnet.clone(), false));
+        // It keeps the range, and whoever asks does not wait for somebody else's change.
+        let _busy = cx.db.begin_write().await.unwrap();
+        let again = timeout(Duration::from_secs(2), range(&cx.db, &id, &[])).await;
+        assert_eq!(again.expect("it does not wait").unwrap(), (subnet.clone(), false));
         subnet
     }
 

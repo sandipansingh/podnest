@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
 use anyhow::Context;
 use podnest_actions::areas::request_logs::{
     BROWSER, COUNTRY, DAY_MS, ERRORS, KEEP_COUNTS_DAYS, KEEP_REQUESTS, KEEP_REQUESTS_DAYS, PAGE,
-    REFERRER, REQUESTS, VIEWS, VISITORS, all_on, forget,
+    REFERRER, REQUESTS, VIEWS, VISITORS, all_on, all_with_skips, forget, skips,
 };
 use podnest_core::Result;
 use podnest_db::{
@@ -46,6 +46,7 @@ pub(super) async fn save(db: &Db, lines: Vec<Line>) -> Result<()> {
     }
     let mut lines: BTreeMap<String, Line> =
         lines.into_iter().map(|line| (line.id(), line)).collect();
+    let left_out = skips(db.read(), lines.values().map(|line| &*line.service)).await?;
     let tx = begin(db).await?;
     let ids: Vec<String> = lines.keys().cloned().collect();
     for part in ids.chunks(PART) {
@@ -66,7 +67,11 @@ pub(super) async fn save(db: &Db, lines: Vec<Line>) -> Result<()> {
         let count = counts.entry((line.service.clone(), day)).or_default();
         count.requests += 1;
         count.errors += i64::from(line.status >= 500);
-        if !line.is_view() {
+        let skip = || {
+            let of_app = left_out.get(&line.service);
+            of_app.is_some_and(|skips| skips.skip(&line.path, &line.client))
+        };
+        if !line.is_view() || skip() {
             continue;
         }
         count.views += 1;
@@ -305,8 +310,10 @@ pub(super) async fn tidy(db: &Db, now_ms: i64) -> Result<()> {
 
 /// Removes everything about services that were deleted for good. One in the bin keeps it.
 pub(super) async fn forget_deleted(db: &Db) -> Result<()> {
-    let (usage, on) = (db.usage(), all_on(db.read()).await?);
-    let mut gone: BTreeSet<String> = on.iter().cloned().collect();
+    let usage = db.usage();
+    let mut set = all_with_skips(db.read()).await?;
+    set.extend(all_on(db.read()).await?);
+    let mut gone = set.clone();
     // Each saved request was counted too, so the counts name every service.
     let counted = visitor_counts::Entity::find()
         .select_only()
@@ -326,7 +333,7 @@ pub(super) async fn forget_deleted(db: &Db) -> Result<()> {
         }
     }
     for id in &gone {
-        if on.contains(id) {
+        if set.contains(id) {
             let tx = db.begin_write().await?;
             forget(&tx, id).await?;
             tx.commit().await?;
@@ -385,8 +392,11 @@ async fn keep_frequent_names(db: &Db, today: i64, keep: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use podnest_actions::{
-        LOCAL_SERVER, Outcome,
-        areas::{projects::CreateProject, request_logs::SetRequestLogs},
+        Cx, LOCAL_SERVER, Outcome,
+        areas::{
+            projects::CreateProject,
+            request_logs::{SetRequestLogs, SetVisitorSkips, Skips},
+        },
         run,
         testing::Team,
     };
@@ -456,6 +466,41 @@ mod tests {
             let failed = rows.iter().find(|row| row.path == "/pay").unwrap();
             assert_eq!((failed.status, failed.deploy_id.as_deref()), (502, None));
             assert_eq!(rows[0].deploy_id.as_deref(), Some("dep_1"));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn what_the_team_leaves_out_is_a_request_and_no_view() {
+        both(|db| async move {
+            let (cx, team) = Team::new(db).await;
+            let db = &cx.db;
+            new_service(&cx, &team, &["svc_1"]).await;
+            let skips = Skips {
+                paths: vec!["/admin/*".to_owned()],
+                addresses: vec!["198.51.100.23".parse().unwrap()],
+            };
+            let skips = SetVisitorSkips { service_id: "svc_1".to_owned(), skips };
+            run(&cx, &team.owner, skips).await.unwrap();
+            let visits = [
+                json!({ "path": "/admin/x" }),
+                json!({ "path": "/admin/y", "status": 500 }),
+                json!({ "path": "/a", "client": "198.51.100.0" }),
+                json!({ "path": "/a", "client": "192.0.2.0" }),
+                // The other app leaves out nothing.
+                json!({ "path": "/admin/x", "service": "svc_2" }),
+            ];
+            save(db, many(visits)).await.unwrap();
+            let rows = visitor_counts::Entity::find().all(db.usage()).await.unwrap();
+            let count = |service: &str, kind: &str| {
+                let fits =
+                    |row: &&visitor_counts::Model| row.service_id == service && row.kind == kind;
+                rows.iter().filter(fits).map(|row| row.count).sum::<i64>()
+            };
+            let of = |service| [REQUESTS, ERRORS, VIEWS, VISITORS, PAGE].map(|k| count(service, k));
+            assert_eq!(of("svc_1"), [4, 1, 1, 1, 1]);
+            assert_eq!(of("svc_2"), [1, 0, 1, 1, 1]);
+            assert_eq!(request_logs::Entity::find().count(db.usage()).await.unwrap(), 5);
         })
         .await;
     }
@@ -556,31 +601,40 @@ mod tests {
         .await;
     }
 
+    async fn new_service(cx: &Cx, team: &Team, ids: &[&str]) {
+        let project = CreateProject::new(&team.id, "Shop");
+        let Outcome::Done { .. } = run(cx, &team.owner, project).await.unwrap() else {
+            panic!("it waits for approval");
+        };
+        let environment = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        for id in ids {
+            let tx = cx.db.begin_write().await.unwrap();
+            services::Entity::insert(services::ActiveModel {
+                id: Set((*id).to_owned()),
+                environment_id: Set(environment.id.clone()),
+                server_id: Set(LOCAL_SERVER.to_owned()),
+                kind: Set(ServiceKind::App),
+                name: Set((*id).to_owned()),
+                slug: Set(id.replace('_', "-")),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn an_app_that_is_deleted_for_good_leaves_nothing() {
         both(|db| async move {
             let (cx, team) = Team::new(db).await;
             let db = &cx.db;
-            let project = CreateProject::new(&team.id, "Shop");
-            let Outcome::Done { .. } = run(&cx, &team.owner, project).await.unwrap() else {
-                panic!("it waits for approval");
-            };
-            let environment = environments::Entity::find().one(db.read()).await.unwrap().unwrap();
+            new_service(&cx, &team, &["svc_1", "svc_2"]).await;
             for id in ["svc_1", "svc_2"] {
-                let tx = db.begin_write().await.unwrap();
-                services::Entity::insert(services::ActiveModel {
-                    id: Set(id.to_owned()),
-                    environment_id: Set(environment.id.clone()),
-                    server_id: Set(LOCAL_SERVER.to_owned()),
-                    kind: Set(ServiceKind::App),
-                    name: Set(id.to_owned()),
-                    slug: Set(id.replace('_', "-")),
-                    ..Default::default()
-                })
-                .exec_without_returning(&*tx)
-                .await
-                .unwrap();
-                tx.commit().await.unwrap();
+                let skips = Skips { paths: vec!["/a".to_owned()], addresses: Vec::new() };
+                let skips = SetVisitorSkips { service_id: id.to_owned(), skips };
+                run(&cx, &team.owner, skips).await.unwrap();
                 let on = SetRequestLogs { service_id: id.to_owned(), on: true };
                 run(&cx, &team.owner, on).await.unwrap();
             }
@@ -593,6 +647,8 @@ mod tests {
             tx.commit().await.unwrap();
             forget_deleted(db).await.unwrap();
             assert_eq!(all_on(db.read()).await.unwrap(), HashSet::from(["svc_2".to_owned()]));
+            let left = all_with_skips(db.read()).await.unwrap();
+            assert_eq!(left, BTreeSet::from(["svc_2".to_owned()]));
             let usage = db.usage();
             let requests = request_logs::Entity::find().all(usage).await.unwrap();
             let seen = visitors_seen::Entity::find().all(usage).await.unwrap();

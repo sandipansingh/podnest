@@ -14,11 +14,15 @@ use axum::{body::Body, http::Request};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use common::{Reply, Web};
 use hmac::{Hmac, KeyInit, Mac};
-use podnest_actions::testing::Team;
+use podnest_actions::{
+    Actor,
+    areas::{connections::read_settings, git::renames, repo_ids},
+    testing::Team,
+};
 use podnest_core::new_id;
 use podnest_db::{
     entities::{audit_events, connections, environments, jobs, sources},
-    kinds::ConnectionKind,
+    kinds::{ConnectionKind, JobState},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -43,6 +47,16 @@ static KEY: LazyLock<String> = LazyLock::new(|| {
 
 /// Saves a connection without the action, because that refuses the address of this machine.
 async fn connect(web: &Web, team: &Team, provider: &str, settings: Value) -> String {
+    connect_as(web, team, ConnectionKind::Git, provider, settings).await
+}
+
+async fn connect_as(
+    web: &Web,
+    team: &Team,
+    kind: ConnectionKind,
+    provider: &str,
+    settings: Value,
+) -> String {
     podnest_integrations::network::allow_this_machine();
     let id = new_id("con");
     let place = format!("connections:{id}");
@@ -50,7 +64,7 @@ async fn connect(web: &Web, team: &Team, provider: &str, settings: Value) -> Str
     let row = connections::ActiveModel {
         id: Set(id.clone()),
         team_id: Set(team.id.clone()),
-        kind: Set(ConnectionKind::Git),
+        kind: Set(kind),
         provider: Set(provider.into()),
         name: Set(provider.into()),
         settings_sealed: Set(sealed.into()),
@@ -69,6 +83,10 @@ async fn github(web: &Web, team: &Team, app: &str, secret: &str) -> String {
 
 /// An app that follows `main` of `acme/shop`.
 async fn follow(web: &Web, team: &Team, connection: Option<&str>) -> String {
+    follow_as(web, team, "github", connection).await
+}
+
+async fn follow_as(web: &Web, team: &Team, kind: &str, connection: Option<&str>) -> String {
     let owner = web.session(&team.owner).await;
     let project = web.new_project(&owner, team, "Shop").await;
     let environment = environments::Entity::find()
@@ -79,7 +97,7 @@ async fn follow(web: &Web, team: &Team, connection: Option<&str>) -> String {
         .unwrap()
         .id;
     let source = json!({
-        "kind": "github", "connection_id": connection, "repo": "acme/shop", "branch": "main",
+        "kind": kind, "connection_id": connection, "repo": "acme/shop", "branch": "main",
     });
     let new = json!({
         "environment_id": environment, "kind": "app", "name": "Shop", "source": source,
@@ -150,6 +168,159 @@ async fn a_signed_push_waits_for_engine_once() {
             let answer = deliver(&web, "4711", "s3cret", push(repo, branch)).await;
             assert_eq!(answer.is(200), json!({ "accepted": false }), "{repo} {branch}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_renamed_repository_goes_on_deploying() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let settings = json!({ "url": host.uri(), "token": "x", "hook_secret": "s3cret" });
+        let connection = connect(&web, &team, "gitea", settings).await;
+        let app = follow_as(&web, &team, "git", Some(&connection)).await;
+        let named = async |id: u64, name: &str| {
+            let answer = ResponseTemplate::new(200).set_body_json(json!({ "full_name": name }));
+            let at = path(format!("/api/v1/repositories/{id}"));
+            Mock::given(at).respond_with(answer).mount(&host).await;
+        };
+        let send = async |id: u64, name: &str| {
+            let mut body: Value = serde_json::from_str(&push(name, "main")).unwrap();
+            body["repository"]["id"] = json!(id);
+            let body = body.to_string();
+            let request = Request::post(format!("/api/v1/hooks/git/{connection}"))
+                .header("x-gitea-event", "push")
+                .header("x-gitea-signature", &sign("s3cret", body.as_bytes())[7..]);
+            let answer = web.send(request.body(Body::from(body)).unwrap()).await.is(200);
+            answer["accepted"] == true
+        };
+        let repo = async || {
+            let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(&app));
+            source.one(web.cx.db.read()).await.unwrap().unwrap().repo.unwrap()
+        };
+        named(42, "acme/shop").await;
+        assert!(send(42, "acme/shop").await);
+        // The host does not say so.
+        assert!(!send(42, "evil/shop").await);
+        host.reset().await;
+        assert!(!send(42, "evil/shop").await);
+        assert_eq!(repo().await, "acme/shop");
+
+        named(42, "acme/store").await;
+        assert!(!send(42, "evil/shop").await);
+        assert_eq!(repo().await, "acme/shop");
+        assert!(send(42, "acme/store").await);
+        assert_eq!(repo().await, "acme/store");
+
+        // Neither can a message prepare a later one for a repository of somebody else.
+        named(7, "evil/shop").await;
+        assert!(send(7, "acme/store").await);
+        assert!(!send(7, "evil/shop").await);
+        assert_eq!(repo().await, "acme/store");
+        // And no name that would be refused in the settings of an app.
+        host.reset().await;
+        named(42, "-x/shop").await;
+        assert!(!send(42, "-x/shop").await);
+        assert_eq!(repo().await, "acme/store");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_name_reaches_every_app_of_the_team_and_can_be_undone() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let connection = github(&web, &team, "4711", "s3cret").await;
+        let private = follow(&web, &team, Some(&connection)).await;
+        // A public one, which needs no connection, and one of another team.
+        let public = follow(&web, &team, None).await;
+        let others = Team::add(&web.cx, "Others").await;
+        let foreign = follow(&web, &others, None).await;
+        let row = connections::Entity::find_by_id(&connection).one(web.cx.db.read()).await;
+        let row = row.unwrap().unwrap();
+        let seen = async |number: &str, name: &str| {
+            let ask = async || Some(name.to_owned());
+            renames::seen(&web.cx, &Actor::system("git"), &row, number, name, ask).await.unwrap();
+        };
+        let repo = async |service: &str| {
+            let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(service));
+            source.one(web.cx.db.read()).await.unwrap().unwrap().repo.unwrap()
+        };
+        // Nothing is known about it yet, so this could be any other repository.
+        seen("42", "acme/store").await;
+        seen("42", "acme/shop").await;
+        assert_eq!(repo(&private).await, "acme/shop");
+
+        seen("42", "acme/store").await;
+        for service in [&private, &public] {
+            assert_eq!(repo(service).await, "acme/store");
+        }
+        assert_eq!(repo(&foreign).await, "acme/shop");
+        let event = audit_events::Entity::find()
+            .filter(audit_events::Column::Action.eq("git.follow_rename"))
+            .one(web.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.team_id.as_deref(), Some(&*team.id));
+
+        // Another repository that now has the old name is none of theirs, and neither is a stranger.
+        seen("43", "acme/shop").await;
+        seen("44", "acme/other").await;
+        assert_eq!(repo(&private).await, "acme/store");
+
+        let owner = web.session(&team.owner).await;
+        let path = format!("POST /audit-events/{}/undo", event.id);
+        web.call(&owner, &path, json!({})).await.is(200);
+        assert_eq!(repo(&private).await, "acme/shop");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_repository_that_an_app_came_from_takes_it_to_a_new_name() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let connection = github(&web, &team, "4711", "s3cret").await;
+        let app = follow(&web, &team, Some(&connection)).await;
+        let id = async |repo: &str| {
+            repo_ids::of(web.cx.db.read(), &app, &connection, repo).await.unwrap()
+        };
+        repo_ids::remember(&web.cx, &app, &connection, "acme/shop", "42").await.unwrap();
+        let row = connections::Entity::find_by_id(&connection).one(web.cx.db.read()).await;
+        let row = row.unwrap().unwrap();
+        let seen = async |number: &str, name: &str| {
+            let ask = async || Some(name.to_owned());
+            renames::seen(&web.cx, &Actor::system("git"), &row, number, name, ask).await.unwrap();
+        };
+        let repo = async || {
+            let source = sources::Entity::find().filter(sources::Column::ServiceId.eq(&app));
+            source.one(web.cx.db.read()).await.unwrap().unwrap().repo.unwrap()
+        };
+        // Another one has the name now, and then gets a new one.
+        seen("7", "acme/shop").await;
+        seen("7", "evil/shop").await;
+        assert_eq!(repo().await, "acme/shop");
+
+        seen("42", "acme/shop").await;
+        seen("42", "acme/store").await;
+        assert_eq!(repo().await, "acme/store");
+        assert_eq!(id("acme/store").await.as_deref(), Some("42"));
+        assert_eq!(id("acme/shop").await, None);
+
+        let event = audit_events::Entity::find()
+            .filter(audit_events::Column::Action.eq("git.follow_rename"))
+            .one(web.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        let owner = web.session(&team.owner).await;
+        let path = format!("POST /audit-events/{}/undo", event.id);
+        web.call(&owner, &path, json!({})).await.is(200);
+        assert_eq!(repo().await, "acme/shop");
+        assert_eq!(id("acme/shop").await.as_deref(), Some("42"));
     })
     .await;
 }
@@ -340,6 +511,70 @@ async fn a_connection_says_whether_its_host_accepts_it() {
 }
 
 #[tokio::test]
+async fn a_connection_can_be_tried() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let owner = web.session(&team.owner).await;
+        let settings = json!({ "url": host.uri(), "token": "hunter2" });
+        let id = connect(&web, &team, "gitlab", settings).await;
+        let test = format!("GET /connections/{id}/test");
+        for (code, ok, status) in [(200, true, "ok"), (401, false, "failing")] {
+            host.reset().await;
+            let answer = ResponseTemplate::new(code).set_body_json(json!([]));
+            Mock::given(method("GET")).respond_with(answer).mount(&host).await;
+            let tested = web.call(&owner, &test, Value::Null).await.is(200);
+            assert_eq!(tested["ok"], ok);
+            assert_eq!(tested["problem"].as_str().is_some(), !ok, "{tested}");
+            assert!(!tested.to_string().contains("hunter2"), "{tested}");
+            assert_eq!(state_of_connection(&web, &owner, &id).await.0, json!(status));
+        }
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &test, Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_registry_lists_the_versions_of_an_image() {
+    podnest_integrations::network::allow_this_machine();
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let owner = web.session(&team.owner).await;
+        let (address, name) = (host.address().to_string(), "dana");
+        let settings = json!({ "address": address, "username": name, "password": "hunter2" });
+        let id = connect_as(&web, &team, ConnectionKind::Registry, "plain", settings).await;
+        let ask = ResponseTemplate::new(401).insert_header("www-authenticate", "Basic realm=x");
+        let good = || header("authorization", "Basic ZGFuYTpodW50ZXIy");
+        Mock::given(path("/v2/acme/shop/tags/list"))
+            .and(good())
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "tags": ["1.9", "1.10"] })),
+            )
+            .mount(&host)
+            .await;
+        Mock::given(path("/v2/"))
+            .and(good())
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&host)
+            .await;
+        Mock::given(method("GET")).respond_with(ask).mount(&host).await;
+        let tags = format!("GET /connections/{id}/image-tags?image={address}/acme/shop:1.9");
+        let found = web.call(&owner, &tags, Value::Null).await.is(200);
+        assert_eq!(found, json!({ "tags": ["1.10", "1.9"] }));
+        let tags = format!("GET /connections/{id}/image-tags?image=ghcr.io/acme/shop");
+        web.call(&owner, &tags, Value::Null).await.fails(400, "invalid");
+        let tested =
+            web.call(&owner, &format!("GET /connections/{id}/test"), Value::Null).await.is(200);
+        assert_eq!(tested["ok"], true, "{tested}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_connection_shows_its_repositories_and_branches() {
     podnest_integrations::network::allow_this_machine();
     both(|db| async move {
@@ -382,6 +617,71 @@ async fn a_connection_shows_its_repositories_and_branches() {
         for line in [&repos, &branches] {
             web.call(&stranger, line, Value::Null).await.fails(404, "not_found");
             web.call("", line, Value::Null).await.fails(401, "signed_out");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_list_from_a_host_has_an_end() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        // Every page is full and large, so this list never ends by itself.
+        let item = json!({ "full_name": "acme/shop", "name": "main", "commit": { "id": COMMIT },
+            "default_branch": "main", "empty": false, "description": "x".repeat(80_000) });
+        let page = ResponseTemplate::new(200).set_body_json(vec![item; 100]);
+        Mock::given(path("/api/v1/user/repos")).respond_with(page.clone()).mount(&host).await;
+        let branches = "/api/v1/repos/acme/shop/branches";
+        Mock::given(path(branches)).respond_with(page).mount(&host).await;
+        let settings = json!({ "url": host.uri(), "token": "t0ken" });
+        let id = connect(&web, &team, "gitea", settings).await;
+        let owner = web.session(&team.owner).await;
+        for (place, what) in
+            [("/api/v1/user/repos", "repos"), (branches, "branches?repo=acme%2Fshop")]
+        {
+            let line = format!("GET /connections/{id}/{what}");
+            let refused = web.call(&owner, &line, Value::Null).await.fails(409, "conflict");
+            assert!(refused.contains("too long"), "{refused}");
+            let asked = host.received_requests().await.unwrap();
+            let pages = asked.iter().filter(|asked| asked.url.path() == place).count();
+            assert!((2..=9).contains(&pages), "{pages} pages of 8 MB");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_slow_host_is_asked_twice_at_once_for_a_team() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let host = MockServer::start().await;
+        let slow = ResponseTemplate::new(200)
+            .set_body_json(json!([]))
+            .set_delay(std::time::Duration::from_secs(20));
+        Mock::given(method("GET")).respond_with(slow).mount(&host).await;
+        let settings = json!({ "url": host.uri(), "token": "t0ken" });
+        let id = connect(&web, &team, "gitea", settings).await;
+        let owner = web.session(&team.owner).await;
+        let repos = format!("GET /connections/{id}/repos");
+        let branches = format!("GET /connections/{id}/branches?repo=acme%2Fshop");
+        let waiting = async {
+            tokio::join!(
+                web.call(&owner, &repos, Value::Null),
+                web.call(&owner, &branches, Value::Null)
+            )
+        };
+        let more = async {
+            while host.received_requests().await.unwrap().len() < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            for line in [&repos, &branches] {
+                web.call(&owner, line, Value::Null).await.fails(429, "too_many");
+            }
+        };
+        tokio::select! {
+            _ = waiting => panic!("the host is slow"),
+            () = more => {}
         }
     })
     .await;
@@ -478,7 +778,11 @@ async fn connecting_github_starts_with_a_form() {
         assert_eq!(manifest["public"], false);
         assert_eq!(manifest["default_permissions"]["contents"], "read");
         assert_eq!(manifest["default_permissions"]["pull_requests"], "write");
-        assert!(manifest["name"].as_str().unwrap().len() <= 34);
+        let name = manifest["name"].as_str().unwrap();
+        assert!(name.starts_with("Podnest acme-inc ") && name.len() <= 34, "{name}");
+        // GitHub takes each name only once, also after the first app is gone.
+        let (_, again) = start(&web, &owner, &team).await;
+        assert_ne!(again["name"], manifest["name"]);
 
         let member = web.session(&team.member).await;
         let line = format!("GET /git/github/new?team_id={}", team.id);
@@ -581,7 +885,8 @@ async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
 
         let list = web.call(&owner, &format!("GET {hooks}"), Value::Null).await;
         assert!(!list.text.contains(token));
-        let hook = json!({ "id": made["id"], "name": "Our CMS", "last_used_at": null });
+        let hook = json!({ "id": made["id"], "name": "Our CMS", "last_used_at": null,
+            "may_choose": false });
         assert_eq!(list.is(200)["items"], json!([hook]));
 
         // Of two calls only the last one deploys, because it has the newest settings.
@@ -615,6 +920,132 @@ async fn a_deploy_hook_starts_a_deploy_until_it_is_deleted() {
     .await;
 }
 
+/// A service that runs an image, and a deploy hook of it.
+async fn image_with_hook(web: &Web, team: &Team, image: &str) -> (String, String, String) {
+    let service = follow(web, team, None).await;
+    let owner = web.session(&team.owner).await;
+    let source = json!({ "source": { "kind": "image", "repo": image } });
+    web.call(&owner, &format!("PATCH /services/{service}"), source).await.is(200);
+    let (hook, call) = new_hook(web, team, &service).await;
+    (service, hook, call)
+}
+
+async fn new_hook(web: &Web, team: &Team, service: &str) -> (String, String) {
+    let owner = web.session(&team.owner).await;
+    let hooks = format!("POST /services/{service}/deploy-hooks");
+    let made = web.call(&owner, &hooks, json!({ "name": "CI" })).await.is(200);
+    let path = made["url"].as_str().unwrap().split_once("/api/v1").unwrap().1.to_owned();
+    (made["id"].as_str().unwrap().to_owned(), format!("POST {path}"))
+}
+
+#[tokio::test]
+async fn a_deploy_hook_chooses_the_version_only_if_a_person_allows_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (service, hook, call) = image_with_hook(&web, &team, "ghcr.io/acme/shop:v1").await;
+        let owner = web.session(&team.owner).await;
+        let one = format!("/services/{service}");
+        let image = async || {
+            let service = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
+            service["source"]["repo"].as_str().unwrap().to_owned()
+        };
+        let newest = async || {
+            let list = format!("GET /deploys?service_id={service}");
+            web.call(&owner, &list, Value::Null).await.is(200)["items"][0].clone()
+        };
+
+        // Everyone may say what it is.
+        let message = json!({ "message": "Release 1 " });
+        web.call("", &call, message).await.is(200);
+        assert_eq!(newest().await["commit_message"], "Release 1");
+        // What another program sends means nothing.
+        web.call("", &call, json!({ "tag": "v9", "event": "post" })).await.is(200);
+        assert_eq!(newest().await["number"], 2);
+
+        let v2 = json!({ "tag": "v2", "message": "Release 2" });
+        let refused = web.call("", &call, v2.clone()).await;
+        assert!(refused.fails(409, "conflict").contains("may not choose"));
+        assert_eq!(
+            (newest().await["number"].clone(), image().await),
+            (json!(2), "ghcr.io/acme/shop:v1".into())
+        );
+
+        let edit = format!("PUT {one}/deploy-hooks/{hook}");
+        let member = web.session(&team.member).await;
+        let on = json!({ "may_choose": true });
+        web.call(&member, &edit, on.clone()).await.fails(403, "forbidden");
+        let done = web.call(&owner, &edit, on).await.is(200);
+        let list = format!("GET {one}/deploy-hooks");
+        let list = async || web.call(&owner, &list, Value::Null).await.is(200)["items"].clone();
+        assert_eq!(list().await[0]["may_choose"], true);
+
+        web.call("", &call, v2.clone()).await.is(200);
+        assert_eq!(newest().await["commit_message"], "Release 2");
+        // It stays, so the next deploy does not go back to the old one.
+        assert_eq!(image().await, "ghcr.io/acme/shop:v2");
+        for tag in ["evil/shop", "v3@sha256:abcd", "a b"] {
+            web.call("", &call, json!({ "tag": tag })).await.fails(400, "invalid");
+        }
+        let both = json!({ "tag": "v3", "commit": COMMIT });
+        web.call("", &call, both).await.fails(400, "invalid");
+        assert_eq!(image().await, "ghcr.io/acme/shop:v2");
+
+        // A hook that comes back may do what it could before.
+        let delete = format!("DELETE {one}/deploy-hooks/{hook}");
+        let gone = web.call(&owner, &delete, Value::Null).await.is(200);
+        let undo = async |event: &Value| {
+            let line =
+                format!("POST /audit-events/{}/undo", event["audit_event_id"].as_str().unwrap());
+            web.call(&owner, &line, Value::Null).await.is(200);
+        };
+        undo(&gone).await;
+        assert_eq!(list().await[0]["may_choose"], true);
+        undo(&done).await;
+        assert_eq!(list().await[0]["may_choose"], false);
+        web.call("", &call, v2).await.fails(409, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deploy_hook_can_name_a_commit() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = follow(&web, &team, None).await;
+        let owner = web.session(&team.owner).await;
+        let (hook, call) = new_hook(&web, &team, &service).await;
+        let edit = format!("PUT /services/{service}/deploy-hooks/{hook}");
+        web.call(&owner, &edit, json!({ "may_choose": true })).await.is(200);
+        web.call("", &call, json!({ "commit": COMMIT })).await.is(200);
+        let list = format!("GET /deploys?service_id={service}");
+        let list = web.call(&owner, &list, Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["commit_sha"], COMMIT);
+        web.call("", &call, json!({ "commit": "main" })).await.fails(400, "invalid");
+        // Code from Git has no tag of an image.
+        web.call("", &call, json!({ "tag": "v2" })).await.fails(400, "invalid");
+
+        // The hook of one service under the address of another.
+        let other = follow(&web, &Team::add(&web.cx, "other").await, None).await;
+        let wrong = format!("PUT /services/{other}/deploy-hooks/{hook}");
+        web.call(&owner, &wrong, json!({ "may_choose": true })).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn docker_hub_deploys_only_for_the_tag_of_the_app() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let (_, _, call) = image_with_hook(&web, &team, "acme/shop:v1").await;
+        for (tag, accepted) in [("latest", false), ("v1", true), ("v1.2", false)] {
+            let body = json!({ "push_data": { "tag": tag }, "repository": { "name": "shop" } });
+            let answer = web.call("", &call, body).await.is(200);
+            assert_eq!(answer, json!({ "accepted": accepted }), "{tag}");
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn deploy_hooks_belong_to_the_people_who_may_change_the_service() {
     both(|db| async move {
@@ -640,4 +1071,67 @@ async fn deploy_hooks_belong_to_the_people_who_may_change_the_service() {
         web.call(&owner, &line(&service), json!({ "name": " " })).await.fails(400, "invalid");
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_webhook_is_created_at_the_host_and_gets_a_secret() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let settings = json!({ "url": "https://git.example.com", "token": "hunter2" });
+        let connection = connect(&web, &team, "gitea", settings).await;
+        let owner = web.session(&team.owner).await;
+        let route = format!("POST /connections/{connection}/webhooks");
+        let new = json!({ "repo": "acme/shop" });
+
+        // Others may not, and a plan changes nothing.
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        assert_ne!(web.call(&stranger, &route, new.clone()).await.status, 200);
+        let reader = web.session(&team.member).await;
+        assert_eq!(web.call(&reader, &route, new.clone()).await.status, 403);
+        web.call(&owner, &format!("{route}?plan=true"), new.clone()).await.is(200);
+        assert_eq!(web.call(&owner, &route, json!({ "repo": " " })).await.status, 400);
+        assert!(webhook_jobs(&web).await.is_empty());
+
+        // The place of `engine`, which the host refuses.
+        let engine = async {
+            loop {
+                if let Some(job) = webhook_jobs(&web).await.pop() {
+                    let mut job = job.into_active_model();
+                    job.state = Set(JobState::Failed);
+                    job.error = Set(Some("Gitea answered: no".into()));
+                    let tx = web.cx.db.begin_write().await.unwrap();
+                    job.update(&*tx).await.unwrap();
+                    tx.commit().await.unwrap();
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let (answer, ()) = tokio::join!(web.call(&owner, &route, new), engine);
+        assert!(answer.text.contains("Gitea answered: no"), "{}", answer.text);
+
+        let saved = web.call(&owner, &format!("GET /connections/{connection}"), Value::Null).await;
+        let saved = saved.is(200).to_string();
+        assert!(saved.contains("hook_secret"), "{saved}");
+        let row = connections::Entity::find_by_id(&connection).one(web.cx.db.read()).await;
+        let settings = read_settings(&web.cx.secrets, &row.unwrap().unwrap()).unwrap();
+        let secret = settings["hook_secret"].expose();
+        assert_eq!(secret.len(), 48);
+        // It is nowhere to be seen.
+        let events = audit_events::Entity::find().all(web.cx.db.read()).await.unwrap();
+        let jobs = webhook_jobs(&web).await;
+        assert!(!format!("{events:?}{jobs:?}{saved}{}", answer.text).contains(secret));
+
+        let github = github(&web, &team, "4711", "s3cret").await;
+        let route = format!("POST /connections/{github}/webhooks");
+        let answer = web.call(&owner, &route, json!({ "repo": "acme/shop" })).await;
+        assert!(answer.text.contains("GitLab, Gitea and Forgejo"), "{}", answer.text);
+    })
+    .await;
+}
+
+async fn webhook_jobs(web: &Web) -> Vec<jobs::Model> {
+    let all = jobs::Entity::find().all(web.cx.db.read()).await.unwrap();
+    all.into_iter().filter(|job| job.payload.0["handler"] == "git.webhook").collect()
 }

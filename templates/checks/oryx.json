@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "5.15.20",
-  "checked_at": "2026-12-31T08:02:16.990Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T08:04:04.544Z",
+  "seconds": 27,
+  "memory_mb": {
+    "oryx": 42
+  }
 }

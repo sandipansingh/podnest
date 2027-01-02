@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v2.7.0",
-  "checked_at": "2026-12-30T22:20:20.905Z",
-  "seconds": 54
+  "checked_at": "2027-01-01T07:17:03.509Z",
+  "seconds": 54,
+  "memory_mb": {
+    "appsmith": 87
+  }
 }

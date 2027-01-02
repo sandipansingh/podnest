@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullAnswer, PullRequest,
-    PullState, Push, PushTarget, Repo, Written, moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, NamedRepo, PullAnswer,
+    PullRequest, PullState, Push, PushTarget, Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -263,10 +263,12 @@ impl Bitbucket {
     /// Every item of a list. Each page says where the next one is.
     async fn list<T: DeserializeOwned>(&self, mut url: Url) -> Result<Vec<T>> {
         url.query_pairs_mut().append_pair("pagelen", "100");
-        let mut all = Vec::new();
+        let (mut all, mut pages) = (Vec::new(), 0);
         loop {
             let page: Page<T> = self.http.json(self.request(Method::GET, url)).await?;
             all.extend(page.values);
+            pages += 1;
+            self.http.check_shown(pages, all.len())?;
             let Some(next) = page.next else { return Ok(all) };
             // The token goes to Bitbucket and nowhere else.
             url = Url::parse(&next)
@@ -305,9 +307,17 @@ impl Bitbucket {
             author: pull.author.and_then(|author| author.display_name),
             from_repo,
             changed_at: moment(pull.updated_on.as_deref()),
+            labels: None,
+            relabeled: false,
+            main: None,
             repo,
         })))
     }
+}
+
+#[derive(Deserialize)]
+struct RepoId {
+    uuid: String,
 }
 
 #[async_trait]
@@ -324,6 +334,7 @@ impl GitHost for Bitbucket {
                 name: r.full_name,
                 default_branch: r.mainbranch.map(|branch| branch.name),
             }));
+            self.http.check_shown(1, repos.len())?;
         }
         Ok(repos)
     }
@@ -340,6 +351,11 @@ impl GitHost for Bitbucket {
         let mut url = join(&self.web, [workspace, name.as_str()])?;
         set_login(&mut url, "x-bitbucket-api-token-auth", &self.token)?;
         Ok(Secret::from(String::from(url)))
+    }
+
+    async fn repo_id(&self, repo: &str) -> Result<Option<String>> {
+        let url = self.repo_url(repo, &[])?;
+        Ok(Some(self.http.json::<RepoId>(self.request(Method::GET, url)).await?.uuid))
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {
@@ -382,6 +398,19 @@ impl GitHost for Bitbucket {
             "url": url,
         });
         self.http.send(self.request(Method::POST, address).json(&body)).await.map(drop)
+    }
+
+    /// Bitbucket's "number" is a UUID in braces, and its address takes one in place of the name.
+    async fn current_name(&self, number: &str, told: &str) -> Result<Option<String>> {
+        let inside = number.strip_prefix('{').and_then(|rest| rest.strip_suffix('}'));
+        let is_id = |id: &str| id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if !inside.is_some_and(|id| id.len() == 36 && is_id(id)) {
+            return Ok(None);
+        }
+        let (workspace, _) = parts(told)?;
+        let url = self.repo_url(&format!("{workspace}/{number}"), &[])?;
+        let request = self.request(Method::GET, url);
+        Ok(Some(self.http.json::<NamedRepo>(request).await?.full_name))
     }
 
     async fn pull_request(&self, repo: &str, number: u64) -> Result<Option<PullState>> {
@@ -430,6 +459,37 @@ mod tests {
         Mock::given(method("GET"))
             .and(path(at.to_owned()))
             .and(basic_auth("ada@acme.test", "hunter2"))
+    }
+
+    #[tokio::test]
+    async fn a_list_of_short_items_has_an_end() {
+        let server = MockServer::start().await;
+        let next = format!("{}/2.0/user/workspaces", server.uri());
+        let item = json!({ "workspace": { "slug": "a" } });
+        let page = json!({ "values": vec![item; 20_000], "next": next });
+        let answer = ResponseTemplate::new(200).set_body_json(page);
+        Mock::given(path("/2.0/user/workspaces")).respond_with(answer).mount(&server).await;
+        let error = bitbucket(&server).repos().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn the_name_that_a_repository_has_now_is_asked_for() {
+        let server = MockServer::start().await;
+        let id = "{5ab0ee25-d1ce-4f4f-9a5b-ee5f1d2d6a0b}";
+        get("/2.0/repositories/acme/%7B5ab0ee25-d1ce-4f4f-9a5b-ee5f1d2d6a0b%7D")
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "full_name": "acme/store" })),
+            )
+            .mount(&server)
+            .await;
+        let git = bitbucket(&server);
+        let name = git.current_name(id, "acme/store").await.unwrap();
+        assert_eq!(name.as_deref(), Some("acme/store"));
+        for odd in ["", "shop", "{shop}", "42"] {
+            assert_eq!(git.current_name(odd, "acme/store").await.unwrap(), None, "{odd}");
+        }
     }
 
     fn page(values: Value, next: Option<String>) -> ResponseTemplate {
@@ -686,6 +746,9 @@ mod tests {
             author: Some("Ada".into()),
             from_repo: Some("acme/shop".into()),
             changed_at: Some(1_798_675_201_000),
+            labels: None,
+            relabeled: false,
+            main: None,
         };
         let event = read(&server, "pullrequest:created", pull("OPEN", own.clone())).await;
         assert_eq!(event.unwrap(), Some(HookEvent::PullRequest(expected)));

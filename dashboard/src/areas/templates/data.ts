@@ -2,7 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { allows } from '../../api/access'
 import { api, client } from '../../api/client'
-import type { Deploy } from '../../api/schema'
+import type { Deploy, TemplateDetails } from '../../api/schema'
 import { readAll } from '../projects/data'
 import { isOwn, stateOf } from './words'
 
@@ -30,6 +30,15 @@ export const useTemplate = (slug: string) =>
     { staleTime: isOwn(slug) ? 0 : staleTime },
   )
 
+/** Whether the server has enough memory free right now. Without a measured need nobody asks. */
+export const useMemoryCheck = (template: TemplateDetails, server_id: string | undefined) =>
+  api.useQuery(
+    'get',
+    '/templates/{slug}/memory',
+    { params: { path: { slug: template.slug }, query: { server_id } } },
+    { enabled: Boolean(template.uses_mb && server_id), staleTime: 0 },
+  )
+
 /** What the person's teams saved themselves. */
 export const useOwnTemplates = () => api.useQuery('get', '/team-templates')
 
@@ -42,7 +51,7 @@ export function useTeamsForTemplates() {
     .map(([id, name]) => ({ id, name }))
 }
 
-/** Asks what the next version of a service made from a team's own template brings. */
+/** Asks what the next version of an installed service brings. */
 export const useUpdatePlan = (id: string) =>
   useMutation({
     mutationFn: async () => {
@@ -50,7 +59,16 @@ export const useUpdatePlan = (id: string) =>
         params: { path: { id }, query: { plan: true } },
       })
       if (!data || !('change' in data)) throw new Error('Podnest did not say what it brings.')
-      return data.change.after as { images: Record<string, string>; open_ports: boolean }
+      return {
+        ...(data.change.after as {
+          /** Only for a team's own template. */
+          images?: Record<string, string>
+          open_ports?: boolean
+          total_memory_mb?: number | null
+          too_little_memory?: boolean
+        }),
+        memory_before: (data.change.before as { total_memory_mb?: number | null }).total_memory_mb,
+      }
     },
   })
 

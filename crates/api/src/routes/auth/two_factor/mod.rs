@@ -63,7 +63,7 @@ async fn start(State(state): State<AppState>, Fresh(caller): Fresh) -> Answer<Tw
         return Err(codes::already_on().into());
     }
     let secret = codes::new_secret();
-    let url = codes::url(&secret, &user.email)?;
+    let url = codes::url(&secret, &user.email, state.config.dashboard_domain.as_deref())?;
     let secret = secret.expose().to_owned();
     let setup = Setup { user_id: user.id, secret: secret.clone() };
     let id = ticket::seal(&state.cx, SETUP, setup, SETUP_LASTS_MS)?;

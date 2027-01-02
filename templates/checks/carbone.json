@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4.25.5",
-  "checked_at": "2026-12-30T23:12:12.687Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:44:18.684Z",
+  "seconds": 43,
+  "memory_mb": {
+    "carbone": 119
+  }
 }

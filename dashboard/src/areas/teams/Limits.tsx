@@ -9,6 +9,7 @@ import { focus, Select } from '../../ui/fields'
 import { Table } from '../../ui/Table'
 import { BarActions } from '../../ui/Trail'
 import { useProjects, useRefresh } from '../projects/data'
+import { AppDefaults } from './AppDefaults'
 import { type Amounts, amountsInWords, changedAmounts, readAmounts } from './amounts'
 import { useAllEnvironments, useAllServices, useLimits } from './data'
 import { FormWindow, IconButton, Named, Section } from './parts'
@@ -65,6 +66,16 @@ const KINDS: Record<Scope['type'], string> = {
 const FIELDS = ['scope_id', 'cpu_milli', 'memory_mb', 'services_max']
 
 export default function Limits({ team }: { team: Team }) {
+  return (
+    <div className="flex flex-col gap-8">
+      <Most team={team} />
+      <AppDefaults team={team} />
+    </div>
+  )
+}
+
+/** The most that something may use together. */
+function Most({ team }: { team: Team }) {
   const limits = useLimits()
   const { scopes, error, ready } = useScopes(team)
   const refresh = useRefresh()

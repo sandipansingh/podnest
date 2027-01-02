@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "10.1.4",
-  "checked_at": "2026-12-31T08:41:50.673Z",
-  "seconds": 51
+  "checked_at": "2027-01-01T08:28:20.352Z",
+  "seconds": 47,
+  "memory_mb": {
+    "mysql": 455,
+    "supertokens-mysql": 129
+  }
 }

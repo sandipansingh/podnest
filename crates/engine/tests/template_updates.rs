@@ -22,11 +22,12 @@ use podnest_actions::{
     },
 };
 use podnest_db::{
-    entities::{deploys, jobs, services, templates},
+    entities::{deploys, domains, jobs, services, templates},
     kinds::{DeployState, JobState, ScopeType},
     queue::{Recovered, recover as recover_jobs},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
+    values::Json,
 };
 use serde_json::json;
 use tokio::{sync::Mutex, time::sleep};
@@ -194,6 +195,73 @@ fn a_service_is_installed_and_updated() {
         assert_eq!(service.live_deploy_id, Some(blog.last().await.id));
         blog.is_tidy().await;
     }));
+}
+
+/// A page with two other programs below it, as Rybbit and OpenPanel have them.
+#[test]
+fn parts_of_a_service_answer_at_one_address() {
+    run(async {
+        let world = World::new().await;
+        let part = |files: &str| {
+            format!(
+                "{{ image: 'busybox:1.37', init: true, command: [sh, -c, 'mkdir -p /w/api/live; \
+                 cd /w; {files}; exec httpd -f -p 80 -h /w'] }}"
+            )
+        };
+        let compose = format!(
+            "services:\n  api: {}\n  live: {}\n  front: {}\n",
+            part("echo ok > index.html; echo api > users"),
+            part("echo live > api/live/now; echo ok > api/live/index.html"),
+            part("echo front > index.html; echo front > apis; echo wrong > api/users"),
+        );
+        let definition = json!({
+            "slug": "blog", "name": "Blog", "version": "1",
+            "source": { "collection": "dokploy", "path": "p", "commit": "c", "license": "MIT" },
+            "variables": [{ "name": "HOST", "make": "domain" }],
+            "web": [
+                { "service": "api", "port": 80, "domain": "HOST", "path": "/api", "strip": true },
+                { "service": "live", "port": 80, "domain": "HOST", "path": "/api/live" },
+                { "service": "front", "port": 80, "domain": "HOST" },
+            ],
+            "compose": compose,
+        });
+        let template = Definition::read(&definition.to_string()).unwrap();
+        let blog = Blog::install(&world, &template).await;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let own = domains::ActiveModel {
+            id: Set("dom_1".into()),
+            service_id: Set(blog.id.clone()),
+            host: Set("own.test".into()),
+            path: Set("/".into()),
+            headers: Set(Json(json!({}))),
+            access_rules: Set(Json(json!({}))),
+            status: Set("active".into()),
+            ..Default::default()
+        };
+        domains::Entity::insert(own).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.finish().await;
+        assert_eq!((blog.last().await.state, blog.last().await.reason), (DeployState::Ready, None));
+        assert_eq!(blog.page().await, "front");
+        for host in ["blog.apps.test", "own.test"] {
+            for _ in 0..50 {
+                if world.visit(host, "/").await.is_ok() {
+                    break;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+            let pages = [
+                ("/", "front"),
+                ("/apis", "front"),
+                ("/api/users", "api"),
+                ("/api/live/now", "live"),
+            ];
+            for (path, wanted) in pages {
+                let (status, text) = world.visit(host, path).await.unwrap();
+                assert_eq!((status, text.trim()), (200, wanted), "{host}{path}");
+            }
+        }
+    });
 }
 
 #[test]
@@ -541,11 +609,9 @@ fn a_service_deleted_during_its_update_leaves_no_copies() {
             blog.id
         };
         crash(&world, &id).await;
+        // That cancels the job, so the next look at what is unfinished takes the update back.
         world.act(DeleteTemplateService { id: id.clone() }).await;
-        assert_eq!(recover(&world).await.again.len(), 1);
-        world.restart_engine();
-        world.finish().await;
-        // The job had nothing to do, so the next look at what is unfinished takes the update back.
+        assert_eq!(recover(&world).await.again.len(), 0);
         world.restart_engine();
         world.work.look().await.unwrap();
         let blog = Blog { world: &world, id: id.clone() };
@@ -561,6 +627,33 @@ fn a_service_deleted_during_its_update_leaves_no_copies() {
         world.act(RestoreTemplateService { id }).await;
         world.finish().await;
         assert_eq!(blog.page().await, "1 1");
+    });
+}
+
+#[test]
+fn a_service_deleted_while_its_update_runs_comes_back_with_its_data() {
+    run(async {
+        let world = World::new().await;
+        let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+        world.finish().await;
+        blog.update(&self::blog("2", WORKS, DATA)).await;
+        until_changed(&world, &blog.id).await;
+        world.act(DeleteTemplateService { id: blog.id.clone() }).await;
+        for _ in 0..600 {
+            // The worker hears of it with its next heartbeat.
+            if blog.is_over().await && runs(&format!("{}-app", blog.id)).is_none() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(blog.last().await.state, DeployState::Canceled);
+        blog.is_tidy().await;
+        assert_eq!(runs(&format!("{}-app", blog.id)), None);
+
+        world.act(RestoreTemplateService { id: blog.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(blog.page().await, "1 1");
+        assert_eq!(blog.service().await.version.as_deref(), Some("1"));
     });
 }
 

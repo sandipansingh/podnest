@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
+import type { Connection } from '../../api/schema'
 import { Button, Field, Problem } from '../../ui'
 import { offerUndo } from '../../ui/changes'
 import { focus, Select } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
 import type { Team } from './data'
-import { type Group, newSettings, type Values } from './form'
+import { type Group, newSettings, type Values, webhookOf } from './form'
 import { ProviderFields } from './ProviderFields'
+import { WebhookAddress } from './WebhookAddress'
 
 type Props = {
   groups: Group[]
@@ -25,6 +27,8 @@ export function NewConnection({ groups, teams, close, done }: Props) {
   const [team, setTeam] = useState(teams[0]?.id ?? '')
   const [name, setName] = useState('')
   const [values, setValues] = useState<Values>({})
+  /** The new one, if there is something left to do at the Git host. */
+  const [made, setMade] = useState<Pick<Connection, 'id' | 'kind' | 'provider'>>()
   const refresh = useRefresh()
   // `gcTime` forgets the typed secrets when the form is closed.
   const create = api.useMutation('post', '/connections', {
@@ -32,7 +36,10 @@ export function NewConnection({ groups, teams, close, done }: Props) {
     onSuccess: async (answer) => {
       offerUndo(`${name.trim()} was saved.`, answer)
       await refresh()
-      if (done && 'id' in answer) done(answer.id)
+      if (!('id' in answer) || !chosen) return close()
+      const connection = { id: answer.id, kind: chosen.kind, provider: chosen.provider.id }
+      if (done) done(answer.id)
+      else if (webhookOf(connection, '')) setMade(connection)
       else close()
     },
   })
@@ -49,6 +56,19 @@ export function NewConnection({ groups, teams, close, done }: Props) {
     if (name === '' || name === before?.name) {
       setName(options.find((option) => option.key === next)?.provider.name ?? '')
     }
+  }
+
+  if (made) {
+    return (
+      <div className="flex max-w-120 flex-col gap-5">
+        <p>{name.trim()} was saved.</p>
+        <WebhookAddress connection={made} hasSecret={Boolean(values.hook_secret)} />
+        <p className="text-muted">You find this address again under “Change”.</p>
+        <Button className="self-end" onClick={close}>
+          Done
+        </Button>
+      </div>
+    )
   }
 
   return (

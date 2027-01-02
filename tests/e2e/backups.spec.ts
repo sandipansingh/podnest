@@ -134,7 +134,8 @@ async function standIn(
       })
     }
     // Has a test of its own.
-    if (!path.endsWith('/check')) changes.push({ request: `${request.method()} ${path}${search}`, body })
+    if (!path.endsWith('/check'))
+      changes.push({ request: `${request.method()} ${path}${search}`, body })
     if (request.method() === 'DELETE') lists[name] = items.filter((item) => item.id !== id)
     if (request.method() === 'PATCH') {
       lists[name] = items.map((item) =>
@@ -154,6 +155,10 @@ async function standIn(
     }
     if (path.endsWith('/verify')) {
       lists[name] = items.map((item) => ({ ...item, check: { state: 'running' } }))
+    }
+    if (path.endsWith('/stop')) {
+      const ended = { state: 'failed', error: 'It was stopped by a person.' }
+      lists[name] = items.map((item) => (item.id === id ? { ...item, ...ended } : item))
     }
     const made = path === '/backup-stores' ? 'sto_2' : 'new'
     return route.fulfill({ json: { id: id ?? made, finished: true, audit_event_id: 'evt_1' } })
@@ -209,6 +214,23 @@ test('a restore that worked says so', async ({ page, podnest }) => {
   await standIn(page, { backups: [restored] })
   await page.goto(`${podnest.url}/backups`)
   await expect(page.getByText(/^Restored on /)).toBeVisible()
+})
+
+test('a backup and its plan name what they leave out', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const left_out = ['the database reports', 'the user reader']
+  await standIn(page, {
+    backups: [
+      { ...backup, left_out },
+      { ...backup, id: 'bkp_0', left_out: [] },
+    ],
+    plans: [{ ...plan, left_out }],
+  })
+  const text = 'Not in it: the database reports and the user reader.'
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByText(text)).toHaveCount(1)
+  await page.goto(`${podnest.url}/backups/plans`)
+  await expect(page.getByText(text)).toBeVisible()
 })
 
 test('a broken backup warns, and can be checked again', async ({ page, podnest }) => {
@@ -274,6 +296,20 @@ test('a backup can be made now, and deleted after a question', async ({ page, po
   ])
 })
 
+test('a backup that runs is stopped after a question', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const long = { ...backup, id: 'bkp_0', service_id: blog.id, state: 'running', verified_at: null }
+  const changes = await standIn(page, { backups: [long, backup], services: [service, blog] })
+  await page.goto(`${podnest.url}/backups`)
+  await page.getByRole('button', { name: /^Stop the backup of blog/ }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText('it runs again after a few seconds')
+  await question.getByRole('button', { name: 'Stop backup' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('Failed: It was stopped by a person.')).toBeVisible()
+  expect(changes).toEqual([{ request: 'POST /backups/bkp_0/stop', body: null }])
+})
+
 test('a plan is made, changed, switched off and deleted', async ({ page, podnest }) => {
   await setUp(page, podnest)
   const changes = await standIn(page, { plans: [] })
@@ -316,6 +352,30 @@ test('a plan is made, changed, switched off and deleted', async ({ page, podnest
     { request: 'PATCH /backup-plans/pln_2?plan=false', body: { keep_count: 0 } },
     { request: 'PATCH /backup-plans/pln_2', body: { enabled: false } },
     { request: 'DELETE /backup-plans/pln_2', body: null },
+  ])
+})
+
+test('a plan gets an address to call, which is not shown again', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const calling = { ...plan, id: 'pln_2', service_id: 'svc_2', calls: true }
+  const changes = await standIn(page, { plans: [plan, calling], services: [service, spare] })
+  await page.goto(`${podnest.url}/backups/plans`)
+  const change = (name: string) =>
+    page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: /^Change/ }).click()
+  const address = page.getByLabel('Address to call after each good backup')
+  await change('shop-db (Shop)')
+  await address.fill('https://hc-ping.com/token')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(address).toHaveCount(0)
+  await change('spare-db (Shop)')
+  await expect(address).toHaveValue('')
+  await expect(address).toHaveAttribute('placeholder', 'An address is saved')
+  await page.getByLabel('Call no address any more').check()
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByLabel('Call no address any more')).toHaveCount(0)
+  expect(changes).toEqual([
+    { request: 'PATCH /backup-plans/pln_1', body: { call_url: 'https://hc-ping.com/token' } },
+    { request: 'PATCH /backup-plans/pln_2', body: { call_url: '' } },
   ])
 })
 
@@ -724,6 +784,7 @@ test('a backup goes into another service, also when the first one is gone', asyn
 })
 
 test('a backup is downloaded after a question, and a refusal is shown', async ({
+  browserName,
   page,
   podnest,
 }) => {
@@ -748,15 +809,17 @@ test('a backup is downloaded after a question, and a refusal is shown', async ({
   await question.getByRole('button', { name: 'Download' }).click()
   await expect(question).toContainText('The place does not answer.')
   allowed = true
-  const file = page.waitForEvent('download')
+  // The browser saves it by itself. In Firefox the stand-in answers that too, and as it has no file,
+  // there is no download. In the others it gets to the server.
+  const file = browserName === 'firefox' ? undefined : page.waitForEvent('download')
   await question.getByRole('button', { name: 'Download' }).click()
-  // The browser saves it by itself, so no stand-in can answer this one.
-  expect((await file).url()).toBe(`${podnest.url}/api/v1/backups/bkp_1/download`)
+  if (file) expect((await file).url()).toBe(`${podnest.url}/api/v1/backups/bkp_1/download`)
   await expect(question).toBeHidden()
-  expect(asked).toEqual(['?check=true', '?check=true'])
+  const checks = ['?check=true', '?check=true']
+  await expect.poll(() => asked).toEqual(file ? checks : [...checks, ''])
 })
 
-test('a file becomes a backup of a database', async ({ page, podnest }) => {
+test('a file becomes a backup of a database', async ({ browserName, page, podnest }) => {
   await setUp(page, podnest)
   const backups: Item[] = []
   await standIn(page, { backups })
@@ -790,7 +853,50 @@ test('a file becomes a backup of a database', async ({ page, podnest }) => {
   await expect(form).toBeHidden()
   await expect(page.getByRole('list', { name: 'Backups' })).toContainText('From a file')
   await expect(page.getByText('Waiting')).toBeVisible()
-  expect(sent).toEqual(['sto_1: SELECT 1;', 'sto_1: SELECT 1;'])
+  // Playwright does not see what is in a file that WebKit sends.
+  const body = browserName === 'webkit' ? 'null' : 'SELECT 1;'
+  expect(sent).toEqual([`sto_1: ${body}`, `sto_1: ${body}`])
+})
+
+test('a file goes into one database of a project', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await standIn(page, { services: [shop] })
+  const databases = [
+    { name: 'db', engine: 'PostgreSQL' },
+    { name: 'wp', engine: 'MariaDB' },
+  ]
+  await page.route(/\/api\/v1\/compose\/svc_5\/databases$/, (route) =>
+    route.fulfill({ json: { items: databases, next: null } }),
+  )
+  await page.route(/\/api\/v1\/compose\/svc_5\/services$/, (route) =>
+    route.fulfill({ json: { items: [], next: null } }),
+  )
+  const sent: string[] = []
+  await page.route(/\/api\/v1\/databases\/svc_5\/backup-from-file/, async (route) => {
+    const { searchParams } = new URL(route.request().url())
+    if (searchParams.get('plan') === 'true') {
+      const warnings = [`The data in ${searchParams.get('part')} in shop does not change yet.`]
+      return route.fulfill({
+        json: { plan_id: null, change: { before: null, after: {}, warnings } },
+      })
+    }
+    sent.push(`${searchParams.get('part')}, ${searchParams.get('database')}`)
+    return route.fulfill({ json: { id: 'bkp_3', audit_event_id: 'evt_1' } })
+  })
+  await page.goto(`${podnest.url}/compose/svc_5/backups`)
+  await page.getByRole('button', { name: 'Load a file' }).click()
+  const form = page.getByRole('dialog')
+  await expect(form).toContainText('The data in db in shop does not change yet.')
+  await expect(form).toContainText('pg_dump')
+  await form.getByLabel('Into which database').selectOption('wp (MariaDB)')
+  await expect(form).toContainText('The data in wp in shop does not change yet.')
+  await expect(form).toContainText('mysqldump')
+  await form.getByLabel('Name inside the server').fill(' blog ')
+  const file = { name: 'old.sql', mimeType: 'text/plain', buffer: Buffer.from('SELECT 1;') }
+  await form.getByLabel('File').setInputFiles(file)
+  await form.getByRole('button', { name: 'Send file' }).click()
+  await expect(form).toBeHidden()
+  expect(sent).toEqual(['wp, blog'])
 })
 
 test('a place that does not work is marked, not chosen first, and removed only after a question', async ({

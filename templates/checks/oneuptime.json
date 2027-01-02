@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "11.5.6",
-  "checked_at": "2026-12-31T07:55:39.234Z",
-  "seconds": 140
+  "checked_at": "2027-01-01T12:22:51.000Z",
+  "seconds": 194,
+  "memory_mb": {
+    "clickhouse": 299,
+    "ingress": 1404,
+    "oneuptime": 2835,
+    "postgres": 151,
+    "probe": 695,
+    "redis": 8
+  }
 }

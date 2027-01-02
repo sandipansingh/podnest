@@ -32,7 +32,9 @@ use tokio::time::sleep;
 pub(crate) use caddy::{VISITS, add_logs, logging, steps};
 
 use crate::{
-    Engine, backups, compose, deploy, sites,
+    Engine, backups, compose, deploy,
+    routes::name_of,
+    sites,
     work::{Every, Handler},
 };
 
@@ -168,7 +170,9 @@ async fn is_quiet(engine: &Engine, service: &services::Model) -> Result<bool> {
     let ours = |site: &&crate::routes::Site| {
         site.sleep.as_ref().is_some_and(|sleep| sleep.service_id == service.id)
     };
-    let hosts: Vec<&str> = sites.iter().filter(ours).map(|site| &*site.host).collect();
+    // At a path of another app's domain, it has a name of its own there.
+    let hosts: Vec<String> = sites.iter().filter(ours).map(name_of).collect();
+    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let caddy = engine.caddy(&service.server_id).await?;
     Ok(caddy.open_requests(&hosts).await? == 0)
 }

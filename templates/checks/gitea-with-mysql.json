@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "28.4.0",
-  "checked_at": "2026-12-31T07:15:29.670Z",
-  "seconds": 38
+  "checked_at": "2027-01-01T06:52:56.935Z",
+  "seconds": 58,
+  "memory_mb": {
+    "gitea": 80,
+    "mysql": 358
+  }
 }

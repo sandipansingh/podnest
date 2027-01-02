@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2.27.0",
-  "checked_at": "2026-12-31T08:49:39.756Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T08:40:11.782Z",
+  "seconds": 56,
+  "memory_mb": {
+    "typebot-builder": 123,
+    "typebot-db": 28,
+    "typebot-viewer": 43
+  }
 }

@@ -120,11 +120,33 @@ pub fn company_account() -> Notice {
     notice("Your company manages your account", format!("{text}\n\n{NOT_YOU}"))
 }
 
+pub fn invite(team: &str, days: i64, url: String) -> Notice {
+    let text = format!(
+        "You are invited to the team \"{team}\" in Podnest. Open this link to join. It works once, \
+         for {days} days.\n\nIf you did not expect this, you can ignore this email."
+    );
+    Notice { url: Some(url), ..notice("You are invited to Podnest", text) }
+}
+
 pub fn password_changed() -> Notice {
     let text = "The password of your Podnest account was changed with a link from an email, and \
                 you were signed out everywhere.\n\nIf that was not you, tell the owner of this \
                 Podnest at once.";
     notice("Your password was changed", text.to_owned())
+}
+
+pub fn owner_made_a_link() -> Notice {
+    let text = "The owner of this Podnest made a link with which you can choose a new password for \
+                your account. They send it to you themselves.\n\nIf you did not ask for that, talk \
+                to them.";
+    notice("A link for a new password was made for you", text.to_owned())
+}
+
+pub fn owner_reset_codes() -> Notice {
+    let text = "The owner of this Podnest switched off the two-factor codes of your account and \
+                removed its passkeys. You were signed out everywhere. Sign in with your password, \
+                and set up new ones.\n\nIf you did not ask for that, talk to them.";
+    notice("Your two-factor codes were switched off", text.to_owned())
 }
 
 pub fn code(code: &str) -> Notice {

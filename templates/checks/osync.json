@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2.6.0",
-  "checked_at": "2026-12-31T08:02:22.365Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T08:02:45.816Z",
+  "seconds": 39,
+  "memory_mb": {
+    "osync": 32,
+    "osync-minio": 67,
+    "osync-postgres": 27
+  }
 }

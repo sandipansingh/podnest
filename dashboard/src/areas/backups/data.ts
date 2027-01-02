@@ -185,17 +185,17 @@ export function mayMove(can: Can, at: At) {
 export function mayDownload(can: Can, at: At) {
   const needs =
     'kind' in at
-      ? [hasFiles(at) ? 'volumes.update' : 'databases.update']
+      ? [at.kind === 'database' ? 'databases.update' : 'volumes.update']
       : ['databases.update', 'volumes.update']
   return ['backups.restore', ...needs].every((permission) => can(permission, at))
 }
 
 /** Whether someone may make a backup out of a file from somewhere else. */
 export const mayLoad = (can: Can, at: Source) =>
-  at.kind === 'database' &&
+  (at.part ? isProject(at) : at.kind === 'database') &&
   canBeCopied(at) &&
   can('backups.create', at) &&
-  can('databases.update', at)
+  can(at.part ? 'services.update' : 'databases.update', at)
 
 /** What someone may back up. Only the server knows which apps have volumes, see `useAdvice`. */
 export function useMayCreate(sources: Map<string, Source> | undefined): Source[] {

@@ -1,6 +1,15 @@
 {
   "ok": true,
   "version": "2.11.9-alpine",
-  "checked_at": "2026-12-31T08:32:58.299Z",
-  "seconds": 95
+  "checked_at": "2027-01-01T07:08:09.979Z",
+  "seconds": 98,
+  "memory_mb": {
+    "cron": 10,
+    "db": 68,
+    "gateway": 11,
+    "migrations": 0,
+    "realtime": 74,
+    "redis": 5,
+    "simstudio": 1353
+  }
 }

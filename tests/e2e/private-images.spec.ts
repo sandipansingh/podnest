@@ -27,6 +27,16 @@ test('an app downloads its private image with a saved connection', async ({ page
   const choice = page.getByLabel('Download it with')
   await expect(choice.locator(':checked')).toHaveText('None, the image is public')
   await choice.selectOption('Our images')
+  // No registry on the internet is asked here.
+  await page.route(/\/image-tags\?/, (route) => {
+    expect(new URL(route.request().url()).searchParams.get('image')).toBe('ghcr.io/acme/web')
+    return route.fulfill({ json: { tags: ['latest', '2.1', '2.0'] } })
+  })
+  await page.getByRole('button', { name: 'Choose a version' }).click()
+  await page.getByLabel('Find a version').fill('2.')
+  await expect(page.getByRole('list', { name: 'Versions' }).getByRole('listitem')).toHaveCount(2)
+  await page.getByRole('button', { name: '2.1', exact: true }).click()
+  await expect(page.getByLabel('Image', { exact: true })).toHaveValue('ghcr.io/acme/web:2.1')
   await page.getByRole('button', { name: 'Create without deploying' }).click()
 
   const parts = page.getByRole('navigation', { name: 'Parts' })

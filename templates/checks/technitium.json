@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "15.6.2",
-  "checked_at": "2026-12-31T08:44:46.443Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:57:46.555Z",
+  "seconds": 28,
+  "memory_mb": {
+    "technitium": 28
+  }
 }

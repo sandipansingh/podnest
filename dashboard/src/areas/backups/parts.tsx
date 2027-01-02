@@ -29,6 +29,7 @@ export const Tabs = () => (
     tabs={[
       { to: '/backups', title: 'Backups' },
       { to: '/backups/plans', title: 'Plans' },
+      { to: '/at-risk', title: 'What you would lose' },
       { to: '/backups/stores', title: 'Where they are kept' },
     ]}
   />

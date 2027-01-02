@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "12.0-latest",
-  "checked_at": "2026-12-31T08:26:24.196Z",
-  "seconds": 74
+  "checked_at": "2027-01-01T07:03:34.343Z",
+  "seconds": 80,
+  "memory_mb": {
+    "mariadb": 118,
+    "memcached": 5,
+    "seadoc": 88,
+    "seafile": 575
+  }
 }

@@ -1,4 +1,4 @@
-//! Another version of a database, with a real Docker.
+//! Another version of a database, and an empty one, with a real Docker.
 
 use std::{
     io::{BufRead, BufReader},
@@ -7,7 +7,7 @@ use std::{
 };
 
 use podnest_actions::areas::databases::{
-    GoBackToVersion, SetPassword, Upgrade, UpgradeDatabase, volume_in_use, way_back,
+    EmptyDatabase, GoBackToVersion, SetPassword, Upgrade, UpgradeDatabase, volume_in_use, way_back,
 };
 use podnest_db::entities::volumes;
 
@@ -145,6 +145,73 @@ newer! {
     redis_goes_to_a_newer_version: REDIS, "7.4", "8";
     valkey_goes_to_a_newer_version: Sample { engine: "valkey", ..REDIS }, "8.1", "9";
     mongodb_goes_to_a_newer_version: MONGODB, "7.0", "8.0";
+}
+
+/// A new volume has to become one too, or its apps cannot use transactions any more.
+#[tokio::test]
+async fn a_replica_set_of_mongodb_stays_one() {
+    let (_folder, db) = one_db().await;
+    let shop = Shop::of_version(db, &MONGODB, Some("7.0")).await;
+    shop.settings(json!({ "options": { "replication.replSetName": "podnest" } })).await;
+    shop.databases().apply(&shop.service).await.unwrap();
+    let transaction = || {
+        let script = r#"HOME=/root mongosh --quiet --norc -u "$1" -p "$2" --authenticationDatabase \
+            admin "$3" --eval 'const s = db.getMongo().startSession(); s.startTransaction();
+            s.getDatabase(db.getName()).t.insertOne({}); s.abortTransaction(); print("works")'"#;
+        assert_eq!(shop.client(script, "").as_deref(), Ok("works"));
+    };
+    shop.write("first");
+    transaction();
+    shop.run(shop.to("8.0")).await;
+    assert_eq!(shop.work_on_all().await, None);
+    shop.holds("first");
+    transaction();
+    shop.run(EmptyDatabase::new(&*shop.service)).await;
+    assert_eq!(shop.work_on_all().await, None);
+    shop.write("second");
+    transaction();
+}
+
+async fn is_emptied_and_comes_back(sample: &'static Sample) {
+    println!("engine: {}", sample.engine);
+    let (_folder, db) = one_db().await;
+    let mut shop = Shop::new(db, sample).await;
+    shop.write("first");
+    let image = shop.image();
+    let (_, row, first) = shop.saved().await;
+
+    shop.run(EmptyDatabase::new(&*shop.service)).await;
+    assert_eq!(shop.work_on_all().await, None);
+    // The same address and password, but no data.
+    assert_ne!(shop.client(sample.read, "").as_deref(), Ok("first"));
+    shop.write("second");
+    shop.holds("second");
+    assert_eq!((shop.image(), shop.saved().await.1), (image, row));
+    shop.left_only(2).await;
+
+    // Back to the data, with the password of now.
+    shop.run(SetPassword::new(&*shop.service, Some(Secret::from(NEW_PASSWORD))).unwrap()).await;
+    assert_eq!(shop.work_on_all().await, None);
+    shop.password = NEW_PASSWORD;
+    let second = shop.saved().await.2;
+    for (volume_id, value) in [(first, "first"), (second, "second")] {
+        shop.run(GoBackToVersion { id: shop.service.clone(), volume_id }).await;
+        assert_eq!(shop.work_on_all().await, None);
+        shop.holds(value);
+    }
+    shop.left_only(2).await;
+}
+
+#[tokio::test]
+async fn postgres_is_emptied_and_comes_back() {
+    is_emptied_and_comes_back(&POSTGRES).await;
+}
+
+#[tokio::test]
+async fn others_are_emptied_and_come_back() {
+    for sample in [&MARIADB, &MONGODB, &REDIS] {
+        is_emptied_and_comes_back(sample).await;
+    }
 }
 
 /// What a copy would lose, or what the new version does not take, is found out while the database

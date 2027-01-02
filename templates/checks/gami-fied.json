@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "1.3.2",
-  "checked_at": "2026-12-31T07:10:13.065Z",
-  "seconds": 58
+  "checked_at": "2027-01-01T07:42:39.525Z",
+  "seconds": 61,
+  "memory_mb": {
+    "gami-api": 66,
+    "gami-dashboard": 49,
+    "gami-migration": 0,
+    "gami-postgres": 35,
+    "gami-redis": 5,
+    "gami-worker": 57
+  }
 }

@@ -8,11 +8,43 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.8, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12, on Intel and ARM.
+The newest one is 0.1.5-preview.12, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
+and ARM.
 
-- Fixed in this one: [three faults with databases](/docs/databases/), two of which could cost data. Update
+- New: [what you would lose](/docs/databases/backups/#what-you-would-lose) if a server breaks now, and a message
+  [when a backup is suddenly much smaller](/docs/databases/backups/#when-a-backup-is-suddenly-much-smaller).
+- New and experimental: a warning before [a domain runs out](/docs/domains/registrations/), off until you
+  switch it on, [room to save](/docs/servers/room-to-save/) and
+  [a project's month on one page](/docs/servers/month/).
+- New: [several apps behind one domain](/docs/domains/own-domain/#several-apps-behind-one-domain),
+  [gRPC](/docs/apps/settings/#grpc), and
+  [servers that only another server reaches](/docs/servers/add-a-server/#a-server-that-only-another-server-reaches).
+- Backups of files are smaller, and an app is offline for a shorter time while one is made. **An older version
+  can't restore these backups**, so think of that before you [go back](/docs/operate/update/#go-back).
+- Podnest asks Cloudflare for the server's own address only after a restart of the server, and
+  [you can switch that off](/docs/security/#who-your-server-talks-to).
+- These changed by themselves with 0.1.5-preview.11, the largest step so far:
+  - Every app gets the visitor's address in the header `X-Real-IP`. What a visitor writes into `X-Real-IP`,
+    `Forwarded`, `True-Client-IP` or `X-Client-IP` no longer reaches the app. An app that reads one of the
+    last three should read `X-Real-IP` or `X-Forwarded-For`.
+  - [A build stops after one hour](/docs/apps/builds/), unless your server's settings say otherwise.
+  - An `ARG` in a Dockerfile gets the app's env var of the same name, but never a secret one.
+  - An app stays with the Git repository of its first deploy after the update, also if another repository
+    gets the same name later.
+- New in 0.1.5-preview.11: Ubuntu 26.04 and Debian 13. Ubuntu was tried on GitHub's machines, Debian 13 only
+  in containers.
+- New: [take a server off Podnest](/docs/servers/remove-a-server/), [give a domain to a program that Podnest does
+  not run](/docs/domains/other-programs/) and share the server with
+  [another web server](/docs/domains/behind-a-proxy/).
+- New: more for [previews](/docs/apps/previews/), [scheduled jobs](/docs/apps/scheduled-jobs/),
+  [Compose projects](/docs/compose/) and [backups](/docs/databases/backups/), and a project map that moves
+  and zooms.
+- Fixed in 0.1.5-preview.10: a backup of a database with the image `postgis/postgis` can be restored again.
+  That failed in 0.1.5-preview.9, and for a database inside a Compose project in older previews too.
+- New in 0.1.5-preview.9: a restore uses only PostgreSQL's own functions. Please update.
+- Fixed in 0.1.5-preview.8: [three faults with databases](/docs/databases/), two of which could cost data. Update
   before you restart, change or restore a database.
-- New in this one: Podnest [without the dashboard](/docs/operate/without-dashboard/).
+- New in 0.1.5-preview.8: Podnest [without the dashboard](/docs/operate/without-dashboard/).
 - This changes by itself with the update: Podnest [makes room on a full disk](/docs/servers/full-disks/).
   It deletes leftovers of failed deploys, the build cache and the oldest versions of your apps. Volumes,
   databases, backups, the live version and the one before it always stay. You can switch this off.
@@ -22,10 +54,14 @@ The newest one is 0.1.5-preview.8, for Ubuntu 22.04, Ubuntu 24.04 and Debian 12,
   environment at once, and use files from Git LFS.
 - New: messages before memory runs out or a certificate ends, and
   [Coolify's scheduled tasks](/docs/guides/from-coolify/) come along when you move over.
+- Known fault: when an app or a domain changes, a visit over HTTP/1.1 in that same moment can get an empty
+  answer, also from another app. This is about scripts, webhooks and API clients. Browsers ask over HTTP/2,
+  where no visit was lost in our test. If your script can, let it try again.
+- Known fault: several [copies of a Compose service](/docs/compose/files/) don't always share the visitors.
 - Known fault: after a failed update of a [one-click service](/docs/compose/one-click/), its site can
   answer with error 502 for a moment, before the old version is back.
 - Most of what is new was tried only on test machines, not with real accounts of every provider.
-- Podnest's own parts needed about 125 MB of memory together after some use, measured on an Intel server
+- Podnest's own parts needed up to 135 MB of memory together after some use, measured on an Intel server
   and not counting Docker.
 - Without your own domains, Podnest starts on a free address from sslip.io, which somebody else runs.
   Use your own domain before you put anything important on it.

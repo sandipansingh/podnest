@@ -48,11 +48,18 @@ const ALERTS: Record<string, [now: string, before: string]> = {
   'domain.not_renewed': ['A domain gets no new certificate', 'A domain got no new certificate'],
   'domain.certificate_ending': ['A certificate ends soon', 'A certificate almost ended'],
   'domain.certificate_last_days': ['A certificate ends in days', 'A certificate almost ended'],
+  'registration.ending': ['A domain must be renewed soon', 'A domain almost ended'],
+  'registration.last_days': ['A domain ends in days', 'A domain almost ended'],
   'server.lost': ['Its server does not answer', 'Its server did not answer'],
   'server.front_down': [
     'Nobody can open the sites on its server',
     'Nobody could open the sites on its server',
   ],
+  'server.updates_wait': [
+    'Security updates for its server wait for days',
+    'Security updates for its server waited for days',
+  ],
+  'server.restart_waits': ['Its server needs a restart', 'Its server needed a restart'],
   'server.dashboard_certificate': [
     'The dashboard gets no new certificate',
     'The dashboard got no new certificate',
@@ -81,6 +88,9 @@ const FIELDS: Record<string, string> = {
   health_timeout_seconds: 'Time for the health check',
   start_command: 'Start command',
   before_live_command: 'Command before it goes live',
+  keep_git: 'Git folder in the build',
+  before_live_minutes: 'Time for the command before it goes live',
+  after_live_command: 'Command after it went live',
   build: 'Build method',
   build_on: 'Where it is built',
 }

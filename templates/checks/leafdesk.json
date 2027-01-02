@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.10.0",
-  "checked_at": "2026-12-31T07:24:39.728Z",
-  "seconds": 111
+  "checked_at": "2027-01-01T11:42:36.000Z",
+  "seconds": 119,
+  "memory_mb": {
+    "db": 71,
+    "leafdesk": 958
+  }
 }

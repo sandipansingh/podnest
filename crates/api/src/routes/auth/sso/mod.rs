@@ -18,15 +18,16 @@ use axum::{
 use podnest_actions::{
     Ref,
     areas::sso::{
-        ChangeConnection, CreateConnection, DeleteConnection, Settings, describe, open, pack,
-        shown, target,
+        ChangeConnection, CreateConnection, DeleteConnection, JOIN_ROLE, ON_SIGN_IN_PAGE, OURS,
+        Settings, describe, open, pack, shown, target,
     },
+    instance_team,
 };
 use podnest_core::{Config, Error, Result, Secret, new_id};
 use podnest_db::{
     entities::sso_connections,
     kinds::SsoKind,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use podnest_integrations::sign_in::SignInProvider;
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,7 @@ pub fn routes() -> Routes {
         .change::<DeleteConnection>(routes!(delete))
         .read(routes!(metadata))
         .read(routes!(find))
+        .read(routes!(buttons))
         .read(routes!(sign_in::start))
         .read(routes!(sign_in::link))
         .read(routes!(sign_in::callback))
@@ -67,6 +69,11 @@ pub struct SsoConnection {
     pub enabled: bool,
     /// Whether people can sign in with it. A SAML connection first needs the provider's metadata
     pub ready: bool,
+    /// The role of people who sign in here for the first time. Empty: they need an invite
+    pub join_role_id: Option<String>,
+    /// Whether everybody sees a button for it on the sign-in page. Empty: this team cannot have
+    /// one, because it is not the first team of the install
+    pub on_sign_in_page: Option<bool>,
     /// Without the secret ones
     pub settings: BTreeMap<String, String>,
     /// Register exactly this address at the provider
@@ -92,11 +99,16 @@ pub struct EditSsoConnection {
     pub name: Option<String>,
     pub domains: Option<Vec<String>>,
     pub enabled: Option<bool>,
+    /// People with a checked email of one of the domains then join with this role, without an
+    /// invite. It cannot be one with every right. An empty text switches it off again
+    pub join_role_id: Option<String>,
+    /// Show a button for it to everybody on the sign-in page. Only for the first team
+    pub on_sign_in_page: Option<bool>,
     /// Only what is different. An empty value keeps the old one
     pub settings: Option<Value>,
 }
 
-/// A company login that fits an email
+/// A company login to sign in with
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct SsoChoice {
     /// Go on at `/sso/{id}/start`
@@ -111,11 +123,15 @@ fn address(config: &Config, id: &str, page: &str) -> Option<String> {
     Some(format!("https://{domain}{BASE}/sso/{id}/{page}"))
 }
 
-fn view(state: &AppState, row: sso_connections::Model) -> Result<SsoConnection> {
-    let settings = open(&state.cx.secrets, &row)?;
+fn view(state: &AppState, row: sso_connections::Model, first_team: &str) -> Result<SsoConnection> {
+    let mut settings = open(&state.cx.secrets, &row)?;
+    let join_role_id = settings.remove(JOIN_ROLE).map(|role| role.expose().to_owned());
+    let on_page = settings.remove(ON_SIGN_IN_PAGE).is_some();
     let saml = row.kind == SsoKind::Saml;
     Ok(SsoConnection {
         ready: !saml || saml::is_ready(&settings),
+        join_role_id,
+        on_sign_in_page: (row.team_id == first_team).then_some(on_page),
         settings: shown(&settings),
         callback_url: address(&state.config, &row.id, "callback"),
         metadata_url: address(&state.config, &row.id, "metadata").filter(|_| saml),
@@ -153,7 +169,9 @@ async fn list(
     let (db, id) = (state.cx.db.read(), sso_connections::Column::Id);
     let id_of = |row: &sso_connections::Model| row.id.clone();
     let page = page.read(db, rows, id, Order::OldestFirst, id_of, show).await?;
-    let items: Result<_> = page.items.into_iter().map(|row| view(&state, row)).collect();
+    let first_team = instance_team(db).await?;
+    let items = page.items.into_iter().map(|row| view(&state, row, &first_team));
+    let items: Result<_> = items.collect();
     Ok(Json(Page { items: items?, next: page.next }))
 }
 
@@ -172,7 +190,8 @@ async fn read(
 ) -> Answer<SsoConnection> {
     let row = find_row(&state, &id).await?;
     caller.require("sso.read", &target(&row))?;
-    Ok(Json(view(&state, row)?))
+    let first_team = instance_team(state.cx.db.read()).await?;
+    Ok(Json(view(&state, row, &first_team)?))
 }
 
 /// Add a company login
@@ -226,7 +245,19 @@ async fn change(
     let made_from = Some(describe(&row));
     let mut settings = open(&state.cx.secrets, &row)?;
     if let Some(new) = edit.settings {
+        let ours = OURS.map(|name| settings.remove_entry(name));
         settings = merge(&state, row.kind, settings, new).await?;
+        settings.extend(ours.into_iter().flatten());
+    }
+    match edit.join_role_id {
+        Some(none) if none.is_empty() => drop(settings.remove(JOIN_ROLE)),
+        Some(role) => drop(settings.insert(JOIN_ROLE.to_owned(), role.into())),
+        None => {}
+    }
+    match edit.on_sign_in_page {
+        Some(true) => drop(settings.insert(ON_SIGN_IN_PAGE.to_owned(), "yes".into())),
+        Some(false) => drop(settings.remove(ON_SIGN_IN_PAGE)),
+        None => {}
     }
     let action = ChangeConnection {
         domains: edit.domains.unwrap_or_else(|| domains(&row)),
@@ -287,6 +318,31 @@ async fn find(
     Ok(Json(fitting.map(|row| SsoChoice { id: row.id, name: row.name, kind: row.kind }).collect()))
 }
 
+/// The company logins that the first team shows to everybody on the sign-in page
+#[utoipa::path(get, path = "/sso/buttons", operation_id = "list_sso_buttons",
+    responses((status = 200, body = Vec<SsoChoice>)))]
+async fn buttons(State(state): State<AppState>) -> Answer<Vec<SsoChoice>> {
+    let db = state.cx.db.read();
+    let on = sso_connections::Column::Enabled.eq(true);
+    let rows = sso_connections::Entity::find()
+        .filter(on)
+        .order_by_asc(sso_connections::Column::Id)
+        .all(db)
+        .await?;
+    let mut shown = Vec::new();
+    if rows.is_empty() {
+        return Ok(Json(shown));
+    }
+    let first_team = instance_team(db).await?;
+    for row in rows.into_iter().filter(|row| row.team_id == first_team) {
+        let one = view(&state, row, &first_team)?;
+        if one.ready && one.on_sign_in_page == Some(true) {
+            shown.push(SsoChoice { id: one.id, name: one.name, kind: one.kind });
+        }
+    }
+    Ok(Json(shown))
+}
+
 /// Puts what a person filled in over the old settings, and checks the result.
 async fn merge(state: &AppState, kind: SsoKind, old: Settings, new: Value) -> Result<Settings> {
     let known: &[&str] = match kind {
@@ -328,6 +384,8 @@ async fn merge(state: &AppState, kind: SsoKind, old: Settings, new: Value) -> Re
 /// Opening it checks the settings, but does not connect. Only the first team's provider may be in a
 /// private network.
 fn oidc(settings: &Settings, first_team: bool) -> Result<Box<dyn SignInProvider>> {
-    let settings = settings.clone().into();
+    let mut settings = settings.clone();
+    settings.retain(|name, _| !OURS.contains(&name.as_str()));
+    let settings = settings.into();
     podnest_integrations::open_with::<dyn SignInProvider>("oidc", settings, first_team)
 }

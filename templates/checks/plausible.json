@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v3.2.1",
-  "checked_at": "2026-12-31T09:44:39.180Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T07:50:03.232Z",
+  "seconds": 51,
+  "memory_mb": {
+    "plausible": 392,
+    "plausible_db": 67,
+    "plausible_events_db": 167
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.9.4",
-  "checked_at": "2026-12-31T07:37:33.830Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T07:46:54.896Z",
+  "seconds": 26,
+  "memory_mb": {
+    "mikrodash": 28
+  }
 }

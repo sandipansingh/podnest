@@ -9,6 +9,7 @@ import { AskBeforeLeaving } from '../../ui/unsaved'
 import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
 import { type Database, type Place, targetOf, useChanged, useConnection, useEngines } from './data'
+import { removeFirst } from './extras'
 import { changesAddress, editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { Line, Waits } from './parts'
@@ -33,6 +34,7 @@ export function Settings({ database, place }: { database: Database; place: Place
         <Version database={database} place={place} />
       )}
       {place && <MoveServer service={database} team_id={targetOf(place).team_id} />}
+      {mayDelete && !database.database.is_file && <Clear database={database} />}
       {mayDelete && <Delete database={database} />}
     </AskBeforeLeaving>
   )
@@ -41,6 +43,11 @@ export function Settings({ database, place }: { database: Database; place: Place
 function Change({ database }: { database: Database }) {
   const { id, name } = database
   const [edit, setEdit] = useState<ReturnType<typeof editFrom>>()
+  const edited = edit?.settings as { image?: string | null } | undefined
+  const remove =
+    edited?.image !== undefined
+      ? removeFirst(limitsOf(database.settings).image, edited.image ?? undefined)
+      : undefined
   const file = database.database.is_file
   const [same, setSame] = useState(false)
   const engine = useEngines().data?.find((one) => one.id === database.database.engine)
@@ -83,7 +90,12 @@ function Change({ database }: { database: Database }) {
               error={save.error}
             />
             {!file && (
-              <LimitFields now={limitsOf(database.settings)} engine={engine} error={save.error} />
+              <LimitFields
+                now={limitsOf(database.settings)}
+                engine={engine}
+                version={database.database.version}
+                error={save.error}
+              />
             )}
           </div>
           {!edit && (
@@ -114,6 +126,57 @@ function Change({ database }: { database: Database }) {
             ' If it does not know a setting or its value, it does not start until you change that back.'}
           {changesAddress(database.settings, edit) &&
             ' Its address changes too. Apps that still run with the old one cannot connect, so deploy each app that uses it again right after.'}
+          {remove && (
+            <>
+              {' '}
+              The new image takes an extra away. First run <code>{remove}</code> in the database, or
+              its backups fail. If PostgreSQL refuses, a table still uses it.
+            </>
+          )}
+        </Confirm>
+      )}
+    </Section>
+  )
+}
+
+function Clear({ database: { id, name } }: { database: Database }) {
+  const [asks, setAsks] = useState(false)
+  const apps = useConnection(id, asks).data?.apps ?? []
+  const changed = useChanged()
+  const empty = api.useMutation('post', '/databases/{id}/empty', {
+    onSuccess: async (answer) => {
+      setAsks(false)
+      await changed(`${name} was emptied.`, answer)
+    },
+  })
+  return (
+    <Section title="Empty this database">
+      <Line
+        action={
+          <Button look="danger" onClick={() => setAsks(true)}>
+            Empty
+          </Button>
+        }
+      >
+        <p>It starts again without any data. Its address, password and settings stay.</p>
+        <p className="text-muted">You can bring the data back for 7 days.</p>
+      </Line>
+      {empty.data && !('id' in empty.data) && <Waits />}
+      {asks && (
+        <Confirm
+          look="danger"
+          title={`Empty ${name}?`}
+          action="Empty"
+          pending={empty.isPending}
+          error={empty.error}
+          onConfirm={() => empty.mutate({ params: { path: { id } } })}
+          close={() => setAsks(false)}
+        >
+          Everything in it goes, also users and extensions that somebody added.{' '}
+          {apps.length > 0
+            ? `These apps lose their data: ${apps.map(({ app }) => app).join(', ')}. Restart them afterwards, because many make their tables only when they start. `
+            : 'Restart the apps that use it afterwards, because many make their tables only when they start. '}
+          For 7 days you can go back to the data of now, under Version.
         </Confirm>
       )}
     </Section>

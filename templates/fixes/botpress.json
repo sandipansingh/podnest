@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "botpress": {
+        "mem_limit": "2g"
+      }
+    }
+  }
+}

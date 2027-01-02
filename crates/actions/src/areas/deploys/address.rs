@@ -115,7 +115,7 @@ async fn keeps_out(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> 
     }
     let rules = site_rules::read(db, service_id).await?;
     Ok(rules.maintenance
-        || rules.login.is_some()
+        || site_rules::login_of(db, service_id).await?.is_some()
         || !rules.allow_ips.is_empty()
         || !rules.block_ips.is_empty())
 }

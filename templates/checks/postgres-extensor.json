@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "18-v1.1.0",
-  "checked_at": "2026-12-31T08:10:26.241Z",
-  "seconds": 40
+  "checked_at": "2027-01-01T07:02:23.974Z",
+  "seconds": 37,
+  "memory_mb": {
+    "postgres-extensor": 34
+  }
 }

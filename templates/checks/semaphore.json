@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.20.23",
-  "checked_at": "2026-12-31T08:27:29.705Z",
-  "seconds": 37
+  "checked_at": "2027-01-01T07:41:00.447Z",
+  "seconds": 37,
+  "memory_mb": {
+    "semaphore": 14
+  }
 }

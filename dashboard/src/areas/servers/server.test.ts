@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Server } from '../../api/schema'
+import type { Server, Service } from '../../api/schema'
 import {
   addressOf,
   canBuildFor,
@@ -7,7 +7,10 @@ import {
   editOf,
   finds,
   newServerOf,
+  otherKeyOf,
+  runsOn,
   stateOf,
+  waysTo,
   workOf,
 } from './server'
 
@@ -48,8 +51,30 @@ test('empty fields of a new server are left to the server', () => {
     host: '203.0.113.7',
     port: null,
     username: null,
+    via_id: null,
     private_key: null,
   })
+  expect(newServerOf({ ...form, via_id: 'srv_2' }, null).via_id).toBe('srv_2')
+})
+
+test('a server is reached through one of its team that needs no other', () => {
+  const ids = (team: string | null, id?: string) =>
+    waysTo(
+      [
+        server,
+        { ...server, id: 'srv_local', kind: 'local' },
+        { ...server, id: 'srv_2', via_id: 'srv_1' },
+        { ...server, id: 'srv_3' },
+        { ...server, id: 'srv_4', team_id: 'team_1' },
+      ],
+      team,
+      id,
+    ).map((one) => one.id)
+  expect(ids(null)).toEqual(['srv_1', 'srv_3'])
+  expect(ids('team_1')).toEqual(['srv_4'])
+  expect(ids(null, 'srv_3')).toEqual(['srv_1'])
+  // Another server needs the direct way to it.
+  expect(ids(null, 'srv_1')).toEqual([])
 })
 
 test('a key ends with a new line, because trimming the form took it away', () => {
@@ -62,6 +87,17 @@ test('only what changed is sent', () => {
   expect(editOf(server, { ...same, port: '2222' })).toEqual({ port: 2222 })
   expect(editOf(server, { ...same, builds_at_once: '1' })).toBeUndefined()
   expect(editOf(server, { ...same, builds_at_once: '3' })).toEqual({ builds_at_once: 3 })
+  expect(editOf(server, { ...same, via_id: '' })).toBeUndefined()
+  expect(editOf(server, { ...same, via_id: 'srv_2' })).toEqual({ via_id: 'srv_2' })
+  const behind = { ...server, via_id: 'srv_2' }
+  expect(editOf(behind, { ...same, via_id: '' })).toEqual({ via_id: '' })
+  const limits = { ...server, build_memory_mb: 3000 }
+  expect(editOf(limits, { ...same, build_memory_mb: '3000', build_minutes: '' })).toBeUndefined()
+  // An empty field goes back to what Podnest chooses.
+  expect(editOf(limits, { ...same, build_memory_mb: '', build_minutes: '90' })).toEqual({
+    build_memory_mb: null,
+    build_minutes: 90,
+  })
   // Podnest's own server has only a name in the form.
   expect(editOf({ ...server, host: null }, { name: 'Home' })).toEqual({ name: 'Home' })
 })
@@ -92,4 +128,40 @@ test('a server is found by its name or address', () => {
   expect(finds(server, '113.7')).toBe(true)
   expect(finds(server, '')).toBe(true)
   expect(finds(server, 'paris')).toBe(false)
+})
+
+test('a server lists its own services and the copies it runs', () => {
+  const service = (id: string, server_id: string, copies_on?: string[]) =>
+    ({ id, server_id, copies_on }) as Service
+  const all = [service('own', 'srv_1'), service('copy', 'srv_2', ['srv_1']), service('no', 'srv_2')]
+  const found = runsOn('srv_1', all).map((one) => [one.service.id, one.copy])
+  expect(found).toEqual([
+    ['own', false],
+    ['copy', true],
+  ])
+})
+
+test('what uses the most comes first, and what is not measured last', () => {
+  const all = ['quiet', 'light', 'heavy'].map((id) => ({ id, server_id: 'srv_1' }) as Service)
+  const usage = (service_id: string, memory_bytes: number) => ({
+    service_id,
+    at: 1,
+    cpu_milli: 1,
+    memory_bytes,
+  })
+  const found = runsOn('srv_1', all, [usage('heavy', 9), usage('light', 2)])
+  expect(found.map((one) => [one.service.id, one.usage?.memory_bytes])).toEqual([
+    ['heavy', 9],
+    ['light', 2],
+    ['quiet', undefined],
+  ])
+})
+
+test('a key is only sent if the person has one', () => {
+  expect(otherKeyOf({})).toEqual({ private_key: null, remove_old: false })
+  expect(otherKeyOf({ private_key: 'typed, then not wanted', remove_old: 'on' })).toEqual({
+    private_key: null,
+    remove_old: true,
+  })
+  expect(otherKeyOf({ own: 'on', private_key: 'KEY' }).private_key).toBe('KEY\n')
 })

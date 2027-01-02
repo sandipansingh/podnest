@@ -23,6 +23,14 @@ enum Names {
 }
 
 impl Route<'_> {
+    /// The same address, through the tunnel. Nothing if it does not name the database.
+    pub fn here(&self, url: &str) -> Option<String> {
+        match self.find("", url) {
+            Names::As(url) => Some(url),
+            _ => None,
+        }
+    }
+
     pub fn is_named_in(&self, name: &str, value: &str) -> bool {
         self.find(name, value) != Names::Not
     }

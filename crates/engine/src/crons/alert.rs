@@ -59,6 +59,8 @@ pub(super) async fn ended(
         CronState::Done => News::Worked,
         // Somebody who starts a run by hand sees for themselves how it ends.
         _ if run.reason == CronReason::Manual => return Ok(()),
+        // Whoever stopped it knows. It did not fail, and nobody knows whether it works.
+        CronState::Stopped => return Ok(()),
         CronState::Skipped => News::Skipped(why),
         _ => News::Failed(why),
     };

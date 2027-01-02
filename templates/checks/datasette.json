@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.65.7",
-  "checked_at": "2026-12-30T23:34:13.204Z",
-  "seconds": 35
+  "checked_at": "2027-01-01T07:13:53.795Z",
+  "seconds": 25,
+  "memory_mb": {
+    "datasette": 41
+  }
 }

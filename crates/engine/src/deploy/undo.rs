@@ -11,7 +11,7 @@ use podnest_actions::{
     Actor,
     areas::{
         backups::is_going_back,
-        deploys::{UNDO, UndoDeploy, can_open, is_stopped, switch_group},
+        deploys::{AFTER_FAILED, UNDO, UndoDeploy, can_open, is_stopped, switch_group},
         environments::Place,
         moves::is_moving,
         request_logs,
@@ -25,7 +25,7 @@ use podnest_db::{
     kinds::{DeployState, JobState, ServiceKind},
     queue::{Job, JobKind},
     sea_orm::{
-        ActiveValue::Set, ColumnTrait, EntityTrait, ExprTrait, QueryFilter, QueryOrder,
+        ActiveValue::Set, ColumnTrait, Condition, EntityTrait, ExprTrait, QueryFilter, QueryOrder,
         QuerySelect, sea_query::Expr,
     },
 };
@@ -171,7 +171,7 @@ pub async fn watch(engine: &Engine) -> Result<()> {
         .filter(deploys::Column::LiveAt.gt(now - WATCH_MS))
         .filter(deploys::Column::State.eq(DeployState::Ready))
         // Once something was said about it, it is over.
-        .filter(deploys::Column::Reason.is_null())
+        .filter(not_told())
         // One that went live later was chosen by somebody, or is the one that Podnest went back to.
         .filter(Expr::col(deploys::Column::LiveAt).equals(deploys::Column::ReadyAt));
     for row in young.all(engine.cx.db.read()).await? {
@@ -288,16 +288,20 @@ async fn go_back(engine: &Engine, job: &Job) -> Result<()> {
         return stays(engine, &bad, &found.place, why, reason).await;
     }
     let woken = async {
-        let old = rollback::wake(engine, old_id, "go live again").await?;
-        spread::wake(engine, &found, &old).await
+        let (old, held) = rollback::wake_holding(engine, old_id, "go live again").await?;
+        spread::wake(engine, &found, &old).await?;
+        Ok::<_, Error>(held)
     };
-    if let Err(error) = woken.await {
-        tracing::warn!("{old_id} cannot take the place of {bad_id}: {error}");
-        // Its own log says why. The reason can hold what the app printed.
-        to_sleep(engine, &found, old_id).await?;
-        let reason = "the version before could not start again";
-        return stays(engine, &bad, &found.place, why, reason).await;
-    }
+    let held = match woken.await {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::warn!("{old_id} cannot take the place of {bad_id}: {error}");
+            // Its own log says why. The reason can hold what the app printed.
+            to_sleep(engine, &found, old_id).await?;
+            let reason = "the version before could not start again";
+            return stays(engine, &bad, &found.place, why, reason).await;
+        }
+    };
     // Meanwhile a person can have changed their mind, and the app its database.
     let keeps = match watched(engine, &bad).await? {
         None => {
@@ -313,8 +317,9 @@ async fn go_back(engine: &Engine, job: &Job) -> Result<()> {
     if switch::change(engine, &old, Who::InsteadOf(bad_id)).await? {
         // Going back with the database may have begun meanwhile. It gives the ports to its version.
         if !is_going_back(engine.cx.db.read(), &old.service_id).await? {
-            switch::take_ports(engine, &old, None).await;
+            switch::take_ports(engine, &old, &held).await;
         }
+        drop(held);
         went_back(engine, &bad, &old, &found.place, why).await?;
     }
     Ok(())
@@ -352,6 +357,13 @@ async fn stays(
     tell(engine, bad, place, ("deploy.errors", Level::Error, "gives more errors"), text).await
 }
 
+/// Nothing was said about its errors yet. That its command failed is another matter.
+fn not_told() -> Condition {
+    Condition::any()
+        .add(deploys::Column::Reason.is_null())
+        .add(deploys::Column::Reason.starts_with(AFTER_FAILED))
+}
+
 /// Once for each deploy: as its reason, in its log, and to the team.
 async fn tell(
     engine: &Engine,
@@ -364,7 +376,7 @@ async fn tell(
     let first = deploys::Entity::update_many()
         .set(deploys::ActiveModel { reason: Set(Some(text.clone())), ..Default::default() })
         .filter(deploys::Column::Id.eq(&bad.id))
-        .filter(deploys::Column::Reason.is_null())
+        .filter(not_told())
         .exec(&*tx)
         .await?;
     if first.rows_affected == 0 {

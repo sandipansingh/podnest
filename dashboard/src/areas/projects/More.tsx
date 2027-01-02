@@ -41,7 +41,14 @@ export function More({ children }: { children: ReactNode }) {
       </Button>
       <div
         id={id}
+        role="presentation"
         hidden={!open}
+        // A window that an entry opens gives the keyboard back to the button.
+        onClick={(event) => {
+          if (!event.currentTarget.contains(event.target as Node)) return
+          button.current?.focus()
+          setOpen(false)
+        }}
         className="absolute top-full right-0 z-30 mt-2 flex w-56 flex-col rounded-md border border-line-strong bg-raised p-1 shadow-over [&[hidden]]:hidden"
       >
         {children}

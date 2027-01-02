@@ -43,7 +43,7 @@ async fn key(web: &Web, team: &Team, permission: &str) -> String {
     api_keys::Entity::insert(api_keys::ActiveModel {
         id: Set(new_id("key")),
         team_id: Set(team.id.clone()),
-        user_id: Set(team.owner.id.clone()),
+        user_id: Set(Some(team.owner.id.clone())),
         name: Set("ai".to_owned()),
         token_hash: Set(guard::hash_token(&token)),
         permissions: Set(Json(json!([permission]))),

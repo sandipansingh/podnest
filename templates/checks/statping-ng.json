@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T08:38:52.347Z",
-  "seconds": 81
+  "checked_at": "2027-01-01T11:19:17.722Z",
+  "seconds": 86,
+  "memory_mb": {
+    "statping-ng": 17
+  }
 }

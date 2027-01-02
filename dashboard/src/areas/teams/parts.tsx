@@ -154,7 +154,7 @@ export function Rights(props: { title: string; permissions: string[]; close: () 
             <li key={name} className="flex justify-between gap-6 px-4 py-2.5">
               <span>{title}</span>
               <span className="text-right text-muted">
-                {verbs.map((one) => verbInWords(one.slice(name.length + 1))).join(', ')}
+                {verbs.map((one) => verbInWords(one.slice(name.length + 1), name)).join(', ')}
               </span>
             </li>
           ))}

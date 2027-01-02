@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:44:05.697Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T08:00:57.094Z",
+  "seconds": 39,
+  "memory_mb": {
+    "neon-proxy": 3,
+    "postgres": 25
+  }
 }

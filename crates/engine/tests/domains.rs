@@ -5,6 +5,7 @@ mod world;
 
 use std::{
     net::{IpAddr, SocketAddr},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -12,12 +13,13 @@ use hickory_resolver::proto::rr::{Name, RData, RecordType, rdata};
 use podnest_actions::{
     Actor, Outcome,
     areas::{
-        compose::{CreateCompose, Stack},
-        deploys::CreateDeploy,
+        compose::{ChangeCompose, CreateCompose, Stack, Web},
+        deploys::{CreateDeploy, StartApp, StopApp},
         domains::{
-            ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, PROOF_DAYS, WAITING, checks,
-            proof_value, save,
+            ACTIVE, ChangeDomain, ChangeParts, Check, CheckAgain, CreateDomain, DeleteDomain,
+            PROOF_DAYS, Part, SwitchDomain, UseAnyway, WAITING, checks, proof_value, save,
         },
+        gate::SetLoginGate,
         projects::CreateProject,
         site_rules::certificates::CreateCertificate,
     },
@@ -29,14 +31,23 @@ use podnest_db::{
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
+    values::Json,
 };
 use podnest_engine::domains::{Dns, Outside, Silent, look};
+use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::{TcpListener, TcpStream},
     time::sleep,
 };
-use world::{App, Names, World, run};
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{
+        ServerConfig,
+        pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
+    },
+};
+use world::{App, Names, SITE, World, run};
 
 /// The public address of the server in these tests. Nobody can reach it.
 const SERVER: &str = "203.0.113.7";
@@ -359,7 +370,7 @@ fn a_name_with_many_slow_addresses_holds_up_nobody() {
         }
         names.leads("slow.test", &all.iter().map(|ip| &**ip).collect::<Vec<_>>());
         names.leads("quick.test", &[SERVER]);
-        let far: Vec<String> = (1..13).map(|last| format!("192.0.2.{last}")).collect();
+        let far: Vec<String> = (1..21).map(|last| format!("192.0.2.{last}")).collect();
         names.leads("many.test", &far.iter().map(|ip| &**ip).collect::<Vec<_>>());
         let slow = world.act(CreateDomain::new(&slow.id, "slow.test")).await.id;
         let many = world.act(CreateDomain::new(&quick.id, "many.test")).await.id;
@@ -375,7 +386,206 @@ fn a_name_with_many_slow_addresses_holds_up_nobody() {
         all.await.unwrap().unwrap();
         assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
         assert_eq!(row(&world, &slow).await.0, WAITING);
-        assert!(row(&world, &many).await.1.problem.unwrap().contains("12 addresses"));
+        assert!(row(&world, &many).await.1.problem.unwrap().contains("20 addresses"));
+    });
+}
+
+/// Passes everything that comes in at one address on to the other.
+async fn passes_on(from: SocketAddr, to: SocketAddr) {
+    let listener = TcpListener::bind(from).await.unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut visitor, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut there = TcpStream::connect(to).await.unwrap();
+                copy_bidirectional(&mut visitor, &mut there).await.ok();
+            });
+        }
+    });
+}
+
+/// Takes HTTPS at one address, and goes on without it, as Cloudflare does with "Flexible".
+async fn drops_https(from: SocketAddr, to: SocketAddr) {
+    let made = rcgen::generate_simple_self_signed(["shop.test".to_owned()]).unwrap();
+    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let tls = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![made.cert.der().clone()], key)
+        .unwrap();
+    let tls = TlsAcceptor::from(Arc::new(tls));
+    let listener = TcpListener::bind(from).await.unwrap();
+    tokio::spawn(async move {
+        while let Ok((visitor, _)) = listener.accept().await {
+            let tls = tls.clone();
+            tokio::spawn(async move {
+                let Ok(mut visitor) = tls.accept(visitor).await else { return };
+                let mut there = TcpStream::connect(to).await.unwrap();
+                copy_bidirectional(&mut visitor, &mut there).await.ok();
+            });
+        }
+    });
+}
+
+/// Amazon CloudFront gives a name 4 IPv4 and 8 IPv6 addresses.
+#[test]
+fn a_name_with_twelve_addresses_that_all_lead_here_goes_live() {
+    run(async {
+        let (world, names) = world().await;
+        let app = world.app("shop").await;
+        let (port, caddy) = (world.engine.outside.port, world.caddy_at(80));
+        let all: Vec<String> = (30..42).map(|last| format!("127.0.0.{last}")).collect();
+        for ip in &all {
+            passes_on(SocketAddr::new(ip.parse().unwrap(), port), caddy).await;
+        }
+        names.leads("shop.test", &all.iter().map(|ip| &**ip).collect::<Vec<_>>());
+        let id = world.act(CreateDomain::new(&app.id, "shop.test")).await.id;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let (status, check) = row(&world, &id).await;
+        assert_eq!((&*status, check.leads_here), (ACTIVE, true), "{:?}", check.problem);
+    });
+}
+
+/// A name that only exists in the DNS of a home or a company.
+#[test]
+fn an_owner_uses_a_name_that_the_public_dns_does_not_know() {
+    run(async {
+        let (world, _names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        let id = world.act(CreateDomain::new(&app.id, "shop.test")).await.id;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, WAITING);
+
+        world.act(UseAnyway { id: id.clone() }).await;
+        world.finish().await;
+        seen(&world, "shop.test").await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let (status, check) = row(&world, &id).await;
+        assert_eq!((&*status, check.ready, check.leads_here), (ACTIVE, true, false));
+        assert_eq!((check.problem, check.away_since), (None, None));
+        assert_eq!(world.visit("shop.test", "/").await.unwrap(), (200, "hello".into()));
+
+        world.act(CheckAgain { id: id.clone() }).await;
+        world.finish().await;
+        assert_eq!(row(&world, &id).await.0, WAITING);
+        assert_ne!(world.visit("shop.test", "/").await.map_or(404, |answer| answer.0), 200);
+
+        // With another team, somebody still has to show whose the name is.
+        world.act(UseAnyway { id: id.clone() }).await;
+        let id_2 = world.act(CreateDomain::new(&app.id, "blog.test")).await.id;
+        world.act(UseAnyway { id: id_2.clone() }).await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id_2).await.0, ACTIVE);
+        give_away(&world, &world.app("other").await).await;
+        let id_3 = world.act(CreateDomain::new(&app.id, "new.test")).await.id;
+        world.act(UseAnyway { id: id_3.clone() }).await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let (status, check) = row(&world, &id_3).await;
+        assert_eq!(status, WAITING);
+        let problem = check.problem.unwrap();
+        assert!(problem.contains("add a TXT record"), "{problem}");
+        assert!(!problem.contains("leads here"), "{problem}");
+    });
+}
+
+#[test]
+fn a_proxy_that_drops_https_is_named() {
+    run(async {
+        let (world, names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        let outside = &world.engine.outside;
+        let (plain, secure) = (world.caddy_at(80), world.caddy_at(443));
+        let at = |ip: &str, port| SocketAddr::new(ip.parse().unwrap(), port);
+        passes_on(at("127.0.0.50", outside.port), plain).await;
+        drops_https(at("127.0.0.50", outside.secure_port), plain).await;
+        passes_on(at("127.0.0.51", outside.port), plain).await;
+        passes_on(at("127.0.0.51", outside.secure_port), secure).await;
+
+        names.leads("shop.test", &["127.0.0.50"]);
+        let id = world.act(CreateDomain::new(&app.id, "shop.test")).await.id;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let (status, check) = row(&world, &id).await;
+        assert_eq!((&*status, check.away_since), (ACTIVE, None));
+        let problem = check.problem.expect("visitors are led in a circle");
+        assert!(problem.contains("without HTTPS"), "{problem}");
+
+        // Without the record of its team, nothing else matters yet.
+        give_away(&world, &world.app("other").await).await;
+        names.leads("new.test", &["127.0.0.50"]);
+        let new = world.act(CreateDomain::new(&app.id, "new.test")).await.id;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let (status, check) = row(&world, &new).await;
+        assert_eq!(status, WAITING);
+        let problem = check.problem.unwrap();
+        assert!(problem.contains("add a TXT record"), "{problem}");
+
+        names.leads("shop.test", &["127.0.0.51"]);
+        seen(&world, "shop.test").await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.1.problem, None);
+    });
+}
+
+/// A server in a private network, such as a VPN, was added by its address there.
+#[test]
+fn a_private_address_of_the_server_is_no_dns_record() {
+    run(async {
+        let mut world = World::new().await;
+        let (names, address) = Names::start().await;
+        names.leads("deploy.test", &["127.0.0.99"]);
+        world.config.dashboard_domain = Some("deploy.test".into());
+        let (port, secure_port) = (world.caddy_at(80).port(), world.caddy_at(443).port());
+        let look_at = |world: &mut World| {
+            world.see(Outside {
+                dns: Dns::only(address),
+                port,
+                secure_port,
+                anywhere: true,
+                ..Outside::default()
+            });
+        };
+        // Visitors of an install with its own certificates are in the same network.
+        world.config.tls_internal = true;
+        look_at(&mut world);
+        world.engine.apply_routes("srv_local").await.unwrap();
+        let app = world.app("shop").await.id.clone();
+        names.leads("shop.test", &["127.0.0.99"]);
+        let inside = world.act(CreateDomain::new(&app, "shop.test")).await.id;
+        look(&world.engine, Some(&app)).await.unwrap();
+        let (status, check) = row(&world, &inside).await;
+        assert_eq!(status, ACTIVE);
+        assert_eq!(check.record.as_deref(), Some("A shop.test 127.0.0.99"));
+
+        world.config.tls_internal = false;
+        look_at(&mut world);
+        names.leads("blog.test", &["127.0.0.99"]);
+        let id = world.act(CreateDomain::new(&app, "blog.test")).await.id;
+        look(&world.engine, Some(&app)).await.unwrap();
+        let (status, check) = row(&world, &id).await;
+        assert_eq!((&*status, check.record), (WAITING, None));
+        let problem = check.problem.unwrap();
+        assert!(problem.contains("private address"), "{problem}");
+
+        // Nobody has to reach it from outside for a certificate that somebody brought.
+        names.leads("own.test", &["127.0.0.99"]);
+        let own = world.act(CreateDomain::new(&app, "own.test")).await.id;
+        look(&world.engine, Some(&app)).await.unwrap();
+        assert_eq!(row(&world, &own).await.0, WAITING);
+        let (certificate, _) = bring_certificate(&world, "own.test").await;
+        choose(&world, &own, &certificate).await;
+        look(&world.engine, Some(&app)).await.unwrap();
+        let (status, check) = row(&world, &own).await;
+        assert_eq!((&*status, check.record), (ACTIVE, None), "{:?}", check.problem);
+
+        // Its public address is in no setting, but it answers there.
+        names.leads("blog.test", &["127.0.0.1"]);
+        look(&world.engine, Some(&app)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, ACTIVE);
     });
 }
 
@@ -449,6 +659,74 @@ fn caddy_learns_which_names_lead_to_cloudflare() {
 }
 
 #[test]
+fn another_app_answers_at_a_path_and_nobody_else_gets_its_visitors() {
+    run(async {
+        let (world, names) = world().await;
+        let (shop, api) = (world.app("shop").await, world.app("api").await);
+        shop.push_text("front");
+        shop.deploy().await;
+        api.push(&[("Dockerfile", SITE), ("www/index.html", "back"), ("www/users", "users")]);
+        api.deploy().await;
+        names.leads("shop.test", &[SERVER]);
+        let id = world.act(CreateDomain::new(&shop.id, "shop.test")).await.id;
+        let part =
+            Part { path: "/api".into(), service_id: api.id.clone(), port: None, strip: true };
+        world.act(ChangeParts { id: id.clone(), parts: vec![part] }).await;
+        world.finish().await;
+
+        let get = async |path: &str| world.visit("shop.test", path).await.unwrap();
+        for (path, text) in [("/", "front"), ("/api", "back"), ("/api/users", "users")] {
+            assert_eq!(get(path).await, (200, text.to_owned()), "{path}");
+        }
+        assert_eq!(get("/apis").await.0, 404);
+
+        // An app's own address stays its own, whatever a domain with that name says.
+        let part =
+            Part { path: "/users".into(), service_id: shop.id.clone(), port: None, strip: true };
+        let domain = domains::ActiveModel {
+            id: Set("dom_taken".into()),
+            service_id: Set(shop.id.clone()),
+            host: Set("api.apps.test".into()),
+            path: Set("/".into()),
+            headers: Set(Json(json!({}))),
+            access_rules: Set(Json(json!({}))),
+            status: Set(ACTIVE.into()),
+            parts: Set(Json(json!([part]))),
+            ..Default::default()
+        };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        domains::Entity::insert(domain).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert_eq!(api.visit("/users").await, (200, "users".to_owned()));
+
+        // Whatever happens to the other app, the first one never gets what was meant for it.
+        world.act(StopApp { id: api.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(get("/api").await.0, 503);
+        assert_eq!(get("/").await, (200, "front".to_owned()));
+        world.act(StartApp { id: api.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(get("/api").await, (200, "back".to_owned()));
+        world.act(SetLoginGate { service_id: api.id.clone(), on: true }).await;
+        world.finish().await;
+        let (status, text) = get("/api/users").await;
+        assert!(status == 503 && text.contains("login gate"), "{status} {text}");
+        world.act(SetLoginGate { service_id: api.id.clone(), on: false }).await;
+        world.act(SwitchDomain { id: id.clone(), is_off: true }).await;
+        world.finish().await;
+        for path in ["/", "/api"] {
+            let (status, text) = get(path).await;
+            assert!(status == 503 && text.contains("switched off"), "{path}: {status} {text}");
+        }
+        world.act(SwitchDomain { id: id.clone(), is_off: false }).await;
+        world.act(ChangeParts { id, parts: Vec::new() }).await;
+        world.finish().await;
+        assert_eq!(get("/api").await.0, 404);
+    });
+}
+
+#[test]
 fn a_redirect_and_headers_work_and_the_way_to_https_too() {
     run(async {
         let (world, names) = world().await;
@@ -499,6 +777,20 @@ fn a_redirect_and_headers_work_and_the_way_to_https_too() {
         app_answers(&world, "/blog", true).await;
         app_answers(&world, "/", false).await;
         app_answers(&world, "/blogs", false).await;
+
+        // Switched off, it stays proven. So it answers again at once.
+        world.act(SwitchDomain { id: id.clone(), is_off: true }).await;
+        world.finish().await;
+        let url = format!("https://shop.test:{}/blog", secure.port());
+        let answer = client.get(&url).send().await.unwrap();
+        assert_eq!(answer.status(), 503);
+        assert!(!answer.headers().contains_key("x-frame-options"));
+        assert!(answer.text().await.unwrap().contains("switched off"));
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, ACTIVE);
+        world.act(SwitchDomain { id: id.clone(), is_off: false }).await;
+        world.finish().await;
+        app_answers(&world, "/blog", true).await;
 
         let ask = async |host: &str| {
             let url = format!("http://{plain}/a?b=c");
@@ -570,6 +862,22 @@ fn a_domain_of_a_project_says_which_page_is_missing() {
         right.port = Some(80);
         assert_eq!(added(right).await.problem, None);
         assert_eq!(added(CreateDomain::new(&shop, "any.test")).await.problem, None);
+
+        let second = "    expose: [80]\n  api:\n    image: busybox:1.37\n    init: true\n    \
+                      command: httpd -f -h /etc\n    expose: [80]\n";
+        let two = deployed("two", second).await;
+        let mut change = ChangeCompose::new(&two);
+        change.web = Some(vec![Web::new("web", 80), Web::new("api", 80)]);
+        world.act(change).await;
+        world.act(CreateDeploy::new(&two, None)).await;
+        world.finish().await;
+        let mut either = CreateDomain::new(&two, "either.test");
+        either.port = Some(80);
+        let problem = added(either).await.problem.unwrap();
+        assert!(problem.contains("web, api") && problem.contains("shows web"), "{problem}");
+        let mut chosen = CreateDomain::new(&two, "chosen.test");
+        (chosen.service, chosen.port) = (Some("api".into()), Some(80));
+        assert_eq!(added(chosen).await.problem, None);
     });
 }
 
@@ -592,13 +900,42 @@ async fn the_servers_of_a_domain_are_asked_directly() {
     assert_eq!(dns.addresses("nobody.shop.test").await, Ok(vec![]));
     assert_eq!(dns.addresses("silent.example").await, Err(Silent));
 
-    assert!(dns.allows_lets_encrypt("a.shop.test").await);
+    assert!(dns.allows_certificate("a.shop.test", false).await);
     let only = |who: &str| {
         let who = Some(Name::from_ascii(who).unwrap());
         vec![RData::CAA(rdata::CAA::new_issue(false, who, vec![]))]
     };
     names.set("shop.test", RecordType::CAA, only("pki.goog"));
-    assert!(!dns.allows_lets_encrypt("a.shop.test").await);
+    assert!(!dns.allows_certificate("a.shop.test", false).await);
     names.set("a.shop.test", RecordType::CAA, only("letsencrypt.org"));
-    assert!(dns.allows_lets_encrypt("a.shop.test").await);
+    assert!(dns.allows_certificate("a.shop.test", false).await);
+
+    // ZeroSSL counts only on a server that asks it too.
+    names.set("a.shop.test", RecordType::CAA, only("sectigo.com"));
+    assert!(!dns.allows_certificate("a.shop.test", false).await);
+    assert!(dns.allows_certificate("a.shop.test", true).await);
+}
+
+#[test]
+fn going_back_during_a_look_closes_the_domain() {
+    run(async {
+        let (world, _names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        let id = world.act(CreateDomain::new(&app.id, "silent.test")).await.id;
+        world.act(UseAnyway { id: id.clone() }).await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, ACTIVE);
+        // Its name servers do not answer, so the look takes some seconds.
+        let back = async {
+            sleep(Duration::from_millis(300)).await;
+            world.act(CheckAgain { id: id.clone() }).await;
+        };
+        let (looked, ()) = tokio::join!(look(&world.engine, Some(&app.id)), back);
+        looked.unwrap();
+        world.finish().await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, WAITING);
+    });
 }

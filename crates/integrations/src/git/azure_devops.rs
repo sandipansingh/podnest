@@ -260,6 +260,9 @@ fn pull_request(pull: PullRequestResource, created: Option<&str>) -> Result<Opti
         author: pull.created_by.and_then(|person| person.display_name),
         from_repo,
         changed_at: moment(created),
+        labels: None,
+        relabeled: false,
+        main: None,
     })))
 }
 
@@ -293,6 +296,11 @@ impl AzureDevops {
             .map(|list| list.value)
             .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))
     }
+}
+
+#[derive(Deserialize)]
+struct RepoId {
+    id: String,
 }
 
 #[async_trait]
@@ -341,7 +349,7 @@ impl GitHost for AzureDevops {
                 return Ok(branches);
             }
             pages += 1;
-            self.http.check_length(pages, branches.len())?;
+            self.http.check_shown(pages, branches.len())?;
         }
     }
 
@@ -351,6 +359,12 @@ impl GitHost for AzureDevops {
         // With a token as the password, the name does not matter.
         set_login(&mut url, "git", &self.token)?;
         Ok(Secret::from(String::from(url)))
+    }
+
+    async fn repo_id(&self, repo: &str) -> Result<Option<String>> {
+        let (project, name) = split(repo)?;
+        let path = [project, "_apis", "git", "repositories", name];
+        Ok(Some(self.http.json::<RepoId>(self.request(Method::GET, &path)?).await?.id))
     }
 
     async fn read_hook(&self, headers: &HeaderMap, body: &[u8]) -> Result<Option<HookEvent>> {
@@ -636,6 +650,9 @@ mod tests {
             author: Some("Ada".into()),
             from_repo: Some("Web Team/shop".into()),
             changed_at: Some(1_798_675_201_000),
+            labels: None,
+            relabeled: false,
+            main: None,
         };
         let read = hook(&body, Some(HOOK)).await.unwrap();
         assert_eq!(read, Some(HookEvent::PullRequest(expected)));

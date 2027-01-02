@@ -64,7 +64,9 @@ function onScroll(near: Element, run: () => void) {
   addEventListener('resize', ask);
 }
 
-// Long sentences: the words light up as fast as you scroll.
+// Long sentences: the words light up as fast as you scroll. Each word changes its color and not its opacity,
+// and only in small steps: Safari draws every word with an opacity on its own, and the page behind it again.
+// "reads" gives the sentence a layer of its own, so only the sentence is drawn again and not the page.
 for (const text of all('[data-read]')) {
   if (calm) break;
   const walk = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
@@ -75,12 +77,19 @@ for (const text of all('[data-read]')) {
     part.replaceWith(...made);
     return made.filter((word) => typeof word !== 'string') as HTMLElement[];
   });
+  const lit: number[] = [];
   onScroll(text, () => {
     const { top, bottom } = text.getBoundingClientRect();
     if (top > innerHeight * 1.2 || bottom < -200) return;
     const p = (innerHeight * 0.88 - top) / (innerHeight * 0.38 + bottom - top);
-    words.forEach((word, i) => (word.style.opacity = String(Math.min(1, Math.max(0.16, p * (words.length + 5) - i)))));
+    words.forEach((word, i) => {
+      const part = Math.round(Math.min(1, Math.max(0.16, p * (words.length + 5) - i)) * 20) * 5;
+      if (part === lit[i]) return;
+      lit[i] = part;
+      word.style.color = part === 100 ? '' : `color-mix(in srgb, currentcolor ${part}%, transparent)`;
+    });
   });
+  new IntersectionObserver((list) => text.classList.toggle('reads', list.at(-1)!.isIntersecting), { rootMargin: '30% 0px' }).observe(text);
 }
 // On the other pages, what lies below the first screen comes in as you scroll.
 for (const el of all('.part :is(.bricks, .facts, .stairs, .also, .states, .services) > li, .part .price li, .invite')) if (el.getBoundingClientRect().top > innerHeight) el.dataset.in = '';
@@ -246,26 +255,23 @@ for (const spot of all('[data-spot]')) {
   }, 0);
 }
 
-// One push on its way down: the pod follows the page, and says where it is.
+// One push on its way down: the styles hold the pod beside the text, and here it only says where it is.
 for (const way of all('[data-way]')) {
   const lift = way.querySelector<HTMLElement>('[data-lift]')!;
   const stops = all('.stop', way);
+  const words = lift.querySelector('b')!;
   if (calm) {
-    lift.textContent = 'live';
+    words.textContent = 'live';
     continue;
   }
   way.classList.add('moves');
   onScroll(way, () => {
-    const { top, height } = way.getBoundingClientRect();
-    const line = innerHeight * 0.55;
-    way.style.setProperty('--p', String(Math.min(Math.max((line - top) / height, 0), 1)));
-    let says = stops[0];
-    for (const stop of stops) {
-      const here = stop.getBoundingClientRect().top < line + 40;
-      stop.classList.toggle('on', here);
-      if (here) says = stop;
-    }
-    lift.textContent = says.dataset.liftSays!;
+    // Read everything first, then write, so that the browser measures the page once.
+    const line = lift.getBoundingClientRect().top + 50;
+    const passed = stops.map((stop) => stop.getBoundingClientRect().top < line);
+    stops.forEach((stop, i) => stop.classList.toggle('on', passed[i]));
+    const says = stops[Math.max(passed.lastIndexOf(true), 0)].dataset.liftSays!;
+    if (words.textContent !== says) words.textContent = says;
   });
 }
 for (const box of all('[data-pull]')) {

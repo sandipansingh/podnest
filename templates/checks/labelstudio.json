@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.23.2",
-  "checked_at": "2026-12-31T07:23:03.175Z",
-  "seconds": 82
+  "checked_at": "2027-01-01T06:56:27.515Z",
+  "seconds": 98,
+  "memory_mb": {
+    "labelstudio": 287,
+    "postgres": 39
+  }
 }

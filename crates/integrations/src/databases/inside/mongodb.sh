@@ -13,11 +13,27 @@ export PODNEST_USER PODNEST_PASSWORD
 # In YAML, only this sign means something between two of it.
 config="password: '$(printf '%s' "$PODNEST_PASSWORD" | sed "s/'/''/g")'"
 
+# A project can choose another port. The server is not always the first process.
+port_of_server() {
+    for one in /proc/[0-9]*/cmdline; do
+        words=$(tr '\0' '\n' 2> /dev/null < "$one") || continue
+        case ${words%%
+*} in
+        mongod | */mongod)
+            printf '%s\n' "$words" | sed -n -e 's/^--port=//p' -e '/^--port$/{n;p;}' | tail -n 1
+            return
+            ;;
+        esac
+    done 2> /dev/null
+}
+port=$(port_of_server)
+port=${port:-27017}
+
 # Old versions have another shell, which reads variables in its own way.
 if command -v mongosh > /dev/null; then
-    js() { HOME=/tmp mongosh --quiet --norc "$@"; }
+    js() { HOME=/tmp mongosh --quiet --norc --port "$port" "$@"; }
 else
-    js() { HOME=/tmp mongo --quiet --norc "$@"; }
+    js() { HOME=/tmp mongo --quiet --norc --port "$port" "$@"; }
 fi
 begin='var get = function (name) {
     return typeof process === "undefined" ? _getEnv(name) : process.env[name] || ""; };
@@ -29,11 +45,11 @@ tool() {
     program=$1
     shift
     if [ -n "$PODNEST_USER" ]; then
-        "$program" --config=/dev/fd/3 --username="$PODNEST_USER" --authenticationDatabase=admin "$@" 3<<END
+        "$program" --port="$port" --config=/dev/fd/3 --username="$PODNEST_USER" --authenticationDatabase=admin "$@" 3<<END
 $config
 END
     else
-        "$program" "$@"
+        "$program" --port="$port" "$@"
     fi
 }
 
@@ -61,12 +77,7 @@ drop() {
     run "db.getSiblingDB(get('PODNEST_NAME')).dropDatabase();"
 }
 
-case $1 in
-ready)
-    # While the image sets itself up, it answers on 127.0.0.1 only.
-    js --host 127.0.0.2 --eval 'db.adminCommand({ ping: 1 })' > /dev/null
-    ;;
-look)
+list() {
     run "admin.adminCommand({ listDatabases: 1, nameOnly: true }).databases
         .map(function (one) { return one.name; })
         .filter(function (name) {
@@ -78,10 +89,49 @@ look)
             }
             print(name);
         });"
+}
+
+case $1 in
+ready)
+    # While the image sets itself up, it answers on 127.0.0.1 only.
+    js --host 127.0.0.2 --eval 'db.adminCommand({ ping: 1 })' > /dev/null
+    ;;
+main)
+    printf '%s\n%s\n' "$PODNEST_USER" "$(setting MONGO_INITDB_DATABASE)"
+    ;;
+look)
+    list
     printf '%s\n' "$out"
     ;;
 dump)
     tool mongodump --db="$PODNEST_PART" --archive --gzip
+    ;;
+import)
+    copy=$(mktemp "$file.XXXXXX")
+    log=$(mktemp "$file.XXXXXX")
+    trap 'rm -f "$copy" "$log"' EXIT
+    cat > "$copy"
+    fail() { printf '%s\n' "$1" >&2; exit 1; }
+    if [ "$(od -An -tx1 -N4 "$copy" | tr -d ' ')" != 6de29981 ]; then
+        fail 'This is not an archive of MongoDB. Make one with "mongodump --archive --gzip".'
+    fi
+    load() {
+        tool mongorestore --archive="$copy" --stopOnError --nsExclude='admin.*' \
+            --nsExclude='config.*' --nsExclude='local.*' "$@" 2> "$log" ||
+            fail "$(grep -iE 'fail|error' "$log" | tail -n 3)"
+    }
+    load
+    list
+    if [ -z "$out" ]; then fail 'There are no collections in this file.'; fi
+    if ! printf '%s\n' "$out" | grep -qxF -e "$PODNEST_PART"; then
+        if [ "$(printf '%s\n' "$out" | wc -l)" != 1 ]; then
+            fail "The file holds several databases: $(printf '%s' "$out" | tr '\n' ' '). None of them is \
+$PODNEST_PART."
+        fi
+        held=$out
+        drop "$held"
+        load --nsFrom="$held.\$collection\$" --nsTo="$PODNEST_PART.\$collection\$"
+    fi
     ;;
 load)
     # Into a spare database first, so that a damaged copy changes nothing. Then again in place of the

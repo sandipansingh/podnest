@@ -3,7 +3,8 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import { Button, Field, Problem } from '../../ui'
 import { Check, TextArea } from '../../ui/fields'
-import type { ComposeSettings, FileRow, PageRow } from './form'
+import { type ComposeSettings, type FileRow, hostOf, type PageRow } from './form'
+import { CodeArea } from './CodeArea'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = ['server_folders', 'memory_mb', 'timeout_seconds']
@@ -33,8 +34,8 @@ function useRows<T>({ rows, change }: RowsProps<T>) {
   }
 }
 
-/** Which services are websites. */
-export function Pages(props: RowsProps<PageRow>) {
+/** Which services are websites. `domains` are those of the project, once they are known. */
+export function Pages({ domains, ...props }: RowsProps<PageRow> & { domains?: string[] }) {
   const { set, remove, add } = useRows(props)
   return (
     <fieldset className="flex flex-col items-start gap-3">
@@ -66,7 +67,11 @@ export function Pages(props: RowsProps<PageRow>) {
               label="Only for this domain"
               autoCapitalize="none"
               placeholder="shop.example.com"
-              hint="Can stay empty."
+              hint={
+                row.host.trim() && domains && !domains.includes(hostOf(row.host))
+                  ? 'This project has no such domain yet. Check how it is written, or add it under Domains.'
+                  : 'Can stay empty.'
+              }
               value={row.host}
               onChange={(event) => set(at, { host: event.target.value })}
             />
@@ -78,6 +83,12 @@ export function Pages(props: RowsProps<PageRow>) {
               onChange={(event) => set(at, { path: event.target.value })}
             />
           </div>
+          <Check
+            label="It speaks only HTTPS inside"
+            hint="For a program that refuses plain HTTP at this port. Its own certificate is not checked."
+            checked={row.https ?? false}
+            onChange={(event) => set(at, { https: event.target.checked })}
+          />
           <Button
             look="danger-soft"
             className="self-start"
@@ -96,12 +107,16 @@ export function Pages(props: RowsProps<PageRow>) {
 }
 
 /** Files that the Compose file uses with a path such as `./nginx.conf`. */
-export function Files(props: RowsProps<FileRow>) {
+export function Files(props: RowsProps<FileRow> & { git?: boolean }) {
   const { set, remove, add } = useRows(props)
   return (
     <fieldset className="flex w-full flex-col items-start gap-3">
-      <legend className="mb-1">Files next to it</legend>
-      <p className="text-muted">For a file that the Compose file uses, such as ./nginx.conf.</p>
+      <legend className="mb-1">{props.git ? 'Files of its own' : 'Files next to it'}</legend>
+      <p className="text-muted">
+        {props.git
+          ? 'For a file that is not in the repository, such as ./secret.conf. It is used in place of one with the same path there. Paths start at the folder of the Compose file.'
+          : 'For a file that the Compose file uses, such as ./nginx.conf.'}
+      </p>
       {props.rows.map((row, at) => (
         <fieldset key={at} aria-label={`File ${at + 1}`} className="flex w-full flex-col gap-2">
           <Field
@@ -112,7 +127,7 @@ export function Files(props: RowsProps<FileRow>) {
             value={row.path}
             onChange={(event) => set(at, { path: event.target.value })}
           />
-          <TextArea
+          <CodeArea
             label="Content"
             value={row.text}
             onChange={(event) => set(at, { text: event.target.value })}
@@ -246,7 +261,7 @@ export function PathField({ path, error }: { path?: string | null; error: unknow
       autoCapitalize="none"
       defaultValue={path ?? ''}
       placeholder="compose.yml"
-      hint="In the repository, or in the folder of the app. Empty means one of the usual names."
+      hint="In the repository, or in the folder of the app. Empty means one of the usual names. To put several together, write a colon between them, as in compose.yaml:compose.prod.yaml."
       error={error}
     />
   )

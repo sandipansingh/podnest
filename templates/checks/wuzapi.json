@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v1.0.0",
-  "checked_at": "2026-12-31T09:02:07.550Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T07:40:39.229Z",
+  "seconds": 36,
+  "memory_mb": {
+    "db": 33,
+    "wuzapi-server": 7
+  }
 }

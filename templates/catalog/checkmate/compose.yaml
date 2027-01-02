@@ -32,3 +32,5 @@ services:
       start_period: 0s
       start_interval: 1s
       retries: 30
+    environment:
+      GLIBC_TUNABLES: glibc.pthread.rseq=1

@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "5.25.4",
-  "checked_at": "2026-12-31T09:51:19.473Z",
-  "seconds": 81
+  "checked_at": "2027-01-01T07:29:12.692Z",
+  "seconds": 79,
+  "memory_mb": {
+    "faraday": 159,
+    "postgresql": 43,
+    "redis": 7
+  }
 }

@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import type { DeployHook, Project, Service } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { Check } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
 import { List, OnlyOnce, Section, time } from '../teams/parts'
 import { nounOf } from '../projects/noun'
@@ -38,7 +39,7 @@ export function DeployHooks({ app, project }: { app: Service; project: Project }
       <p className="text-muted">
         A secret address that deploys the newest version when another program calls it, for example
         after somebody changed a text in your CMS. It works until it is deleted, also if the person
-        who made it leaves the team.
+        who made it leaves the team. It can send a message, which the list of deploys shows.
       </p>
       {secret && (
         <OnlyOnce
@@ -60,7 +61,13 @@ export function DeployHooks({ app, project }: { app: Service; project: Project }
           ) : (
             <List>
               {items.map((hook) => (
-                <Row key={hook.id} serviceId={app.id} hook={hook} mayDelete={mayDelete} />
+                <Row
+                  key={hook.id}
+                  app={app}
+                  hook={hook}
+                  mayDelete={mayDelete}
+                  mayLet={mayDelete && can('deploys.create', place)}
+                />
               ))}
             </List>
           )
@@ -94,8 +101,9 @@ export function DeployHooks({ app, project }: { app: Service; project: Project }
   )
 }
 
-function Row(props: { serviceId: string; hook: DeployHook; mayDelete: boolean }) {
-  const { serviceId, hook, mayDelete } = props
+function Row(props: { app: Service; hook: DeployHook; mayDelete: boolean; mayLet: boolean }) {
+  const { app, hook, mayDelete, mayLet } = props
+  const path = { id: app.id, item: hook.id }
   const [asking, setAsking] = useState(false)
   const refresh = useRefresh()
   const remove = api.useMutation('delete', '/services/{id}/deploy-hooks/{item}', {
@@ -104,6 +112,25 @@ function Row(props: { serviceId: string; hook: DeployHook; mayDelete: boolean })
       await refresh()
     },
   })
+  const edit = api.useMutation('put', '/services/{id}/deploy-hooks/{item}', {
+    onSuccess: async (answer, { body }) => {
+      offerUndo(
+        body.may_choose
+          ? `${hook.name} may choose the version now.`
+          : `${hook.name} may not choose the version any more.`,
+        answer,
+      )
+      await refresh()
+    },
+  })
+  const kind = app.source?.kind
+  // Uploaded files and pasted ones have no versions to choose from.
+  const what =
+    kind === 'image'
+      ? 'the tag of the image'
+      : kind === 'git' || kind === 'github'
+        ? 'the commit'
+        : undefined
   return (
     <li className="flex flex-wrap items-center gap-2 px-4 py-3">
       <div className="min-w-0 flex-1 basis-48">
@@ -111,6 +138,20 @@ function Row(props: { serviceId: string; hook: DeployHook; mayDelete: boolean })
         <p className="text-muted">
           {hook.last_used_at ? `Last used ${time(hook.last_used_at)}` : 'Never used'}
         </p>
+        {(what || hook.may_choose) && (
+          <div className="mt-2">
+            <Check
+              label={`May choose ${what ?? 'the version'}`}
+              hint="Then everyone who knows the address decides which version runs here. It can never be another image or another branch."
+              checked={hook.may_choose}
+              disabled={edit.isPending || !(hook.may_choose ? mayDelete : mayLet)}
+              onChange={({ target }) =>
+                edit.mutate({ params: { path }, body: { may_choose: target.checked } })
+              }
+            />
+            <Problem error={edit.error} />
+          </div>
+        )}
       </div>
       {mayDelete && (
         <Button
@@ -128,7 +169,7 @@ function Row(props: { serviceId: string; hook: DeployHook; mayDelete: boolean })
           action="Delete deploy hook"
           pending={remove.isPending}
           error={remove.error}
-          onConfirm={() => remove.mutate({ params: { path: { id: serviceId, item: hook.id } } })}
+          onConfirm={() => remove.mutate({ params: { path } })}
           close={() => {
             remove.reset()
             setAsking(false)

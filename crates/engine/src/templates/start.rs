@@ -243,7 +243,10 @@ impl<'a> Start<'a> {
         let settings = StackSettings::read(&self.deploy.settings.0)?;
         let content = settings.open(&self.engine.cx, self.id())?;
         let env = open_env(&self.engine.cx, &self.deploy)?;
-        let get = |name: &str| env.get(name).map(|value| value.value.expose().to_owned());
+        let get = |name: &str| {
+            let value = env.get(name).filter(|_| settings.reads(name));
+            value.map(|value| value.value.expose().to_owned())
+        };
         let project = Project::read(content.compose.expose(), &get)?;
         let images = project.services.into_iter().filter_map(|(name, service)| {
             Some((compose::own_image(self.id(), &self.deploy.id, &name), service.image?))

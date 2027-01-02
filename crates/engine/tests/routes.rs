@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use podnest_engine::routes::{Caddy, Site, SiteTarget, StaticPage, Tls};
+use podnest_engine::routes::{Below, Caddy, Site, SiteTarget, StaticPage, Tls};
 use reqwest::{Client, StatusCode, redirect::Policy};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -24,6 +24,7 @@ const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"},"apps":{
 
 /// Answers with its name. /headers repeats the request's headers, /slow takes 5 seconds, /stream sends two parts 2 seconds apart, /echo
 /// switches to a raw connection that repeats what it gets, as a WebSocket would. /assets/ and /api/ have a long text.
+/// /dated has an old date, as the files of a website do.
 const APP: &str = r#"
 import sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +57,9 @@ class App(BaseHTTPRequestHandler):
         if long: self.send_header("Content-Type", "text/javascript; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Robots-Tag", "all")
+        if self.path.startswith("/dated"): self.send_header("Last-Modified", "Thu, 01 Jan 2004 00:00:00 GMT")
+        if self.path == "/dated/kept": self.send_header("Cache-Control", "max-age=60")
+        if self.path == "/dated/expires": self.send_header("Expires", "Thu, 01 Jan 2037 00:00:00 GMT")
         self.end_headers()
         self.wfile.write(body)
 class Server(ThreadingHTTPServer):
@@ -182,6 +186,7 @@ impl World {
                 environment_id: self.environment(environment),
                 container: format!("{}-{name}", self.id),
                 port: 8080,
+                https: false,
             },
         )
     }
@@ -299,6 +304,8 @@ fn site(host: &str, to: SiteTarget) -> Site {
     Site {
         host: host.into(),
         path: None,
+        below: Vec::new(),
+        part: None,
         to,
         headers: BTreeMap::new(),
         gate: None,
@@ -456,8 +463,10 @@ async fn an_open_websocket_survives_a_switch() {
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();
     sleep(Duration::from_secs(2)).await;
     socket.write_all(b"still here").await.unwrap();
-    let size = timeout(Duration::from_secs(5), socket.read(&mut buffer)).await.unwrap().unwrap();
-    assert_eq!(&buffer[..size], b"still here");
+    // The answer may come in pieces.
+    let answer = &mut buffer[..10];
+    timeout(Duration::from_secs(5), socket.read_exact(answer)).await.unwrap().unwrap();
+    assert_eq!(answer, b"still here");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -647,6 +656,8 @@ async fn text_from_people_stays_text() {
     let sites = [Site {
         host: "site.test".into(),
         path: None,
+        below: Vec::new(),
+        part: None,
         to: page(text),
         headers,
         gate: None,
@@ -677,6 +688,28 @@ async fn a_sites_headers_replace_the_apps() {
     let answer = world.answer("site.test", "/").await.unwrap();
     let all: Vec<_> = answer.headers().get_all("x-robots-tag").iter().collect();
     assert_eq!(all, ["noindex"]);
+}
+
+/// Podnest gives files made-up, old dates. A browser may keep an old page for years without asking.
+#[tokio::test(flavor = "multi_thread")]
+async fn browsers_ask_again_for_a_page_with_only_a_date() {
+    let world = world_with("one").await;
+    let app = world.app("site.test", "prod", "one");
+    let mut own = Site { host: "own.test".into(), ..app.clone() };
+    own.headers.insert("Cache-Control".into(), "max-age=5".into());
+    world.caddy.apply(&[app, own], &Tls::Off).await.unwrap();
+    for (host, path, wanted) in [
+        ("site.test", "/dated", &["no-cache"][..]),
+        // What the app or its owner says stays.
+        ("site.test", "/dated/kept", &["max-age=60"]),
+        ("site.test", "/dated/expires", &[]),
+        ("site.test", "/", &[]),
+        ("own.test", "/dated", &["max-age=5"]),
+    ] {
+        let answer = world.answer(host, path).await.unwrap();
+        let all: Vec<_> = answer.headers().get_all("cache-control").iter().collect();
+        assert_eq!(all, wanted, "{host}{path}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -722,14 +755,28 @@ async fn https_works_and_http_leads_to_it() {
 
 /// Asks Caddy from inside a container. Returns the status, where it leads to, and the body.
 fn ask_from(world: &World, app: &str, host: &str, path: &str, headers: &[(&str, &str)]) -> String {
+    let connection = format!("HTTPConnection('{}', 80, timeout=10)", world.caddy_name());
+    ask_over(world, app, &connection, host, path, headers)
+}
+
+/// `connection` is Python, and `http.client` is there.
+fn ask_over(
+    world: &World,
+    app: &str,
+    connection: &str,
+    host: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> String {
     let headers: BTreeMap<_, _> = headers.iter().copied().chain([("Host", host)]).collect();
     let ask = format!(
-        "import http.client
-c = http.client.HTTPConnection('{}', 80, timeout=10)
+        "import ssl
+from http.client import *
+c = {connection}
 c.request('GET', '{path}', headers={headers:?})
 a = c.getresponse()
-print(a.status, a.getheader('Location'), a.read().decode())",
-        world.caddy_name()
+print(a.status, a.getheader('Location'), a.read().decode())
+print('alt-svc:', a.getheader('Alt-Svc'))"
     );
     docker(&["exec", &format!("{}-{app}", world.id), "python", "-c", &ask])
 }
@@ -762,14 +809,22 @@ const VISITOR: [(&str, &str); 2] =
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tunnels_visitors_reach_the_app_with_their_own_address() {
     let world = world_with_tunnel().await;
-    // Cloudflare passes on what a visitor writes into these two.
-    let made_up = [("X-Forwarded-For", "6.6.6.6"), ("X-Forwarded-Host", "evil.test")];
+    // Cloudflare passes on what a visitor writes into these.
+    let made_up = [
+        ("X-Forwarded-For", "6.6.6.6"),
+        ("X-Forwarded-Host", "evil.test"),
+        ("X-Real-IP", "6.6.6.6"),
+        ("X-Client-IP", "6.6.6.6"),
+        ("True-Client-IP", "6.6.6.6"),
+        ("Forwarded", "for=6.6.6.6"),
+    ];
     let headers: Vec<_> = VISITOR.into_iter().chain(made_up).collect();
     let seen = ask_from(&world, "tunnel", "site.test", "/headers", &headers).to_lowercase();
     assert!(seen.starts_with("200 none "), "{seen}");
     for line in [
         "x-forwarded-for: 203.0.113.7",
         "cf-connecting-ip: 203.0.113.7",
+        "x-real-ip: 203.0.113.7",
         "x-forwarded-proto: https",
         "x-forwarded-host: site.test",
     ] {
@@ -824,7 +879,11 @@ async fn told_with_https(world: &World, host: &str, more: &[(&str, &str)]) -> Ve
             .get(format!("https://{host}:{}/headers", address.port()))
             .header("X-Forwarded-For", "6.6.6.6")
             .header("X-Forwarded-Host", "evil.test")
-            .header("X-Forwarded-Proto", "http");
+            .header("X-Forwarded-Proto", "http")
+            .header("X-Real-IP", "6.6.6.6")
+            .header("X-Client-IP", "6.6.6.6")
+            .header("True-Client-IP", "6.6.6.6")
+            .header("Forwarded", "for=6.6.6.6");
         for (name, value) in more {
             request = request.header(*name, *value);
         }
@@ -853,6 +912,7 @@ async fn without_cloudflare_nobody_can_make_up_an_address() {
     let real = address_in(&told, "x-forwarded-for");
     assert!(real.parse::<std::net::IpAddr>().is_ok(), "{real}");
     assert_eq!(address_in(&told, "cf-connecting-ip"), real);
+    assert_eq!(address_in(&told, "x-real-ip"), real);
 }
 
 /// Everybody can send requests from Cloudflare's addresses, with a program that runs there. Only a
@@ -872,7 +932,7 @@ async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
     // Everybody is Cloudflare here.
     apply("0.0.0.0/0").await;
     let told = told_with_https(&world, "behind.test", &[visitor]).await;
-    for header in ["x-forwarded-for", "cf-connecting-ip"] {
+    for header in ["x-forwarded-for", "cf-connecting-ip", "x-real-ip"] {
         assert_eq!(address_in(&told, header), visitor.1);
     }
     let real = told_with_https(&world, "direct.test", &[visitor]).await;
@@ -892,6 +952,85 @@ async fn cloudflare_is_believed_only_for_names_that_lead_to_it() {
     apply("198.51.100.0/24").await;
     let told = told_with_https(&world, "behind.test", &[visitor]).await;
     assert_eq!(address_in(&told, "x-forwarded-for"), real);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_listed_proxy_is_believed_about_its_visitors() {
+    let world = world_with("one").await;
+    world.add_environment("front");
+    let network = format!("podnest-{}", world.environment("front"));
+    let subnet =
+        docker(&["network", "inspect", &network, "-f", "{{(index .IPAM.Config 0).Subnet}}"]);
+    let (start, last) = subnet.split_once('/').unwrap().0.rsplit_once('.').unwrap();
+    let address = format!("{start}.{}", last.parse::<u8>().unwrap() + 9);
+    world.start_app("front", "proxy", &["--ip", &address]).await;
+    world.start_app("front", "neighbour", &[]).await;
+    world.caddy.join(&world.environment("front")).await.unwrap();
+    // The proxy is another machine, so its address is in none of Docker's networks.
+    let caddy_name = world.caddy_name();
+    let proxy = format!("{}-proxy", world.id);
+    let outside = "198.51.100.7";
+    let own = format!("ip address add {outside}/32 dev eth0 && echo $0 site.test >>/etc/hosts");
+    let caddy_in_front = docker(&[
+        "inspect",
+        &caddy_name,
+        "-f",
+        &format!("{{{{(index .NetworkSettings.Networks \"{network}\").IPAddress}}}}"),
+    ]);
+    docker(&["exec", "--privileged", &proxy, "sh", "-c", &own, &caddy_in_front]);
+    let back = ["ip", "route", "add", outside, "via", &address];
+    docker(&[&["exec", "--privileged", "--user", "0", &caddy_name][..], &back].concat());
+    let from_proxy = |path: &str, headers: &[(&str, &str)]| {
+        let connection =
+            format!("HTTPConnection('site.test', 80, timeout=10, source_address=('{outside}', 0))");
+        ask_over(&world, "proxy", &connection, "site.test", path, headers)
+    };
+    let sites = [world.app("site.test", "prod", "one")];
+    let caddy = world.caddy.clone().with_proxies(vec![outside.into()]);
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+
+    // A visitor wrote the first address, and the proxy added the second.
+    let visitor = ("X-Forwarded-For", "6.6.6.6, 203.0.113.7");
+    let https = [visitor, ("X-Forwarded-Proto", "https")];
+    let seen = from_proxy("/headers", &https).to_lowercase();
+    assert!(seen.starts_with("200 none "), "{seen}");
+    for line in ["x-forwarded-for: 203.0.113.7", "x-forwarded-proto: https"] {
+        assert!(seen.lines().any(|seen| seen.ends_with(line)), "{line} is missing in {seen}");
+    }
+    assert!(!seen.contains("6.6.6.6"), "{seen}");
+    let http = [visitor, ("X-Forwarded-Proto", "http")];
+    let seen = from_proxy("/a?b=c", &http);
+    assert!(seen.starts_with("308 https://site.test/a?b=c"), "{seen}");
+
+    // The same words from others.
+    let seen = ask_from(&world, "neighbour", "site.test", "/headers", &https);
+    assert!(seen.starts_with("308 https://site.test/headers"), "{seen}");
+    told_with_https(&world, "site.test", &[]).await;
+
+    // The check of a domain: this proxy makes no circle, and one that is not listed does.
+    let here = "/.well-known/podnest";
+    let seen = from_proxy(here, &https);
+    assert!(seen.starts_with("200 None \n"), "{seen}");
+    let seen = ask_from(&world, "neighbour", "site.test", here, &https);
+    assert!(seen.starts_with("200 None  without https\n"), "{seen}");
+
+    // A proxy that asks with HTTPS. The first range holds all of Docker's networks here.
+    let wide = vec!["10.212.0.0/16".into(), "198.51.100.0/24".into()];
+    let caddy = world.caddy.clone().with_proxies(wide);
+    caddy.apply(&sites, &Tls::Internal).await.unwrap();
+    let connection = format!(
+        "HTTPSConnection('site.test', 443, timeout=10, source_address=('{outside}', 0), \
+         context=ssl._create_unverified_context())"
+    );
+    let told = ask_over(&world, "proxy", &connection, "site.test", "/headers", &[visitor]);
+    assert!(told.contains("alt-svc: None"), "the proxy may offer HTTP/3 itself: {told}");
+    let told = told.to_lowercase();
+    assert!(told.contains("x-forwarded-for: 203.0.113.7") && !told.contains("6.6.6.6"), "{told}");
+
+    // Others on the server, and whoever comes through a gateway of Docker.
+    let seen = ask_from(&world, "neighbour", "site.test", "/headers", &https);
+    assert!(seen.starts_with("308 https://site.test/headers"), "{seen}");
+    told_with_https(&world, "site.test", &[]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -980,8 +1119,44 @@ async fn only_the_fixed_files_of_the_dashboard_are_compressed() {
     let size = socket.read(&mut buffer).await.unwrap();
     assert!(buffer[..size].starts_with(b"HTTP/1.1 101"));
     socket.write_all(b"ls").await.unwrap();
-    let size = timeout(Duration::from_secs(5), socket.read(&mut buffer)).await.unwrap().unwrap();
-    assert_eq!(&buffer[..size], b"ls");
+    // The answer may come in pieces.
+    let answer = &mut buffer[..2];
+    timeout(Duration::from_secs(5), socket.read_exact(answer)).await.unwrap().unwrap();
+    assert_eq!(answer, b"ls");
+}
+
+/// Another Caddy, which says how it was asked.
+const SAYS_HOW: &str = r#"{"admin":{"disabled":true},"apps":{"http":{"servers":{"app":{"listen":[":8080",":8081"],"protocols":["h1","h2c"],"automatic_https":{"disable":true},"routes":[{"handle":[{"handler":"static_response","body":"{http.request.proto}"}]}]}}}}}"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_app_with_grpc_is_asked_in_http2() {
+    let world = World::new().await;
+    world.add_environment("prod");
+    let network = format!("podnest-{}", world.environment("prod"));
+    for name in ["normal", "grpc"] {
+        let container = format!("{}-{name}", world.id);
+        let start = format!("echo '{SAYS_HOW}' > /app.json && exec caddy run --config /app.json");
+        let args = ["run", "-d", "--name", &container, "--network", &network, "--label", &world.id];
+        docker(&[&args[..], &[CADDY, "sh", "-c", &start]].concat());
+    }
+    world.caddy.join(&world.environment("prod")).await.unwrap();
+    let mut metrics = world.app("metrics.test", "prod", "grpc");
+    let SiteTarget::App { port, .. } = &mut metrics.to else { unreachable!() };
+    *port = 8081;
+    let mut normal = world.app("site.test", "prod", "normal");
+    for (path, port) in [("/calls", 8080), ("/metrics", 8081)] {
+        let container = format!("{}-grpc", world.id);
+        normal.below.push(Below { path: path.into(), strip: false, container, port, https: false });
+    }
+    let sites = [normal, world.app("grpc.test", "prod", "grpc"), metrics];
+    let grpc = [(format!("{}-grpc", world.id), 8080)].into();
+    world.caddy.clone().with_grpc(grpc).apply(&sites, &Tls::Off).await.unwrap();
+    world.wait_for(StatusCode::OK, "HTTP/1.1").await;
+    assert_eq!(world.get("grpc.test", "/").await.unwrap(), (StatusCode::OK, "HTTP/2.0".into()));
+    assert_eq!(world.get("metrics.test", "/").await.unwrap(), (StatusCode::OK, "HTTP/1.1".into()));
+    for (path, how) in [("/calls", "HTTP/2.0"), ("/metrics", "HTTP/1.1")] {
+        assert_eq!(world.get("site.test", path).await.unwrap(), (StatusCode::OK, how.into()));
+    }
 }
 
 /// Many providers let only TCP through to port 443. A browser that was told about HTTP/3 would try
@@ -1020,4 +1195,42 @@ async fn http3_is_only_announced_when_it_is_switched_on() {
         let told = told(host, "X-Other").await;
         assert!(told.len() == 1 && told[0].starts_with("h3="), "{host}: {told:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_apps_answer_at_paths_of_a_host() {
+    let world = world_with("front").await;
+    for app in ["api", "live"] {
+        world.start_app("prod", app, &[]).await;
+    }
+    let part = |path: &str, app: &str, strip: bool| Site {
+        path: Some(path.into()),
+        part: Some(strip),
+        ..world.app("site.test", "prod", app)
+    };
+    // The order does not matter: the longest path wins.
+    let sites = [
+        world.app("site.test", "prod", "front"),
+        part("/v1", "api", true),
+        part("/v1/live", "live", false),
+        Site { to: page("Closed"), ..part("/shut", "api", false) },
+    ];
+    world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+    for (path, body) in [
+        ("/", "front"),
+        ("/v1s", "front"),
+        ("/v1", "api"),
+        ("/v1/users", "api"),
+        ("/v1/live", "live"),
+        ("/v1/live/now", "live"),
+    ] {
+        assert_eq!(world.get("site.test", path).await.unwrap().1, body, "{path}");
+    }
+    // `/headers` is a page of each app, so this shows which path the app saw.
+    assert!(world.get("site.test", "/v1/headers").await.unwrap().1.contains("site.test"));
+    let (status, body) = world.get("site.test", "/shut/x").await.unwrap();
+    assert!(status == StatusCode::SERVICE_UNAVAILABLE && body.contains("Closed"));
+
+    // With HTTPS, Caddy refuses a config that names a host twice.
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
 }

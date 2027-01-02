@@ -6,6 +6,8 @@ mod export;
 mod podnest_file;
 mod tags;
 
+use std::collections::HashSet;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -97,6 +99,13 @@ fn target(project: &projects::Model) -> Target {
     }
 }
 
+/// The projects in which the caller has a role for at least one environment. They open with their
+/// name and map, and everything else about them stays closed.
+pub(super) fn opened_by_environments(places: &Places, caller: &Caller) -> HashSet<String> {
+    let ids = places.with(&caller.access, "projects.read", "project");
+    ids.iter().filter_map(|id| places.get(id)).map(|place| place.project.id.clone()).collect()
+}
+
 /// Projects you can see
 #[utoipa::path(get, path = "/projects", operation_id = "list_projects", params(PageQuery),
     responses((status = 200, body = Page<Project>)))]
@@ -108,10 +117,12 @@ async fn list(
     let rows = projects::Entity::find()
         .filter(projects::Column::TeamId.is_in(caller.access.team_ids()))
         .filter(projects::Column::DeletedAt.is_null());
-    let show = |project: projects::Model| {
-        caller.access.allows("projects.read", &target(&project)).then(|| project.into())
-    };
     let db = state.cx.db.read();
+    let opened = opened_by_environments(&Places::load(db, &caller.access).await?, &caller);
+    let show = |project: projects::Model| {
+        let whole = caller.access.allows("projects.read", &target(&project));
+        (whole || opened.contains(&project.id)).then(|| project.into())
+    };
     let id_of = |project: &projects::Model| project.id.clone();
     let page = page.read(db, rows, projects::Column::Id, Order::OldestFirst, id_of, show).await?;
     Ok(Json(page))
@@ -125,12 +136,16 @@ async fn read(
     caller: Caller,
     Path(id): Path<String>,
 ) -> Answer<Project> {
+    let db = state.cx.db.read();
     let project = projects::Entity::find_by_id(id)
         .filter(projects::Column::DeletedAt.is_null())
-        .one(state.cx.db.read())
+        .one(db)
         .await?
         .ok_or_else(|| Error::not_found("project"))?;
-    caller.require("projects.read", &target(&project))?;
+    let places = Places::load(db, &caller.access).await?;
+    if !opened_by_environments(&places, &caller).contains(&project.id) {
+        caller.require("projects.read", &target(&project))?;
+    }
     Ok(Json(project.into()))
 }
 

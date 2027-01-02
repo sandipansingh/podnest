@@ -8,7 +8,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, net::IpAddr};
 
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, new_id};
@@ -31,7 +31,7 @@ use crate::{
     areas::{
         backups::refuse_while_going_back,
         deploys::restart_later,
-        gate,
+        gate, host_network,
         moves::is_moving,
         services::{Found, Reach, most_copies},
         site_rules,
@@ -72,12 +72,28 @@ pub struct AppPort {
     /// can. Left out if not, as in everything saved before there was a choice.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_only: bool,
+    /// The one address of the server where the port is open, such as its address in a VPN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub address: Option<IpAddr>,
 }
 
 /// The ports of an app.
 pub async fn of(db: &impl ConnectionTrait, service_id: &str) -> Result<Vec<AppPort>> {
     let Some(value) = get(db, KEY, service_id).await? else { return Ok(Vec::new()) };
-    serde_json::from_value(value).internal()
+    let mut ports: Vec<AppPort> = serde_json::from_value(value).internal()?;
+    for port in &mut ports {
+        port.local_only &= port.address.is_none();
+    }
+    Ok(ports)
+}
+
+/// How ports are saved. A version of Podnest from before there were addresses does not see them. If
+/// an update goes back to one, it must close such a port to others, and not open it to everyone.
+fn saved(ports: &[AppPort]) -> Value {
+    let closed =
+        |port: &AppPort| AppPort { local_only: port.local_only || port.address.is_some(), ..*port };
+    json!(ports.iter().map(closed).collect::<Vec<_>>())
 }
 
 /// Why the app runs without its ports.
@@ -152,8 +168,54 @@ pub async fn check_move(db: &impl ConnectionTrait, app: &Found, server_id: &str)
     if ports.is_empty() {
         return Ok(());
     }
+    if let Some((port, address)) = ports.iter().find_map(|port| Some((port, port.address?))) {
+        return Err(Error::conflict(format!(
+            "Port {} of this app is open only at {address}, an address of its server now. Choose \
+             something else for the port first.",
+            port.server
+        )));
+    }
     let taken = taken(db, server_id, &app.service.id).await?;
     check(db, app, server_id, &ports, &taken).await
+}
+
+/// Fails for an address that is not one of a server, or that has a choice of its own.
+fn check_address(address: IpAddr, local_only: bool) -> Result<()> {
+    let wrong = |message: &str| Err(Error::invalid("ports", message));
+    let plain = address.to_canonical();
+    if local_only {
+        return wrong("A port is open either to only this server or at one address, not both.");
+    }
+    if plain.is_loopback() {
+        return wrong("This is the server itself. Choose \"Only this server\" instead.");
+    }
+    if plain.is_unspecified() {
+        return wrong("This means every address. Choose \"Everyone\" instead.");
+    }
+    let of_one_network = match address {
+        IpAddr::V4(address) => address.is_link_local() || address.is_broadcast(),
+        // Docker takes such an address only with the name of a network card.
+        IpAddr::V6(address) => {
+            address.is_unicast_link_local() || address.to_ipv4_mapped().is_some()
+        }
+    };
+    if plain.is_multicast() || of_one_network {
+        return wrong("This cannot be an address of the server.");
+    }
+    Ok(())
+}
+
+/// Whether the internet has no way to this address by itself. A cloud provider can still send the
+/// visitors of a public address to a private one.
+fn is_private(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => {
+            let [a, b, ..] = address.octets();
+            // The second part is for the networks of providers. Tailscale uses it too.
+            address.is_private() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(address) => address.is_unique_local(),
+    }
 }
 
 /// Fails for a port that this app cannot have on this server.
@@ -209,6 +271,11 @@ pub struct WantedPort {
     /// can.
     #[serde(default)]
     pub local_only: bool,
+    /// Opens the port only at this address of the server, such as `100.101.102.103` in a VPN. Not
+    /// together with `local_only`.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub address: Option<IpAddr>,
 }
 
 /// Replaces all ports of an app. A running app restarts at once, so that a closed port is closed.
@@ -255,8 +322,11 @@ impl SetPorts {
                 return wrong("A port is a number from 1 to 65535.");
             }
             taken.insert((server, protocol));
-            let WantedPort { container, local_only, .. } = *wanted;
-            ports.push(AppPort { server, container, protocol, local_only });
+            let WantedPort { container, local_only, address, .. } = *wanted;
+            if let Some(address) = address {
+                check_address(address, local_only)?;
+            }
+            ports.push(AppPort { server, container, protocol, local_only, address });
         }
         ports.sort_unstable();
         for (n, port) in ports.iter().enumerate() {
@@ -269,6 +339,12 @@ impl SetPorts {
             }
         }
         if !ports.is_empty() {
+            host_network::refuse(
+                &**tx,
+                id,
+                "This app is in the server's own network, so it opens its ports by itself.",
+            )
+            .await?;
             if most_copies(&app.service.settings.0) > 1 {
                 return Err(Error::conflict(
                     "This app has several copies, and only one program can have a port. Set it to \
@@ -314,14 +390,20 @@ impl Action for SetPorts {
         if ports != before {
             warnings.push("A running app restarts now, so it is away for a moment.".to_owned());
         }
-        let open = numbers(&ports, false);
+        let open = numbers(&ports, everyone);
         if let Some(open) = &open {
             warnings.push(format!(
                 "Everyone on the internet can reach {open}, also past the server's own firewall. \
                  Podnest does not encrypt what goes through."
             ));
         }
-        if let Some(local) = numbers(&ports, true) {
+        if let Some(some) = numbers(&ports, |port| port.address.is_some() && !everyone(port)) {
+            warnings.push(format!(
+                "Everyone in the network of that address can reach {some}. Some cloud providers \
+                 also send visitors from the internet to a private address of the server."
+            ));
+        }
+        if let Some(local) = numbers(&ports, |port| port.local_only) {
             warnings.push(format!(
                 "Only the server itself can reach {local}, and so can everyone who may sign in to \
                  it over SSH."
@@ -337,7 +419,9 @@ impl Action for SetPorts {
         if let Some(open) = &open {
             let id = &app.service.id;
             let rules = site_rules::read(&**tx, id).await?;
-            let guarded = gate::is_on(&**tx, id).await? || rules != site_rules::Shown::default();
+            let guarded = gate::is_on(&**tx, id).await?
+                || rules != site_rules::Shown::default()
+                || site_rules::login_of(&**tx, id).await?.is_some();
             if Reach::of(&app.service) != Reach::Public {
                 warnings.push(format!(
                     "This app is set so that visitors cannot open it. Everyone can still reach \
@@ -357,7 +441,7 @@ impl Action for SetPorts {
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (app, ports) = self.ports(tx).await?;
         let before = of(&**tx, &self.service_id).await?;
-        let value = (!ports.is_empty()).then(|| json!(ports));
+        let value = (!ports.is_empty()).then(|| saved(&ports));
         put(tx, KEY, &self.service_id, value).await?;
         if ports != before {
             save_problem(tx, &self.service_id, None).await?;
@@ -372,13 +456,24 @@ impl Action for SetPorts {
     }
 }
 
+/// Whether everyone on the internet can reach the port.
+fn everyone(port: &AppPort) -> bool {
+    !port.local_only && !port.address.is_some_and(is_private)
+}
+
 /// The ports of one kind in words, such as `ports 25565, 25566`.
-fn numbers(ports: &[AppPort], local_only: bool) -> Option<String> {
+fn numbers(ports: &[AppPort], kind: impl Fn(&AppPort) -> bool) -> Option<String> {
     // A game often has the same number for TCP and UDP.
-    let all: BTreeSet<u16> =
-        ports.iter().filter(|port| port.local_only == local_only).map(|port| port.server).collect();
+    let all: BTreeSet<(u16, Option<IpAddr>)> =
+        ports.iter().filter(|port| kind(port)).map(|port| (port.server, port.address)).collect();
     let word = if all.len() == 1 { "port" } else { "ports" };
-    let all: Vec<_> = all.iter().map(u16::to_string).collect();
+    let all: Vec<_> = all
+        .iter()
+        .map(|(port, address)| match address {
+            Some(address) => format!("{port} (at {address})"),
+            None => port.to_string(),
+        })
+        .collect();
     (!all.is_empty()).then(|| format!("{word} {}", all.join(", ")))
 }
 
@@ -388,11 +483,12 @@ pub async fn open_to_everyone(
     db: &impl ConnectionTrait,
     service_id: &str,
 ) -> Result<Option<String>> {
-    Ok(numbers(&of(db, service_id).await?, false))
+    Ok(numbers(&of(db, service_id).await?, everyone))
 }
 
 /// What to say when a guard for the website of an app is switched on.
 pub async fn unguarded(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<String>> {
-    let open = open_to_everyone(db, service_id).await?;
+    // Also one that is open only in a VPN: its people do not pass the guard either.
+    let open = numbers(&of(db, service_id).await?, |port| !port.local_only);
     Ok(open.map(|open| format!("It does not guard {open}, which this app opens on the server.")))
 }

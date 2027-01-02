@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "ee-lts-latest",
-  "checked_at": "2026-12-30T23:46:28.799Z",
-  "seconds": 92
+  "checked_at": "2027-01-01T12:01:02.000Z",
+  "seconds": 155,
+  "memory_mb": {
+    "postgres": 92,
+    "tooljet": 676
+  }
 }

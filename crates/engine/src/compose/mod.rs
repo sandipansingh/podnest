@@ -8,6 +8,7 @@
 
 mod database;
 pub(crate) mod files;
+mod learn;
 pub(crate) mod missing;
 mod plan;
 mod prepare;
@@ -45,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     build_servers::Turn,
+    commands,
     deploy::{
         advance, alert, find, log, stopped,
         switch::{self, Who},
@@ -56,12 +58,13 @@ use crate::{
 use run::Beside;
 
 pub(crate) use database::{ProjectDatabase, database};
+pub(crate) use learn::{Guess, hint};
 pub(crate) use plan::{MADE_FROM, Planned, container_name, is_beside, plan};
 pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
 pub(crate) use run::{Mode, about, containers, problem, remove, say, say_of};
-pub(crate) use sites::{addresses, own_domains, wrong_page};
+pub(crate) use sites::{addresses, own_domains, shared_names, wrong_page};
 pub use state::routes;
 pub(crate) use state::state as part_state;
 pub(crate) use version::Version;
@@ -148,13 +151,13 @@ async fn go_live(
         return Ok(());
     }
     let was_stopped = is_stopped(engine, &row.service_id).await?;
-    let end = version.end();
+    let mut end = version.end();
     let result = async {
-        let update = run::apply(engine, found, &version, Mode::Update, end, Some(log));
+        let update = run::apply(engine, found, &version, Mode::Update, &mut end, Some(log));
         let beside = until(stop, update).await?;
         advance(engine, &row.id, DeployState::Checking, change()).await?;
         log.say("Waiting until everything works").await;
-        let checked = until(stop, run::check(engine, found, &version, &beside, end));
+        let checked = until(stop, run::check(engine, found, &mut version, &beside, end, Some(log)));
         engine.checking.during(&row.id, checked).await?;
         save_doors(engine, found, &mut version, &beside).await?;
         Ok::<_, Error>((switch::finish(engine, row).await?, beside))
@@ -199,6 +202,10 @@ async fn save_doors(
         return Ok(());
     }
     version.settings.doors = doors;
+    save_settings(engine, version).await
+}
+
+async fn save_settings(engine: &Engine, version: &Version) -> Result<()> {
     let mut change = find(engine, &version.id).await?.into_active_model();
     change.settings = Set(Json(version.settings.to_json()));
     save(engine, change).await
@@ -254,7 +261,7 @@ pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
         };
         let Some((found, live)) = live else { return stop(engine, service_id).await };
         let version = Version::open_again(engine, &found, &find(engine, &live).await?).await?;
-        run::apply(engine, &found, &version, Mode::Deploy, version.end(), None).await?;
+        run::apply(engine, &found, &version, Mode::Deploy, &mut version.end(), None).await?;
         Ok(())
     };
     if let Err(error) = result.await {
@@ -301,9 +308,10 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_
             version.project.check_ports()?;
         }
         count(engine, &row.service_id, &version.settings).await?;
-        let end = version.end();
-        let beside = run::apply(engine, &found, &version, Mode::Update, end, Some(&log)).await?;
-        run::check(engine, &found, &version, &beside, end).await?;
+        let mut end = version.end();
+        let beside =
+            run::apply(engine, &found, &version, Mode::Update, &mut end, Some(&log)).await?;
+        run::check(engine, &found, &mut version, &beside, end, Some(&log)).await?;
         save_doors(engine, &found, &mut version, &beside).await?;
         let live = switch::change(engine, row, who).await?;
         if live {
@@ -354,10 +362,11 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
                 row.ok_or_else(|| Error::not_found("deploy"))?
             }
         };
-        let version = Version::open(engine, &found, &row)?;
-        let end = version.end();
-        let beside = run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
-        run::check(engine, &found, &version, &beside, end).await
+        let mut version = Version::open(engine, &found, &row)?;
+        let mut end = version.end();
+        let beside =
+            run::apply(engine, &found, &version, Mode::Deploy, &mut end, Some(&log)).await?;
+        run::check(engine, &found, &mut version, &beside, end, Some(&log)).await
     }
     .await;
     let result = match result {
@@ -410,10 +419,10 @@ pub(crate) async fn start(engine: &Engine, found: &Found) -> Result<()> {
         return Ok(());
     }
     let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
-    let version = Version::open_again(engine, found, &find(engine, live).await?).await?;
-    let end = version.end();
-    let beside = run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
-    run::check(engine, found, &version, &beside, end).await
+    let mut version = Version::open_again(engine, found, &find(engine, live).await?).await?;
+    let mut end = version.end();
+    let beside = run::apply(engine, found, &version, Mode::Deploy, &mut end, None).await?;
+    run::check(engine, found, &mut version, &beside, end, None).await
 }
 
 /// The images of a version that are on the server.
@@ -443,6 +452,8 @@ pub async fn stop(engine: &Engine, service_id: &str) -> Result<()> {
     swarm::stop(engine, &service).await?;
     let host = engine.host(&service.server_id).await?;
     let own = run::containers(&*host).await?.remove(service_id).unwrap_or_default();
+    // Its jobs use the same volumes.
+    commands::make_way(engine, &*host, service_id, &host.list().await?).await?;
     run::remove(&*host, own.into_iter().map(|c| (c.name, Vec::new())).collect(), None).await
 }
 

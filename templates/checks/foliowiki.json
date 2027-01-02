@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v0.4.6",
-  "checked_at": "2026-12-31T00:19:33.934Z",
-  "seconds": 53
+  "checked_at": "2027-01-01T08:10:10.010Z",
+  "seconds": 63,
+  "memory_mb": {
+    "foliowiki": 258,
+    "postgres": 35,
+    "redis": 5
+  }
 }

@@ -91,6 +91,7 @@ pub const FIELDS: &[&str] = &[
     "is_shown_once",
     "is_spa",
     "is_static",
+    "is_stripprefix_enabled",
     "key",
     "keydb_password",
     "kind",

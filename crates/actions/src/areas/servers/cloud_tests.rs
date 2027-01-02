@@ -11,7 +11,7 @@ use podnest_db::{
 };
 
 use super::{
-    Credentials, DeleteServer, ServerRef, UpdateServer,
+    AddServer, Credentials, DeleteServer, ServerRef, UpdateServer,
     cloud::{Order, RemoveFromCloud, RentServer, SaveOrder, Step, Wanted},
 };
 use crate::{
@@ -233,6 +233,18 @@ async fn only_a_known_order_is_given_back() {
         let delete = || DeleteServer { id: id.clone() };
         let error = run(&cx, &team.owner, delete()).await.unwrap_err();
         assert!(error.public_message().contains("given back"), "{error}");
+        // Nor may another one be reached through it.
+        for state in [JobState::Waiting, JobState::Running] {
+            let mut job = jobs.iter().find(|job| handler(job)).unwrap().clone().into_active_model();
+            job.state = Set(state);
+            let tx = cx.db.begin_write().await.unwrap();
+            job.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let add = AddServer::new(None, "Behind", "10.0.0.2", 22, "root", None).unwrap();
+            let add = AddServer { via_id: Some(id.clone()), ..add };
+            let error = run(&cx, &team.owner, add).await.map(drop).unwrap_err();
+            assert!(error.public_message().contains("given back"), "{state:?}: {error}");
+        }
         for job in jobs {
             let mut job = job.into_active_model();
             job.state = Set(JobState::Failed);

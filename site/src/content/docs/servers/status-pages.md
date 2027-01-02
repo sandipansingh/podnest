@@ -25,6 +25,12 @@ has the address can open it.
 Choose **Write a note** to tell visitors what goes on: **A problem**, **Planned work** or
 **Something else**. Mark it **It is over** when it is done. Visitors see the 30 newest notes.
 
+## A badge for your README
+
+While the page is public, it has a small picture that says **up**, **partly down**, **down** and so
+on. Open the page in **Settings**, then **Status pages**, and copy the Markdown under **Badge**. The
+picture needs no sign-in, and goes away when you switch the page off.
+
 ## Good to know
 
 - An app that goes down shows within about two minutes.

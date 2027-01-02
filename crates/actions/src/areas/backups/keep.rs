@@ -144,6 +144,16 @@ impl Kept {
         lost.cloned().collect()
     }
 
+    /// What the plans that are switched on back up, each with its place.
+    fn in_use(&self) -> HashSet<(Of<'_>, &str)> {
+        let on = self.plans.values().filter(|plan| plan.enabled);
+        on.map(|plan| {
+            let id = plan.service_id.as_deref().unwrap_or(PODNEST);
+            ((id, plan.part.as_deref()), &*plan.store_id)
+        })
+        .collect()
+    }
+
     /// Which backups can go, the newest first.
     ///
     /// The newest good backup of a service always stays, even if it is too old: when backups have
@@ -153,9 +163,15 @@ impl Kept {
     /// somebody wanted to get rid of. A file from elsewhere counts like that copy. Those go when their
     /// time is over. But a check can be wrong, so the newest one that failed it stays until there is a
     /// newer good one.
+    ///
+    /// Each place that a plan uses keeps its own newest: one on the server itself is no help when the
+    /// server is lost.
     pub fn old(&self, now: i64) -> Vec<&backups::Model> {
+        let in_use = self.in_use();
         let mut has_newer = HashSet::new();
         let mut has_newer_checked = HashSet::new();
+        let mut in_place = HashSet::new();
+        let mut in_place_checked = HashSet::new();
         let mut has_newer_broken = HashSet::new();
         let mut of_plan: HashMap<&str, Rule> = HashMap::new();
         let mut old = Vec::new();
@@ -178,16 +194,23 @@ impl Kept {
                     }
                 }
                 BackupState::Done => {
-                    let only_one = thing(row).is_some_and(|of| has_newer.insert(of));
-                    let works = row.verified_at.is_some()
-                        && thing(row).is_some_and(|of| has_newer_checked.insert(of));
+                    let of = thing(row);
+                    let place = of.map(|of| (of, &*row.store_id)).filter(|at| in_use.contains(at));
+                    let checked = row.verified_at.is_some();
+                    // Each is asked, because one backup can be the newest in both ways.
+                    let needed = [
+                        of.is_some_and(|of| has_newer.insert(of)),
+                        checked && of.is_some_and(|of| has_newer_checked.insert(of)),
+                        place.is_some_and(|at| in_place.insert(at)),
+                        checked && place.is_some_and(|at| in_place_checked.insert(at)),
+                    ];
                     let plan = row.plan_id.as_ref().and_then(|id| self.plans.get(id));
                     let over = plan.is_some_and(|plan| {
                         let rule = of_plan.entry(&plan.id).or_insert_with(|| self.rule(plan));
                         !rule.keeps(row)
                     });
                     let expired = row.expires_at.is_some_and(|end| end <= now);
-                    if (over || expired) && !only_one && !works && !named {
+                    if (over || expired) && !needed.contains(&true) && !named {
                         old.push(row);
                     }
                 }
@@ -210,8 +233,11 @@ fn is_open(state: BackupState) -> bool {
     matches!(state, BackupState::Queued | BackupState::Running)
 }
 
+/// A service and one database in it, if it is only for that.
+type Of<'a> = (&'a str, Option<&'a str>);
+
 /// What it is a backup of. `None` if that was removed for good.
-fn thing(row: &backups::Model) -> Option<(&str, Option<&str>)> {
+fn thing(row: &backups::Model) -> Option<Of<'_>> {
     let id = row.service_id.as_deref().or_else(|| is_own(row).then_some(PODNEST));
     // The volumes of a project and each database in it are different things.
     Some((id?, row.part.as_deref()))
@@ -314,12 +340,14 @@ mod tests {
             store_id: "bst_1".into(),
             state,
             size_bytes: None,
+            plain_bytes: None,
             checksum: None,
             location: None,
             reason: BackupReason::Schedule,
             verified_at: None,
             verify_result: None,
             expires_at,
+            left_out: None,
         }
     }
 
@@ -455,6 +483,41 @@ mod tests {
         };
         let rows = vec![of(Some("db")), of(None), of(Some("db")), of(Some("other")), of(None)];
         assert_eq!(gone(rows, None, &[]), [2, 4]);
+    }
+
+    /// One on the server itself is no help when the server is lost.
+    #[test]
+    fn each_place_of_a_plan_keeps_its_newest() {
+        let end = Some(NOW - 1);
+        let made = |store: &str, verified_at| backups::Model {
+            store_id: store.into(),
+            verified_at,
+            ..backup(BackupState::Done, None, end)
+        };
+        let stay = |away: fn(&mut backup_plans::Model)| {
+            let mut plans = plans(None);
+            let mut plan = plans["bpl_1"].clone();
+            (plan.id, plan.store_id) = ("bpl_2".into(), "bst_2".into());
+            away(&mut plan);
+            plans.insert(plan.id.clone(), plan);
+            let rows = vec![
+                made("bst_1", Some(1)),
+                made("bst_1", Some(1)),
+                made("bst_2", None),
+                made("bst_2", Some(1)),
+                made("bst_2", Some(1)),
+                made("bst_3", Some(1)),
+            ];
+            let rows: Vec<_> = rows.into_iter().map(|row| (false, row)).collect();
+            let kept = Kept { rows, plans, by_time: HashMap::new() };
+            let old: Vec<_> = kept.old(NOW).iter().map(|row| row.id.clone()).collect();
+            let rows = kept.rows.iter().enumerate();
+            rows.filter(|(_, (_, row))| !old.contains(&row.id)).map(|(i, _)| i).collect::<Vec<_>>()
+        };
+        assert_eq!(stay(|_| {}), [0, 2, 3], "nobody uses the third place any more");
+        assert_eq!(stay(|plan| plan.enabled = false), [0]);
+        assert_eq!(stay(|plan| plan.part = Some("db".into())), [0], "that is something else");
+        assert_eq!(stay(|plan| plan.service_id = None), [0]);
     }
 
     #[test]

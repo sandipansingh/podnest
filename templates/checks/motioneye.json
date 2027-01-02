@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.44.0",
-  "checked_at": "2026-12-31T07:40:26.992Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T06:55:48.013Z",
+  "seconds": 35,
+  "memory_mb": {
+    "motioneye": 94
+  }
 }

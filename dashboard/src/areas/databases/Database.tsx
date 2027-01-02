@@ -12,6 +12,7 @@ import { AppTile } from '../notes/AppTile'
 import { Note } from '../notes/Note'
 import { Trail } from '../../ui/Trail'
 import { ago } from '../deploys/words'
+import { useRunsOn } from '../projects/runs-on'
 import {
   type Database as Saved,
   nameOf,
@@ -26,6 +27,7 @@ import { isStopped, limitsOf } from './form'
 import { StateLabel, Waits } from './parts'
 import { tabsOf } from './tabs'
 import { kindOf, memoryText, processorText } from './words'
+import { MoveData } from './MoveData'
 
 export default function Database() {
   const { serviceId = '' } = useParams({ strict: false })
@@ -69,7 +71,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
   const { tab: path } = useParams({ strict: false })
   const can = useCan()
   const [waits, setWaits] = useState(false)
-  const { state, problem, engine } = database.database
+  const { problem, misplaced, engine } = database.database
   const base = `/databases/${database.id}`
   const tabs = tabsOf(database)
   const [first, ...others] = tabs
@@ -80,7 +82,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
       <Screen
         title={database.name}
         icon={<AppTile id={database.id} size="large" of={[engine, 'database']} />}
-        status={<StateLabel state={state} />}
+        status={<StateLabel of={database} />}
         about={
           <>
             {kindOf(database)}
@@ -110,6 +112,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
             {problem}
           </p>
         )}
+        {misplaced && <MoveData version={misplaced.version} />}
         {waits && <Waits />}
         <Note app={database} team_id={place?.project.team_id} />
         <DatabaseFacts database={database} />
@@ -135,6 +138,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
 function DatabaseFacts({ database }: { database: Saved }) {
   const { is_file: file, engine_name } = database.database
   const connection = useConnection(database.id, !file).data
+  const server = useRunsOn(database.server_id)
   const now = useNow()
   const { memory_mb, cpu_milli } = limitsOf(database.settings)
   const { created_at } = database
@@ -155,6 +159,18 @@ function DatabaseFacts({ database }: { database: Saved }) {
                   : '–',
               },
             ]),
+        ...(server
+          ? [
+              {
+                title: 'Server',
+                value: (
+                  <Link to={`/servers/${server.id}`} className="hover:underline">
+                    {server.name}
+                  </Link>
+                ),
+              },
+            ]
+          : []),
         {
           title: 'Created',
           value: (

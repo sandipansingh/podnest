@@ -3,8 +3,9 @@
 use crate::{
     Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome,
     areas::servers::{
-        AddServer, CheckServer, Credentials, DeleteServer, OFFLINE, ONLINE, RestoreServer,
-        SaveHostKey, ServerRef, TrustNewKey, UpdateServer, WAITING, check_place, fingerprint,
+        AddServer, ChangeServerKey, CheckServer, Credentials, DeleteServer, KeyStep, OFFLINE,
+        ONLINE, RestoreServer, SaveHostKey, SaveKeyStep, ServerRef, Tried, TrustNewKey,
+        UpdateServer, WAITING, check_place, fingerprint,
     },
     preview, run,
     testing::Team,
@@ -232,6 +233,25 @@ async fn the_local_server_stays() {
             let wrong = UpdateServer { builds_at_once: Some(count), ..edit(LOCAL_SERVER) };
             assert_eq!(run(&cx, &team.owner, wrong).await.unwrap_err().code(), "invalid");
         }
+        for limit in [0, 255, 1_048_577] {
+            let wrong = UpdateServer { build_memory_mb: Some(Some(limit)), ..edit(LOCAL_SERVER) };
+            assert_eq!(run(&cx, &team.owner, wrong).await.unwrap_err().code(), "invalid");
+            let wrong = UpdateServer { build_minutes: Some(Some(limit)), ..edit(LOCAL_SERVER) };
+            assert_eq!(run(&cx, &team.owner, wrong).await.is_ok(), limit == 255);
+        }
+        let limits = async || {
+            let row = row(&cx, LOCAL_SERVER).await;
+            (row.build_memory_mb, row.build_minutes)
+        };
+        let more = UpdateServer {
+            build_memory_mb: Some(Some(3000)),
+            build_minutes: Some(None),
+            ..edit(LOCAL_SERVER)
+        };
+        let (_, event) = done(run(&cx, &team.owner, more).await);
+        assert_eq!(limits().await, (Some(3000), None));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(limits().await, (None, Some(255)));
         let fine = UpdateServer { roles: Some(vec!["run".into()]), ..edit(LOCAL_SERVER) };
         done(run(&cx, &team.owner, fine).await);
         assert_eq!(row(&cx, LOCAL_SERVER).await.roles.0, serde_json::json!(["run"]));
@@ -326,6 +346,139 @@ async fn an_ai_needs_a_persons_yes_for_every_change() {
         waits(run(&cx, &ai, trust(&id, OTHER_KEY)).await.unwrap());
         waits(run(&cx, &ai, CheckServer { id: id.clone() }).await.unwrap());
         waits(run(&cx, &ai, DeleteServer { id }).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_of_the_key_waits_for_the_check_and_shows_no_secret() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, None, "a.com").await;
+        let change = |key| ChangeServerKey::new(&id, key, true).unwrap();
+        let early = run(&cx, &team.owner, change(None)).await.unwrap_err();
+        assert!(early.public_message().contains("Check it first"), "{early}");
+
+        let host_key = Credentials::generate().unwrap().public_key;
+        done(run(&cx, &team.owner, SaveHostKey { id: id.clone(), host_key }).await);
+        set_status(&cx, &id, ONLINE).await;
+        let open = async || Credentials::open(&cx.secrets, &row(&cx, &id).await).unwrap();
+        let first = open().await;
+        let same = run(&cx, &team.owner, change(Some(first.private_key.clone()))).await;
+        assert!(same.unwrap_err().public_message().contains("already uses"));
+        assert!(run(&cx, &team.member, change(None)).await.is_err());
+
+        let shown = preview(&cx, &team.owner, change(None)).await.unwrap();
+        assert!(shown.after["key"].as_str().unwrap().starts_with("SHA256:"), "{shown:?}");
+        assert!(!format!("{shown:?}").contains("PRIVATE"), "{shown:?}");
+        done(run(&cx, &team.owner, change(None)).await);
+        let now = open().await;
+        assert_eq!(now.public_key, first.public_key, "it was not tried yet");
+        let next = now.next.unwrap().public_key;
+
+        // A key that nobody waits for any more.
+        let step = |step, public_key: &String| SaveKeyStep {
+            id: id.clone(),
+            step,
+            public_key: public_key.clone(),
+            tried: Some(Tried {
+                host: "a.com".into(),
+                port: 22,
+                username: "root".into(),
+                host_key: first.host_key.clone().unwrap(),
+            }),
+        };
+        let engine = Actor::system("engine");
+        run(&cx, &engine, step(KeyStep::Use, &first.public_key)).await.unwrap_err();
+        // It signed in at another address than the one that is there now.
+        let mut elsewhere = step(KeyStep::Use, &next);
+        elsewhere.tried.as_mut().unwrap().host = "b.com".into();
+        run(&cx, &engine, elsewhere).await.unwrap_err();
+        done(run(&cx, &engine, step(KeyStep::Use, &next)).await);
+        let now = open().await;
+        assert_eq!(now.public_key, next);
+        // Its private half is needed to see that it no longer opens the server.
+        assert_eq!(now.retired.len(), 1);
+        assert_eq!(now.retired[0].public_key, first.public_key);
+        assert_eq!(now.retired[0].private_key.expose(), first.private_key.expose());
+        assert_eq!(now.host_key, first.host_key);
+        done(run(&cx, &engine, step(KeyStep::Removed, &first.public_key)).await);
+        assert!(open().await.retired.is_empty());
+    })
+    .await;
+}
+
+fn through(via_id: &str, host: &str) -> AddServer {
+    AddServer { via_id: Some(via_id.into()), ..new(None, host) }
+}
+
+#[tokio::test]
+async fn a_server_is_reached_through_another_one_of_its_team() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let other = Team::add(&cx, "other").await;
+        let door = add(&cx, &team.owner, None, "203.0.113.7").await;
+        let theirs = add(&cx, &other.owner, Some(&other.id), "203.0.113.8").await;
+        let refused = async |action| match run(&cx, &team.owner, action).await {
+            Err(Error::Invalid { field, message }) if field == "via_id" => message,
+            other => panic!("{:?}", other.map(drop)),
+        };
+        // A stranger's server, one that does not exist, and the one Podnest runs on.
+        assert_eq!(
+            refused(through(&theirs, "10.0.0.2")).await,
+            refused(through("srv_no", "10.0.0.2")).await
+        );
+        assert!(refused(through(LOCAL_SERVER, "10.0.0.2")).await.contains("anyway"));
+
+        // There, this is the server in between itself.
+        for own in ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1", "0.0.0.0", "LocalHost"] {
+            let error = run(&cx, &team.owner, through(&door, own)).await.map(drop).unwrap_err();
+            assert!(matches!(&error, Error::Invalid { field, .. } if field == "host"), "{own}");
+        }
+
+        let (ServerRef { id: behind }, _) =
+            done(run(&cx, &team.owner, through(&door, "10.0.0.2")).await);
+        assert_eq!(row(&cx, &behind).await.via_id.as_deref(), Some(&*door));
+        assert!(refused(through(&behind, "10.0.0.3")).await.contains("directly"));
+        // The same address is another machine elsewhere, but not behind the same server.
+        assert!(run(&cx, &team.owner, through(&door, "10.0.0.2")).await.is_err());
+        let direct = add(&cx, &team.owner, None, "10.0.0.2").await;
+
+        let own = UpdateServer { host: Some("localhost".into()), ..edit(&behind) };
+        assert!(run(&cx, &team.owner, own).await.is_err());
+
+        let change = async |id: &str, via_id: &str| {
+            run(&cx, &team.owner, UpdateServer { via_id: Some(via_id.into()), ..edit(id) }).await
+        };
+        for (id, via_id) in [(&door, &door), (&door, &direct), (&direct, &door), (&direct, &theirs)]
+        {
+            assert!(change(id, via_id).await.is_err(), "{id} through {via_id}");
+        }
+        let why = run(&cx, &team.owner, DeleteServer { id: door.clone() }).await.map(drop);
+        assert!(why.unwrap_err().public_message().contains("Second through this server"));
+
+        // The way changes, but it must still be the same machine.
+        let host_key = Credentials::generate().unwrap().public_key;
+        done(
+            run(&cx, &team.owner, SaveHostKey { id: behind.clone(), host_key: host_key.clone() })
+                .await,
+        );
+        set_status(&cx, &behind, ONLINE).await;
+        done(run(&cx, &team.owner, DeleteServer { id: direct }).await);
+        let (_, event) = done(change(&behind, "").await);
+        let now = row(&cx, &behind).await;
+        assert_eq!((now.via_id.as_deref(), &*now.status), (None, WAITING));
+        assert_eq!(Credentials::open(&cx.secrets, &now).unwrap().host_key, Some(host_key));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(row(&cx, &behind).await.via_id.as_deref(), Some(&*door));
+
+        // It comes back the way it was, but not once that way is gone.
+        let (_, event) = done(run(&cx, &team.owner, DeleteServer { id: behind.clone() }).await);
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(row(&cx, &behind).await.via_id.as_deref(), Some(&*door));
+        let (_, event) = done(run(&cx, &team.owner, DeleteServer { id: behind }).await);
+        done(run(&cx, &team.owner, DeleteServer { id: door }).await);
+        assert!(undo(&cx, &team.owner, &event).await.is_err());
     })
     .await;
 }

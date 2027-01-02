@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2027-01-01T06:28:35.820Z",
-  "seconds": 58
+  "checked_at": "2027-01-01T12:13:35.000Z",
+  "seconds": 59,
+  "memory_mb": {
+    "argilla-db": 29,
+    "argilla-elasticsearch": 927,
+    "argilla-redis": 5,
+    "argilla-web": 199,
+    "argilla-worker": 216
+  }
 }

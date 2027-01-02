@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:14:44.741Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T09:59:42.354Z",
+  "seconds": 50,
+  "memory_mb": {
+    "mongodb": 133,
+    "server": 202
+  }
 }

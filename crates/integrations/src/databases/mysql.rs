@@ -98,7 +98,7 @@ ask "SELECT CONCAT('the user ', user, '@', host) FROM mysql.user
 "#;
 /// Takes out what only the server that made the file can do: its own names for the database and for
 /// users, and its place among replicas. Those are on lines of their own, never beside rows.
-const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
+pub(super) const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
     -e '/^\/\*M?!999999\\- enable the sandbox mode/d' \
     -e '/^SET @@GLOBAL.GTID_PURGED/,/;[[:space:]]*$/d' \
     -e '/^SET (@MYSQLDUMP_TEMP_LOG_BIN|@@SESSION.SQL_LOG_BIN)/d' \
@@ -107,6 +107,10 @@ const WITHOUT_ITS_SERVER: &str = r#"LC_ALL=C sed -E \
     -e '/^(CREATE|\/\*!)/ s/DEFINER ?= ?(`[^`]*`@`[^`]*`|[^ `]+@[^ `]+)//' "$file""#;
 /// `longest_line` and `fits`.
 const FITS: &str = include_str!("inside/mysql_fits.sh");
+/// Takes out only who made the views, triggers and programs, so that they belong to who loads them: a
+/// database with another user does not know that one.
+const WITHOUT_OWNERS: &str = r#"LC_ALL=C sed -E \
+    -e '/^(CREATE|\/\*!)/ s/DEFINER ?= ?(`[^`]*`@`[^`]*`|[^ `]+@[^ `]+)//'"#;
 
 /// Runs as root before the image's own start, which then changes to the user `mysql`. The files
 /// are not in the volume, so they are never copied with the data. The folder stays with root: an app
@@ -251,6 +255,8 @@ impl DatabaseEngine for Server {
                 "bootstrap",
                 "init_file",
                 "skip_grant_tables",
+                // Podnest's own login and the app's would end after so many days.
+                "default_password_lifetime",
                 "grant_tables",
                 "skip_networking",
                 "networking",
@@ -353,7 +359,7 @@ longest=$(longest_line "$file")
 most=$({sql} -Ne 'SELECT @@max_allowed_packet')
 fits "$longest" "$most" || exit 1
 {sql} -e "DROP DATABASE IF EXISTS \`$2\`; CREATE DATABASE \`$2\`"
-gzip -dc "$file" | {sql} "$2"
+gzip -dc "$file" | {WITHOUT_OWNERS} | {sql} "$2"
 "#
         );
         self.script(&script, "restore", db)
@@ -725,8 +731,69 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_line_leaves_room_for_the_beginning_of_its_command() {
+        let fits = |longest: u32, most: u32| {
+            let script = format!("{FITS}\nfits {longest} {most}");
+            Command::new("bash").args(["-c", &script]).output().unwrap().status.success()
+        };
+        assert!(!fits(16_777_000, 16_777_216));
+        // The most that the dump programs put into one command with small rows, and the least limit
+        // that servers usually have.
+        assert!(fits(1_046_528, 1_048_576));
+    }
+
+    #[test]
     fn mysql_brings_back_a_large_row() {
         brings_back_a_large_row(&MYSQL, "8.4", 40, "64M");
+    }
+
+    /// As from production into a test database.
+    pub fn goes_into_a_database_of_another_user(server: &Server, version: &str) {
+        let shop = sample(version);
+        let from = Container::start(server, &shop);
+        let text_of_a_row = "DEFINER=`shop`@`%`";
+        from.ask(
+            &shop,
+            shop.password.expose(),
+            "",
+            &format!(
+                "CREATE TABLE orders (id int PRIMARY KEY, note varchar(80)); \
+                 INSERT INTO orders VALUES (1, '\nCREATE {text_of_a_row} VIEW'); \
+                 CREATE VIEW ids AS SELECT id FROM orders; \
+                 CREATE TRIGGER marks BEFORE INSERT ON orders FOR EACH ROW SET NEW.note = 'new'; \
+                 CREATE FUNCTION two() RETURNS int DETERMINISTIC RETURN 2; \
+                 CREATE EVENT later ON SCHEDULE AT '2099-01-01' DO DELETE FROM orders"
+            ),
+        )
+        .unwrap();
+        let copy = from.ok(&server.dump(&shop), b"");
+
+        let app = DbSpec { username: "app".into(), database: "test".into(), ..sample(version) };
+        let into = Container::start(server, &app);
+        into.ok(&server.restore(&app), &copy);
+        let query = |sql: &str| into.ask(&app, app.password.expose(), "", sql).unwrap();
+        assert_eq!(query("SELECT * FROM ids"), "1");
+        query("INSERT INTO orders (id) VALUES (2)");
+        assert_eq!(query("SELECT concat(note, two()) FROM orders WHERE id = 2"), "new2");
+        assert_eq!(
+            query("SELECT note FROM orders WHERE id = 1"),
+            format!("\\nCREATE {text_of_a_row} VIEW")
+        );
+        assert_eq!(
+            query(
+                "SELECT definer FROM information_schema.views WHERE table_schema = 'test' \
+                 UNION SELECT definer FROM information_schema.triggers WHERE trigger_schema = 'test' \
+                 UNION SELECT definer FROM information_schema.routines WHERE routine_schema = 'test' \
+                 UNION SELECT definer FROM information_schema.events WHERE event_schema = 'test'"
+            ),
+            "app@%"
+        );
+        into.ok(&server.check(&app), b"");
+    }
+
+    #[test]
+    fn mysql_goes_into_a_database_of_another_user() {
+        goes_into_a_database_of_another_user(&MYSQL, "8.4");
     }
 
     pub fn does_not_wait_forever_for_a_locked_table(server: &Server, version: &str) {

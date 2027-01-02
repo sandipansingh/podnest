@@ -6,7 +6,8 @@ sidebar:
 ---
 
 Podnest gets a certificate for every address by itself and renews it. For that, the domain must lead
-to your server and ports 80 and 443 must be open.
+to your server and ports 80 and 443 must be open. If they cannot be open, see
+[a server that the internet cannot reach](#a-server-that-the-internet-cannot-reach).
 
 ## One certificate for all apps
 
@@ -26,6 +27,32 @@ end date, make a new one before then, or the certificate cannot be renewed.
 This was tried with a real Cloudflare account and Let's Encrypt, on 0.1.5-preview.3. A renewal was not
 tried yet: the first one is due around 1 March 2027. Other DNS providers are experimental, as
 they were not tried with a real account.
+
+## A server that the internet cannot reach
+
+At home or in a VPN, ports 80 and 443 are often closed to the internet. An app's own domain can then
+get its certificate through a DNS account:
+
+1. Under **Connections**, connect the DNS account that holds the domain. It must belong to your team.
+2. Add the domain to the app and open **What to do**.
+3. Choose **Get the certificate through** your account. Podnest adds a TXT record at
+   `_acme-challenge` below the domain for each new certificate, and removes it after some minutes.
+
+The domain's DNS may then lead to a private address of the server. Every certificate is listed
+publicly, so others can see the name. This is **experimental**: it was tested with stand-ins for
+Let's Encrypt and a DNS provider, not with real ones. The dashboard's own address cannot use it yet.
+
+## When Let's Encrypt does not answer
+
+From version 0.1.5-preview.11, Podnest can ask a second company, ZeroSSL, when Let's Encrypt fails, such
+as at one of its limits. This is off by default, because ZeroSSL needs an email address. On the server:
+
+1. Open `/opt/podnest/.env` and add the line `PODNEST_CERTIFICATE_EMAIL=you@example.com`.
+2. Run `sudo podnest-admin start`. The dashboard is away for some seconds. Your sites keep running.
+
+Both companies then get that address. If your domain has CAA records, one more must allow
+`sectigo.com`, which ZeroSSL uses. The one certificate for all apps, above, still comes only from
+Let's Encrypt. This is **experimental**: it was not tried with the real ZeroSSL.
 
 ## Hetzner and Hostinger
 
@@ -49,7 +76,7 @@ From version 0.1.5-preview.6, Podnest [tells your team](/docs/integrations/notif
 - it cannot renew a certificate that it got itself, 14 days before the end. Often port 80 or 443 is
   closed.
 
-After version 0.1.5-preview.6, the first team also hears when Podnest's own certificates get no new
+From version 0.1.5-preview.7, the first team also hears when Podnest's own certificates get no new
 one: for the dashboard, for the apps domain, or for apps on its addresses. Before that, these are not
 covered.
 

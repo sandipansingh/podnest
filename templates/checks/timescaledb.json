@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.26.4-pg17",
-  "checked_at": "2026-12-31T08:47:33.801Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T07:10:25.049Z",
+  "seconds": 37,
+  "memory_mb": {
+    "timescaledb": 43
+  }
 }

@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "strapi": {
+        "mem_limit": "3g"
+      }
+    }
+  }
+}
