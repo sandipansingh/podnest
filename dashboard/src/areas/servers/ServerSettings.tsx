@@ -8,6 +8,7 @@ import { Copy } from '../../ui/Copy'
 import { Section } from '../../ui/Card'
 import { Check } from '../../ui/fields'
 import { Confirm, offerUndo } from '../../ui/changes'
+import { Front } from '../fronts/Front'
 import { formOf } from '../projects/settings'
 import { ChangeKey } from './ChangeKey'
 import { useCheck, useRefreshServers, useServers } from './data'
@@ -25,6 +26,7 @@ export default function ServerSettings({ server }: { server: ServerDetails }) {
   return (
     <div className="flex max-w-4xl flex-col gap-8">
       {change && <Edit key={JSON.stringify(saved)} server={server} />}
+      {change && <Front server={server} />}
       {change && server.fingerprint && <ChangeKey server={server} />}
       {change && server.fingerprint && <NewKey server={server} />}
       {mayRemove(can, server) && (

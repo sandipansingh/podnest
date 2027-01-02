@@ -3,7 +3,10 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
+use podnest_actions::{
+    Cx, LOCAL_SERVER,
+    areas::{fronts, tunnel},
+};
 use podnest_core::{Config, Result, new_id};
 use tokio::sync::{Mutex, RwLock};
 
@@ -126,6 +129,18 @@ impl Engine {
 
     /// Makes Caddy send visitors where the database says.
     pub async fn apply_routes(&self, server_id: &str) -> Result<()> {
+        self.apply_own_routes(server_id).await?;
+        let front = fronts::all(self.cx.db.read()).await?.remove(server_id);
+        if let Some(front) = front
+            && let Err(error) = self.apply_own_routes(&front).await
+        {
+            // It may be away. Repair tries again, and the sites that it has already still work.
+            tracing::warn!("{front} does not know all sites behind it yet: {error}");
+        }
+        Ok(())
+    }
+
+    async fn apply_own_routes(&self, server_id: &str) -> Result<()> {
         let routing = self.routing.lock().await.entry(server_id.to_owned()).or_default().clone();
         let _routing = routing.lock().await;
         let sites = sites::of(self, server_id).await?;
@@ -143,6 +158,8 @@ impl Engine {
         let caddy = caddy.with_plain(domains::plain(self.cx.db.read()).await?);
         let caddy = caddy.with_grpc(sites::speaks_grpc(self, server_id).await?);
         let caddy = caddy.with_copies(compose::shared_names(self, server_id).await?);
+        let front = fronts::of(&self.cx, server_id).await?;
+        let caddy = caddy.with_front(front.map(|front| front.key));
         // Trying again what Caddy refused would end busy connections each time, for nothing.
         let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
         let mut all = certificates::of(self, &sites).await?;

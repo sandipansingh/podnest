@@ -26,7 +26,7 @@ use podnest_actions::{
             needs_proof, plain_http, proof_name, proof_value, save, star_accounts, star_of,
             star_states, used_anyway,
         },
-        outside_sites,
+        fronts, outside_sites,
         services::Found,
     },
     run,
@@ -177,10 +177,13 @@ pub async fn look(engine: &Arc<Engine>, service_id: Option<&str>) -> Result<()> 
     }
     let several_teams = needs_proof(db).await?;
     let mut failed = None;
+    let fronts = fronts::all(db).await?;
     for (server_id, rows) in by_server {
         // Not every server can do this yet.
         let hosts = rows.iter().map(|(row, _)| &*row.host);
-        let Ok(server) = Server::find(engine, &server_id, hosts, several_teams).await else {
+        // The names have to lead to where the visitors come in.
+        let door = fronts.get(&server_id).unwrap_or(&server_id);
+        let Ok(server) = Server::find(engine, door, hosts, several_teams).await else {
             continue;
         };
         let work: Vec<_> = rows

@@ -13,7 +13,10 @@ use bollard::{
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
-use podnest_actions::areas::spread::NAME;
+use podnest_actions::areas::{
+    fronts,
+    spread::{Key, NAME},
+};
 use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
 use tokio::{
@@ -23,12 +26,16 @@ use tokio::{
 };
 
 use super::{
-    Certificate, Cloudflare, Site, Tls,
+    Certificate, Cloudflare, Site, SiteTarget, Tls,
     config::{self, Places, WEB, config},
     handover::{Second, prefer_the_newest, valid_for},
     proxies, targets,
 };
-use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
+use crate::{
+    network::network_name,
+    site_rules::asks_for_address,
+    spread::{Shares, front::UNKNOWN},
+};
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
 #[derive(Clone, Debug)]
@@ -52,6 +59,7 @@ pub struct Caddy {
     plain: HashSet<String>,
     grpc: HashMap<String, u16>,
     copies: HashSet<String>,
+    front: Option<Key>,
     http3: bool,
 }
 
@@ -90,6 +98,7 @@ impl Caddy {
             plain: HashSet::new(),
             grpc: HashMap::new(),
             copies: HashSet::new(),
+            front: None,
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
@@ -158,6 +167,12 @@ impl Caddy {
         Self { copies, ..self }
     }
 
+    /// For a server whose visitors come through another one. `key` is what the two know each other by.
+    #[must_use]
+    pub fn with_front(self, key: Option<Key>) -> Self {
+        Self { front: key, ..self }
+    }
+
     /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
     /// through, so it is off unless `PODNEST_HTTP3` is `on`.
     #[must_use]
@@ -184,8 +199,13 @@ impl Caddy {
         mut certificates: Vec<Certificate>,
     ) -> Result<Vec<String>> {
         let docker = self.docker()?;
-        let ask = sites.iter().any(|site| asks_for_address(&site.rules));
-        let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let ask = sites.iter().any(|site| {
+            asks_for_address(&site.rules) || matches!(site.to, SiteTarget::Elsewhere(_))
+        });
+        let mut unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        if ask && self.front.is_some() {
+            unknown.push(UNKNOWN.to_owned());
+        }
         let proxies = if self.proxies.is_empty() {
             Vec::new()
         } else {
@@ -203,13 +223,16 @@ impl Caddy {
                 plain: &self.plain,
                 grpc: &self.grpc,
                 copies: &self.copies,
+                front: self.front.as_ref(),
                 http3: self.http3,
             };
             config(sites, tls, &places)
         };
         // Servers with copies know each other by this name, so nobody else may bring one for it.
-        let mut left_out: Vec<String> =
-            certificates.extract_if(.., |own| own.facts.covers(NAME)).map(|own| own.id).collect();
+        let mut left_out: Vec<String> = certificates
+            .extract_if(.., |own| own.facts.covers(NAME) || own.facts.covers(fronts::NAME))
+            .map(|own| own.id)
+            .collect();
         let mut config = new(&certificates)?;
         let targets = config::targets(sites);
         let sleepers = targets::Sleepers::of(sites);

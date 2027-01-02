@@ -5,6 +5,7 @@
 //! itself. A deploy goes live when all servers that answer run the new version. One that is away
 //! gets it when it is back, and until then Caddy sends nobody there.
 
+pub(crate) mod front;
 mod share;
 
 use std::{
@@ -34,7 +35,7 @@ use podnest_db::{
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) use share::{CLOSED, SHARED};
+pub(crate) use share::{CLOSED, SHARED, add_certificate};
 pub use share::{Shared, Shares, Way, WayIn, address_of};
 
 use crate::{

@@ -81,6 +81,26 @@ A website on another server needs [a domain of its own](/docs/domains/own-domain
 server the website runs on. The address below your apps domain works only on Podnest's own server.
 If you led that one name to the other server with a DNS record of its own, add it under **Domains**.
 
+## Several servers behind one public address
+
+At home or in an office, often only one server can be reached from the internet. Open the settings
+of a server that cannot, and under **Visitors** choose the one that receives its visitors. This is
+off at first.
+
+- Point the domains of its apps to the server that receives the visitors. That one gets their
+  certificates, and passes each visitor on over HTTPS.
+- It must reach port 443 of the other server, at the address you gave when you added it.
+- Passwords, blocked addresses and other rules of a website still work, on the server where it runs.
+- Podnest's own server cannot be behind another one, and neither can a server that already receives
+  visitors for others.
+- A visitor whose address the first server cannot tell, such as one with IPv6, appears as `0.0.0.0`.
+- The server that receives the visitors can see what they send, so choose one that you trust.
+- An older version of Podnest does not know this choice. After going back to one, the websites are
+  away until their domains lead to their own server.
+
+Changing this can take the websites away for some minutes, until the new certificates are there. It
+was tested with two whole servers played on one machine, not yet with two rented ones.
+
 ## Rent a server
 
 With a connected cloud account, choose **Add server**, then **Order one at a cloud host**. An order is never sent twice. If it is
