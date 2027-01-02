@@ -97,6 +97,9 @@ Cloudflare Tunnel or Cloudflare's proxy, Cloudflare decides what happens without
 The app learns from the header `X-Forwarded-Proto` how the visitor came. Some frameworks lead to HTTPS by themselves.
 Switch that off in the app.
 
+Versions before 0.1.5-preview.14 do not know this choice. After going back to one, `http://` leads to `https://`
+again.
+
 ## The main address of a one-click service
 
 Many one-click services put their own address in links, mails and sign-ins. After you add a domain,
