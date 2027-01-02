@@ -574,6 +574,9 @@ fn among_copies(mut proxy: Value) -> Value {
         "try_duration": "3s",
         "try_interval": "100ms"
     });
+    // One that does not listen has nothing to do, so it would be chosen again and again. It is left
+    // out for less time than visitors wait above, so that nobody is turned away if all were gone.
+    proxy["health_checks"] = json!({ "passive": { "fail_duration": "1s", "max_fails": 1 } });
     proxy["transport"]["protocol"] = json!("http");
     // Nobody refuses a connection to the address of a container that is gone.
     proxy["transport"]["dial_timeout"] = json!("1s");

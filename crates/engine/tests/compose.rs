@@ -856,7 +856,7 @@ fn copies_that_keep_connections_open_share_their_visitors() {
         assert_eq!(shares(1).await.len(), 3);
 
         // Fewer and more of them, while visitors come.
-        for copies in [2, 1, 3] {
+        for copies in [2, 4] {
             shop.change(|change| change.compose = Some(file(copies))).await;
             let done = Cell::new(false);
             let visits = async {
@@ -874,8 +874,47 @@ fn copies_that_keep_connections_open_share_their_visitors() {
             assert!(seen.iter().all(|status| *status == 200), "{copies}: {seen:?}");
             sleep(Duration::from_secs(1)).await;
             let got = shares(1).await;
-            assert!(got.len() == usize::from(copies) && got[0] >= 12, "{copies}: {got:?}");
+            assert!(got.len() == usize::from(copies) && got[0] >= 9, "{copies}: {got:?}");
         }
+        // Between one and several, Caddy gets new settings. `routes.rs` is about the visitors then.
+        for copies in [1, 3] {
+            shop.change(|change| change.compose = Some(file(copies))).await;
+            shop.works().await;
+            sleep(Duration::from_secs(1)).await;
+            assert_eq!(shares(1).await.len(), usize::from(copies));
+        }
+    });
+}
+
+/// It has nothing to do, so it looks like the best one for the next visitor.
+#[test]
+fn a_copy_that_does_not_listen_costs_no_visitor() {
+    run(async {
+        let world = World::new().await;
+        let serve = "mkdir -p /www/cgi-bin; cd /www/cgi-bin; \
+                     printf '#!/bin/sh\\nsleep 0.3; echo; hostname\\n' > who; chmod +x who; \
+                     httpd -h /www; exec sleep 1000";
+        let file = format!(
+            "services:\n  web:\n    image: busybox:1.37\n    init: true\n    expose: [80]\n    \
+             command: ['sh', '-c', {serve:?}]\n    deploy: {{ replicas: 3 }}\n"
+        );
+        let shop = Shop::new(&world, "shop", Stack::new(file)).await;
+        shop.works().await;
+        assert_eq!(shop.visit("/cgi-bin/who").await.0, 200);
+        // Its container still runs, like while a program starts.
+        shop.sh("web-copy-2", "killall httpd");
+        let visitors = (0..12).map(async |_| {
+            let mut seen = Vec::new();
+            for _ in 0..10 {
+                seen.push(shop.visit("/cgi-bin/who").await);
+            }
+            seen
+        });
+        let seen = futures_util::future::join_all(visitors).await.concat();
+        let lost: Vec<_> = seen.iter().filter(|(status, _)| *status != 200).collect();
+        assert!(lost.is_empty(), "{} of {}: {lost:?}", lost.len(), seen.len());
+        let who: std::collections::BTreeSet<_> = seen.into_iter().map(|(_, who)| who).collect();
+        assert_eq!(who.len(), 2);
     });
 }
 
