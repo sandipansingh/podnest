@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **2 January 2027, 10:55 IST (05:25 UTC)**, at `main` 05694946.
+Last refreshed: **2 January 2027, 18:15 IST (12:45 UTC)**, at `main` COMMIT.
 It is refreshed after each bigger batch. If this copy is old, look for an open pull request titled
 `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -50,6 +50,14 @@ Encrypt certificates, directly, behind Cloudflare and through a Cloudflare Tunne
 certificate for all apps from Cloudflare DNS. A push to a real GitHub repository was live there 8 seconds
 later. **Everything else that talks to an outside service is experimental:** it was tested against
 stand-ins, not with real accounts.
+
+## New in preview 15
+
+- **Leftover networks:** those of deleted projects that nobody knows any more are removed every hour (#806). What is
+  in the bin keeps its network. The system check warns before the address ranges run out.
+- **Faster restore** of files that were made smaller (#810): 69 seconds instead of 93 for 4 GB of text. Not measured
+  at 20 GB.
+- **The system check names containers that no project knows** (#812), such as after going back. It removes nothing.
 
 ## New in preview 14
 
@@ -104,8 +112,8 @@ stand-ins, not with real accounts.
 One thread of the helper account merges, in batches: nobody else touches `main`. Each batch runs the full
 check of GitHub first. The open pull requests are not listed here:
 
-- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 10:55 IST on 2 January 219 were in `main`,
-  1 had an open pull request (#752), and D118 (one API key for several teams) had none. The counts are in
+- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 17:11 IST on 2 January 219 were in `main`,
+  1 had an open pull request (#809, which holds #752), and D118 (one API key for several teams) had none. The counts are in
   issue 520, renewed about every three hours.
 - **12 new features of our own (job 40):** the five small ones are in preview 12. The seven large ones come after the beta.
 - **The first pack is done.** Merged are Safari and Firefox (#555), the script for a real second server
@@ -178,7 +186,9 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.14**, made from 05694946 on 2 January.
+- The newest public preview is **0.1.5-preview.15**, made from COMMIT on 2 January.
+- **0.1.5-preview.14** was made from 05694946 and is public since 2 January, 12:08 IST. On a real server it lost no
+  visit in 80 changes and 3 deploys. A visitor who comes over IPv6 from the internet is still untested.
 - **0.1.5-preview.13** was made from 847d445a and is public since 2 January, 09:10 IST.
 - **0.1.5-preview.12** was made from 916aa8ae and is public since 2 January, 06:33 IST.
 - **0.1.5-preview.11** was made from 6f2b0da3 and is public since 2 January, 03:55 IST.
