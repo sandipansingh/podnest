@@ -3,12 +3,13 @@
 mod bin;
 mod export;
 mod history;
+mod limit;
 
 use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::first_broken_record;
+use podnest_actions::{areas::audit::SetHistoryLimit, first_broken_record};
 use podnest_db::{
     entities::audit_events,
     sea_orm::{EntityTrait, PaginatorTrait},
@@ -23,6 +24,7 @@ use self::{
     bin::{__path_bin, __path_restore, bin, restore},
     export::{__path_export, export},
     history::{AuditEvent, Search, describe, install_log},
+    limit::{__path_read_limit, __path_set_limit, read_limit, set_limit},
 };
 use crate::{
     Answer, ApiError, AppState, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
@@ -36,6 +38,8 @@ pub fn routes() -> Routes {
         .read(routes!(list))
         .read(routes!(export))
         .read(routes!(check))
+        .read(routes!(read_limit))
+        .change::<SetHistoryLimit>(routes!(set_limit))
         .read(opposite(routes!(undo)))
         .read(routes!(bin))
         .read(opposite(routes!(restore)))

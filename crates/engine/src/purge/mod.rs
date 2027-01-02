@@ -7,13 +7,13 @@
 //! Something whose row is there is never touched, whatever the job says. That is looked up right
 //! before each step, because the database may have been replaced by an older copy meanwhile.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Context;
 use podnest_actions::{
     Action,
     areas::{
-        audit::{PurgeItem, Removed, empty_bin},
+        audit::{PurgeItem, Removed, delete_old, empty_bin, shorten},
         servers::{OFFLINE, WAITING},
     },
 };
@@ -24,6 +24,7 @@ use podnest_db::{
     queue::JobKind,
     sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, sea_query::Expr},
 };
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -53,6 +54,21 @@ inventory::submit! {
         run: |engine| Box::pin(async move {
             for (id, error) in empty_bin(&engine.cx).await?.failed {
                 tracing::warn!("{id} stays in the bin for now: {error}");
+            }
+            Ok(())
+        }),
+    }
+}
+
+inventory::submit! {
+    Every {
+        name: "history",
+        seconds: 60 * 60,
+        run: |engine| Box::pin(async move {
+            shorten(&engine.cx).await?;
+            while delete_old(&engine.cx).await? {
+                // Others want to save something too.
+                sleep(Duration::from_millis(50)).await;
             }
             Ok(())
         }),

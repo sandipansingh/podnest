@@ -6,6 +6,7 @@
 //! To change the structure, add a new step at the end. Never edit one that has been released.
 
 mod m0001_base;
+mod m0025_audit_start;
 
 use podnest_core::{Error, Result};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -75,6 +76,7 @@ pub const MAIN: &[Step] = &[
         name: "m0024_backup_plain_bytes",
         sql: |_| include_str!("m0024_backup_plain_bytes.sql").to_owned(),
     },
+    Step { name: "m0025_audit_start", sql: m0025_audit_start::sql },
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.

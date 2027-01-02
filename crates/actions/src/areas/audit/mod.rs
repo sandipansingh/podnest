@@ -4,6 +4,8 @@
 //! restore them. In the same step every server gets a job with what may be left in its Docker
 //! ([`Removed`]), because no row says so any more afterwards.
 
+mod limit;
+
 use std::collections::HashSet;
 
 use async_trait::async_trait;
@@ -25,6 +27,10 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+pub use self::limit::{
+    CHOICES, Keep, SetHistoryLimit, ShortenHistory, TIME_TO_UNDO_MS, delete_old, keep, keep_target,
+    shorten,
+};
 use super::backups::service_removed;
 use crate::{Action, Actor, Change, Cx, Outcome, Risk, Target, Undo, register_action, run};
 
