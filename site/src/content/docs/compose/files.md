@@ -61,6 +61,10 @@ update without a downtime, other services in the project reach only the first co
 the service. If you only raise the number, the new copies get visitors as soon as they listen, also
 while they still warm up.
 
+Up to 0.1.5-preview.12 one copy could get nearly all visitors. **After the update to 0.1.5-preview.13** they
+reach all copies, without a new deploy. If your service keeps sign-ins in its own memory, visitors can be
+signed out again and again then. Keep the sign-ins in a shared database, or run one copy.
+
 ## Refused
 
 - `privileged`, `network_mode` (other than `bridge`; an [app](/docs/apps/host-network/) can have `host`), `pid`, `ipc`, `uts`, `userns_mode`, `cgroup`,
