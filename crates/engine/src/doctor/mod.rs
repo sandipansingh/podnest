@@ -69,6 +69,7 @@ pub async fn look(engine: &Engine) -> Result<Vec<Finding>> {
         networks::look(engine, &docker).await?,
         networks::look_databases(engine, &docker).await?,
         networks::look_room(engine).await?,
+        networks::look_unknown(engine, &docker).await?,
     ])
 }
 

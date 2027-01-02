@@ -15,8 +15,8 @@ use bollard::{
 use podnest_actions::LOCAL_SERVER;
 use podnest_core::{OrInternal, Result};
 use podnest_db::{
-    entities::{environments, services},
-    kinds::ServiceKind,
+    entities::{environments, jobs, services},
+    kinds::{JobKind, JobState, ServiceKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect},
 };
 
@@ -30,6 +30,9 @@ use crate::{
 
 const NAME: &str = "networks";
 const DATABASES: &str = "databases";
+const UNKNOWN: &str = "unknown_containers";
+/// So many are named at once.
+const MOST_NAMES: usize = 10;
 const ROOM: &str = "network_room";
 /// A person is told when fewer environments than this fit. There is room for about 500.
 const FEW: usize = 50;
@@ -130,6 +133,62 @@ pub async fn look_databases(engine: &Engine, docker: &Docker) -> Result<Finding>
     Ok(bad(DATABASES, message, &by_hand, false))
 }
 
+/// Containers of Podnest whose app or database is not known here, such as those made before somebody
+/// went back to an older copy of the database. They stay, because they belong to it again as soon as
+/// the newer copy is back.
+pub async fn look_unknown(engine: &Engine, docker: &Docker) -> Result<Finding> {
+    let container = engine.caddy(LOCAL_SERVER).await?.container().to_owned();
+    let caddy = inspect(docker, &container).await?;
+    let networks = caddy.and_then(|caddy| caddy.network_settings?.networks).unwrap_or_default();
+    // Others may belong to another install in the same Docker.
+    let mut ours = containers(docker, SERVICE, true).await?;
+    ours.retain(|one| one.networks.iter().any(|name| networks.contains_key(name)));
+    let ids: HashSet<String> = ours.iter().map(|one| one.service.clone()).collect();
+    let db = engine.cx.db.read();
+    let known: HashSet<String> = services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
+        .filter(services::Column::Id.is_in(ids))
+        .into_tuple::<String>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect();
+    let mut names: Vec<String> =
+        ours.into_iter().filter(|one| !known.contains(&one.service)).map(|one| one.name).collect();
+    if !names.is_empty() {
+        // What just left the bin for good is removed in a moment.
+        let job = jobs::Entity::find()
+            .filter(jobs::Column::Kind.eq(JobKind::Purge))
+            .filter(jobs::Column::ServerId.eq(LOCAL_SERVER))
+            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+        if job.one(db).await?.is_some() {
+            names.clear();
+        }
+    }
+    names.sort();
+    Ok(unknown(&names))
+}
+
+fn unknown(names: &[String]) -> Finding {
+    if names.is_empty() {
+        return good(UNKNOWN, "Every container of an app belongs to a project.");
+    }
+    let message = format!("Containers of Podnest that no project knows: {}.", names.len());
+    let some = &names[..names.len().min(MOST_NAMES)];
+    let rest = match names.len() - some.len() {
+        0 => String::new(),
+        _ => " The others are shown after that.".to_owned(),
+    };
+    let by_hand = format!(
+        "If you went back to an older copy of Podnest's database, they belong to what was made \
+         since. The command that \"podnest-admin back\" printed brings that back. If nobody needs \
+         them, run \"docker rm -f {}\" on the server. Their volumes stay.{rest}",
+        some.join(" ")
+    );
+    bad(UNKNOWN, message, &by_hand, false)
+}
+
 /// Whether new environments still get an address range.
 pub async fn look_room(engine: &Engine) -> Result<Finding> {
     let taken: Vec<String> = environments::Entity::find()
@@ -168,8 +227,13 @@ impl Running {
 
 /// The containers with this label that run.
 async fn running(docker: &Docker, label: &str) -> Result<Vec<Running>> {
+    containers(docker, label, false).await
+}
+
+/// With `all` also those that are stopped.
+async fn containers(docker: &Docker, label: &str, all: bool) -> Result<Vec<Running>> {
     let filters = HashMap::from([("label", vec![label])]);
-    let options = ListContainersOptionsBuilder::default().filters(&filters).build();
+    let options = ListContainersOptionsBuilder::default().all(all).filters(&filters).build();
     let found = docker.list_containers(Some(options)).await.internal()?;
     let found = found.into_iter().filter_map(|container| {
         let networks = container.network_settings.and_then(|settings| settings.networks);
@@ -214,6 +278,15 @@ async fn find(engine: &Engine, docker: &Docker) -> Result<Broken> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_of_unknown_containers_is_cut() {
+        assert!(unknown(&[]).ok);
+        let names: Vec<String> = (0..12).map(|number| format!("dep_{number}")).collect();
+        let fix = |names| unknown(names).fix.unwrap();
+        assert!(fix(&names).contains("dep_9\"") && fix(&names).contains("The others"));
+        assert!(!fix(&names[..10]).contains("The others"));
+    }
 
     #[test]
     fn a_person_hears_before_the_ranges_run_out() {
