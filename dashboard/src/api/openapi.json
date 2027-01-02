@@ -5136,6 +5136,10 @@
             "description": "Only this part of the domain leads to the app. `/` means all of it",
             "type": "string"
           },
+          "plain_http": {
+            "description": "Whether the app also answers without HTTPS. While it asks for a sign-in or a password, visitors\nare led to HTTPS all the same",
+            "type": "boolean"
+          },
           "port": {
             "description": "Empty means the port of the app",
             "format": "int64",
@@ -5198,6 +5202,7 @@
           "path",
           "headers",
           "access_rules",
+          "plain_http",
           "status",
           "is_off",
           "parts",
@@ -5776,6 +5781,13 @@
           "path": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "plain_http": {
+            "description": "`true` lets the app also answer without HTTPS, for devices that cannot do it",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -13239,6 +13251,10 @@
                   "description": "Only this part of the domain leads to the app. `/` means all of it",
                   "type": "string"
                 },
+                "plain_http": {
+                  "description": "Whether the app also answers without HTTPS. While it asks for a sign-in or a password, visitors\nare led to HTTPS all the same",
+                  "type": "boolean"
+                },
                 "port": {
                   "description": "Empty means the port of the app",
                   "format": "int64",
@@ -13301,6 +13317,7 @@
                 "path",
                 "headers",
                 "access_rules",
+                "plain_http",
                 "status",
                 "is_off",
                 "parts",

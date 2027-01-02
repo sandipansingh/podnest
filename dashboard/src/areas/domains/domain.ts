@@ -73,7 +73,7 @@ export function problemOf({ host, problem }: Domain): string | undefined {
 
 /** Where visitors end up, when it is not simply the whole app. */
 export function detailsOf(domain: Domain): string[] {
-  const { redirect_to, path, service, port, headers, parts } = domain
+  const { redirect_to, path, service, port, headers, parts, plain_http } = domain
   const extra = Object.keys(headers ?? {}).length
   return [
     redirect_to && `Leads visitors to ${redirect_to}`,
@@ -83,6 +83,7 @@ export function detailsOf(domain: Domain): string[] {
       parts.length > 0 &&
       `Other apps at ${parts.map((part) => part.path).join(', ')}`,
     extra > 0 && `${extra} ${extra === 1 ? 'header' : 'headers'}`,
+    plain_http && 'Also without HTTPS',
   ].filter((part) => typeof part === 'string')
 }
 
@@ -168,6 +169,7 @@ export type Wanted = {
   port?: string
   redirect_to: string
   headers: Headers
+  plain_http: boolean
 }
 
 /** One line of the list of other apps, as it is typed. */
@@ -206,6 +208,7 @@ export function changesOf(now: Domain, wanted: Wanted): EditDomain {
   }
   if (redirect !== (now.redirect_to ?? null)) changes.redirect_to = redirect
   if (writeHeaders(wanted.headers) !== writeHeaders(now.headers)) changes.headers = wanted.headers
+  if (wanted.plain_http !== now.plain_http) changes.plain_http = wanted.plain_http
   return changes
 }
 

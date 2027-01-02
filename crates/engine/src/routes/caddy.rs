@@ -47,6 +47,7 @@ pub struct Caddy {
     proxies: Vec<String>,
     /// The apps that run on several servers.
     shares: Shares,
+    plain: HashSet<String>,
     grpc: HashMap<String, u16>,
     copies: HashSet<String>,
     http3: bool,
@@ -83,6 +84,7 @@ impl Caddy {
             cloudflare: None,
             proxies: Vec::new(),
             shares: Shares::default(),
+            plain: HashSet::new(),
             grpc: HashMap::new(),
             copies: HashSet::new(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
@@ -138,6 +140,11 @@ impl Caddy {
         Self { shares, ..self }
     }
 
+    /// The names that also answer without HTTPS, because a person wants it.
+    pub fn with_plain(self, plain: HashSet<String>) -> Self {
+        Self { plain, ..self }
+    }
+
     /// The containers of apps that speak HTTP/2 without TLS, as gRPC servers do, and at which port.
     pub fn with_grpc(self, grpc: HashMap<String, u16>) -> Self {
         Self { grpc, ..self }
@@ -190,6 +197,7 @@ impl Caddy {
                 proxies: &proxies,
                 certificates,
                 shares: &self.shares,
+                plain: &self.plain,
                 grpc: &self.grpc,
                 copies: &self.copies,
                 http3: self.http3,

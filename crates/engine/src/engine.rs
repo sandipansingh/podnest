@@ -140,6 +140,7 @@ impl Engine {
         let proxies = if server_id == LOCAL_SERVER { self.config.proxies.clone() } else { vec![] };
         let caddy = caddy.with_proxies(proxies);
         let caddy = caddy.with_shares(spread::of(self, server_id).await?);
+        let caddy = caddy.with_plain(domains::plain(self.cx.db.read()).await?);
         let caddy = caddy.with_grpc(sites::speaks_grpc(self, server_id).await?);
         let caddy = caddy.with_copies(compose::shared_names(self, server_id).await?);
         // Trying again what Caddy refused would end busy connections each time, for nothing.
