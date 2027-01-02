@@ -290,11 +290,13 @@ fn for_all(routes: Vec<Value>) -> Value {
 /// Goes on to the other routes, but closes the connection after the answer. An upgraded one, such as
 /// a WebSocket, has its own `Connection` header, and Caddy keeps it open through a change.
 fn close_if_asked() -> Value {
+    let not = json!([{ "header": { "Upgrade": ["*"] } }]);
     json!({
-        "match": [{
-            "file": { "root": "/", "try_files": [CLOSING] },
-            "not": [{ "header": { "Upgrade": ["*"] } }]
-        }],
+        "match": [
+            { "file": { "root": "/", "try_files": [CLOSING] }, "not": not },
+            // This config is the old one now, see `handover.rs`.
+            { "vars": { "{http.shutting_down}": ["true"] }, "not": not }
+        ],
         "handle": [{
             "handler": "headers",
             "response": { "deferred": true, "set": { "Connection": ["close"] } }
