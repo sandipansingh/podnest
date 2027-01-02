@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:51:38.852Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T07:53:01.337Z",
+  "seconds": 19,
+  "memory_mb": {
+    "ollama-chat-tone": 4
+  }
 }

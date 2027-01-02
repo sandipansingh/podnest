@@ -37,6 +37,7 @@ services:
       MONGO_KEYFILE_CONTENT: ${MONGO_KEYFILE_CONTENT}
       MONGO_HABITICA_USER: ${MONGO_HABITICA_USER}
       MONGO_HABITICA_PASSWORD: ${MONGO_HABITICA_PASSWORD}
+      GLIBC_TUNABLES: glibc.pthread.rseq=1
     healthcheck:
       test: |
         mongosh --port 27017 --quiet -u "${MONGO_ADMIN_USER}" -p "${MONGO_ADMIN_PASSWORD}" --authenticationDatabase admin --eval "

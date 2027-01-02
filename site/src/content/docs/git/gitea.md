@@ -17,13 +17,13 @@ Open **Connections**, choose **New connection**, pick **Gitea** or **Forgejo**, 
 
 ## Add the webhook
 
-The dashboard does not show the webhook address yet. Its form is:
+The dashboard shows the webhook address when you save the connection. Later you find it under
+**Connections**, **Change**.
 
-```
-https://<your dashboard>/api/v1/hooks/git/<connection id>
-```
+Below the address, choose **Create the webhook for me** and a repository. Podnest then adds the
+webhook there, and makes a secret if the connection has none yet. Repeat it for each repository.
+The owner of the token must be an administrator of the repository.
 
-To find the connection id, sign in to the dashboard and open
-`https://<your dashboard>/api/v1/connections` in the same browser.
+### Add it by hand
 
 Add a webhook that sends JSON for push and pull request events, with the same text as **Secret**.

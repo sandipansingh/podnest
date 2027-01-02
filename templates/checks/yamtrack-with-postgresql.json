@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.26.3",
-  "checked_at": "2026-12-31T09:02:20.723Z",
-  "seconds": 61
+  "checked_at": "2027-01-01T07:58:21.923Z",
+  "seconds": 50,
+  "memory_mb": {
+    "postgres": 45,
+    "redis": 7,
+    "yamtrack": 355
+  }
 }

@@ -164,6 +164,11 @@ function Row({ item, done, ...props }: Props & { item: Volume; done: () => void 
         <p className="wrap-anywhere">{item.name}</p>
         <p className="font-mono wrap-anywhere text-muted">{item.mount_path}</p>
         {item.kind === 'file' && <p className="text-muted">Config file, the app only reads it</p>}
+        {item.owner && (
+          <p className="text-muted">
+            Files belong to <span className="font-mono">{item.owner}</span>
+          </p>
+        )}
         {item.server_path && (
           <p className="wrap-anywhere text-muted">
             Folder <span className="font-mono">{item.server_path}</span> of the server
@@ -238,13 +243,18 @@ function Form({ app, item, done, close }: FormProps) {
   })
   const error = item ? change.error : create.error
   const isFile = item?.kind === 'file'
+  const hasOwner = !item || item.kind === 'volume'
   return (
     <form
       className="flex max-w-lg flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
-        const body = { name: String(form.get('name')), mount_path: String(form.get('mount_path')) }
+        const body = {
+          name: String(form.get('name')),
+          mount_path: String(form.get('mount_path')),
+          owner: hasOwner ? String(form.get('owner')) : null,
+        }
         if (item) change.mutate({ params: { path: { id: app.id, item: item.id } }, body })
         else create.mutate({ params: { path: { id: app.id } }, body })
       }}
@@ -270,7 +280,17 @@ function Form({ app, item, done, close }: FormProps) {
         error={error}
         required
       />
-      <Problem error={error} fields={['name', 'mount_path']} />
+      {hasOwner && (
+        <Field
+          label="Owner of the files (optional)"
+          name="owner"
+          defaultValue={item?.owner ?? ''}
+          placeholder="1000:1000"
+          hint="The numbers of the user and the group. Fill it in if the app does not run as root and gets “permission denied” here."
+          error={error}
+        />
+      )}
+      <Problem error={error} fields={['name', 'mount_path', 'owner']} />
       {!item && (
         <p className="text-muted">
           What the running app saved in this folder until now is not kept. Save a copy first if you

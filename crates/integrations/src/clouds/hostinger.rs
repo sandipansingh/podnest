@@ -14,6 +14,7 @@ use url::Url;
 
 use super::{
     Choice, CloudOptions, CloudProvider, CloudServer, CloudSize, CloudState, NewServer, Offer,
+    can_set_up,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -296,8 +297,7 @@ impl CloudProvider for Hostinger {
             .filter(|template| {
                 let name = &template.name;
                 // Not the ones that bring a control panel or an app along.
-                (name.starts_with("Ubuntu ") || name.starts_with("Debian "))
-                    && !name.contains(" with ")
+                can_set_up(name) && !name.contains(" with ")
             })
             .map(|template| Choice { id: template.id.to_string(), name: template.name })
             .collect();
@@ -536,13 +536,19 @@ mod tests {
         let templates = json!([
             { "id": 1130, "name": "Ubuntu 24.04 LTS" },
             { "id": 1131, "name": "Ubuntu 24.04 with Docker" },
+            { "id": 1132, "name": "Debian 13" },
+            { "id": 1133, "name": "Debian 11" },
+            { "id": 1134, "name": "Ubuntu 20.04 LTS" },
             { "id": 1000, "name": "AlmaLinux 9" },
         ]);
         on(&server, "GET", "/api/vps/v1/templates", 200, templates).await;
 
         let options = cloud(&server).options().await.unwrap();
         assert_eq!(options.locations, [choice("19", "Frankfurt, DE")]);
-        assert_eq!(options.images, [choice("1130", "Ubuntu 24.04 LTS")]);
+        assert_eq!(
+            options.images,
+            [choice("1130", "Ubuntu 24.04 LTS"), choice("1132", "Debian 13")]
+        );
         assert_eq!(
             options.sizes,
             [CloudSize {

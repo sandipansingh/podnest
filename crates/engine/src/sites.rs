@@ -9,9 +9,12 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         app_sleep,
-        deploys::{Addresses, stopped_apps},
+        base_domains::Bases,
+        dashboard_addresses,
+        deploys::{Addresses, is_https, stopped_apps},
+        domains::parts_of,
         gate, request_logs,
-        services::Reach,
+        services::{Found, Reach},
         site_rules::{self, Rules},
         system::dashboard_names,
     },
@@ -21,10 +24,12 @@ use podnest_db::{
     entities::{deploys, domains, environments, projects, services},
     kinds::ServiceKind,
     sea_orm::{ColumnTrait, EntityTrait, ExprTrait, QueryFilter},
+    values::Json,
 };
+use serde_json::json;
 
 use crate::{
-    Engine, compose, deploy,
+    Engine, compose, deploy, outside_sites,
     routes::{Site, SiteTarget, Sleep, StaticPage},
     server_moves, spread,
 };
@@ -48,6 +53,12 @@ pub(crate) async fn own(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
+    if server_id == LOCAL_SERVER {
+        // First, so that an app wins if it has the same name.
+        for site in outside_sites::sites(engine).await? {
+            add(site);
+        }
+    }
     let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
     live.retain(|(service, deploy)| Reach::lets_visitors_in(service, deploy));
     let stopped = stopped_apps(engine.cx.db.read()).await?;
@@ -55,6 +66,16 @@ pub(crate) async fn own(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         if stopped.contains(&service.id) { stopped_page() } else { app(service, deploy, port) }
     };
     let guards = Guards::read(engine).await?;
+    // Before the domains of people, which win over these.
+    let bases = Bases::load(engine.cx.db.read()).await?;
+    for (service, deploy) in &live {
+        if let Some(host) = bases.address(service) {
+            add(guards.free_site(&service.id, host, app(service, deploy, None)));
+        }
+    }
+    for site in compose::addresses(engine, server_id, &guards, |service| bases.of(service)).await? {
+        add(site);
+    }
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let of_apps = domains::Entity::find()
         .filter(domains::Column::ServiceId.is_in(ids))
@@ -65,6 +86,10 @@ pub(crate) async fn own(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     let by_id: HashMap<&str, _> = live.iter().map(|(s, d)| (&*s.id, (s, d))).collect();
     for domain in of_apps {
         let Some((service, deploy)) = by_id.get(&*domain.service_id) else { continue };
+        if domain.is_off {
+            add(switched_off(domain));
+            continue;
+        }
         let to = match domain.redirect_to {
             Some(to) => SiteTarget::Redirect(to),
             None => app(service, deploy, domain.port),
@@ -77,12 +102,20 @@ pub(crate) async fn own(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         add(site);
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
-    // dashboard's pass the check of an own domain too.
+    // dashboard's pass the check of an own domain too. Not on another server: there, the address is
+    // only a name that somebody led to it by hand, and may have added as a domain with settings.
+    // The one that wins has no parts either.
+    let mut free = Vec::new();
+    let mut ours = HashSet::new();
+    let mut add = |site: Site| {
+        ours.insert(site.host.clone());
+        sites.insert(site.host.clone(), site)
+    };
     if let Some(domain) = &engine.config.apps_domain {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
             let to = app(service, deploy, None);
-            add(guards.free_site(&service.id, host, to));
+            free.push(guards.free_site(&service.id, host, to));
         }
     }
     let addresses =
@@ -93,6 +126,8 @@ pub(crate) async fn own(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             host: format!("*.{domain}"),
             path: None,
             to: SiteTarget::Deploys,
+            below: Vec::new(),
+            part: None,
             headers,
             gate: None,
             log: None,
@@ -100,23 +135,115 @@ pub(crate) async fn own(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             rules: Rules::default(),
         });
     }
-    for site in compose::addresses(engine, server_id, &guards).await? {
-        add(site);
+    let apps_domain = engine.config.apps_domain.as_deref();
+    free.extend(compose::addresses(engine, server_id, &guards, |_| apps_domain).await?);
+    for site in free {
+        if server_id == LOCAL_SERVER || !sites.contains_key(&site.host) {
+            ours.insert(site.host.clone());
+            sites.insert(site.host.clone(), site);
+        }
     }
+    let mut parts = parts(engine, server_id, &live, &stopped, &guards).await?;
+    parts.retain(|part| !ours.contains(&part.host));
     // Whatever the database says. Browsers may still send their sign-ins to these.
     for host in dashboard_names(engine.cx.db.read()).await? {
         sites.remove(&host);
+        parts.retain(|part| part.host != host);
     }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
-        let (headers, rules) = Default::default();
+        let headers = BTreeMap::new();
+        let rules = dashboard_addresses::rules(engine.cx.db.read()).await?;
         let (gate, log, sleep) = (None, None, None);
         let to = SiteTarget::Dashboard;
-        let dashboard = Site { host, path: None, to, headers, gate, log, sleep, rules };
+        let dashboard = Site {
+            host,
+            path: None,
+            to,
+            below: Vec::new(),
+            part: None,
+            headers,
+            gate,
+            log,
+            sleep,
+            rules,
+        };
+        parts.retain(|part| part.host != dashboard.host);
         sites.insert(dashboard.host.clone(), dashboard);
     }
-    Ok(sites.into_values().collect())
+    Ok(sites.into_values().chain(parts).collect())
+}
+
+/// The other apps at paths of domains. Each has the rules of its own service, like at any address.
+async fn parts(
+    engine: &Engine,
+    server_id: &str,
+    live: &[(services::Model, deploys::Model)],
+    stopped: &HashSet<String>,
+    guards: &Guards,
+) -> Result<Vec<Site>> {
+    let db = engine.cx.db.read();
+    let shared = domains::Entity::find()
+        .filter(domains::Column::Status.eq("active"))
+        .filter(domains::Column::IsOff.eq(false))
+        .filter(domains::Column::RedirectTo.is_null())
+        .filter(domains::Column::Parts.ne(Json(json!([]))))
+        .all(db)
+        .await?;
+    let mut sites = Vec::new();
+    for domain in shared {
+        let Ok(owner) = Found::find_active(db, &domain.service_id).await else { continue };
+        if owner.service.server_id != server_id {
+            continue;
+        }
+        for part in parts_of(&domain) {
+            let app = live.iter().find(|(service, _)| service.id == part.service_id);
+            let mut to = None;
+            if let Some((service, deploy)) = app {
+                // It may have gone to another team, or to the bin, since then.
+                let found = Found::find_active(db, &service.id).await.ok();
+                let team = owner.place.project.team_id.as_str();
+                let ours = found.is_some_and(|found| found.place.project.team_id == team);
+                // Its sign-in would lead back to the app that has the rest of the domain.
+                if ours && !guards.gates.contains(&service.id) {
+                    to = Some(if stopped.contains(&service.id) {
+                        stopped_page()
+                    } else {
+                        self::app(service, deploy, part.port.map(i64::from))
+                    });
+                }
+            }
+            let (host, path) = (domain.host.clone(), Some(part.path));
+            let site = match to {
+                Some(to) => guards.site(&part.service_id, host, to, BTreeMap::new()),
+                // Never the other app: it would get what was meant for this one.
+                None => Site { host, ..not_here() },
+            };
+            sites.push(Site { path, part: Some(part.strip), ..site });
+        }
+    }
+    Ok(sites)
+}
+
+fn not_here() -> Site {
+    Site {
+        host: String::new(),
+        path: None,
+        to: SiteTarget::Page(StaticPage {
+            status: 503,
+            title: "This part of the site is not available".into(),
+            message: "Its app does not run here, or it has a login gate.".into(),
+            refresh_seconds: None,
+        }),
+        below: Vec::new(),
+        part: None,
+        headers: BTreeMap::new(),
+        gate: None,
+        log: None,
+        sleep: None,
+        rules: Rules::default(),
+    }
 }
 
 /// What stands in front of every address of a service: its login gate and its rules. An address
@@ -172,7 +299,18 @@ impl Guards {
         // One that sleeps when this is switched off still has to wake up.
         let sleep = (now || self.may_sleep.contains(service_id))
             .then(|| Sleep { service_id: service_id.to_owned(), now });
-        Site { host, path: None, to, headers, gate, log, sleep, rules }
+        Site {
+            host,
+            path: None,
+            to,
+            below: Vec::new(),
+            part: None,
+            headers,
+            gate,
+            log,
+            sleep,
+            rules,
+        }
     }
 }
 
@@ -189,6 +327,15 @@ pub async fn live(
     Ok(live)
 }
 
+/// The containers of the apps that speak gRPC, with the port where they do. Another port of the app
+/// may be a normal website. What a version was made with counts, because an older one may still speak
+/// HTTP/1.
+pub(crate) async fn speaks_grpc(engine: &Engine, server_id: &str) -> Result<HashMap<String, u16>> {
+    let live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    let grpc = live.into_iter().filter(|(_, deploy)| deploy.settings.0["grpc"] == true);
+    Ok(grpc.map(|(_, deploy)| (deploy.id.clone(), deploy::port(&deploy))).collect())
+}
+
 fn stopped_page() -> SiteTarget {
     SiteTarget::Page(StaticPage {
         status: 503,
@@ -196,6 +343,28 @@ fn stopped_page() -> SiteTarget {
         message: "Its owner can start it again.".into(),
         refresh_seconds: None,
     })
+}
+
+/// What a domain shows that a person switched off. Nothing of its app counts here: nobody has to sign
+/// in for this page, and it wakes nothing.
+pub(crate) fn switched_off(domain: domains::Model) -> Site {
+    Site {
+        host: domain.host,
+        path: Some(domain.path).filter(|path| path != "/"),
+        to: SiteTarget::Page(StaticPage {
+            status: 503,
+            title: "This address is switched off".into(),
+            message: "Its owner can switch it on again.".into(),
+            refresh_seconds: None,
+        }),
+        below: Vec::new(),
+        part: None,
+        headers: BTreeMap::new(),
+        gate: None,
+        log: None,
+        sleep: None,
+        rules: Rules::default(),
+    }
 }
 
 /// The same for other kinds of services.
@@ -264,9 +433,13 @@ pub(crate) async fn live_of(
 }
 
 fn app(service: &services::Model, deploy: &deploys::Model, port: Option<i64>) -> SiteTarget {
+    let usual = deploy::port(deploy);
+    let port = port.and_then(|port| port.try_into().ok()).unwrap_or(usual);
     SiteTarget::App {
         environment_id: service.environment_id.clone(),
         container: deploy.id.clone(),
-        port: port.and_then(|port| port.try_into().ok()).unwrap_or_else(|| deploy::port(deploy)),
+        port,
+        // The setting is about the app's own port.
+        https: port == usual && is_https(deploy),
     }
 }

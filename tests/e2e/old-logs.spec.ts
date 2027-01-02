@@ -1,12 +1,8 @@
 import type { Page } from '@playwright/test'
-import { expect, setUp, test, type Podnest } from './podnest.ts'
+import { expect, noErrors, type Podnest, setUp, test } from './podnest.ts'
 
 test.beforeEach(({ page }) => {
-  page.on('console', (message) => {
-    const expected = /Failed to load resource/.test(message.text())
-    expect.soft(message.type() === 'error' && !expected, message.text()).toBe(false)
-  })
-  page.on('pageerror', (error) => expect.soft(error, String(error)).toBeUndefined())
+  noErrors(page)
 })
 
 async function openOlder(page: Page, podnest: Podnest) {

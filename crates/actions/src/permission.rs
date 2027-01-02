@@ -120,7 +120,7 @@ pub struct Access {
     /// The person, for `me.…` permissions, which are about their own account.
     person: Option<String>,
     roles: Vec<Grant>,
-    /// A key narrows down what its owner may do.
+    /// A key narrows down what its owner may do. One of the team is its own only role.
     key: Option<Grant>,
 }
 
@@ -146,13 +146,19 @@ impl Access {
                 else {
                     return Ok(access);
                 };
-                access.key = Some(Grant {
+                let grant = Grant {
                     team_id: key.team_id,
                     project_id: key.project_id,
                     environment_id: None,
                     permissions: list(&key.permissions),
-                });
-                key.user_id
+                };
+                access.key = Some(grant.clone());
+                let Some(user_id) = key.user_id else {
+                    // A key of the team depends on no person.
+                    access.roles.push(grant);
+                    return Ok(Self { active: true, ..access });
+                };
+                user_id
             }
         };
         let user = users::Entity::find_by_id(&user_id).one(db).await?;

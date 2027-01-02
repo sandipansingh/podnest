@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.2.3",
-  "checked_at": "2026-12-31T09:34:10.689Z",
-  "seconds": 112
+  "checked_at": "2027-01-01T11:42:17.000Z",
+  "seconds": 116,
+  "memory_mb": {
+    "frameleaf": 1997,
+    "frameleaf-database": 691,
+    "frameleaf-machine-learning": 358
+  }
 }

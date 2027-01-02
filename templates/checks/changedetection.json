@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.70.3",
-  "checked_at": "2026-12-30T23:13:35.376Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T08:04:22.184Z",
+  "seconds": 48,
+  "memory_mb": {
+    "browser-sockpuppet-chrome": 29,
+    "changedetection": 96
+  }
 }

@@ -52,6 +52,45 @@ test('a server is added over SSH, checked, changed, removed and brought back', a
   await expect(page.getByRole('link', { name: /Berlin/ })).toBeVisible()
 })
 
+test('a server is reached through another one', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.getByRole('link', { name: 'Servers' }).click()
+  await page.getByRole('link', { name: 'Add server' }).click()
+  const window = page.getByRole('dialog', { name: 'Add server' })
+  await expect(window.getByLabel('Address', { exact: true })).toBeVisible()
+  // There is nothing to choose yet.
+  await expect(window.getByLabel('Connect through')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await addServer(page, 'Door')
+
+  await page.goto(new URL('/servers', page.url()).href)
+  await page.getByRole('link', { name: 'Add server' }).click()
+  await window.getByLabel('Name', { exact: true }).fill('Inside')
+  await window.getByLabel('Address', { exact: true }).fill('10.0.0.2')
+  await window.getByLabel('Connect through').selectOption({ label: 'Door' })
+  await window.getByRole('button', { name: 'Continue' }).click()
+  await window.getByRole('link', { name: 'Open the server' }).click()
+  await expect(page.getByText('root@10.0.0.2')).toBeVisible()
+
+  await openTab(page, 'Settings')
+  const through = page.getByLabel('Connect through')
+  await expect(through.locator('option:checked')).toHaveText('Door')
+  await through.selectOption({ label: 'Nothing, directly' })
+  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(through.locator('option:checked')).toHaveText('Door')
+
+  await page.goto(new URL('/servers', page.url()).href)
+  await page.getByRole('link', { name: /Door/ }).click()
+  await openTab(page, 'Settings')
+  await expect(page.getByLabel('SSH port')).toBeVisible()
+  await expect(page.getByLabel('Connect through')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Remove server' }).click()
+  const question = page.getByRole('dialog', { name: 'Remove the server Door?' })
+  await question.getByRole('button', { name: 'Remove server' }).click()
+  await expect(question.getByText(/Podnest reaches Inside through this server/)).toBeVisible()
+})
+
 test('wrong values of a new server are shown at their field', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.getByRole('link', { name: 'Servers' }).click()
@@ -168,6 +207,32 @@ test('the visitors of a server can come through another one', async ({ page, pod
   await expect(visitors.getByText('They come to this server itself')).toBeVisible()
 })
 
+test('the key of Podnest is changed after a clear question', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await addServer(page)
+  // `engine` has not connected, which does not run here.
+  await page.route('**/api/v1/servers/srv_*', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const answer = await route.fetch()
+    const json = { ...(await answer.json()), fingerprint: 'SHA256:old', status: 'online' }
+    await route.fulfill({ response: answer, json })
+  })
+  const sent: object[] = []
+  await page.route('**/api/v1/servers/srv_*/change-key', (route) => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({ json: { id: 'srv_1', audit_event_id: 'evt_1' } })
+  })
+  await page.reload()
+  await openTab(page, 'Settings')
+  await page.getByLabel('Take the old key off the server').check()
+  await page.getByRole('button', { name: 'Change key' }).click()
+  const question = page.getByRole('dialog', { name: 'Change the key for Berlin?' })
+  await expect(question.getByText('takes the old key off the server')).toBeVisible()
+  await question.getByRole('button', { name: 'Change key' }).click()
+  await expect(question).toBeHidden()
+  expect(sent).toEqual([{ private_key: null, remove_old: true }])
+})
+
 test('someone who may only look sees no buttons that change something', async ({
   page,
   podnest,
@@ -210,6 +275,8 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
     cpu_total_milli: 4000,
     memory_total_bytes: 8 * GB,
     disk_total_bytes: 80 * GB,
+    swap_bytes: 1.2 * GB,
+    swap_total_bytes: 2 * GB,
   }
   const items = [
     { ...sample, ...all, at: now, cpu_milli: 400 },
@@ -234,6 +301,7 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
   await expect(live.getByText('10%')).toBeVisible()
   await expect(live.getByText('0.4 of 4 cores')).toBeVisible()
   await expect(live.getByText('of 8 GB')).toBeVisible()
+  await expect(live.getByText('Swap: 1.2 GB of 2 GB')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Disk' }).getByText('25%')).toBeVisible()
 
   // The chart can be read with the arrow keys too.
@@ -253,4 +321,55 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
   for (const item of items) item.disk_bytes = 70 * GB
   await page.reload()
   await expect(page.getByRole('cell', { name: /70 GB ?, almost full/ })).toBeVisible()
+})
+
+test('what runs on a server shows what it uses, the heaviest first', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const headers = { Origin: podnest.url }
+  const get = async (path: string) => (await page.request.get(api + path)).json()
+  const post = async (path: string, data: unknown) =>
+    (await page.request.post(api + path, { data, headers })).json()
+  const team_id = (await get('/me')).teams[0].id
+  const berlin = await post('/servers', {
+    team_id,
+    name: 'Berlin',
+    host: '203.0.113.7',
+  })
+  const project = await post('/projects', { team_id, name: 'Shop' })
+  const environment_id = (await get(`/environments?project_id=${project.id}`)).items[0].id
+  const ids: string[] = []
+  for (const name of ['Quiet', 'Light', 'Heavy']) {
+    const source = { kind: 'image', repo: 'nginx' }
+    ids.push((await post('/services', { environment_id, kind: 'app', name, source })).id)
+  }
+  const [, light, heavy] = ids
+  // Only `engine` measures and starts copies, and it does not run here.
+  await page.route('**/api/v1/services?*', async (route) => {
+    const answer = await route.fetch()
+    const json = await answer.json()
+    for (const one of json.items) {
+      if (one.id === heavy) one.copies_on = [berlin.id]
+      else one.server_id = berlin.id
+    }
+    await route.fulfill({ response: answer, json })
+  })
+  await page.route('**/api/v1/servers/*/heaviest', (route) => {
+    const usage = (service_id?: string, memory = 0, cpu_milli = 0) => ({
+      service_id,
+      at: Date.now(),
+      cpu_milli,
+      memory_bytes: memory * 1024 ** 2,
+    })
+    return route.fulfill({
+      json: { items: [usage(heavy, 612, 350), usage(light, 48, 10)] },
+    })
+  })
+  await page.goto(`${podnest.url}/servers/${berlin.id}`)
+  const rows = page.getByRole('region', { name: 'Runs here' }).getByRole('listitem')
+  await expect(rows).toHaveText([
+    /Heavy.*Copy.*612 MB.*0.35 cores/,
+    /Light.*48 MB/,
+    /Quiet.*Not measured/,
+  ])
 })

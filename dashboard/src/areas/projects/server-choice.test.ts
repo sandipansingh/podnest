@@ -25,3 +25,8 @@ test('a server that cannot take anything now is there, but cannot be chosen', ()
     { id: 'srv_b', label: 'srv_b (not checked)', own: false, off: true },
   ])
 })
+
+test('a server that only builds is not offered', () => {
+  const all = [{ ...own, roles: ['build'] }, server('srv_a'), server('srv_b', { roles: ['build'] })]
+  expect(choicesFor(all, 'team_1').map(({ id }) => id)).toEqual(['srv_a'])
+})

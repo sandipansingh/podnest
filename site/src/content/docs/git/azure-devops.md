@@ -17,14 +17,8 @@ Open **Connections**, choose **New connection**, pick **Azure DevOps** and fill 
 
 ## Add the webhook
 
-The dashboard does not show the webhook address yet. Its form is:
-
-```
-https://<your dashboard>/api/v1/hooks/git/<connection id>
-```
-
-To find the connection id, sign in to the dashboard and open
-`https://<your dashboard>/api/v1/connections` in the same browser.
+The dashboard shows the webhook address when you save the connection. Later you find it under
+**Connections**, **Change**.
 
 Add service hooks of the type **Web Hooks** for code pushed and pull requests. Use `podnest` as the
 basic authentication username and your hook password as the password. Send all resource details.

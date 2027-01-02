@@ -71,28 +71,30 @@ pub(super) fn check(redirects: &[Redirect], hosts: &[String]) -> Result<Vec<Redi
         }
         all.push(new);
     }
-    for first in &all {
+    if let Some(first) = circle(&all, hosts) {
+        return Err(wrong(format!("\"{}\" leads visitors round in a circle.", first.from)));
+    }
+    Ok(all)
+}
+
+/// The first redirect whose visitors come round again. `hosts` are the names of this site.
+pub(super) fn circle<'a>(all: &'a [Redirect], hosts: &[String]) -> Option<&'a Redirect> {
+    all.iter().find(|first| {
         let mut path = first.from.replace('*', "x");
         for step in 0.. {
             if path.len() > 1 {
                 path.truncate(path.trim_end_matches('/').len().max(1));
             }
-            let next = all.iter().find_map(|redirect| redirect.follow(&path, hosts));
-            match next {
+            match all.iter().find_map(|redirect| redirect.follow(&path, hosts)) {
                 // They left this site.
                 Some(next) if next.is_empty() => break,
                 Some(next) if step < MOST_IN_A_ROW => path = next,
-                Some(_) => {
-                    return Err(wrong(format!(
-                        "\"{}\" leads visitors round in a circle.",
-                        first.from
-                    )));
-                }
+                Some(_) => return true,
                 None => break,
             }
         }
-    }
-    Ok(all)
+        false
+    })
 }
 
 fn wrong(message: String) -> Error {

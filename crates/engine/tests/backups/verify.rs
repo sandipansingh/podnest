@@ -29,7 +29,7 @@ impl Shop {
     }
 
     /// A team chat that wants to hear about backups.
-    async fn add_chat(&self) {
+    pub(super) async fn add_chat(&self) {
         let cx = &self.engine.cx;
         let id = new_id("ntt");
         let settings = serde_json::to_vec(&json!({ "url": "https://chat.example.com/" })).unwrap();
@@ -56,7 +56,7 @@ impl Shop {
     }
 
     /// What the team was told, as text.
-    async fn alerts(&self) -> Vec<String> {
+    pub(super) async fn alerts(&self) -> Vec<String> {
         let jobs = self.jobs(JobKind::Check).await;
         jobs.into_iter().map(|job| job.payload.0["notice"].to_string()).collect()
     }

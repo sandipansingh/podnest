@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:01:01.953Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T07:23:11.703Z",
+  "seconds": 65,
+  "memory_mb": {
+    "archivebox": 327
+  }
 }

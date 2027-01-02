@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.70.3-sqlite",
-  "checked_at": "2026-12-31T07:48:29.118Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T07:52:41.833Z",
+  "seconds": 30,
+  "memory_mb": {
+    "nitropage": 140
+  }
 }

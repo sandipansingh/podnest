@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T00:09:03.855Z",
-  "seconds": 54
+  "checked_at": "2027-01-01T08:23:18.163Z",
+  "seconds": 41,
+  "memory_mb": {
+    "app": 48,
+    "wopi_server": 449
+  }
 }

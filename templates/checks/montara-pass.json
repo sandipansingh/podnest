@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "v2.17.0",
-  "checked_at": "2026-12-31T07:39:55.050Z",
-  "seconds": 65
+  "checked_at": "2027-01-01T08:31:02.743Z",
+  "seconds": 75,
+  "memory_mb": {
+    "api": 74,
+    "postgres": 42,
+    "redis": 5,
+    "web": 6
+  }
 }

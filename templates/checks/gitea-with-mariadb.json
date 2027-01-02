@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "28.4.0",
-  "checked_at": "2026-12-31T07:14:21.327Z",
-  "seconds": 35
+  "checked_at": "2027-01-01T06:51:39.161Z",
+  "seconds": 39,
+  "memory_mb": {
+    "gitea": 82,
+    "mariadb": 93
+  }
 }

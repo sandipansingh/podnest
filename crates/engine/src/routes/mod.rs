@@ -2,12 +2,13 @@
 
 mod caddy;
 mod config;
+mod proxies;
 mod targets;
 
 use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
-pub(crate) use config::{HERE, literal, not_in_a_cdn, static_page};
+pub(crate) use config::{HERE, PLAIN, literal, name_of, not_in_a_cdn, static_page};
 use podnest_actions::areas::site_rules::{Rules, certificates::Facts};
 use podnest_core::Secret;
 pub(crate) use targets::ASLEEP;
@@ -24,6 +25,11 @@ pub struct Site {
     /// Only this part of the site, such as `/blog` with everything below it. The rest is empty.
     pub path: Option<String>,
     pub to: SiteTarget,
+    /// Only for an app: the paths that other containers in its network answer.
+    pub below: Vec<Below>,
+    /// Set if this is another app at `path` of a host that has a site of its own. Then it says
+    /// whether the app does not see the path.
+    pub part: Option<bool>,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,
     /// The service whose login gate is in front of this address, whatever the target is. `web`
@@ -36,6 +42,18 @@ pub struct Site {
     /// The rules of its service: who gets in, and own pages. Like the gate, every address of a
     /// service needs them. Their headers are already in `headers`.
     pub rules: Rules,
+}
+
+/// A part of a site that another container answers.
+#[derive(Clone, Debug)]
+pub struct Below {
+    /// Such as `/api`, with everything below it.
+    pub path: String,
+    /// Whether the container does not see the path.
+    pub strip: bool,
+    pub container: String,
+    pub port: u16,
+    pub https: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -53,8 +71,18 @@ pub enum SiteTarget {
         environment_id: String,
         container: String,
         port: u16,
+        /// It speaks only HTTPS there.
+        https: bool,
     },
     Dashboard,
+    /// A program that Podnest does not run, on another machine. Only `outside_sites` makes one,
+    /// after it looked where the address leads.
+    Outside {
+        address: Ipv4Addr,
+        port: u16,
+        /// It speaks HTTPS. Its certificate is not checked.
+        https: bool,
+    },
     /// The single deploys, each at its own name below a `*`. `web` tells for each request which
     /// one it is, so that a new deploy changes nothing here.
     Deploys,

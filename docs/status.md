@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 18:21 IST (12:51 UTC)**, at `main` 7c2a6701.
+Last refreshed: **2 January 2027, 03:25 IST (21:55 UTC, 1 January)**, at `main` 6f2b0da3.
 It is refreshed after each bigger batch. If this copy is old, look for an open pull request titled
 `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -51,24 +51,41 @@ certificate for all apps from Cloudflare DNS. A push to a real GitHub repository
 later. **Everything else that talks to an outside service is experimental:** it was tested against
 stand-ins, not with real accounts.
 
+## New in preview 11
+
+`batch/core-62`, `core-64`, `core-68`, `core-70` and `core-72` brought about 290 pull requests in the night to
+2 January. GitHub's full check and the `long` tests ran on each. Little of it was tried on a real server:
+
+- **Changes running installs:** a build stops after one hour unless the server's settings say otherwise (#533, #596),
+  a Dockerfile's `ARG` gets env vars that are not secret (#537), every app gets the visitor's address in
+  `X-Real-IP`, and an app stays with the Git repository of its first deploy (both #780).
+- **Bugs of job 39:** all 92 are fixed in `main`.
+- **Deploys and Git:** a chosen commit from the dashboard, a title for deploys started by the API, links to the
+  commit, GitHub's "View deployment" button, build arguments for `NEXT_PUBLIC_...`, a status badge.
+- **Compose:** restart one service alone, a build server, env vars with the commit and address, own files, and a
+  list of the volumes.
+- **Scheduled jobs:** stop one, watch its output, run it as another user, and see all on one page.
+- **Servers:** Ubuntu 26.04 and Debian 13, moving many services at once, taking Podnest off a server, swap, which
+  app uses the memory, volumes on a network disk.
+- **Domains:** a domain for a program outside Podnest, and websites on one IP address of the server.
+- **People:** invites by email, help for a member who lost the phone, how long a sign-in lasts.
+- **Messages:** Matrix, a role in Discord, an own Telegram address, and where an app was deployed.
+- **Dashboard:** a canvas that moves and zooms, animations, and an app for the phone.
+
 ## In review
 
 One thread of the helper account merges, in batches: nobody else touches `main`. Each batch runs the full
-check of GitHub first. More than 100 pull requests are open, so they are not listed here:
+check of GitHub first. The open pull requests are not listed here:
 
-- **What people ask of Coolify and Dokploy (job 39):** 221 points, 92 of them bugs of ours. The lists are in
-  #524 and #525, and the counts are in issue 520, renewed about every three hours. In `main`: D1, D2, D3
-  and D9. All other bugs have a pull request or a thread.
-- **The jobs of the first pack**, each written but **not in `main` yet**:
-
-| Job | PR | What was tried |
-|---|---|---|
-| A script that tests a real second server | 568 | Its 12 steps passed on played servers in containers. On real servers: this evening |
-| Enough memory for one-click services | 600 | All 782 were start-tested with 1024 MB for each container. 8 needed more, and 37 came close to the limit |
-| Safari and Firefox | 555 | Draft, its last runs are still going |
-| A 20 GB volume, backed up and restored | 544 | 214,000 files came back right, also after `engine` was killed in the middle. Against a stand-in for S3 on the same machine |
-| Cleaning a full disk from 85% on | 534 | A real disk of 24 GB, filled to 84, 85, 90 and 95%. No volume, no data and no live version was deleted |
-| Command line, SDK and Terraform | 528 | Used like a new user, with only the public docs, on a throwaway machine |
+- **`batch/core-69`** goes in next, for preview 12, with the small new features of job 40.
+- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 02:25 IST on 2 January 208 were in `main`,
+  12 had an open pull request, and D118 (one API key for several teams) had none. The counts are in
+  issue 520, renewed about every three hours.
+- **12 new features of our own (job 40):** the owner decided that the five small ones may go in before the feature
+  stop (#717, #719, #727, #728, #729). The seven large ones come after the beta.
+- **The first pack is done.** Merged are Safari and Firefox (#555), the script for a real second server
+  (#568), memory for one-click services (#600), a 20 GB volume (#544), cleaning a full disk (#534), and the
+  command line (#528).
 
 ## What is left
 
@@ -99,10 +116,11 @@ they were never tried with real accounts.
 
 ## Known gaps
 
-- **Three faults in the previews up to 0.1.5-preview.7** can cost data, and the docs warn about them: a
-  PostgreSQL with an image of your own can lose its data (D1), a MariaDB with a row over 8 MB cannot be
-  restored (D2), and a good backup of a PostgreSQL with a second user is called broken (D3). They are fixed in
-  `main` (#583, #560, #615). Take each warning off when its fix is in a public preview, not before.
+- **Three faults in the previews up to 0.1.5-preview.7** could cost data: a PostgreSQL with an image of your
+  own (D1), a MariaDB with a row over 8 MB (D2), and a good backup of a PostgreSQL with a second user that
+  was called broken (D3). They are fixed in 0.1.5-preview.8 (#583, #560, #615), and the docs ask people to
+  update first. A database that already has the fault of D1 goes on running, but needs a backup and a
+  restore into a new one.
 - **GitHub's full check leaves out 64 tests**, because they are marked `ignored`: moving services (14),
   safety settings of a server (13), one app on several servers (10), a full disk, low memory and others.
   **On 1 January all of them passed** on 45d66546, on a machine of our own and partly on GitHub, and no
@@ -117,7 +135,8 @@ they were never tried with real accounts.
 - Graphics cards were never tried with a real card.
 - Not tried on a real server: a restart, a second server, a separate build server, a tunnel without a public
   address, and the renewal of a certificate over DNS.
-  Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
+  Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13 passed as played servers in containers. The newest
+  two came with preview 11.
 - No backup ever went to a real storage account. Updates from previews 1, 2 and 4 straight to preview 6
   work in one step, with SQLite and with PostgreSQL, and so does going back. No visit to an app was lost
   in the update. Going back can cost an app that was deployed after the update about a second. Not tried
@@ -125,7 +144,7 @@ they were never tried with real accounts.
 - One-click services were start-tested outside Podnest, mostly on Intel, and without its limit of 1024 MB
   for each container. The 20 most used were now installed through Podnest on real Intel and ARM machines.
   With the fixes of 500 all 20 worked on ARM and 19 on Intel, where one download was refused. A start test
-  of all 782 with the limit ran on GitHub on 1 January: 8 services need more, which #600 gives them. In
+  of all 782 with the limit ran on GitHub on 1 January: 8 services need more, and have it since #600. In
   the first reading, 6 failed even with 6 GB, and 23 had no result, because the test stopped while it cleaned up.
 - Visitors over IPv6 are refused by an app with IP rules. Apps cannot reach addresses that have only IPv6.
 - Changing a site can still lose a rare request on a busy server.
@@ -134,10 +153,14 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.7**, made from 80f2d354 on 1 January for Intel and ARM. It
-  holds everything up to engine batch 38 and core batch 57. Its first release run failed on Intel, because
-  the test measured the memory during the start. Since #562 it waits for the end of the start. The limit is
-  still 150 MB.
+- The newest public preview is **0.1.5-preview.11**, made from 6f2b0da3 on 2 January.
+- **0.1.5-preview.10** was made from dda5f6b0 and is public since 2 January, 00:29 IST: preview 9 and #747, so a
+  backup of a database with the image `postgis/postgis` can be restored again.
+- **0.1.5-preview.9** was made from 7c1c9cae on 1 January: preview 8 and #712, so a restore uses only
+  PostgreSQL's own functions. It cannot restore a backup of a `postgis/postgis` database. The restore
+  stops and changes nothing.
+- **0.1.5-preview.8** was made from 84b73001 on 1 January. It holds everything up to core batch 61 and the
+  dashboard and website batch 38.
 - Preview 6 installed with one line on six fresh servers.
 - On a real server, preview 7 passed for backup plans by day, week and month, and for messages that name the
   project and link to the page.
@@ -163,19 +186,18 @@ they were never tried with real accounts.
 
 ## What to do next
 
-1. Publish preview 8 from 7c2a6701, which holds D1 to D3 and has a green full check. The main project does it.
-2. Then merge the other pull requests in batches, bugs first. D4 to D11 and C1 have to be fixed or clearly
+1. Merge the finished pull requests in batches, bugs first. D4 to D11 and C1 have to be fixed or clearly
    refused before the beta.
-3. Try a real restart, power cuts, a second server and the firewall on two rented servers. The main
+2. Try a real restart, power cuts, a second server and the firewall on two rented servers. The main
    project plans the first run with #568 for the evening of 1 January. Renting costs money, so each server
    needs the owner's yes.
-4. Decide on the evening of 3 January which features are switched off. That is one line in
+3. Decide on the evening of 3 January which features are switched off. That is one line in
    `crates/actions/src/features.rs`. All are on until then.
-5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
+4. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give.
    They were asked on 1 January.
-6. Keep the docs, the README and `site/src/data/features.json` in step with what lands.
-7. After the feature stop: run every ignored test, the 15 checks under "Done means" in the
+5. Keep the docs, the README and `site/src/data/features.json` in step with what lands.
+6. After the feature stop: run every ignored test, the 15 checks under "Done means" in the
    [design](design.md), switch off what fails, then ask the owner before the beta release.
 
 ## How lanes, reviews and merges work

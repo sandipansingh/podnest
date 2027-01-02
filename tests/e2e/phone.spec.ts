@@ -57,6 +57,9 @@ test('no field makes a phone zoom in, and people can still zoom', async ({ page,
 })
 
 test('the cabinet above the sign-in form is whole at its lower edge', async ({ page, podnest }) => {
+  // Firefox hangs when its size changes before there is a page.
+  await page.goto(`${podnest.url}/sign-in`)
+  await expect(page.locator('.cabinet')).toBeVisible()
   for (const width of [390, 820]) {
     await page.setViewportSize({ width, height: 844 })
     await page.goto(`${podnest.url}/sign-in`)
@@ -101,6 +104,7 @@ test('before signing in, the name, the title and the links stand in the middle',
 })
 
 test('on the narrowest phones, every word of the sign-in page fits in its place', async ({
+  browserName,
   page,
   podnest,
 }) => {
@@ -123,9 +127,32 @@ test('on the narrowest phones, every word of the sign-in page fits in its place'
       }),
     )
     expect(wrong, `at ${width} wide`).toEqual([])
+    // Playwright's WebKit has no passkeys, so there is only one button. Safari has them.
+    if (browserName === 'webkit') continue
     const button = page.getByRole('button', { name: 'Use company login' })
     const buttonWidth = await button.evaluate((element) => element.getBoundingClientRect().width)
     // Most phones show the two side by side. Only the narrow ones put them below each other.
     expect(buttonWidth < width / 2, `side by side at ${width} wide`).toBe(width === 390)
   }
+})
+
+test('the dashboard can be installed as an app', async ({ page, podnest }) => {
+  await page.goto(`${podnest.url}/sign-in`)
+  const browser = await page.context().newCDPSession(page)
+  const { url, errors, data } = await browser.send('Page.getAppManifest')
+  expect(new URL(url).pathname).toBe('/manifest.webmanifest')
+  expect(errors).toEqual([])
+  const manifest = JSON.parse(data!) as { icons: { src: string; sizes: string }[] }
+  for (const { src, sizes } of manifest.icons) {
+    const size = await page.evaluate(async (src) => {
+      const icon = new Image()
+      icon.src = src
+      await icon.decode()
+      return `${icon.naturalWidth}x${icon.naturalHeight}`
+    }, src)
+    expect(size, src).toBe(sizes)
+  }
+  // What Chrome itself misses before it offers "Install".
+  const { installabilityErrors } = await browser.send('Page.getInstallabilityErrors')
+  expect(installabilityErrors.map(({ errorId }) => errorId)).toEqual([])
 })

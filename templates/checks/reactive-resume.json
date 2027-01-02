@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v6",
-  "checked_at": "2026-12-31T08:18:26.585Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T08:06:08.002Z",
+  "seconds": 49,
+  "memory_mb": {
+    "postgres": 41,
+    "reactive-resume": 136
+  }
 }

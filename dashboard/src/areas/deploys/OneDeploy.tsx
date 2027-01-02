@@ -369,7 +369,8 @@ function Progress({ deploy }: { deploy: Deploy }) {
   if (!steps && !deploy.reason) return null
   const wait = waitOf(deploy)
   const trouble = troubleOf(deploy)
-  const reason = deploy.reason ? reasonOf(deploy.reason) : undefined
+  // That of one that waits is in `wait`.
+  const reason = deploy.reason && !wait ? reasonOf(deploy.reason) : undefined
   return (
     <div
       className={`contain-inline-size rounded-lg border motion-safe:transition-colors motion-safe:duration-300 ${grounds[isRunning(deploy) ? 'building' : trouble ? 'failed' : 'asleep']}`}

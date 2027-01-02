@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.27.3",
-  "checked_at": "2026-12-31T07:14:23.836Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T06:52:26.149Z",
+  "seconds": 36,
+  "memory_mb": {
+    "gitea": 85,
+    "postgres": 25
+  }
 }

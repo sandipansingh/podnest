@@ -10,6 +10,7 @@ import { Table, Tools } from '../../ui/Table'
 import { useProjects, useRefresh } from '../projects/data'
 import { useTeams } from './data'
 import { FormWindow, Named, TeamTile } from './parts'
+import { WithoutTeam } from './WithoutTeam'
 
 export default function Teams() {
   const teams = useTeams()
@@ -76,6 +77,7 @@ export default function Teams() {
           </>
         )}
       </Load>
+      <WithoutTeam />
     </Screen>
   )
 }

@@ -290,8 +290,11 @@ impl World {
                 environment_id: ENVIRONMENT.into(),
                 container: container.into(),
                 port: 8080,
+                https: false,
             },
             path: None,
+            below: Vec::new(),
+            part: None,
             headers: BTreeMap::new(),
             gate: None,
             rules,
@@ -802,6 +805,8 @@ async fn a_server_behind_another_one_knows_its_visitors() {
         host: HOST.into(),
         to,
         path: None,
+        below: Vec::new(),
+        part: None,
         headers: BTreeMap::new(),
         gate: None,
         rules,
@@ -810,7 +815,7 @@ async fn a_server_behind_another_one_knows_its_visitors() {
     };
     let there = |rules| {
         let (environment_id, container) = (ENVIRONMENT.into(), DEPLOY.into());
-        [site(SiteTarget::App { environment_id, container, port: 8080 }, rules)]
+        [site(SiteTarget::App { environment_id, container, port: 8080, https: false }, rules)]
     };
     let behind = caddy(1).with_front(Some(front.key.clone()));
     behind.apply(&there(Rules::default()), &Tls::Internal).await.unwrap();

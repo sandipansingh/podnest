@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.57.0",
-  "checked_at": "2026-12-30T22:35:11.982Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T06:57:41.039Z",
+  "seconds": 29,
+  "memory_mb": {
+    "meilisearch": 13
+  }
 }

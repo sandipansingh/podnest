@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-30T23:36:24.450Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T07:30:54.078Z",
+  "seconds": 27,
+  "memory_mb": {
+    "kuno": 149
+  }
 }

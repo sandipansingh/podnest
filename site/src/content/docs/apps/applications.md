@@ -47,6 +47,10 @@ out, and the window says why. [Quiet times](/docs/apps/deploy-times/) still coun
 
 On the app's page you can **Restart** or **Stop** an app without a new deploy, and **Start** it again.
 
+On the project page, **More** has **Stop all** and **Start all** for the environment you look at, such
+as one for tests over night. Databases go on. If you undo **Stop all**, only what it stopped starts
+again.
+
 A stopped app stays stopped when a new version arrives. A deploy still runs the command before going
 live, and starts the new version for some seconds to check it. Remember this if you stopped an app to
 keep its database still.

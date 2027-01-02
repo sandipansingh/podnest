@@ -6,6 +6,7 @@
 
 pub(crate) mod download;
 mod jobs;
+mod misplaced;
 mod place;
 mod port;
 pub mod tunnel;
@@ -433,6 +434,8 @@ impl Databases {
     fn container(rows: &Rows, open: &OpenDatabase) -> Result<(ContainerSpec, Image)> {
         let mut spec = open.engine.container(&open.spec)?;
         let image = Image::set(&mut spec, &rows.service.id, rows.settings.limits.image.clone());
+        // When the server restarts, Docker stops it, and gives it only 10 seconds unless it knows more.
+        spec.extras.stop_seconds = Some(GRACE.as_secs().try_into().internal()?);
         spec.labels.extend(BTreeMap::from([
             (SERVICE.to_owned(), rows.service.id.clone()),
             (MADE_FROM.to_owned(), rows.made_from()),

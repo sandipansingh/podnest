@@ -9,7 +9,11 @@ const TWO = '2'.repeat(40)
 const SOON = { timeout: 15_000 }
 
 /** An app or Compose project from a Git host, made through the real API. Ends on its previews. */
-async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose' = 'app') {
+async function openPreviews(
+  page: Page,
+  { url }: Podnest,
+  kind: 'app' | 'compose' | 'image' = 'app',
+) {
   const post = async (path: string, data: unknown) => {
     const answer = await page.request.post(`${url}/api/v1${path}`, {
       data,
@@ -53,7 +57,8 @@ async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose
     await expect(page.getByRole('heading', { name: 'Previews of pull requests' })).toBeVisible()
     return connection.id
   }
-  const app = await post('/services', { ...made, kind: 'app' })
+  const source = kind === 'image' ? { kind, repo: 'acme/shop:v1' } : made.source
+  const app = await post('/services', { ...made, source, kind: 'app' })
   const database = await post('/services', {
     environment_id: environments.items[0].id,
     kind: 'database',
@@ -71,22 +76,30 @@ async function openPreviews(page: Page, { url }: Podnest, kind: 'app' | 'compose
   return connection.id
 }
 
-type Pull = { number: number; commit: string; from?: string; title?: string }
+type Pull = {
+  number: number
+  commit: string
+  from?: string
+  title?: string
+  labels?: string[]
+  into?: string
+}
 
 /** The signed message of the Git host about a pull request. */
-async function pull(page: Page, { url }: Podnest, connection: string, one: Pull) {
+async function pull(page: Page, { url }: Podnest, connection: string, one: Pull, accepted = true) {
   const body = JSON.stringify({
-    action: 'synchronized',
+    action: one.labels ? 'label_updated' : 'synchronized',
     number: one.number,
     pull_request: {
       title: one.title ?? 'Make it blue',
       state: 'open',
+      labels: one.labels?.map((name) => ({ name })),
       head: {
         ref: 'blue',
         sha: one.commit,
         repo: { full_name: one.from ?? 'acme/shop' },
       },
-      base: { ref: 'main', sha: ONE, repo: { full_name: 'acme/shop' } },
+      base: { ref: one.into ?? 'main', sha: ONE, repo: { full_name: 'acme/shop' } },
     },
     repository: { full_name: 'acme/shop' },
   })
@@ -98,7 +111,7 @@ async function pull(page: Page, { url }: Podnest, connection: string, one: Pull)
       'x-gitea-signature': createHmac('sha256', SECRET).update(body).digest('hex'),
     },
   })
-  expect(await answer.json()).toEqual({ accepted: true })
+  expect(await answer.json()).toEqual({ accepted })
 }
 
 async function switchOn(page: Page) {
@@ -157,6 +170,39 @@ test('previews are switched on, shown, removed and switched off', async ({ page,
   await page.getByRole('dialog').getByRole('button', { name: 'Switch off' }).click()
   await expect(page.getByText('There are no open previews.')).toBeVisible()
   await expect(page.getByText('pull requests get no copy of this app.')).toBeVisible()
+})
+
+test('a pull request without a preview is named with the reason', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest)
+  await switchOn(page)
+  const touched = page.getByRole('checkbox', { name: 'Only for pull requests that change' })
+  await expect(touched).toHaveCount(0)
+  for (let number = 1; number <= 10; number++)
+    await pull(page, podnest, git, { number, commit: ONE })
+  await pull(page, podnest, git, { number: 11, commit: ONE, title: 'One too many' }, false)
+  const part = page.getByRole('region', { name: 'Without a preview' })
+  await expect(part).toContainText('#11 One too many', SOON)
+  await expect(part).toContainText('already has 10 previews')
+
+  // With folders to watch, a person can choose that the others get none.
+  const id = page.url().match(/apps\/([^/]+)/)![1]
+  const source = {
+    kind: 'git',
+    connection_id: git,
+    repo: 'acme/shop',
+    branch: 'main',
+    watch_paths: ['apps/web'],
+  }
+  const changed = await page.request.patch(`${podnest.url}/api/v1/services/${id}`, {
+    data: { source },
+    headers: { Origin: podnest.url },
+  })
+  expect(changed.ok(), await changed.text()).toBe(true)
+  await page.reload()
+  await touched.click()
+  await expect(page.getByText('Web gets previews only for pull requests')).toBeVisible()
+  await expect(touched).toBeChecked()
 })
 
 test('a person approves only the commit of a fork that they saw', async ({ page, podnest }) => {
@@ -318,4 +364,100 @@ test('a Compose project gets previews with volumes of their own', async ({ page,
   await page.goBack()
   await expect(row.getByRole('link', { name: 'https://web.example.com' })).toBeVisible(SOON)
   await expect(row.getByRole('link', { name: 'https://admin.example.com' })).toBeVisible()
+})
+
+test('previews get env vars of their own', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest)
+  await switchOn(page)
+  await expect(page.getByText('Previews get the env vars of the app as they are.')).toBeVisible()
+  const add = async (text: string, secret: boolean) => {
+    await page.getByRole('button', { name: 'Add for previews' }).click()
+    const form = page.getByRole('dialog', { name: 'Add env vars for previews' })
+    await form.getByRole('textbox', { name: 'Env vars' }).fill(text)
+    if (secret) await form.getByRole('checkbox', { name: 'Secret' }).check()
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toHaveCount(0)
+  }
+  await add('APP_URL=${PODNEST_URL}', false)
+  await add('KEY=hunter2', true)
+  const table = page.getByRole('table', { name: 'Env vars only for previews' })
+  await expect(table.getByRole('row', { name: /APP_URL/ })).toContainText('${PODNEST_URL}')
+  await expect(table.getByRole('row', { name: /KEY/ })).toContainText('Saved, hidden')
+
+  await pull(page, podnest, git, { number: 7, commit: ONE })
+  await page.getByRole('link', { name: '#7 Make it blue' }).click(SOON)
+  await page.getByRole('link', { name: 'Env vars' }).click()
+  const all = page.getByRole('table', { name: 'Env vars', exact: true })
+  await expect(all.getByRole('row', { name: /APP_URL/ })).toContainText('${PODNEST_URL}')
+  await expect(all.getByRole('row', { name: /KEY/ })).toContainText('Saved, hidden')
+  await page.goBack()
+  await page.goBack()
+
+  await table.getByRole('row', { name: /KEY/ }).hover()
+  await page.getByRole('button', { name: 'Delete KEY for previews' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete env var' }).click()
+  await expect(table.getByRole('row', { name: /KEY/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(table.getByRole('row', { name: /KEY/ })).toBeVisible()
+})
+
+test('a preview comes with a label, or when somebody asks', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest)
+  await page.getByRole('button', { name: 'Make a preview' }).click()
+  const form = page.getByRole('dialog', { name: 'Make a preview of a branch' })
+  await form.getByRole('textbox', { name: 'Branch' }).fill('main')
+  await form.getByRole('button', { name: 'Make it' }).click()
+  await expect(form).toContainText('This is the branch of the app itself.')
+  await form.getByRole('textbox', { name: 'Branch' }).fill('blue')
+  await form.getByRole('button', { name: 'Make it' }).click()
+  await expect(page.getByText('The preview of blue is on its way.')).toBeVisible()
+
+  await switchOn(page)
+  const label = page.getByRole('textbox', { name: 'Only with this label' })
+  await label.fill('preview')
+  await page.getByRole('button', { name: 'Save label' }).click()
+  await expect(page.getByText('only for pull requests with the label preview')).toBeVisible()
+  await pull(page, podnest, git, { number: 7, commit: ONE }, false)
+  await pull(page, podnest, git, { number: 7, commit: ONE, labels: ['preview'] })
+  await expect(page.getByRole('link', { name: '#7 Make it blue' })).toBeVisible(SOON)
+  await page.reload()
+  await expect(label).toHaveValue('preview')
+})
+
+test('a stacked pull request gets a preview after a tick', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest)
+  await switchOn(page)
+  const tick = page.getByRole('checkbox', { name: 'Also pull requests into other branches' })
+  await expect(tick).not.toBeChecked()
+  await pull(page, podnest, git, { number: 7, commit: ONE, into: 'search' }, false)
+  await tick.click()
+  await expect(page.getByText('for pull requests into any branch')).toBeVisible()
+  await expect(tick).toBeChecked()
+  await pull(page, podnest, git, { number: 7, commit: ONE, into: 'search' })
+  await expect(page.getByRole('link', { name: '#7 Make it blue' })).toBeVisible(SOON)
+})
+
+test('an image gets a preview by its tag and a number', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await openPreviews(page, podnest, 'image')
+  await expect(page.getByText('This app runs a finished image.')).toBeVisible()
+  await page.getByRole('button', { name: 'Make a preview' }).click()
+  const form = page.getByRole('dialog', { name: 'Make a preview of an image' })
+  await form.getByRole('textbox', { name: 'Tag of the image' }).fill('evil/shop')
+  await form.getByRole('spinbutton', { name: 'Number of the pull request' }).fill('12')
+  await form.getByRole('button', { name: 'Make it' }).click()
+  await expect(form).toContainText('This is not the tag of an image')
+  await form.getByRole('textbox', { name: 'Tag of the image' }).fill('pr-12')
+  await form.getByRole('button', { name: 'Make it' }).click()
+  await expect(page.getByText('The preview of pull request 12 is on its way.')).toBeVisible()
+  await expect(page.getByRole('link', { name: '#12 pr-12' })).toBeVisible(SOON)
+  await expect(page.getByText('if nobody asks again')).toBeVisible()
+  await page.getByRole('button', { name: 'Remove the preview of pull request 12' }).click()
+  const question = page.getByRole('dialog', { name: 'Remove the preview of pull request 12?' })
+  await expect(question).toContainText('the next call for it makes a new preview')
+  await question.getByRole('button', { name: 'Remove preview' }).click()
+  await expect(page.getByText('There are no open previews.')).toBeVisible(SOON)
 })

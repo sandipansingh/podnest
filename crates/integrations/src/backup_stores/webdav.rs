@@ -22,7 +22,7 @@ use url::Url;
 use super::{BackupStore, BoxRead, StoredFile, check_name};
 use crate::{
     Field, Label, Provider, Settings,
-    http::{Http, join},
+    http::{Http, join, trust},
     settings::Read,
 };
 
@@ -44,6 +44,13 @@ inventory::submit! {
                 "password",
                 "Password",
                 "If your account uses two-factor sign-in, make an app password for Podnest.",
+            )
+            .optional(),
+            Field::text(
+                trust::FIELD,
+                "Certificate",
+                "Only if the server uses a certificate of its own. Paste it here, or the one of the \
+                 authority that signed it. It starts with -----BEGIN CERTIFICATE-----.",
             )
             .optional(),
         ],
@@ -76,7 +83,7 @@ impl WebDav {
             let password = settings.optional("password").unwrap_or_else(|| Secret::from(""));
             (username.expose().trim().to_owned(), password)
         });
-        let http = Http::new("The WebDAV server", &settings)?;
+        let http = Http::trusting("The WebDAV server", &settings)?;
         Ok(Self { http, folder: as_folder(folder), login, patience: Duration::from_secs(600) })
     }
 

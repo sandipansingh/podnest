@@ -7,8 +7,8 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 
-use super::{Definition, Fill, Make, Values, Variable, own};
-use crate::areas::compose::{Checked, Stack, Web, address};
+use super::{Definition, Fill, Make, Values, Variable, WebPort, own};
+use crate::areas::compose::{Checked, Shares, Stack, Web, page_addresses};
 
 /// The newest version in the list. The list has only what was started and tested.
 ///
@@ -21,15 +21,31 @@ pub(super) async fn newest(tx: &WriteTx, team_id: &str, slug: &str) -> Result<De
     Definition::read(&row.ok_or_else(|| Error::not_found("template"))?.definition)
 }
 
-/// The pages of a template, each once.
-fn pages(template: &Definition) -> Vec<Web> {
+/// The page at the start of the address that this one has a path of.
+fn main_of<'a>(template: &'a Definition, web: &WebPort) -> Option<&'a WebPort> {
+    let other = |main: &&WebPort| (&main.service, main.port) != (&web.service, web.port);
+    let start = |main: &&WebPort| main.domain == web.domain && main.path == "/";
+    let has_path = web.path != "/" && !web.domain.is_empty();
+    template.web.iter().filter(|_| has_path).find(|main| start(main) && other(main))
+}
+
+/// The pages of a template, each once. Those with an address of their own come first, because the
+/// first one gets the short address.
+pub(super) fn pages(template: &Definition) -> Vec<Web> {
     let mut pages: Vec<Web> = Vec::new();
     for web in &template.web {
         if !pages.iter().any(|page| page.service == web.service && page.port == web.port) {
             let page = Web::new(&web.service, web.port);
-            pages.push(Web { path: web.path.clone(), ..page });
+            let main = main_of(template, web);
+            let shares = main.map(|main| Shares {
+                service: main.service.clone(),
+                port: main.port,
+                strip: web.strip,
+            });
+            pages.push(Web { path: web.path.clone(), shares, ..page });
         }
     }
+    pages.sort_by_key(|page| page.shares.is_some());
     pages
 }
 
@@ -58,8 +74,8 @@ pub(super) fn fill(template: &Definition, own: &Own) -> Result<Filled> {
                 "This service needs a web address, and Podnest has no domain for its apps yet.",
             )
         })?;
-        for (number, page) in pages.iter().enumerate() {
-            let address = address(own.slug, apps_domain, page, number).ok_or_else(|| {
+        for address in page_addresses(own.slug, apps_domain, &pages) {
+            let address = address.ok_or_else(|| {
                 let message = "Choose another name. This one gives a web address that cannot work.";
                 Error::invalid("name", message)
             })?;
@@ -68,7 +84,7 @@ pub(super) fn fill(template: &Definition, own: &Own) -> Result<Filled> {
     }
     let domain = |name: &str| {
         let web = template.web.iter().find(|web| web.domain == name);
-        let page = web.and_then(|web| {
+        let page = web.map(|web| main_of(template, web).unwrap_or(web)).and_then(|web| {
             pages.iter().position(|page| page.service == web.service && page.port == web.port)
         });
         addresses.get(page.unwrap_or(0)).cloned().unwrap_or_default()

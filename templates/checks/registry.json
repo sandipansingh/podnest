@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2",
-  "checked_at": "2026-12-31T08:20:01.002Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T08:34:10.792Z",
+  "seconds": 27,
+  "memory_mb": {
+    "registry": 12
+  }
 }

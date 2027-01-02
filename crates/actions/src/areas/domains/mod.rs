@@ -3,11 +3,14 @@
 //! The changes here only save what a person wants. `engine` looks whether a domain leads to its
 //! server, and only then sends visitors to the app.
 
+mod anyway;
 mod check;
 mod names;
+mod parts;
 mod proof;
 mod records;
 mod star;
+mod switch;
 mod wildcard;
 
 use std::collections::BTreeMap;
@@ -30,16 +33,21 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        gate::APPLY,
+        base_domains,
+        gate::{self, APPLY},
+        outside_sites,
         services::{Found, Reach},
-        site_rules::certificates,
+        site_rules::{self, certificates},
         system::dashboard_names,
     },
     register_action,
 };
 
+pub use anyway::{CheckAgain, UseAnyway, used_anyway};
 pub use check::{Check, checks, forget, save};
+pub(crate) use names::check_path;
 pub use names::{check_headers, read_host, read_name, star_covers, star_of};
+pub use parts::{ChangeParts, Part, is_podnests, parts_of};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use records::{
     CreateRecords, DnsAccount, MadeRecord, Records, RecordsLeft, RemoveRecords, all_records,
@@ -49,6 +57,7 @@ pub use star::{
     GetCertificate, STATE, StarAccount, StopCertificate, below_of_others, forget_star,
     star_accounts, star_states,
 };
+pub use switch::SwitchDomain;
 pub use wildcard::{WILDCARD, Wildcard, wildcard};
 
 /// It does not lead to its server yet, or nobody looked. Visitors get nothing.
@@ -66,11 +75,20 @@ pub struct CreateDomain {
     pub service_id: String,
     pub host: String,
     pub path: String,
+    /// The service in the Compose file that it leads to. Empty means what the settings say.
+    #[serde(default)]
+    pub service: Option<String>,
     pub port: Option<i64>,
     pub redirect_to: Option<String>,
     pub headers: BTreeMap<String, String>,
     certificate_id: Option<String>,
     access_rules: Value,
+    /// Only an undo of a deletion sets it.
+    #[serde(default)]
+    is_off: bool,
+    /// The same.
+    #[serde(default)]
+    parts: Vec<Part>,
 }
 
 impl CreateDomain {
@@ -80,11 +98,14 @@ impl CreateDomain {
             service_id: service_id.into(),
             host: host.into(),
             path: "/".to_owned(),
+            service: None,
             port: None,
             redirect_to: None,
             headers: BTreeMap::new(),
             certificate_id: None,
             access_rules: json!({}),
+            is_off: false,
+            parts: Vec::new(),
         }
     }
 
@@ -92,10 +113,12 @@ impl CreateDomain {
         Ok(Wanted {
             host: read_name("host", &self.host)?,
             path: self.path.clone(),
+            service: self.service.clone(),
             port: self.port,
             redirect_to: self.redirect_to.clone(),
             headers: self.headers.clone(),
             certificate_id: self.certificate_id.clone(),
+            plain_http: self.access_rules[PLAIN_HTTP] == true,
         })
     }
 
@@ -107,7 +130,9 @@ impl CreateDomain {
         {
             wanted.certificate_id = None;
         }
-        wanted.checked(tx, found).await
+        let wanted = wanted.checked(tx, found).await?;
+        site_rules::check_domain(tx, &self.service_id, &wanted.host).await?;
+        Ok(wanted)
     }
 }
 
@@ -126,6 +151,10 @@ impl Action for CreateDomain {
         Ok(place.target("domain", &self.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(parts::needs(tx, &self.id, &self.parts).await)
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         has_visitors(found.service.kind)?;
@@ -142,6 +171,10 @@ impl Action for CreateDomain {
                 return Err(error);
             }
         }
+        if outside_sites::has(&**tx, &wanted.host).await? {
+            let message = format!("{} is already in use on this install.", wanted.host);
+            return Err(Error::invalid("host", message));
+        }
         if below_of_others(&**tx, &wanted.host, &found.place.project.team_id).await? {
             return Err(star::in_the_way(&wanted.host));
         }
@@ -152,17 +185,21 @@ impl Action for CreateDomain {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         let wanted = self.checked(tx, &found).await?;
         let expects = wanted.describe();
+        let parts = parts::still_fine(tx, &self.parts, &wanted.path, &found).await;
         domains::Entity::insert(domains::ActiveModel {
             id: Set(self.id.clone()),
             service_id: Set(self.service_id.clone()),
             host: Set(wanted.host),
             path: Set(wanted.path),
+            service: Set(wanted.service),
             port: Set(wanted.port),
             redirect_to: Set(wanted.redirect_to),
             certificate_id: Set(wanted.certificate_id),
             headers: Set(Json(json!(wanted.headers))),
             access_rules: Set(Json(self.access_rules.clone())),
             status: Set(WAITING.to_owned()),
+            is_off: Set(self.is_off),
+            parts: Set(Json(json!(parts))),
         })
         .exec_without_returning(&**tx)
         .await?;
@@ -178,6 +215,9 @@ impl Action for CreateDomain {
 pub struct ChangeDomain {
     id: String,
     pub path: Option<String>,
+    /// The service in the Compose file. `Some(None)` goes back to what the settings say.
+    #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
+    pub service: Option<Option<String>>,
     /// `Some(None)` goes back to the port of the app.
     #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
     pub port: Option<Option<i64>>,
@@ -189,6 +229,10 @@ pub struct ChangeDomain {
     /// `Some(None)` goes back to a certificate that Podnest gets by itself.
     #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
     pub certificate_id: Option<Option<String>>,
+    /// Whether the app also answers without HTTPS, for devices that cannot do it. See
+    /// [`plain_http`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_http: Option<bool>,
 }
 
 impl ChangeDomain {
@@ -196,10 +240,12 @@ impl ChangeDomain {
         Self {
             id: id.into(),
             path: None,
+            service: None,
             port: None,
             redirect_to: None,
             headers: None,
             certificate_id: None,
+            plain_http: None,
         }
     }
 
@@ -208,15 +254,44 @@ impl ChangeDomain {
         Wanted {
             host: now.host,
             path: self.path.clone().unwrap_or(now.path),
+            service: self.service.clone().unwrap_or(now.service),
             port: self.port.unwrap_or(now.port),
             redirect_to: self.redirect_to.clone().unwrap_or(now.redirect_to),
             headers: self.headers.clone().unwrap_or(now.headers),
             certificate_id: self.certificate_id.clone().unwrap_or(now.certificate_id),
+            plain_http: self.plain_http.unwrap_or(now.plain_http),
         }
     }
 }
 
 register_action!(ChangeDomain);
+
+/// The name of the choice in `access_rules`.
+const PLAIN_HTTP: &str = "plain_http";
+
+/// Whether a person wants this domain to answer without HTTPS too. `engine` still leads visitors to
+/// HTTPS while the app has a login gate or a password.
+pub fn plain_http(row: &domains::Model) -> bool {
+    row.access_rules.0[PLAIN_HTTP] == true
+}
+
+/// Others on the way could read a password or the cookie of a sign-in.
+async fn may_be_plain(tx: &WriteTx, row: &domains::Model) -> Result<()> {
+    let parts = parts_of(row);
+    let parts = parts.iter().map(|part| (&part.service_id, format!("The app at {}", part.path)));
+    for (id, app) in std::iter::once((&row.service_id, "This app".to_owned())).chain(parts) {
+        if gate::is_on(&**tx, id).await? || site_rules::login_of(&**tx, id).await?.is_some() {
+            return Err(Error::invalid(
+                PLAIN_HTTP,
+                format!(
+                    "{app} asks for a sign-in or a password, which others could read without \
+                     HTTPS. Take that off first, or leave HTTPS on for everybody."
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[async_trait]
 impl Action for ChangeDomain {
@@ -233,13 +308,20 @@ impl Action for ChangeDomain {
         let row = find(tx, &self.id).await?;
         let found = Found::find_active(&**tx, &row.service_id).await?;
         let after = self.wanted(&row).checked(tx, &found).await?.describe();
-        let warnings = match &self.certificate_id {
+        let mut warnings = match &self.certificate_id {
             Some(Some(id)) => {
                 let team_id = &found.place.project.team_id;
                 certificates::also_used(&**tx, id, team_id, &row.host).await?
             }
             _ => Vec::new(),
         };
+        if self.plain_http == Some(true) {
+            may_be_plain(tx, &row).await?;
+            warnings.push(format!(
+                "Everyone on the way can read and change what is sent to http://{}, also passwords.",
+                row.host
+            ));
+        }
         Ok(Change { before: Wanted::of(&row).describe(), after, warnings })
     }
 
@@ -249,13 +331,20 @@ impl Action for ChangeDomain {
         let (before, wanted) = (Wanted::of(&row), self.wanted(&row).checked(tx, &found).await?);
         let mut args = before.describe();
         args["id"] = json!(self.id);
+        args[PLAIN_HTTP] = json!(before.plain_http);
+        args["service"] = json!(before.service);
         let expects = wanted.describe();
+        let rules = row.access_rules.0.clone();
         let mut row = row.into_active_model();
         row.path = Set(wanted.path);
+        row.service = Set(wanted.service);
         row.port = Set(wanted.port);
         row.redirect_to = Set(wanted.redirect_to);
         row.headers = Set(Json(json!(wanted.headers)));
         row.certificate_id = Set(wanted.certificate_id);
+        let mut rules = rules;
+        rules[PLAIN_HTTP] = json!(wanted.plain_http);
+        row.access_rules = Set(Json(rules));
         row.update(&**tx).await?;
         tell_engine(cx, tx, APPLY, &found).await?;
         if self.certificate_id.is_some() {
@@ -298,6 +387,7 @@ impl Action for DeleteDomain {
                 ));
             }
         }
+        warnings.extend(base_domains::warning(&**tx, &row).await?);
         warnings.extend(records::warning(tx, &self.id).await?);
         Ok(Change { before: Wanted::of(&row).describe(), warnings, ..Default::default() })
     }
@@ -311,14 +401,18 @@ impl Action for DeleteDomain {
             "service_id": row.service_id,
             "host": wanted.host,
             "path": wanted.path,
+            "service": wanted.service,
             "port": wanted.port,
             "redirect_to": wanted.redirect_to,
             "headers": wanted.headers,
             "certificate_id": row.certificate_id,
             "access_rules": row.access_rules.0,
+            "is_off": row.is_off,
+            "parts": row.parts.0,
         });
         domains::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         forget(tx, &self.id).await?;
+        anyway::forget_anyway(tx, &self.id).await?;
         tell_engine(cx, tx, APPLY, &found).await?;
         let undo = Undo::Run { action: CreateDomain::NAME, args, expects: Value::Null };
         Ok((Ref { id: self.id.clone() }, undo))
@@ -329,10 +423,12 @@ impl Action for DeleteDomain {
 struct Wanted {
     host: String,
     path: String,
+    service: Option<String>,
     port: Option<i64>,
     redirect_to: Option<String>,
     headers: BTreeMap<String, String>,
     certificate_id: Option<String>,
+    plain_http: bool,
 }
 
 impl Wanted {
@@ -340,22 +436,32 @@ impl Wanted {
         Self {
             host: row.host.clone(),
             path: row.path.clone(),
+            service: row.service.clone(),
             port: row.port,
             redirect_to: row.redirect_to.clone(),
             headers: serde_json::from_value(row.headers.0.clone()).unwrap_or_default(),
             certificate_id: row.certificate_id.clone(),
+            plain_http: plain_http(row),
         }
     }
 
     fn describe(&self) -> Value {
-        json!({
+        let mut all = json!({
             "host": self.host,
             "path": self.path,
             "port": self.port,
             "redirect_to": self.redirect_to,
             "headers": self.headers,
             "certificate_id": self.certificate_id,
-        })
+        });
+        // An undo compares this with what an older version wrote down, which knew neither of these.
+        if self.plain_http {
+            all[PLAIN_HTTP] = json!(true);
+        }
+        if let Some(service) = &self.service {
+            all["service"] = json!(service);
+        }
+        all
     }
 
     /// `engine` sends all sites to Caddy at once, so one that Caddy refuses would hold up every
@@ -368,6 +474,17 @@ impl Wanted {
         }
         names::check_path(&self.path)?;
         names::check_headers(&self.headers)?;
+        if let Some(service) = &self.service {
+            if !matches!(found.service.kind, ServiceKind::Compose | ServiceKind::Template) {
+                let message = "Only a Compose project has several services to choose from.";
+                return Err(Error::invalid("service", message));
+            }
+            let fine = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+            if !(1..=255).contains(&service.len()) || !service.bytes().all(fine) {
+                let message = "This is not the name of a service in the Compose file.";
+                return Err(Error::invalid("service", message));
+            }
+        }
         if self.port.is_some_and(|port| !(1..=65535).contains(&port)) {
             return Err(Error::invalid("port", "A port is a number from 1 to 65535."));
         }
@@ -388,12 +505,18 @@ impl Wanted {
             }
             let there = domains::Entity::find()
                 .filter(domains::Column::Host.eq(&*to))
-                // One that only waits says nothing about the name.
-                .filter(domains::Column::Status.eq(ACTIVE))
                 .filter(domains::Column::RedirectTo.is_not_null());
-            if there.one(&**tx).await?.is_some() {
-                let message = format!("{to} leads to another domain itself. Enter the last one.");
-                return Err(Error::invalid("redirect_to", message));
+            for there in there.all(&**tx).await? {
+                // One of another team that only waits says nothing about the name.
+                let counts = there.status == ACTIVE || {
+                    let owner = Found::find(&**tx, &there.service_id).await?;
+                    owner.place.project.team_id == found.place.project.team_id
+                };
+                if counts {
+                    let message =
+                        format!("{to} leads to another domain itself. Enter the last one.");
+                    return Err(Error::invalid("redirect_to", message));
+                }
             }
             self.redirect_to = Some(to);
         }

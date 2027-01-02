@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v1.5.9",
-  "checked_at": "2026-12-31T09:43:33.170Z",
-  "seconds": 58
+  "checked_at": "2027-01-01T08:05:08.781Z",
+  "seconds": 62,
+  "memory_mb": {
+    "mariadb": 112,
+    "paymenter": 139,
+    "redis": 7
+  }
 }

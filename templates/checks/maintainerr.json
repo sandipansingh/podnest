@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.34.0",
-  "checked_at": "2026-12-31T07:32:25.409Z",
-  "seconds": 37
+  "checked_at": "2027-01-01T06:56:45.942Z",
+  "seconds": 38,
+  "memory_mb": {
+    "maintainerr": 150,
+    "maintainerr-init": 0
+  }
 }

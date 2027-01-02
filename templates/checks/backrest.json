@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.14.1-alpine",
-  "checked_at": "2026-12-30T22:55:28.932Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T06:43:31.261Z",
+  "seconds": 32,
+  "memory_mb": {
+    "backrest": 11
+  }
 }

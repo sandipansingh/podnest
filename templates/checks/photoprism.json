@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T04:54:28.236Z",
-  "seconds": 83
+  "checked_at": "2027-01-01T08:29:20.626Z",
+  "seconds": 57,
+  "memory_mb": {
+    "mariadb": 109,
+    "photoprism": 131
+  }
 }

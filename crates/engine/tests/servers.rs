@@ -4,7 +4,7 @@ mod machine;
 
 use std::{
     collections::BTreeMap,
-    process::Stdio,
+    process::{Command, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -15,8 +15,8 @@ use podnest_actions::{
     areas::{
         connections::CreateConnection,
         servers::{
-            AddServer, CheckServer, Credentials, OFFLINE, ONLINE, TrustNewKey, UpdateServer,
-            WAITING,
+            AddServer, ChangeServerKey, CheckServer, Credentials, OFFLINE, ONLINE, SaveHostKey,
+            TrustNewKey, UpdateServer, WAITING,
             cloud::{RentServer, SaveOrder, Step, Wanted},
             fingerprint,
         },
@@ -125,6 +125,12 @@ async fn runs_an_app(host: &dyn Host) {
     assert_eq!((answer.exit_code, answer.out.as_slice()), (0, &b"hello\n"[..]));
     let big = ["head", "-c", "20000000", "/dev/zero"].map(str::to_owned);
     assert_eq!(host.exec(&id, &big).await.unwrap().out.len(), 20_000_000);
+
+    // As many old lines as somebody can ask for.
+    let many = ["sh", "-c", "seq 45000 > /proc/1/fd/1"].map(str::to_owned);
+    assert_eq!(host.exec(&id, &many).await.unwrap().exit_code, 0);
+    let last = host.last_logs(&id, 40_000).await.unwrap().try_collect::<Vec<_>>().await.unwrap();
+    assert_eq!((last.len(), &*last[0].text, &*last[39_999].text), (40_000, "5001", "45000"));
 
     let disk = host.disk().await.unwrap();
     assert!(disk.free_bytes > 0 && disk.free_bytes < disk.total_bytes, "{disk:?}");
@@ -351,6 +357,143 @@ async fn a_new_server_is_set_up_and_serves_an_app() {
     both(|db| async move { serves_an_app(Install::new(db, "root").await).await }).await;
 }
 
+/// The container that stands for Caddy on Podnest's own server. It never runs.
+struct Front(String);
+
+impl Front {
+    fn of(image: &str) -> Self {
+        let front = Self(format!("podnest-test-{}", new_id("front")));
+        front.change(image);
+        front
+    }
+
+    fn change(&self, image: &str) {
+        Command::new("docker").args(["rm", "-f", &self.0]).output().ok();
+        docker(&["create", "--name", &self.0, image]);
+    }
+}
+
+impl Drop for Front {
+    fn drop(&mut self) {
+        Command::new("docker").args(["rm", "-f", &self.0]).output().ok();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_server_gets_the_caddy_of_podnests_own_server() {
+    both(|db| async move {
+        // The same Caddy under another name, and something that is none.
+        let name = new_id("front").to_lowercase();
+        let (next, broken) =
+            (format!("podnest-test-{name}:two"), format!("podnest-test-{name}:no"));
+        for (image, name) in [(CADDY, &next), (IMAGE, &broken)] {
+            docker(&["tag", image, name]);
+            there(&["tag", image, name]).unwrap();
+        }
+        let front = Front::of(CADDY);
+        let mut install = Install::new(db, "root").await;
+        let local = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &config()));
+        let caddy = Caddy::new("/nowhere".into()).with_container(&front.0);
+        install.servers = Servers::new(install.cx.clone(), config(), local, caddy)
+            .with_places(install.places.clone());
+        let checks = async || {
+            let checks = jobs::Entity::find().filter(jobs::Column::ServerId.eq(&install.id));
+            checks.all(install.cx.db.read()).await.unwrap().len()
+        };
+        let caddy = &install.places.caddy;
+        let state = |format: &str| there(&["inspect", "-f", format, caddy]).unwrap();
+        let (image, id) = ("{{.Config.Image}}", "{{.Id}}");
+
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!(state(image), CADDY);
+        let first = state(id);
+        let host = install.servers.host(&install.id).await.unwrap();
+        let env = Env::new(&*host).await;
+        let web =
+            env.spec("web", "mkdir /www; echo hi > /www/index.html; exec httpd -f -p 8080 -h /www");
+        let container = web.name.clone();
+        host.start(&web).await.unwrap();
+        let other = install.servers.caddy(&install.id).await.unwrap();
+        other.join(&env.0).await.unwrap();
+        let site = Site {
+            host: "shop.test".into(),
+            path: None,
+            to: SiteTarget::App {
+                environment_id: env.0.clone(),
+                container,
+                port: 8080,
+                https: false,
+            },
+            below: Vec::new(),
+            part: None,
+            headers: BTreeMap::new(),
+            gate: None,
+            log: None,
+            sleep: None,
+            rules: Default::default(),
+        };
+        other.apply(&[site], &Tls::Off).await.unwrap();
+        let visit = || {
+            let ask = ["exec", caddy, "wget", "-qO-", "--header", "Host: shop.test"];
+            there(&[&ask[..], &["http://127.0.0.1/"]].concat())
+        };
+        assert_eq!(visit().unwrap(), "hi");
+
+        // Nothing is new, so nothing is replaced.
+        install.look().await;
+        let before = checks().await;
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!(state(id), first);
+
+        // A person said yes to the next one on Podnest's own server.
+        front.change(&next);
+        install.look().await;
+        assert_eq!(checks().await, before + 1);
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!(state(image), next);
+        assert_eq!(visit().unwrap(), "hi");
+        let second = state(id);
+        install.look().await;
+        assert_eq!(checks().await, before + 1);
+
+        // One that does not start. The sites stay, and it is not tried again.
+        front.change(&broken);
+        let error = install.servers.check(&install.id).await.unwrap_err();
+        assert!(error.public_message().contains("The old one is back"), "{error}");
+        assert_eq!((state(id), visit().unwrap()), (second.clone(), "hi".into()));
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!(state(id), second);
+
+        // The engine or the server stopped in the middle.
+        let old = format!("{caddy}-old");
+        there(&["stop", caddy]).unwrap();
+        there(&["rename", caddy, &old]).unwrap();
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!((state(id), visit().unwrap()), (second.clone(), "hi".into()));
+
+        // Or just before the old one was removed.
+        there(&["create", "--name", &old, CADDY]).unwrap();
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!((state(id), visit().unwrap()), (second, "hi".into()));
+        assert!(there(&["inspect", &old]).is_err());
+
+        // Whoever stopped it on purpose keeps it stopped.
+        there(&["update", "--restart", "no", caddy]).unwrap();
+        there(&["stop", caddy]).unwrap();
+        front.change(CADDY);
+        install.servers.check(&install.id).await.unwrap();
+        assert_eq!((state(image), state("{{.State.Running}}")), (next.clone(), "false".into()));
+
+        let names = there(&["ps", "-a", "--format", "{{.Names}}"]).unwrap();
+        assert!(!names.contains(&format!("{caddy}-")), "{names}");
+        there(&["rm", "-fv", caddy]).unwrap();
+        for name in [&next, &broken] {
+            there(&["rmi", name]).ok();
+        }
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_server_is_set_up_without_the_root_user() {
     both(|db| async move { serves_an_app(Install::new(db, "deploy").await).await }).await;
@@ -385,7 +528,9 @@ async fn serves_an_app(install: Install) {
     let site = Site {
         host: "shop.test".into(),
         path: None,
-        to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
+        below: Vec::new(),
+        part: None,
+        to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080, https: false },
         headers: BTreeMap::new(),
         gate: None,
         log: None,
@@ -477,7 +622,7 @@ async fn a_server_without_its_firewall_gets_no_apps() {
     let places =
         Places { caddy: new_id("never"), check_ports: String::new(), ..Default::default() };
     let host = SshHost::with_places(machine.login("root").await, &config(), places).unwrap();
-    let error = host.set_up().await.unwrap_err();
+    let error = host.set_up(None).await.unwrap_err();
     let message = error.public_message();
     assert!(message.contains("firewall") && message.contains("not found"), "{message}");
 }
@@ -503,6 +648,7 @@ async fn the_usage_is_that_of_the_other_server() {
             cpu_idle_ns: 4_000_000_000,
             memory_total_bytes: 1000 * 1024,
             memory_used_bytes: 400 * 1024,
+            ..Default::default()
         }
     );
 }
@@ -667,6 +813,293 @@ async fn a_server_installed_again_needs_a_persons_yes() {
     .await;
 }
 
+impl Install {
+    async fn credentials(&self) -> Credentials {
+        Credentials::open(&self.cx.secrets, &self.row().await).unwrap()
+    }
+
+    /// Orders another key, and returns the error of the check that follows.
+    async fn change_key(&self, remove_old: bool) -> Option<String> {
+        let change = ChangeServerKey::new(&self.id, None, remove_old).unwrap();
+        done(run(&self.cx, &self.team.owner, change).await);
+        self.servers.check(&self.id).await.err().map(|error| error.public_message())
+    }
+
+    async fn lets_in(&self, user: &str, key: &Credentials) -> bool {
+        let login = self.machine.login(user).await;
+        let login = Login { private_key: key.private_key.clone(), ..login };
+        SshHost::new(login, &config()).unwrap().list().await.is_ok()
+    }
+
+    fn shell(&self, script: &str) -> String {
+        docker(&["exec", &self.machine.name, "sh", "-c", script])
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_key_takes_the_place_of_the_old_one() {
+    for (user, home) in [("root", "/root"), ("deploy", "/home/deploy")] {
+        both(|db| async move {
+            let install = Install::new(db, user).await;
+            install.servers.check(&install.id).await.unwrap();
+            let first = install.credentials().await;
+            let file = format!("{home}/.ssh/authorized_keys");
+            let middle = first.public_key.split(' ').nth(1).unwrap();
+            // Others sign in here too, and Podnest may do so only from some addresses.
+            let others = "# Keys of the team\nssh-ed25519 AAAAother it\\s me";
+            install.shell(&format!(
+                "printf '%s\\n' '{others}' >{file}; printf 'from=\"*.*.*.*\" ssh-ed25519 {middle} old' >>{file}"
+            ));
+            let rights = install.shell(&format!("ls -ln {file} | cut -d' ' -f1-4"));
+
+            assert_eq!(install.change_key(false).await, None);
+            let second = install.credentials().await;
+            assert_ne!(first.public_key, second.public_key);
+            assert!(second.next.is_none() && install.row().await.status == ONLINE);
+            assert!(install.lets_in(user, &first).await && install.lets_in(user, &second).await);
+
+            assert_eq!(install.change_key(true).await, None);
+            let third = install.credentials().await;
+            assert!(third.next.is_none() && third.retired.is_empty());
+            assert!(!install.lets_in(user, &second).await, "the old key still opens it");
+            assert!(install.lets_in(user, &third).await);
+            let now = install.shell(&format!("cat {file}"));
+            let expected = format!(
+                "{others}\nfrom=\"*.*.*.*\" ssh-ed25519 {middle} old\nfrom=\"*.*.*.*\" {}",
+                third.public_key
+            );
+            assert_eq!(now, expected);
+            assert_eq!(install.shell(&format!("ls -ln {file} | cut -d' ' -f1-4")), rights);
+            assert_eq!(install.shell(&format!("ls {home}/.ssh")), "authorized_keys");
+            // Those who ask for it from now on sign in with it.
+            install.servers.host(&install.id).await.unwrap().disk().await.unwrap();
+        })
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_does_not_work_changes_nothing() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        let before = install.credentials().await;
+        let keys = install.shell("cat /root/.ssh/authorized_keys");
+        // The SSH server looks for keys in another place than this.
+        install.shell(
+            "printf '#!/bin/sh\\necho root:x:0:0:root:/elsewhere:/bin/sh\\n' >/usr/local/bin/getent; \
+             chmod +x /usr/local/bin/getent",
+        );
+        let error = install.change_key(true).await.expect("it fails");
+        assert!(error.contains("the old one still works"), "{error}");
+        let after = install.credentials().await;
+        assert_eq!(before.public_key, after.public_key);
+        assert!(after.next.is_none() && after.retired.is_empty());
+        assert_eq!(install.shell("cat /root/.ssh/authorized_keys /elsewhere/.ssh/*"), keys);
+        install.servers.check(&install.id).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_that_may_not_run_commands_is_not_used() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        let first = install.credentials().await;
+        for instead in ["true", "sleep 600"] {
+            // It signs in, but the server then does something else. Others need that line.
+            let own = Credentials::generate().unwrap();
+            let line = format!("command=\"{instead}\" {}", own.public_key);
+            install.shell(&format!("printf '\\n%s\\n' '{line}' >>/root/.ssh/authorized_keys"));
+            let change = ChangeServerKey::new(&install.id, Some(own.private_key), true).unwrap();
+            done(run(&install.cx, &install.team.owner, change).await);
+            let error = install.servers.check(&install.id).await.unwrap_err().public_message();
+            assert!(error.contains("the old one still works"), "{error}");
+            let now = install.credentials().await;
+            assert!(now.public_key == first.public_key && now.next.is_none());
+            assert!(install.shell("cat /root/.ssh/authorized_keys").lines().any(|one| one == line));
+            install.servers.check(&install.id).await.unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_key_that_stays_is_named_until_it_is_gone() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        let first = install.credentials().await;
+        let middle = first.public_key.split(' ').nth(1).unwrap();
+        // Nothing that takes the old key away can be saved.
+        install.shell(&format!(
+            "printf '#!/bin/sh\\ncase \"$2\" in *.podnest-new) grep -qF {middle} \"$2\" || exit 1 ;; esac\\nexec /bin/mv \"$@\"\\n' \
+             >/usr/local/bin/mv; chmod +x /usr/local/bin/mv"
+        ));
+        let mut error = install.change_key(true).await.expect("the old key stays");
+        for _ in 0..2 {
+            assert!(error.contains(middle) && error.contains("could not be removed"), "{error}");
+            let now = install.credentials().await;
+            assert!(now.public_key != first.public_key && now.retired.len() == 1);
+            // The server works all the same.
+            assert_eq!(install.row().await.status, ONLINE);
+            assert!(install.lets_in("root", &first).await);
+            error = install.servers.check(&install.id).await.unwrap_err().public_message();
+        }
+        install.shell("rm /usr/local/bin/mv");
+        install.servers.check(&install.id).await.unwrap();
+        assert!(install.credentials().await.retired.is_empty());
+        assert!(!install.lets_in("root", &first).await);
+        assert_eq!(install.shell("ls /root/.ssh"), "authorized_keys");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn limits_in_the_second_file_count_too() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        install.shell(
+            "cd /root/.ssh; sed 's/^ssh-/from=\"*.*.*.*\" ssh-/' authorized_keys >authorized_keys2; \
+             chmod 600 authorized_keys2; rm authorized_keys",
+        );
+        assert_eq!(install.change_key(true).await, None);
+        let now = install.credentials().await.public_key;
+        let file = install.shell("cat /root/.ssh/authorized_keys");
+        assert_eq!(file, format!("from=\"*.*.*.*\" {now}"));
+        assert_eq!(install.shell("cat /root/.ssh/authorized_keys2"), "");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_key_is_replaced_by_one_that_a_person_adds() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        install.servers.check(&install.id).await.unwrap();
+        install.shell("echo >/root/.ssh/authorized_keys");
+        let error = install.change_key(true).await.expect("it fails");
+        let next = install.credentials().await.next.expect("it waits").public_key;
+        assert!(error.contains(&next), "{error}");
+        install.shell(&format!("echo '{next}' >/root/.ssh/authorized_keys"));
+        install.servers.check(&install.id).await.unwrap();
+        let now = install.credentials().await;
+        assert!(now.public_key == next && now.next.is_none() && now.retired.is_empty());
+    })
+    .await;
+}
+
+/// A network in which a server has a name that only the others in it know.
+struct Hidden(String);
+
+impl Hidden {
+    fn new(inside: &Machine, door: &Machine) -> Self {
+        let net = Self(format!("podnest-test-{}", new_id("hidden")));
+        docker(&["network", "create", &net.0]);
+        docker(&["network", "connect", "--alias", "inside", &net.0, &inside.name]);
+        docker(&["network", "connect", &net.0, &door.name]);
+        net
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        let all = "{{range .Containers}}{{.Name}} {{end}}";
+        for name in docker(&["network", "inspect", "-f", all, &self.0]).split_whitespace() {
+            docker(&["network", "disconnect", "-f", &self.0, name]);
+        }
+        docker(&["network", "rm", &self.0]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_only_another_one_reaches_is_set_up_through_it() {
+    both(|db| async move {
+        // `install.machine` is the one inside.
+        let install = Install::new(db, "root").await;
+        let (cx, owner, servers) = (&install.cx, &install.team.owner, &install.servers);
+        let door = Machine::start(&[]).await;
+        let _net = Hidden::new(&install.machine, &door);
+        let edit = UpdateServer {
+            id: install.id.clone(),
+            host: Some("inside".into()),
+            port: Some(22),
+            ..Default::default()
+        };
+        done(run(cx, owner, edit).await);
+        servers.check(&install.id).await.expect_err("nobody here knows that name");
+
+        let key = door.login("deploy").await.private_key;
+        let port = door.port.into();
+        let add = AddServer::new(None, "Door", "127.0.0.1", port, "deploy", Some(key)).unwrap();
+        let via_id = add.id().to_owned();
+        done(run(cx, owner, add).await);
+        let edit = UpdateServer {
+            id: install.id.clone(),
+            via_id: Some(via_id.clone()),
+            ..Default::default()
+        };
+        done(run(cx, owner, edit).await);
+        let error = servers.check(&install.id).await.unwrap_err().public_message();
+        assert!(error.contains("Door") && error.contains("Check it first"), "{error}");
+
+        // As if it was checked. Setting it up too would take long.
+        let host_key = first_contact("127.0.0.1", door.port).await.unwrap();
+        done(run(cx, owner, SaveHostKey { id: via_id, host_key }).await);
+        servers.check(&install.id).await.unwrap();
+        assert_eq!(install.row().await.status, ONLINE);
+
+        // It is the server inside, and its Docker works too.
+        let shown = install.credentials().await.host_key.unwrap();
+        let inside = first_contact("127.0.0.1", install.machine.port).await.unwrap();
+        assert_eq!(shown, inside);
+        let host = servers.host(&install.id).await.unwrap();
+        host.list().await.unwrap();
+
+        // The one in between restarts, and everything goes on after that.
+        door.signal_connections("KILL");
+        host.disk().await.unwrap();
+        docker(&["stop", "-t", "1", &door.name]);
+        let error = host.disk().await.unwrap_err().public_message();
+        assert!(error.contains("through the server 127.0.0.1"), "{error}");
+        docker(&["start", &door.name]);
+        door.wait().await;
+        host.disk().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_in_between_that_lets_nobody_through_is_named() {
+    let (inside, door) =
+        (Machine::start(&[]).await, Machine::start(&["AllowTcpForwarding=no"]).await);
+    let _net = Hidden::new(&inside, &door);
+    let through = async |door: &Machine, host: &str| {
+        let via = Some(Box::new(door.login("root").await));
+        let login = Login { host: host.into(), port: 22, via, ..inside.login("root").await };
+        let host = SshHost::new(login, &config()).unwrap();
+        host.list().await.map(drop).map_err(|error| error.public_message())
+    };
+    let error = through(&door, "inside").await.unwrap_err();
+    assert!(error.contains("AllowTcpForwarding"), "{error}");
+
+    let door = Machine::start(&[]).await;
+    docker(&["network", "connect", &_net.0, &door.name]);
+    through(&door, "inside").await.unwrap();
+    let error = through(&door, "nobody").await.unwrap_err();
+    assert!(error.contains("nobody does not answer 127.0.0.1"), "{error}");
+    // Another machine at that address.
+    let via = Some(Box::new(door.login("root").await));
+    let host_key = Credentials::generate().unwrap().public_key;
+    let login =
+        Login { host: "inside".into(), port: 22, via, host_key, ..inside.login("root").await };
+    let host = SshHost::new(login, &config()).unwrap();
+    let error = host.list().await.unwrap_err().public_message();
+    assert!(error.contains("another key than before"), "{error}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_of_the_address_is_used_at_once() {
     both(|db| async move {
@@ -691,7 +1124,7 @@ async fn a_busy_port_is_named() {
     // Its SSH server listens on 22.
     places.check_ports = "22".into();
     let host = SshHost::with_places(machine.login("root").await, &config(), places).unwrap();
-    let error = host.set_up().await.unwrap_err();
+    let error = host.set_up(None).await.unwrap_err();
     assert!(error.public_message().contains("Port 22"), "{error}");
 }
 

@@ -138,6 +138,21 @@ mod tests {
     }
 
     #[test]
+    fn a_template_says_what_its_containers_used_together() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        let mut check = ok("1");
+        add(at, "a-not-measured", "1", &[], check.clone());
+        check["memory_mb"] = json!({ "app": 0 });
+        add(at, "b-stopped", "1", &[], check.clone());
+        check["memory_mb"] = json!({ "app": 1552, "db": 59 });
+        add(at, "c-measured", "1", &[], check);
+        let found = collect(at).unwrap();
+        let uses = found.iter().map(|line| Definition::read(line).unwrap().uses_mb);
+        assert_eq!(uses.collect::<Vec<_>>(), [None, None, Some(1611)]);
+    }
+
+    #[test]
     fn nearly_all_built_in_templates_can_be_installed() {
         let all = BUILT_IN.lines().count();
         let refused: Vec<_> =

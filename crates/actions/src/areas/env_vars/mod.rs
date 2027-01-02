@@ -27,11 +27,19 @@ use crate::{
 };
 
 mod connect;
+pub mod expected;
+mod paste;
+mod refs;
+mod share;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use connect::refuse_connected;
 pub use connect::{ConnectDatabase, DatabasePart, DisconnectDatabase, FromDatabase, NewVariable};
+pub use paste::{PasteEnvVars, PutBackEnvVars};
+pub use refs::fill as fill_others;
+pub(crate) use refs::uses_others;
+pub use share::ShareEnvVar;
 
 /// Linux takes at most 128 KB in one variable, name included.
 const LONGEST_VALUE: usize = 100 * 1024;
@@ -583,14 +591,16 @@ async fn can_use_stores(tx: &WriteTx, scope_type: ScopeType, scope_id: &str) -> 
     Ok(())
 }
 
+/// Dots and dashes are allowed, because images such as Elasticsearch ask for `discovery.type`.
 fn check_name(name: &str) -> Result<()> {
-    let fine = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let fine = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
     if name.is_empty()
         || name.len() > 200
-        || name.starts_with(|c: char| c.is_ascii_digit())
+        || name.starts_with(|c: char| !c.is_ascii_alphabetic() && c != '_')
         || !name.chars().all(fine)
     {
-        let message = "Use only the letters A to Z, digits and _, and do not start with a digit.";
+        let message =
+            "Use only the letters A to Z, digits, _, . and -, and start with a letter or _.";
         return Err(Error::invalid("name", message));
     }
     Ok(())
@@ -608,7 +618,7 @@ pub fn check_value(value: &Secret) -> Result<()> {
 }
 
 /// Like `for_sealing`, for a value that may be missing.
-mod maybe_sealed {
+pub(crate) mod maybe_sealed {
     use podnest_core::Secret;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 

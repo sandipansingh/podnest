@@ -1,6 +1,14 @@
 {
   "ok": true,
   "version": "1.23.0",
-  "checked_at": "2026-12-31T09:22:01.234Z",
-  "seconds": 66
+  "checked_at": "2027-01-01T10:01:15.410Z",
+  "seconds": 60,
+  "memory_mb": {
+    "control-api": 556,
+    "data-api": 678,
+    "datalens": 106,
+    "pg-compeng": 39,
+    "pg-us": 34,
+    "us": 93
+  }
 }

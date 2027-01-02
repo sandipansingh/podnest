@@ -6,7 +6,7 @@ use common::Web;
 use podnest_actions::{LOCAL_SERVER, areas::backups::CheckStore, run, testing::Team};
 use podnest_db::{
     entities::{backups, environments, jobs, services},
-    kinds::{BackupState, JobKind, JobState, ServiceKind},
+    kinds::{BackupReason, BackupState, JobKind, JobState, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
@@ -151,6 +151,14 @@ async fn a_backup_is_made_restored_and_deleted() {
         assert_eq!(list["items"][0]["error"], "No space.");
         assert!(list["next"].is_string());
 
+        let long = web.call(&owner, "POST /backups", new()).await.is(200);
+        let long = format!("/backups/{}", long["id"].as_str().unwrap());
+        web.call(&owner, &format!("POST {long}/stop"), Value::Null).await.is(200);
+        let shown = web.call(&owner, &format!("GET {long}"), Value::Null).await.is(200);
+        let said = [&shown["state"], &shown["error"]];
+        assert_eq!(said, ["failed", "It was stopped by a person."]);
+        web.call(&owner, &format!("POST {long}/stop"), Value::Null).await.fails(409, "conflict");
+
         web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
         let missing = "GET /backups/bak_missing";
         web.call(&owner, missing, Value::Null).await.fails(404, "not_found");
@@ -191,6 +199,49 @@ async fn a_plan_says_when_it_runs_next() {
         assert_eq!(shown["keep_weekly"], Value::Null);
         let list = web.call(&owner, "GET /backup-plans", Value::Null).await.is(200);
         assert_eq!(list["items"], json!([shown]));
+
+        // The address it calls is never shown.
+        assert_eq!(shown["calls"], false);
+        for (url, calls) in [("https://hc-ping.com/token", true), ("", false)] {
+            let edit = json!({ "call_url": url });
+            web.call(&owner, &format!("PATCH {one}"), edit).await.is(200);
+            let shown = read().await;
+            assert_eq!(shown["calls"], calls);
+            assert!(!shown.to_string().contains("token"));
+        }
+        let wrong = json!({ "call_url": "http://127.0.0.1/" });
+        web.call(&owner, &format!("PATCH {one}"), wrong).await.fails(400, "invalid");
+
+        // What its newest finished backup leaves out.
+        assert_eq!(shown["left_out"], json!([]));
+        let names = json!(["the database reports"]);
+        let plan_id = done["id"].as_str().unwrap();
+        let tx = web.cx.db.begin_write().await.unwrap();
+        for (id, state, left_out) in [
+            ("bak_1", BackupState::Done, Some(json!([]))),
+            ("bak_2", BackupState::Done, Some(names.clone())),
+            ("bak_3", BackupState::Failed, None),
+        ] {
+            let row = backups::ActiveModel {
+                id: Set(id.into()),
+                plan_id: Set(Some(plan_id.to_owned())),
+                service_id: Set(Some(service.clone())),
+                store_id: Set(store.clone()),
+                state: Set(state),
+                reason: Set(BackupReason::Schedule),
+                left_out: Set(left_out.map(Json)),
+                ..Default::default()
+            };
+            backups::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        assert_eq!(read().await["left_out"], names);
+        let list = web.call(&owner, "GET /backup-plans", Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["left_out"], names);
+        for (id, shows) in [("bak_1", json!([])), ("bak_2", names), ("bak_3", Value::Null)] {
+            let backup = web.call(&owner, &format!("GET /backups/{id}"), Value::Null).await;
+            assert_eq!(backup.is(200)["left_out"], shows, "{id}");
+        }
         let done = web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
         web.call(&owner, &format!("GET {one}"), Value::Null).await.fails(404, "not_found");
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
@@ -348,14 +399,17 @@ async fn a_database_inside_a_project_is_backed_up_without_a_stop() {
         let new = json!({
             "environment_id": environment.unwrap().unwrap().environment_id,
             "name": "Site",
-            "compose": "services:\n  web: { image: 'shop:1' }\n  db: { image: 'postgres:${PG}' }\n",
-            "env": { "PG": "17" },
+            "compose": "services:\n  web: { image: 'shop:1' }\n  db: { image: 'postgres:${PG}', volumes: ['data:${DIR}', './a:/a'] }\nvolumes: { data: }\n",
+            "env": { "PG": "17", "DIR": "/var/lib/postgresql/data" },
         });
         let id = web.call(&owner, "POST /compose", new).await.is(200)["id"].clone();
         let id = id.as_str().unwrap();
         let databases = format!("GET /compose/{id}/databases");
         let list = web.call(&owner, &databases, Value::Null).await.is(200);
         assert_eq!(list["items"], json!([]), "nothing runs yet");
+        let volumes = format!("GET /compose/{id}/volumes");
+        let list = web.call(&owner, &volumes, Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]), "none was made yet");
         let part = |service: &str, part: &str| json!({ "service_id": service, "store_id": store, "part": part });
         web.call(&owner, "POST /backups", part(id, "db")).await.fails(409, "conflict");
 
@@ -374,6 +428,12 @@ async fn a_database_inside_a_project_is_backed_up_without_a_stop() {
         let other = Team::add(&web.cx, "other").await;
         let stranger = web.session(&other.owner).await;
         web.call(&stranger, &databases, Value::Null).await.fails(404, "not_found");
+        let list = web.call(&owner, &volumes, Value::Null).await.is(200);
+        let data = json!({
+            "name": "data", "service": "db", "path": "/var/lib/postgresql/data", "read_only": false,
+        });
+        assert_eq!(list["items"], json!([data]), "not the files of the project");
+        web.call(&stranger, &volumes, Value::Null).await.fails(404, "not_found");
         let of_database = format!("GET /compose/{database}/databases");
         web.call(&owner, &of_database, Value::Null).await.fails(404, "not_found");
 

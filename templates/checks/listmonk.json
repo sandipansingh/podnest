@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "v6.2.0",
-  "checked_at": "2026-12-30T22:56:11.320Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:21:31.019Z",
+  "seconds": 35,
+  "memory_mb": {
+    "listmonk": 31,
+    "listmonk-initial-database-setup": 0,
+    "postgres": 42
+  }
 }

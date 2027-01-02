@@ -1,4 +1,4 @@
-import type { CronRun, EditCron, NewCron, Service } from '../../api/schema'
+import type { CronOverview, CronRun, EditCron, NewCron, Service } from '../../api/schema'
 import { nounOf } from '../projects/noun'
 
 export type { Cron, CronRun } from '../../api/schema'
@@ -17,10 +17,12 @@ export const isServer = (at: At) => at.crons === '/servers/{id}/crons'
 export const placeOf = (at: At) => (isServer(at) ? 'server' : nounOf({ kind: at.kind ?? 'app' }))
 
 /** What the form holds. */
-type Always = Omit<NewCron, 'part'>
+type Always = Omit<NewCron, 'part' | 'user'>
 export type Filled = Required<{ [Key in keyof Always]: NonNullable<NewCron[Key]> }> & {
   /** The service, only in a Compose project. */
   part?: string | null
+  /** The user inside the container. Not for a server. */
+  user?: string | null
 }
 
 export const readForm = (form: FormData): Filled => {
@@ -31,9 +33,12 @@ export const readForm = (form: FormData): Filled => {
     time_zone: text('time_zone'),
     command: text('command'),
     ...(form.has('part') && { part: text('part') }),
+    ...(form.has('user') && { user: text('user') }),
     limit_minutes: Number(text('limit_minutes')),
     run_if_missed: form.has('run_if_missed'),
     overlap: form.has('overlap'),
+    no_shell: form.has('no_shell'),
+    own_copy: form.has('own_copy'),
     enabled: form.has('enabled'),
   }
 }
@@ -41,7 +46,8 @@ export const readForm = (form: FormData): Filled => {
 /** Only what is different, so that nothing is written over that somebody else changed. */
 export function changesOf(old: Filled, filled: Filled): EditCron {
   const changed = Object.entries(filled).filter(
-    ([key, value]) => old[key as keyof Filled] !== value,
+    // The server says `null` for a field that the form shows empty.
+    ([key, value]) => (old[key as keyof Filled] ?? '') !== value,
   )
   return Object.fromEntries(changed)
 }
@@ -49,14 +55,19 @@ export function changesOf(old: Filled, filled: Filled): EditCron {
 const STATES = {
   waiting: { word: 'Waiting', look: 'bg-asleep-bg text-asleep' },
   running: { word: 'Running', look: 'bg-building-bg text-building' },
+  stopping: { word: 'Stopping', look: 'bg-building-bg text-building' },
   done: { word: 'Done', look: 'bg-live-bg text-live' },
   failed: { word: 'Failed', look: 'bg-failed-bg text-failed' },
   skipped: { word: 'Skipped', look: 'bg-asleep-bg text-asleep' },
+  stopped: { word: 'Stopped', look: 'bg-asleep-bg text-asleep' },
 } satisfies Record<CronRun['state'], { word: string; look: string }>
 
-export const stateOf = (run: CronRun) => STATES[run.state]
+export const stateOf = (run: Pick<CronRun, 'state'>) => STATES[run.state]
 
-export const isOpen = ({ state }: CronRun) => state === 'waiting' || state === 'running'
+/** Whether it is not over yet, and nobody stopped it. */
+export const mayStop = ({ state }: CronRun) => state === 'waiting' || state === 'running'
+
+export const isOpen = (run: CronRun) => mayStop(run) || run.state === 'stopping'
 
 export const REASONS = {
   schedule: 'On time',
@@ -81,3 +92,27 @@ export const time = (at: number, time_zone?: string) =>
     timeStyle: 'short',
     timeZone: time_zone,
   })
+
+/** Such as `Shop / production / web`, or the name of the server. */
+export const whereOf = ({ service, server }: CronOverview) =>
+  service
+    ? `${service.project_name} / ${service.environment_name} / ${service.name}`
+    : (server?.name ?? '')
+
+/** What is due first stands first, and what is switched off last. */
+export const soonest = (all: CronOverview[]) =>
+  all.toSorted(
+    (a, b) =>
+      (a.job.next_at ?? Infinity) - (b.job.next_at ?? Infinity) ||
+      a.job.name.localeCompare(b.job.name),
+  )
+
+/** Finds by what a person knows of a job. */
+export function find(all: CronOverview[], text: string) {
+  const wanted = text.trim().toLowerCase()
+  return all.filter((one) =>
+    [one.job.name, one.job.command, whereOf(one)].some((part) =>
+      part.toLowerCase().includes(wanted),
+    ),
+  )
+}

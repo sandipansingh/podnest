@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "4.20.4",
-  "checked_at": "2026-12-31T00:06:43.587Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:21:00.456Z",
+  "seconds": 32,
+  "memory_mb": {
+    "falkordb": 102
+  }
 }

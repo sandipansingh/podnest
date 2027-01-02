@@ -13,8 +13,9 @@ import { AddDomain } from './DomainForms'
 import { DomainWindow, type Opened } from './DomainWindow'
 import { otherWww } from './host'
 import { LoginGate } from './LoginGate'
+import { MainAddress } from './MainAddress'
 import { Address, Certificate, RowButtons, State } from './parts'
-import { useTunnel } from './tunnel'
+import { LOCAL_SERVER, useTunnel } from './tunnel'
 import { nounOf } from '../projects/noun'
 import { NoAddress, reachOf } from '../projects/Reach'
 
@@ -68,6 +69,9 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
                 })}
               />
               {mayAdd && <Twins app={app} all={items} />}
+              {app.kind === 'template' &&
+                can('services.update', place) &&
+                can('env_vars.update', place) && <MainAddress app={app} domains={items} />}
             </>
           )}
         </Load>
@@ -81,7 +85,9 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
               about={
                 app.url
                   ? `It always leads to this ${nounOf(app)}, also without a domain of your own.`
-                  : 'This install has no domain for apps.'
+                  : app.server_id === LOCAL_SERVER
+                    ? 'This install has no domain for apps.'
+                    : 'It runs on another server. Add a domain of your own that leads to that server.'
               }
             >
               {app.url && (
@@ -93,6 +99,19 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
             </Row>
           ) : (
             <Row title={<NoAddress app={app} />} />
+          )}
+          {open && app.base_url && (
+            <Row title={app.base_url} about="It is below the base domain of the project.">
+              <a
+                href={app.base_url}
+                target="_blank"
+                rel="noreferrer"
+                className={buttonLook('plain')}
+              >
+                <ExternalLink size={16} />
+                Open
+              </a>
+            </Row>
           )}
         </List>
       </Section>
@@ -154,10 +173,12 @@ function partsOf({ noun, tunnel, mayChange, mayRemove, setOpened }: PartsProps) 
     { title: 'Status', cell: state, wideOnly: true },
   ]
   if (!mayChange && !mayRemove) return { columns }
-  const actions = ({ id, host }: Domain) => (
+  const actions = ({ id, host, is_off }: Domain) => (
     <RowButtons
       host={host}
+      off={is_off}
       change={mayChange ? () => setOpened({ what: 'change', domain: id }) : undefined}
+      power={mayChange ? () => setOpened({ what: 'switch', domain: id }) : undefined}
       remove={mayRemove ? () => setOpened({ what: 'remove', domain: id }) : undefined}
     />
   )

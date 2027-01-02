@@ -50,8 +50,8 @@ export function stepsOf({ state, failed_step }: Deploy): Step[] | undefined {
 }
 
 /** What a deploy waits for, if that is more than its turn in a moment. */
-export const waitOf = ({ state, waits_for }: Deploy): string | undefined =>
-  (state === 'queued' && waits_for) || undefined
+export const waitOf = ({ state, waits_for, reason }: Deploy): string | undefined =>
+  state === 'queued' ? reason?.replace(/\.$/, '') || waits_for || undefined : undefined
 
 /** The step of a deploy that still runs, such as `Step 2 of 5: Build`, or what it waits for. */
 export function stepNow(deploy: Deploy): string | undefined {
@@ -79,11 +79,15 @@ const FAILED: Partial<Record<DeployState, string>> = {
   checking: 'It did not answer',
 }
 
+/** What Podnest writes then, see `after.rs`. The version stays live. */
+const AFTER_FAILED = 'The command after going live failed'
+
 /** What went wrong, in a few words: the step at which it failed, or errors once it was live. */
 export function troubleOf(deploy: Deploy): string | undefined {
   const { state, failed_step, live, live_at } = deploy
   if (state === 'failed') return (failed_step && FAILED[failed_step]) ?? 'This deploy failed'
   if (state !== 'ready' || !live_at || !deploy.reason) return undefined
+  if (deploy.reason.startsWith(AFTER_FAILED)) return 'The command after going live failed'
   if (!live) return 'Visitors got errors'
   // Somebody chose a version that was undone before.
   return wasUndone(deploy) ? undefined : 'Visitors get errors'

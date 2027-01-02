@@ -18,9 +18,10 @@ use serde_json::json;
 use super::{
     Definition, TemplateSettings, Values,
     bin::find,
-    install::{OPENS_PORTS, count, is_busy, new_seed, start},
+    install::{OPENS_PORTS, count, is_busy, new_seed, start, too_little_memory},
+    memory::{give_at_least, total_of_next},
     own,
-    stack::{Filled, Own, fill, is_secret, newest},
+    stack::{Filled, Own, fill, is_secret, newest, pages},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -43,17 +44,42 @@ pub struct UpdateTemplateService {
     now_ms: i64,
     /// `Config::apps_domain`, which only the caller knows.
     pub apps_domain: Option<String>,
+    /// How much memory its server has free once the old version has stopped, if the caller knows.
+    #[serde(default)]
+    pub free_mb: Option<u64>,
 }
 
 impl UpdateTemplateService {
     pub fn new(cx: &Cx, id: impl Into<String>) -> Self {
-        Self { id: id.into(), seed: new_seed(), now_ms: cx.clock.now_ms(), apps_domain: None }
+        Self {
+            id: id.into(),
+            seed: new_seed(),
+            now_ms: cx.clock.now_ms(),
+            apps_domain: None,
+            free_mb: None,
+        }
     }
 }
 
 register_action!(UpdateTemplateService);
 
-async fn template_of(tx: &WriteTx, found: &Found) -> Result<Definition> {
+/// What an env var of a template gets as its address.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct NewAddress {
+    pub variable: String,
+    pub to: AddressOf,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AddressOf {
+    Podnest,
+    Domain(String),
+    /// A person typed it under Env vars. It may be secret, so no record shows it.
+    Typed(#[serde(with = "for_sealing")] Secret),
+}
+
+pub(super) async fn template_of(tx: &WriteTx, found: &Found) -> Result<Definition> {
     let slug = TemplateSettings::of(&found.service)?.template;
     newest(tx, &found.place.project.team_id, &slug).await.map_err(|error| match error {
         Error::NotFound { .. } if own::is_own(&slug) => Error::conflict(
@@ -83,21 +109,11 @@ async fn last_version(tx: &WriteTx, id: &str) -> Result<Option<deploys::Model>> 
         .await?)
 }
 
-#[async_trait]
-impl Action for UpdateTemplateService {
-    const NAME: &'static str = "templates.update";
-    const PERMISSION: &'static str = "services.update";
-    const RISK: Risk = Risk::Risky;
-    type Output = Ref;
-
-    async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(find(tx, &self.id, false).await?.target())
-    }
-
+impl UpdateTemplateService {
     /// Podnest tested those in its list. A team's own can hold any image and any value, so an
     /// update of one takes the same as writing them into a Compose project by hand.
-    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        let found = find(tx, &self.id, false).await?;
+    pub(super) async fn needs_of(tx: &WriteTx, id: &str) -> Result<Vec<(String, Target)>> {
+        let found = find(tx, id, false).await?;
         let settings = TemplateSettings::of(&found.service)?;
         if !own::is_own(&settings.template) {
             return Ok(Vec::new());
@@ -111,15 +127,14 @@ impl Action for UpdateTemplateService {
         Ok(needs)
     }
 
-    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let found = find(tx, &self.id, false).await?;
+    /// `free_mb` is what the server has left, if somebody measured it.
+    pub(super) async fn preview_of(tx: &WriteTx, id: &str, free_mb: Option<u64>) -> Result<Change> {
+        let found = find(tx, id, false).await?;
         let template = template_of(tx, &found).await?;
-        if is_busy(&**tx, &self.id).await? || TemplateSettings::of(&found.service)?.update.is_some()
-        {
+        if is_busy(&**tx, id).await? || TemplateSettings::of(&found.service)?.update.is_some() {
             return Err(Error::conflict("It is still being installed or updated."));
         }
-        let there: BTreeSet<String> =
-            rows(tx, &self.id).await?.into_iter().map(|row| row.name).collect();
+        let there: BTreeSet<String> = rows(tx, id).await?.into_iter().map(|row| row.name).collect();
         let missing: Vec<_> = template
             .variables
             .iter()
@@ -132,8 +147,10 @@ impl Action for UpdateTemplateService {
                 missing.join(", ")
             )));
         }
+        let settings = TemplateSettings::of(&found.service)?;
         let before = json!({
             "name": found.service.name,
+            "total_memory_mb": settings.total_memory_mb,
             "version": found.service.version,
             "live_deploy_id": found.service.live_deploy_id,
         });
@@ -141,10 +158,22 @@ impl Action for UpdateTemplateService {
         after["version"] = json!(template.version);
         after.as_object_mut().unwrap().remove("live_deploy_id");
         let mut warnings = Vec::new();
+        let total = total_of_next(&template, &there, settings.memory_mb);
+        after["total_memory_mb"] = json!(total);
+        if let (Some(old), Some(new)) = (settings.total_memory_mb, total)
+            && old != new
+        {
+            warnings.push(format!(
+                "All its containers together may use up to {new} MB of memory. Now it is {old} MB."
+            ));
+        }
+        let short = template.uses_mb.zip(free_mb).filter(|(uses, free)| free < uses);
+        after["too_little_memory"] = json!(short.is_some());
+        warnings.extend(short.map(|(uses, _)| too_little_memory(uses)));
         // Podnest tested what is in its list. This can run anything, as an install of it can.
         if template.is_own() {
             // Env vars that a person added or changed win over the template.
-            let mut own = TemplateSettings::of(&found.service)?.own;
+            let mut own = settings.own;
             own.extend(
                 there.into_iter().filter(|n| !template.variables.iter().any(|v| v.name == *n)),
             );
@@ -165,7 +194,13 @@ impl Action for UpdateTemplateService {
         Ok(Change { before, after, warnings })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    /// Starts the newest version. With a new address, it returns what puts the one from before back.
+    pub(super) async fn start(
+        &self,
+        cx: &Cx,
+        tx: &WriteTx,
+        new: Option<&NewAddress>,
+    ) -> Result<Option<NewAddress>> {
         let found = find(tx, &self.id, false).await?;
         let service = &found.service;
         let template = template_of(tx, &found).await?;
@@ -189,6 +224,33 @@ impl Action for UpdateTemplateService {
         let changed = now.iter().filter(|(name, value)| was.get(*name) != Some(*value));
         let changed: Vec<_> = changed.map(|(name, _)| name.clone()).collect();
         settings.own.extend(changed.iter().cloned());
+        // What a person types under Env vars counts more than what they chose before.
+        let addresses = &mut settings.main_addresses;
+        addresses.retain(|name, _| now.contains_key(name) && !changed.contains(name));
+        let back = new.map(|NewAddress { variable, .. }| {
+            let typed = now.get(variable).filter(|_| settings.own.contains(variable));
+            let to = match settings.main_addresses.get(variable) {
+                Some(host) => AddressOf::Domain(host.clone()),
+                None => typed.cloned().map_or(AddressOf::Podnest, AddressOf::Typed),
+            };
+            NewAddress { variable: variable.clone(), to }
+        });
+        if let Some(NewAddress { variable, to }) = new {
+            settings.own.remove(variable);
+            settings.main_addresses.remove(variable);
+            match to {
+                // Without a value, the template's own is made again.
+                AddressOf::Podnest => drop(now.remove(variable)),
+                AddressOf::Domain(host) => {
+                    now.insert(variable.clone(), host.as_str().into());
+                    settings.main_addresses.insert(variable.clone(), host.clone());
+                }
+                AddressOf::Typed(value) => {
+                    now.insert(variable.clone(), value.clone());
+                    settings.own.insert(variable.clone());
+                }
+            }
+        }
 
         let is_live = last.as_ref().is_some_and(|l| Some(&l.id) == service.live_deploy_id.as_ref());
         let newest = service.version.as_ref() == Some(&template.version);
@@ -200,7 +262,9 @@ impl Action for UpdateTemplateService {
         // A registry that was taken away counts already.
         let same_settings = settings.registries.iter().all(|id| had.registries.contains(id))
             && had.memory_mb == wanted.unwrap_or(StackSettings::default().memory_mb);
-        if newest && is_live && changed.is_empty() && same_settings {
+        // Older versions of Podnest did not know that pages can share an address.
+        let same_pages = had.web == pages(&template);
+        if new.is_none() && newest && is_live && changed.is_empty() && same_settings && same_pages {
             return Err(Error::conflict("It already has the newest version."));
         }
 
@@ -208,7 +272,10 @@ impl Action for UpdateTemplateService {
         for variable in &template.variables {
             let name = &variable.name;
             // A password that was deleted here is still the one in the service's data.
-            let old = || was.get(name).filter(|_| !variable.is_input());
+            let old = || {
+                let is_new = new.is_some_and(|new| new.variable == *name);
+                was.get(name).filter(|_| !variable.is_input() && !is_new)
+            };
             let fixed = variable.make.is_some() || settings.own.contains(name);
             if let Some(value) = now.get(name).or_else(old).filter(|_| fixed) {
                 kept.insert(name.clone(), value.clone());
@@ -226,10 +293,12 @@ impl Action for UpdateTemplateService {
             },
         )?;
         stack.registries.clone_from(&settings.registries);
-        stack.memory_mb = settings.memory_mb.unwrap_or(stack.memory_mb);
         // Env vars a person added. The Compose file may know them.
         for name in &settings.own {
             stack.env.entry(name.clone()).or_insert_with(|| now[name].clone());
+        }
+        if let Some(memory_mb) = settings.memory_mb {
+            give_at_least(&mut stack, memory_mb)?;
         }
 
         for (name, value) in &stack.env {
@@ -241,7 +310,7 @@ impl Action for UpdateTemplateService {
                     let secret = row.secret
                         || !settings.own.contains(name)
                             && variable.is_some_and(|variable| is_secret(&template, variable));
-                    let same = now.get(name) == Some(value);
+                    let same = open(cx, &row)?.as_ref() == Some(value);
                     if same && secret == row.secret {
                         continue;
                     }
@@ -272,6 +341,31 @@ impl Action for UpdateTemplateService {
         let version_id = save_version(cx, tx, &self.id, &stack).await?;
         count(tx, &self.id, &version_id).await?;
         start(cx, tx, service, &version_id, &template.version).await?;
+        Ok(back)
+    }
+}
+
+#[async_trait]
+impl Action for UpdateTemplateService {
+    const NAME: &'static str = "templates.update";
+    const PERMISSION: &'static str = "services.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(find(tx, &self.id, false).await?.target())
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Self::needs_of(tx, &self.id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        Self::preview_of(tx, &self.id, self.free_mb).await
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        self.start(cx, tx, None).await?;
         let reason = "The new version may have changed the service's data. One that does not work \
                       goes back by itself."
             .to_owned();

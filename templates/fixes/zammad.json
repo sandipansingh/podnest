@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "zammad-elasticsearch": {
+        "mem_limit": "3g"
+      }
+    }
+  }
+}

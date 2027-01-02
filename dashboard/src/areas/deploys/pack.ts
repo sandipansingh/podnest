@@ -28,6 +28,16 @@ const mayBeSecret = (name: string) => /^\.env\.(?!example|sample|template)/i.tes
 export const isSkipped = (path: string) =>
   path.split('/').some((part) => SKIPPED.includes(part.toLowerCase()))
 
+/**
+ * Whether the browser may have kept files back. Safari hands over a folder without the files whose
+ * names begin with a dot, and says nothing about it. Without the `.gitignore`, nobody knows what
+ * should stay here. In a zip they are all there.
+ */
+export const mayMissHidden = (all: Picked[], vendor = navigator.vendor) =>
+  vendor.startsWith('Apple') &&
+  all.some(({ path }) => path.includes('/')) &&
+  !all.some(({ path }) => path.split('/').some((part) => part.startsWith('.')))
+
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 
 export type Chosen = {

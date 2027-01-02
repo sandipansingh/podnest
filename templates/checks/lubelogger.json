@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.6.5",
-  "checked_at": "2026-12-31T07:30:55.886Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T08:26:01.597Z",
+  "seconds": 29,
+  "memory_mb": {
+    "lubelogger": 43
+  }
 }

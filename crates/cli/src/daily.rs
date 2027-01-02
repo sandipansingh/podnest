@@ -110,6 +110,16 @@ pub async fn open(app: &AppArg) -> Result<()> {
 
 pub async fn logs(app: &AppArg) -> Result<()> {
     let Target { client, service, .. } = app.find().await?;
+    // Otherwise it waits without a word. A key that may not see deploys still gets the log.
+    if service.kind == "app"
+        && let Ok(deploys) = deploys_of(&client, &service).await
+        && !deploys.iter().any(|deploy| deploy.live)
+    {
+        note(format!(
+            "No version of {} is live yet. Its log shows here once one is.",
+            service.name
+        ));
+    }
     let mut logs = client.logs(&format!("/services/{}/logs", service.id)).await?;
     while let Some(line) = logs.next().await {
         say(line);
@@ -146,7 +156,11 @@ pub async fn env(app: &AppArg, change: Option<Env>, as_json: bool) -> Result<()>
         None => {
             let mut rows = vec![["NAME", "VALUE", "FROM"].map(str::to_owned).to_vec()];
             rows.extend(all.iter().map(|var| {
-                let hidden = if var.secret { "(secret)" } else { "" };
+                let hidden = match &var.database {
+                    Some(_) => "(from a database)",
+                    None if var.secret => "(secret)",
+                    None => "",
+                };
                 let value = var.value.as_deref().unwrap_or(hidden).escape_debug().to_string();
                 vec![var.name.clone(), value, var.scope_type.clone()]
             }));
@@ -210,7 +224,13 @@ fn changed(what: &str, done: &Changed) {
 pub async fn power(app: &AppArg, verb: &str, past: &str) -> Result<()> {
     let Target { client, service, .. } = app.find().await?;
     let done = client.post(&format!("/services/{}/{verb}", service.id), None).await?;
-    changed(&format!("{} {past}.", service.name), &done);
+    let what = format!("{} {past}.", service.name);
+    // The server has no way back from a restart.
+    if verb == "restart" {
+        say(what)
+    } else {
+        changed(&what, &done)
+    }
     Ok(())
 }
 

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.76.0",
-  "checked_at": "2026-12-31T08:17:38.795Z",
-  "seconds": 19
+  "checked_at": "2027-01-01T08:08:11.072Z",
+  "seconds": 24,
+  "memory_mb": {
+    "proxy": 12,
+    "rclone": 17
+  }
 }

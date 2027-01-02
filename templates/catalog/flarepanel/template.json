@@ -86,7 +86,8 @@
       "service": "app",
       "port": 3000,
       "domain": "main_domain",
-      "path": "/api"
+      "path": "/api",
+      "strip": true
     }
   ],
   "files": [
@@ -102,5 +103,6 @@
       "path": "redpanda/bootstrap.yaml",
       "content": "default_topic_partitions: 24\ndefault_topic_replications: 1\nauto_create_topics_enabled: true\nlog_compression_type: lz4\nlog_retention_ms: 172800000\n"
     }
-  ]
+  ],
+  "fixed": true
 }

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "17",
-  "checked_at": "2026-12-31T09:31:29.731Z",
-  "seconds": 33
+  "checked_at": "2027-01-01T08:18:02.038Z",
+  "seconds": 38,
+  "memory_mb": {
+    "forgejo": 101,
+    "mariadb": 92
+  }
 }

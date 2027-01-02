@@ -96,7 +96,7 @@ fn the_ports_of_an_app_are_repaired_while_a_deploy_waits() {
             container: 7000,
             server: Some(port),
             protocol: PortProtocol::Tcp,
-            local_only: false,
+            ..Default::default()
         };
         world.act(SetPorts { service_id: app.id.clone(), ports: vec![wanted] }).await;
         world.finish().await;

@@ -1,5 +1,6 @@
 import type { Deploy, Service, TeamTemplate, Template, TemplateVariable } from '../../api/schema'
 import { summaryOf } from '../deploys/words'
+import { troubleOf } from '../projects/words'
 
 /** Only the first install and the version that runs are known. Others say how they began. */
 export function titleOf(deploy: Deploy, version: string | null | undefined): string {
@@ -206,6 +207,11 @@ export const registriesOf = (service: Service) => settingsOf(service).registries
 /** What a person chose. Without it, the template says how much. */
 export const memoryOf = (service: Service) => settingsOf(service).memory_mb
 
+/** Such as `1.5 GB`. A test measured it, so it is never exact. */
+export function memoryText(mb: number): string {
+  return mb < 1000 ? `${mb} MB` : `${Math.round((mb / 1024) * 10) / 10} GB`
+}
+
 /** Its env vars can stand in the names of its images. */
 export const WHO_USES_THEM = 'update this service or change its env vars'
 
@@ -219,6 +225,11 @@ export function stateOf(service: Service, newest: Deploy | undefined): State {
   const waiting = newest && !['ready', 'failed', 'canceled'].includes(newest.state)
   // The version is ready before it goes live, and is looked at once more in between.
   const between = newest?.state === 'ready' && newest.id !== service.live_deploy_id
+  const trouble = troubleOf(runs && !isStopped(service), service)
+  // Nothing can go on there, but what is on its way still keeps the buttons away.
+  if (service.server_lost && trouble) {
+    return { ...trouble, busy: Boolean(waiting || between || settingsOf(service).update) }
+  }
   if (settingsOf(service).update && !waiting && !between) {
     return { word: 'Going back', look: 'building', busy: true }
   }
@@ -226,6 +237,7 @@ export function stateOf(service: Service, newest: Deploy | undefined): State {
     return { word: runs ? 'Updating' : 'Installing', look: 'building', busy: true }
   }
   if (runs && isStopped(service)) return { word: 'Stopped', look: 'asleep', busy: false }
+  if (trouble) return { ...trouble, busy: false }
   if (runs) return { word: 'Running', look: 'live', busy: false }
   return { word: 'Not running', look: 'failed', busy: false }
 }

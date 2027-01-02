@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2-alpine",
-  "checked_at": "2026-12-30T23:15:38.586Z",
-  "seconds": 36
+  "checked_at": "2027-01-01T06:45:39.104Z",
+  "seconds": 90,
+  "memory_mb": {
+    "caddy": 12,
+    "chibisafe": 73,
+    "chibisafe-server": 234
+  }
 }

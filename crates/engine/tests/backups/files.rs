@@ -11,7 +11,7 @@ use super::*;
 impl Shop {
     /// What a person gets who downloads it.
     async fn download(&self, id: &str) -> Vec<u8> {
-        let mut data = self.backups().for_people(id).await.unwrap();
+        let (_, mut data) = self.backups().for_people(id).await.unwrap();
         let mut all = Vec::new();
         data.read_to_end(&mut all).await.unwrap();
         all
@@ -217,7 +217,7 @@ async fn a_file_that_never_ends_or_grows_too_much_is_stopped() {
         let (longest, stop) = (Duration::from_secs(longest), CancellationToken::new());
         let backups = shop.backups().still_at_most(Duration::from_secs(still));
         let trial = format!("{id}-file");
-        let taken = backups.take_file(&id, &trial, longest, &stop).await;
+        let taken = backups.take_file(&id, &trial, None, longest, &stop).await;
         assert!(!path.exists());
         shop.nothing_is_left(&id);
         assert_eq!(shop.row(&id).await.state, BackupState::Failed);

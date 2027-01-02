@@ -8,7 +8,7 @@ use podnest_core::{Error, OrInternal, Result};
 use serde::Deserialize;
 
 use super::{VALUES, env_line, instead, take, with_dockerfile};
-use crate::build::{BuildLog, BuildRequest, OUTPUT_DIR, Recipe, Work, failed, static_caddyfile};
+use crate::build::{BuildLog, BuildRequest, OUTPUT_DIR, Recipe, Work, built_caddyfile, failed};
 
 const SCRIPT: &str = "nixpacks.sh";
 
@@ -63,7 +63,7 @@ pub(crate) async fn recipe(
     let mut dockerfile = rewrite(&dockerfile, &plan.variables, &names)?;
     if let Some(folder) = folder {
         dockerfile.push_str(&website(&dockerfile, folder)?);
-        found.insert("Caddyfile".into(), static_caddyfile(true).into_bytes());
+        found.insert("Caddyfile".into(), built_caddyfile().into_bytes());
     }
     Ok(with_dockerfile(root, dockerfile, None, found.into_iter().collect(), req, caches))
 }

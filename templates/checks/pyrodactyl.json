@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "main",
-  "checked_at": "2026-12-31T08:17:15.674Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T07:02:11.250Z",
+  "seconds": 52,
+  "memory_mb": {
+    "cache": 7,
+    "database": 127,
+    "panel": 91
+  }
 }

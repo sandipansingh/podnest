@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "2.8.0",
-  "checked_at": "2026-12-31T08:55:44.674Z",
-  "seconds": 35
+  "checked_at": "2027-01-01T07:09:42.987Z",
+  "seconds": 40,
+  "memory_mb": {
+    "init": 0,
+    "postgresql": 36,
+    "vikunja": 39
+  }
 }

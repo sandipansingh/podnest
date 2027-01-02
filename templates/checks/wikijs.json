@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3",
-  "checked_at": "2026-12-31T09:00:12.604Z",
-  "seconds": 71
+  "checked_at": "2027-01-01T08:32:21.180Z",
+  "seconds": 71,
+  "memory_mb": {
+    "postgres": 53,
+    "wikijs": 216
+  }
 }

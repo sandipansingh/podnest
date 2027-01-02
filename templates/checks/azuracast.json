@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:14:11.283Z",
-  "seconds": 73
+  "checked_at": "2027-01-01T08:12:02.598Z",
+  "seconds": 66,
+  "memory_mb": {
+    "azuracast": 330,
+    "mariadb": 130
+  }
 }

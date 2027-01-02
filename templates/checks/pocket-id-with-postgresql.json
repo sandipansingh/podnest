@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v2.19",
-  "checked_at": "2026-12-31T08:10:11.036Z",
-  "seconds": 40
+  "checked_at": "2027-01-01T08:04:48.714Z",
+  "seconds": 41,
+  "memory_mb": {
+    "pocket-id": 15,
+    "postgresql": 47
+  }
 }

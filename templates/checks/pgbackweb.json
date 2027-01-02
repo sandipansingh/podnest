@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "0.5.2",
-  "checked_at": "2026-12-31T00:01:37.764Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T08:33:10.835Z",
+  "seconds": 67,
+  "memory_mb": {
+    "pgbackweb": 20,
+    "postgres": 35
+  }
 }

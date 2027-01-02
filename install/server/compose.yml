@@ -18,6 +18,10 @@ x-settings: &settings
   PODNEST_DASHBOARD_DOMAIN: ${PODNEST_DASHBOARD_DOMAIN:?}
   PODNEST_APPS_DOMAIN: ${PODNEST_APPS_DOMAIN:?}
   PODNEST_TLS: ${PODNEST_TLS:-public}
+  # Empty means only Let's Encrypt. With an address, ZeroSSL is asked when that fails.
+  PODNEST_CERTIFICATE_EMAIL: ${PODNEST_CERTIFICATE_EMAIL:-}
+  # The web servers or the CDN in front of this server, as addresses or ranges. Empty means none.
+  PODNEST_PROXIES: ${PODNEST_PROXIES:-}
   # Otherwise freed memory is kept: by each thread, and after the first sign-in also in large blocks, because
   # checking a password needs one. Together that was up to 40 MB.
   MALLOC_ARENA_MAX: "2"
@@ -29,6 +33,7 @@ services:
     image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
     container_name: podnest-web
     command: [web]
+    env_file: [{ path: /opt/podnest/certificates.env, required: false }] # from "podnest-admin trust"
     user: "10001:10001"
     restart: unless-stopped
     environment:
@@ -38,6 +43,7 @@ services:
     volumes:
       - /var/lib/podnest/data:/var/lib/podnest/data
       - /var/lib/podnest/run/engine:/var/lib/podnest/run/engine:ro
+      - /var/lib/podnest/certificates:/var/lib/podnest/certificates:ro
     networks: [podnest, database]
     read_only: true
     tmpfs: [/tmp]
@@ -50,6 +56,7 @@ services:
     image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
     container_name: podnest-engine
     command: [engine]
+    env_file: [{ path: /opt/podnest/certificates.env, required: false }] # from "podnest-admin trust"
     init: true # clears up after git, which leaves processes behind
     user: "10001:10001"
     group_add: ["${PODNEST_DOCKER_GROUP:?}"]
@@ -59,10 +66,14 @@ services:
       <<: *settings
       # "on" only if UDP reaches port 443 from outside. Many providers' firewalls let just TCP through.
       PODNEST_HTTP3: ${PODNEST_HTTP3:-off}
+      PODNEST_IMAGE: ${PODNEST_IMAGE:?} # where to ask for the newest version
+      # Only for a server that reaches Git hosts through a web proxy, such as http://10.0.0.5:3128.
+      PODNEST_GIT_PROXY: ${PODNEST_GIT_PROXY:-}
     volumes:
       - /var/lib/podnest/data:/var/lib/podnest/data
       - /var/lib/podnest/run/engine:/var/lib/podnest/run/engine
       - /var/lib/podnest/backups:/var/lib/podnest/backups
+      - /var/lib/podnest/certificates:/var/lib/podnest/certificates:ro
       - /var/lib/podnest/run/caddy:/run/caddy
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [engine, database]
@@ -91,7 +102,11 @@ services:
     stop_grace_period: 35s # longer than the 30 seconds Caddy gives open requests
     # When the config is replaced, waiting connections move to the new one instead of being reset.
     sysctls: { net.ipv4.tcp_migrate_req: 1 }
-    ports: ["80:80", "443:443", "443:443/udp"]
+    # PODNEST_BIND is one address of this server. Empty means all of them.
+    ports:
+      - "${PODNEST_BIND:+${PODNEST_BIND}:}80:80"
+      - "${PODNEST_BIND:+${PODNEST_BIND}:}443:443"
+      - "${PODNEST_BIND:+${PODNEST_BIND}:}443:443/udp"
     volumes:
       - /opt/podnest/caddy.json:/etc/caddy/caddy.json:ro
       - /var/lib/podnest/caddy/data:/data
@@ -109,6 +124,7 @@ services:
     container_name: podnest-postgres
     profiles: [postgres]
     restart: unless-stopped
+    stop_grace_period: 60s # it writes its data to the disk first
     environment:
       POSTGRES_USER: podnest
       POSTGRES_DB: podnest

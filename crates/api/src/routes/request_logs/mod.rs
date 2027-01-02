@@ -9,7 +9,8 @@ use axum::{
 use podnest_actions::areas::{
     request_logs::{
         BROWSER, COUNTRY, DAY_MS, ERRORS, KEEP_COUNTS_DAYS, KEEP_REQUESTS, KEEP_REQUESTS_DAYS,
-        LogState, PAGE, REFERRER, REQUESTS, SetRequestLogs, VIEWS, VISITORS, is_on,
+        LogState, PAGE, REFERRER, REQUESTS, SetRequestLogs, SetVisitorSkips, Skips, VIEWS,
+        VISITORS, is_on, skips_of,
     },
     services::Found,
 };
@@ -44,6 +45,25 @@ pub struct RequestLogs {
     pub keep_requests: u64,
     /// How long the visitor numbers stay
     pub keep_visitors_days: i64,
+    /// What the visitor numbers leave out. Empty at first
+    pub skips: VisitorSkips,
+}
+
+/// Requests to these paths and from these networks count as requests, but not as views or visitors
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct VisitorSkips {
+    /// Such as `/health`, or `/admin/*` for everything in there. Up to 50
+    pub paths: Vec<String>,
+    /// Addresses such as `203.0.113.7`. Up to 50. Podnest only knows the network of a visitor, so all of
+    /// it is left out: the first three numbers of an IPv4 address, or the first three groups of an IPv6 one
+    pub addresses: Vec<String>,
+}
+
+impl From<Skips> for VisitorSkips {
+    fn from(skips: Skips) -> Self {
+        let addresses = skips.addresses.iter().map(ToString::to_string).collect();
+        Self { paths: skips.paths, addresses }
+    }
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -110,6 +130,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(read))
         .change::<SetRequestLogs>(routes!(change))
+        .change::<SetVisitorSkips>(routes!(change_skips))
         .read(routes!(list_requests))
         .read(routes!(read_visitors))
 }
@@ -134,6 +155,7 @@ async fn read(
         keep_days: KEEP_REQUESTS_DAYS,
         keep_requests: KEEP_REQUESTS,
         keep_visitors_days: KEEP_COUNTS_DAYS,
+        skips: skips_of(state.cx.db.read(), &id).await?.into(),
     }))
 }
 
@@ -153,6 +175,30 @@ async fn change(
     caller.change(&state, plan, SetRequestLogs { service_id: id, on: edit.on }).await
 }
 
+/// Choose what the visitor numbers of an app leave out
+///
+/// It counts from now on. What was counted before stays.
+#[utoipa::path(put, path = "/services/{id}/visitor-skips", operation_id = "set_visitor_skips",
+    params(("id" = String, Path)), request_body = VisitorSkips,
+    responses((status = 200, body = Changed<VisitorSkips>)))]
+async fn change_skips(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(edit): Body<VisitorSkips>,
+) -> Result<ChangeAnswer<Skips>, ApiError> {
+    let mut addresses = Vec::new();
+    for text in edit.addresses.iter().map(|text| text.trim()).filter(|text| !text.is_empty()) {
+        addresses.push(text.parse().map_err(|_| {
+            let message = format!("{text} is no IP address, such as 203.0.113.7.");
+            Error::invalid("addresses", message)
+        })?);
+    }
+    let skips = Skips { paths: edit.paths, addresses };
+    caller.change(&state, plan, SetVisitorSkips { service_id: id, skips }).await
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 struct Which {
@@ -160,6 +206,10 @@ struct Which {
     status: Option<i64>,
     /// How the path begins
     path: Option<String>,
+    /// Only requests that were answered at this time or later
+    from: Option<i64>,
+    /// Only requests that were answered at this time or before
+    to: Option<i64>,
 }
 
 /// Requests of an app, the newest first
@@ -183,6 +233,12 @@ async fn list_requests(
     }
     if let Some(path) = which.path.filter(|path| !path.is_empty()) {
         rows = rows.filter(Expr::col(request_logs::Column::Path).like(starts_with(&path)));
+    }
+    if let Some(from) = which.from {
+        rows = rows.filter(request_logs::Column::At.gte(from));
+    }
+    if let Some(to) = which.to {
+        rows = rows.filter(request_logs::Column::At.lte(to));
     }
     let show = |row: request_logs::Model| {
         Some(RequestEntry {

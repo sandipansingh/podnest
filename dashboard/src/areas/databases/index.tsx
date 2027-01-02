@@ -8,6 +8,7 @@ export const area: Area = {
   path: '/databases',
   title: 'Databases',
   nav: 'main',
+  needs: { right: 'databases.read', in: 'project' },
   icon: Database,
   order: 3,
   Component: lazy(() => import('./Databases')),

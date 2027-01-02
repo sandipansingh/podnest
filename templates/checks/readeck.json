@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.23.5",
-  "checked_at": "2026-12-31T08:19:47.468Z",
-  "seconds": 69
+  "checked_at": "2027-01-01T08:05:00.241Z",
+  "seconds": 55,
+  "memory_mb": {
+    "readeck": 19
+  }
 }

@@ -231,6 +231,8 @@ fn every_field(spec: ContainerSpec, extras: Extras) {
         // `names` gives the services their names.
         links: _,
         parts: _,
+        // Only apps have them, and no app runs on a Swarm.
+        owners: _,
         health: _,
         tmpfs: _,
         user: _,

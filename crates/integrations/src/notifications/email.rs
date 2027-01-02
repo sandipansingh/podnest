@@ -1,6 +1,9 @@
 //! Sends the message as an email through an SMTP server.
 
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use lettre::{
@@ -13,7 +16,8 @@ use lettre::{
         extension::ClientId,
     },
 };
-use podnest_core::{Error, OrInternal, Result, Secret};
+use podnest_core::{Error, OrInternal, Result, Secret, new_id};
+use url::Host;
 
 use super::{Notice, Notifier};
 use crate::{Field, Label, Provider, Settings, network::Reach, settings::Read};
@@ -145,7 +149,7 @@ impl Email {
     ) -> Result<(), smtp::Error> {
         let tls = || TlsParameters::new(self.host.clone());
         let from_the_start = if self.security == Security::Tls { Some(tls()?) } else { None };
-        let hello = ClientId::default();
+        let hello = sender_name(&self.from);
         let mut server =
             AsyncSmtpConnection::connect_tokio1(addresses, None, &hello, from_the_start, None)
                 .await?;
@@ -200,7 +204,11 @@ impl Email {
 #[async_trait]
 impl Notifier for Email {
     async fn send(&self, notice: &Notice) -> Result<()> {
-        let mut message = Message::builder().from(self.from.clone()).subject(subject(notice));
+        let id = format!("<{}@{}>", new_id("mail"), sender_name(&self.from));
+        let mut message = Message::builder()
+            .message_id(Some(id))
+            .from(self.from.clone())
+            .subject(subject(notice));
         for to in &self.to {
             message = message.to(to.clone());
         }
@@ -216,6 +224,21 @@ fn address(field: &str, text: &str) -> Result<Mailbox> {
     text.trim().parse().map_err(|_| {
         Error::invalid(field, "This must be an email address, such as name@example.com.")
     })
+}
+
+/// Who Podnest says it is: the domain of the sender, in plain ASCII. The name of this machine is only
+/// a container's ID, and some mail servers refuse that.
+fn sender_name(from: &Mailbox) -> ClientId {
+    let domain = from.email.domain();
+    // An address can also end in an IP address, such as [192.0.2.7] or [IPv6:2001:db8::7].
+    let ip = domain.trim_start_matches('[').trim_end_matches(']');
+    match ip.strip_prefix("IPv6:").unwrap_or(ip).parse() {
+        Ok(IpAddr::V4(ip)) => ClientId::Ipv4(ip),
+        Ok(IpAddr::V6(ip)) => ClientId::Ipv6(ip),
+        Err(_) => ClientId::Domain(
+            Host::parse(domain).map_or_else(|_| domain.to_owned(), |host| host.to_string()),
+        ),
+    }
 }
 
 /// The addresses in the field `to`.
@@ -281,7 +304,7 @@ mod tests {
                         "250 kept"
                     }
                     _ if in_message => continue,
-                    "EHLO" => "250-stand-in\r\n250 AUTH PLAIN",
+                    "EHLO" => "250-stand-in\r\n250-SMTPUTF8\r\n250-8BITMIME\r\n250 AUTH PLAIN",
                     "AUTH" => sign_in,
                     "DATA" => {
                         in_message = true;
@@ -338,6 +361,34 @@ mod tests {
             "https://deploy.example.com/deploys/dpl_1",
         ] {
             assert!(lines.contains(expected), "{expected} is missing in:\n{lines}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_greeting_and_the_message_id_name_the_senders_domain() {
+        let long = format!("{}.{}.example.com", "a".repeat(60), "b".repeat(60));
+        for (from, name) in [
+            ("Podnest <podnest@example.com>", "example.com"),
+            // Greetings and IDs are plain ASCII, whatever the address looks like.
+            ("podnest@b\u{fc}cher.example", "xn--bcher-kva.example"),
+            ("podnest@192.0.2.7", "[192.0.2.7]"),
+            ("podnest@[192.0.2.7]", "[192.0.2.7]"),
+            ("podnest@[IPv6:2001:db8::7]", "[IPv6:2001:db8::7]"),
+            (&format!("podnest@{long}"), &long),
+        ] {
+            let mut ids = Vec::new();
+            for _ in 0..2 {
+                let (port, lines) = stand_in("235 welcome").await;
+                email(port, &[("from", from)]).send(&sample()).await.unwrap();
+                let lines = lines.lock().unwrap();
+                assert_eq!(lines[0], format!("EHLO {name}"), "{from}");
+                let found: Vec<_> =
+                    lines.iter().filter_map(|line| line.strip_prefix("Message-ID: ")).collect();
+                let [id] = found[..] else { panic!("{from}: {lines:?}") };
+                assert!(id.starts_with('<') && id.ends_with(&format!("@{name}>")), "{from}: {id}");
+                ids.push(id.to_owned());
+            }
+            assert_ne!(ids[0], ids[1], "every email has an ID of its own");
         }
     }
 

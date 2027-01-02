@@ -1,6 +1,23 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T05:00:56.648Z",
-  "seconds": 156
+  "checked_at": "2027-01-01T07:51:59.491Z",
+  "seconds": 177,
+  "memory_mb": {
+    "agent_backend": 117,
+    "agent_ssrf_proxy": 21,
+    "api": 515,
+    "db": 67,
+    "init_permissions": 0,
+    "local_sandbox": 5,
+    "nginx": 6,
+    "plugin_daemon": 16,
+    "redis": 4,
+    "sandbox": 47,
+    "ssrf_proxy": 21,
+    "weaviate": 47,
+    "web": 100,
+    "worker": 508,
+    "worker_beat": 516
+  }
 }

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "2",
-  "checked_at": "2026-12-31T08:52:30.648Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T07:35:20.862Z",
+  "seconds": 53,
+  "memory_mb": {
+    "mysql": 426,
+    "uptime-kuma": 116
+  }
 }

@@ -1,5 +1,6 @@
 //! Status pages of a team. What visitors see is in `public`.
 
+mod badge;
 mod public;
 
 use axum::{
@@ -38,6 +39,7 @@ pub fn routes() -> Routes {
         .change::<WriteStatusNote>(routes!(change_note))
         .change::<DeleteStatusNote>(routes!(delete_note))
         .read(routes!(public::read))
+        .read(routes!(badge::badge))
 }
 
 /// A page that everyone on the internet can open while it is on

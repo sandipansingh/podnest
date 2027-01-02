@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "v1.30",
-  "checked_at": "2026-12-31T09:28:56.538Z",
-  "seconds": 37
+  "checked_at": "2027-01-01T07:41:15.109Z",
+  "seconds": 34,
+  "memory_mb": {
+    "fava": 53,
+    "fava-init": 0
+  }
 }

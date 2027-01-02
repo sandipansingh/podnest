@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "7.0.3",
-  "checked_at": "2026-12-31T08:18:11.685Z",
-  "seconds": 28
+  "checked_at": "2027-01-01T07:55:53.263Z",
+  "seconds": 34,
+  "memory_mb": {
+    "radarr": 102
+  }
 }

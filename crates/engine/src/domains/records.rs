@@ -132,9 +132,9 @@ async fn find_accounts(
             None => !accounts.is_empty(),
             Some(known) => known.known != mark || now >= known.look_again_at,
         };
-        let leads_here = checks.get(&row.id).is_some_and(|check| check.leads_here);
-        // One with a star needs the account for its certificate too.
-        let needs_none = leads_here && row.status == ACTIVE && star_of(&row.host).is_none();
+        // One without a certificate can get it through the account, and one with a star only so.
+        let is_done = checks.get(&row.id).is_some_and(|check| check.leads_here && check.ready);
+        let needs_none = is_done && row.status == ACTIVE && star_of(&row.host).is_none();
         if is_due && !needs_none {
             due.push((row, team, accounts, mark));
         }

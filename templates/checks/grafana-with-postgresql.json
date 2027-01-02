@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "13.3.1",
-  "checked_at": "2026-12-31T07:19:24.189Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T08:25:34.617Z",
+  "seconds": 45,
+  "memory_mb": {
+    "grafana": 292,
+    "postgresql": 42
+  }
 }

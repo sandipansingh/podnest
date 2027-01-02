@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.12",
-  "checked_at": "2026-12-31T08:45:23.931Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T08:10:40.198Z",
+  "seconds": 54,
+  "memory_mb": {
+    "teedy": 336,
+    "teedy-db": 35
+  }
 }

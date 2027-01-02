@@ -78,7 +78,19 @@ pub(crate) async fn behind(engine: &Engine, server_id: &str) -> Result<BTreeMap<
             let to = SiteTarget::Elsewhere(Box::new(way.clone()));
             let (headers, rules) = Default::default();
             let (gate, log, sleep) = (None, None, None);
-            let site = Site { host: site.host, path: None, to, headers, gate, log, sleep, rules };
+            // The whole host, also if other apps answer at paths of it. That server knows which.
+            let site = Site {
+                host: site.host,
+                path: None,
+                to,
+                below: Vec::new(),
+                part: None,
+                headers,
+                gate,
+                log,
+                sleep,
+                rules,
+            };
             found.entry(site.host.clone()).or_insert(site);
         }
     }

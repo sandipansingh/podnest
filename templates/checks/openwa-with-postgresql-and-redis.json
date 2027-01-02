@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.30.3",
-  "checked_at": "2026-12-31T08:01:02.075Z",
-  "seconds": 57
+  "checked_at": "2027-01-01T07:29:34.666Z",
+  "seconds": 68,
+  "memory_mb": {
+    "openwa": 147,
+    "openwa-redis": 5,
+    "postgresql": 39
+  }
 }

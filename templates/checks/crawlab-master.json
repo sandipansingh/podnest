@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:20:42.394Z",
-  "seconds": 76
+  "checked_at": "2027-01-01T10:33:39.000Z",
+  "seconds": 56,
+  "memory_mb": {
+    "crawlab-master": 79,
+    "mongo": 81
+  }
 }

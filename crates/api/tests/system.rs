@@ -14,9 +14,12 @@ use podnest_actions::{
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{api_keys, jobs, servers},
+    entities::{api_keys, jobs, servers, settings},
     kinds::JobState,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, PaginatorTrait},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
+        PaginatorTrait, QueryFilter,
+    },
     testing::both,
     values::Json,
 };
@@ -35,7 +38,8 @@ async fn the_owner_of_the_first_team_starts_an_update() {
         assert!(done["audit_event_id"].is_string());
         let job = jobs::Entity::find().one(db.read()).await.unwrap().unwrap();
         assert_eq!(done["id"], job.id);
-        assert_eq!(job.payload.0, json!({ "handler": "system.update", "version": "latest" }));
+        let asked = json!({ "handler": "system.update", "version": "latest", "automatic": false });
+        assert_eq!(job.payload.0, asked);
 
         let again = web.call(&owner, "POST /system/update", Value::Null).await;
         assert!(again.fails(409, "conflict").contains("already"));
@@ -84,6 +88,10 @@ async fn the_version_page_shows_how_the_last_update_went() {
             "message": "It did not start.", "at": 1_798_668_000_000_i64,
         });
         assert_eq!(update().await, shown);
+        // Somebody installed it in a terminal since then.
+        let over = json!({ "state": "failed", "tried": env!("CARGO_PKG_VERSION"), "at": 1 });
+        std::fs::write(&file, over.to_string()).unwrap();
+        assert_eq!(update().await, Value::Null);
 
         std::fs::write(web.folder.path().join("update-request"), "latest\n").unwrap();
         assert_eq!(update().await["state"], "waiting");
@@ -134,6 +142,9 @@ async fn the_doctor_finds_what_is_wrong_and_says_what_to_do() {
         std::fs::write(web.folder.path().join("update-status.json"), failed.to_string()).unwrap();
         let update = finding(&web, &owner, "update").await;
         assert!(update["message"].as_str().unwrap().contains("It crashed."), "{update}");
+        let over = json!({ "state": "failed", "tried": env!("CARGO_PKG_VERSION") });
+        std::fs::write(web.folder.path().join("update-status.json"), over.to_string()).unwrap();
+        assert_eq!(finding(&web, &owner, "update").await["ok"], true);
 
         assert_eq!(finding(&web, &owner, "jobs").await["ok"], true);
         web.call(&owner, "POST /system/update", Value::Null).await.is(200);
@@ -287,7 +298,7 @@ async fn nobody_else_fixes_and_an_ai_must_wait() {
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(key.clone()),
             team_id: Set(team.id.clone()),
-            user_id: Set(team.owner.id.clone()),
+            user_id: Set(Some(team.owner.id.clone())),
             name: Set("ai".to_owned()),
             token_hash: Set("not used".to_owned()),
             permissions: Set(Json(json!(["*"]))),
@@ -314,6 +325,48 @@ async fn only_the_first_team_sees_the_doctor() {
         web.call(&member, "GET /system/doctor", Value::Null).await.is(200);
         web.call(&stranger, "GET /system/doctor", Value::Null).await.fails(404, "not_found");
         web.call("", "GET /system/doctor", Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_newer_version_is_shown_only_while_podnest_looks_for_one() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let newest = async || {
+            web.call(&owner, "GET /system/version", Value::Null).await.is(200)["newest"].clone()
+        };
+        let found = async |version: &str| {
+            let tx = web.cx.db.begin_write().await.unwrap();
+            let key = settings::Column::Key.eq("updates.newest");
+            settings::Entity::delete_many().filter(key).exec(&*tx).await.unwrap();
+            settings::Entity::insert(settings::ActiveModel {
+                id: Set(new_id("set")),
+                key: Set("updates.newest".to_owned()),
+                value: Set(Some(Json(json!({ "version": version, "at": 1 })))),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        };
+        let switch = async |on: bool| {
+            let body = json!({ "values": { "updates.look": on } });
+            web.call(&owner, "PATCH /settings", body).await.is(200);
+        };
+        assert_eq!(newest().await, Value::Null);
+        found("99.0.0").await;
+        assert_eq!(newest().await, Value::Null, "it is switched off");
+        switch(true).await;
+        assert_eq!(newest().await, "99.0.0");
+        // Somebody updated since.
+        found(env!("CARGO_PKG_VERSION")).await;
+        assert_eq!(newest().await, Value::Null);
+        found("99.0.0").await;
+        switch(false).await;
+        assert_eq!(newest().await, Value::Null);
     })
     .await;
 }

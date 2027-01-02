@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "v2.9.2",
-  "checked_at": "2026-12-31T08:25:59.110Z",
-  "seconds": 118
+  "checked_at": "2027-01-01T08:27:14.302Z",
+  "seconds": 119,
+  "memory_mb": {
+    "rybbit": 64,
+    "rybbit_backend": 244,
+    "rybbit_clickhouse": 163,
+    "rybbit_postgres": 35,
+    "rybbit_redis": 6
+  }
 }

@@ -35,7 +35,7 @@ export function AppCopies({ app, project }: Props) {
   return (
     <Section title={mayMove ? 'Copy and move' : 'Copy'}>
       <List>
-        {places.length > 0 && <Copy app={app} places={places} />}
+        {places.length > 0 && <Copy app={app} places={places} teamId={project.team_id} />}
         {mayMove && <Move app={app} places={others} />}
       </List>
     </Section>
@@ -54,7 +54,9 @@ function useOpenApp(places: Places) {
   }
 }
 
-function Copy({ app, places }: { app: Service; places: Places }) {
+type CopyProps = { app: Service; places: Places; teamId: string }
+
+function Copy({ app, places, teamId }: CopyProps) {
   const [open, setOpen] = useState(false)
   const openApp = useOpenApp(places)
   return (
@@ -72,6 +74,7 @@ function Copy({ app, places }: { app: Service; places: Places }) {
           name={app.name}
           places={places}
           place={app.environment_id}
+          server={{ teamId, first: app.server_id }}
           send={(body, query) =>
             client.POST('/services/{id}/duplicate', {
               params: { path: { id: app.id }, query },

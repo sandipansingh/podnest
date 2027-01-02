@@ -62,17 +62,28 @@ pub async fn of_link(client: &Client, link: &Link) -> Result<Service> {
 
 /// By ID, short name or name. Only one may fit.
 pub async fn by_name(client: &Client, name: &str) -> Result<Service> {
+    let all = client.list("/services", &[]).await?;
+    pick(all, name, "app")
+}
+
+/// Like `by_name`, but an app with the same name is not in the way.
+pub async fn database_by_name(client: &Client, name: &str) -> Result<Service> {
     let mut all: Vec<Service> = client.list("/services", &[]).await?;
+    all.retain(|one| one.kind == "database");
+    pick(all, name, "database")
+}
+
+fn pick(mut all: Vec<Service>, name: &str, what: &str) -> Result<Service> {
     if let Some(exact) = all.iter().position(|one| one.id == name || one.slug == name) {
         return Ok(all.swap_remove(exact));
     }
     all.retain(|one| one.name.eq_ignore_ascii_case(name));
     match all.len() {
-        0 => bail!("There is no app named {name}. podnest list shows all."),
+        0 => bail!("There is no {what} named {name}. podnest list shows all."),
         1 => Ok(all.remove(0)),
         _ => {
             let slugs: Vec<_> = all.iter().map(|one| &*one.slug).collect();
-            bail!("Several apps are named {name}. Use one of: {}.", slugs.join(", "))
+            bail!("Several {what}s are named {name}. Use one of: {}.", slugs.join(", "))
         }
     }
 }

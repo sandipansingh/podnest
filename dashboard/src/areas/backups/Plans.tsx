@@ -25,7 +25,7 @@ import { SourceTile, Tabs } from './parts'
 import { PlanForm } from './PlanForm'
 import { describe } from './schedule'
 import { useTeams } from './teams'
-import { keepText, nextText } from './words'
+import { keepText, leftOutText, nextText } from './words'
 
 export default function Plans() {
   const plans = usePlans()
@@ -118,6 +118,11 @@ function PlanTable(props: {
                 about={`${describe(plan.schedule)} (${plan.time_zone})`}
               >
                 {nameOf(plan)}
+                {leftOutText(plan.left_out) && (
+                  <span className="block font-normal text-warn wrap-anywhere">
+                    {leftOutText(plan.left_out)}
+                  </span>
+                )}
               </Named>
             ),
           },

@@ -1,6 +1,35 @@
 {
   "ok": true,
   "version": "1.0.2",
-  "checked_at": "2026-12-31T09:21:25.597Z",
-  "seconds": 93
+  "checked_at": "2027-01-01T08:18:34.730Z",
+  "seconds": 134,
+  "memory_mb": {
+    "analysis-reporting": 200,
+    "analysis-reporting-worker": 168,
+    "analysis-reporting-worker-reports": 167,
+    "cybedefend": 3,
+    "external-integrations": 157,
+    "external-integrations-worker": 148,
+    "file-management": 128,
+    "file-management-cron": 124,
+    "files": 0,
+    "gateway": 213,
+    "global-management": 197,
+    "init-secrets": 0,
+    "mcp": 116,
+    "mcp-redis": 4,
+    "permify": 18,
+    "permify-schema": 0,
+    "policy-management": 144,
+    "policy-management-worker": 122,
+    "postgres": 77,
+    "postgres-roles": 0,
+    "redis": 6,
+    "scheduler-analysis-reporting": 13,
+    "scheduler-external-integrations": 12,
+    "security-scanning": 163,
+    "security-scanning-cron": 155,
+    "storage": 61,
+    "storage-init": 0
+  }
 }

@@ -2,6 +2,7 @@
 //! in `routes/connections`.
 
 mod github;
+mod webhooks;
 mod workflow;
 
 use axum::{
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
-use crate::{Answer, AppState, Caller, Page, Query, Routes};
+use crate::{Answer, AppState, Caller, Page, Query, Routes, routes::connections::room};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Repo {
@@ -38,11 +39,7 @@ pub struct Branch {
 
 pub fn routes() -> Routes {
     let routes = Routes::new().read(routes!(list_repos)).read(routes!(list_branches));
-    workflow::routes(github::routes(routes))
-}
-
-async fn host(state: &AppState, caller: &Caller, id: &str) -> Result<Box<dyn GitHost>> {
-    open::<dyn GitHost>(&state.cx, &find(state, caller, id).await?).await
+    webhooks::routes(workflow::routes(github::routes(routes)))
 }
 
 async fn find(state: &AppState, caller: &Caller, id: &str) -> Result<connections::Model> {
@@ -61,7 +58,8 @@ async fn list_repos(
     Path(id): Path<String>,
 ) -> Answer<Page<Repo>> {
     let row = find(&state, &caller, &id).await?;
-    let repos = open::<dyn GitHost>(&state.cx, &row).await?.repos().await;
+    let asked = async { open::<dyn GitHost>(&state.cx, &row).await?.repos().await };
+    let repos = room::ask(&row.team_id, room::LONGEST_LIST, asked).await;
     health::answered(&state.cx, &row, &repos).await?;
     let repos = repos?;
     let mut items: Vec<_> = repos
@@ -88,7 +86,9 @@ async fn list_branches(
     Path(id): Path<String>,
     Query(of): Query<OfRepo>,
 ) -> Answer<Page<Branch>> {
-    let branches = host(&state, &caller, &id).await?.branches(&of.repo).await?;
+    let row = find(&state, &caller, &id).await?;
+    let asked = async { open::<dyn GitHost>(&state.cx, &row).await?.branches(&of.repo).await };
+    let branches = room::ask(&row.team_id, room::LONGEST_LIST, asked).await?;
     let branch = |branch: podnest_integrations::git::Branch| Branch {
         name: branch.name,
         commit_sha: branch.commit,

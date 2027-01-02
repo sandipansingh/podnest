@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:44:56.231Z",
-  "seconds": 51
+  "checked_at": "2027-01-01T08:02:41.474Z",
+  "seconds": 51,
+  "memory_mb": {
+    "neko": 791
+  }
 }

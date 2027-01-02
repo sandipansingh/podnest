@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.12.6",
-  "checked_at": "2026-12-31T08:26:12.763Z",
-  "seconds": 18
+  "checked_at": "2027-01-01T07:04:57.171Z",
+  "seconds": 40,
+  "memory_mb": {
+    "screego": 5
+  }
 }

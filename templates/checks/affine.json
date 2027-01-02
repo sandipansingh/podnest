@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "0.27.4",
-  "checked_at": "2026-12-31T09:10:29.442Z",
-  "seconds": 52
+  "checked_at": "2027-01-01T07:17:50.552Z",
+  "seconds": 55,
+  "memory_mb": {
+    "affine": 196,
+    "affine_migration": 175,
+    "postgres": 51,
+    "redis": 8
+  }
 }

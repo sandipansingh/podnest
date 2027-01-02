@@ -10,21 +10,24 @@ import { Check } from '../../ui/fields'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Front } from '../fronts/Front'
 import { formOf } from '../projects/settings'
-import { useCheck, useRefreshServers } from './data'
+import { ChangeKey } from './ChangeKey'
+import { useCheck, useRefreshServers, useServers } from './data'
 
-import { editOf } from './server'
+import { editOf, waysTo } from './server'
 import { mayChange, mayRemove } from './tabs'
+import { Through } from './Through'
 
 export default function ServerSettings({ server }: { server: ServerDetails }) {
   const can = useCan()
   const change = mayChange(can, server)
-  const { name, host, port, username, roles, builds_at_once: builds } = server
+  const { name, host, port, username, roles, builds_at_once: builds, via_id } = server
+  const { build_memory_mb: memory, build_minutes: minutes } = server
+  const saved = [name, host, port, username, roles, builds, memory, minutes, via_id]
   return (
     <div className="flex max-w-4xl flex-col gap-8">
-      {change && (
-        <Edit key={JSON.stringify([name, host, port, username, roles, builds])} server={server} />
-      )}
+      {change && <Edit key={JSON.stringify(saved)} server={server} />}
       {change && <Front server={server} />}
+      {change && server.fingerprint && <ChangeKey server={server} />}
       {change && server.fingerprint && <NewKey server={server} />}
       {mayRemove(can, server) && (
         <Section title="Remove">
@@ -41,6 +44,7 @@ export default function ServerSettings({ server }: { server: ServerDetails }) {
 function Edit({ server }: { server: ServerDetails }) {
   const remote = Boolean(server.host)
   const refresh = useRefreshServers()
+  const servers = useServers()
   const save = api.useMutation('patch', '/servers/{id}', {
     onSuccess: async (answer) => {
       offerUndo('The server was changed.', answer)
@@ -48,7 +52,8 @@ function Edit({ server }: { server: ServerDetails }) {
     },
   })
   const { error } = save
-  const fields = ['name', 'builds_at_once', ...(remote ? ['host', 'username', 'port'] : [])]
+  const builds = ['builds_at_once', 'build_memory_mb', 'build_minutes']
+  const fields = ['name', ...builds, ...(remote ? ['host', 'username', 'port', 'via_id'] : [])]
   return (
     <Section title="General">
       <Panel>
@@ -69,7 +74,7 @@ function Edit({ server }: { server: ServerDetails }) {
                 required
                 autoCapitalize="none"
                 defaultValue={server.host ?? ''}
-                hint="After a new address, port or user, check the server again."
+                hint="After a new address, port, user or way, check the server again."
                 error={error}
               />
               <div className="grid gap-5 sm:grid-cols-2">
@@ -92,6 +97,13 @@ function Edit({ server }: { server: ServerDetails }) {
                   error={error}
                 />
               </div>
+              {servers.data && (
+                <Through
+                  ways={waysTo(servers.data, server.team_id ?? null, server.id)}
+                  chosen={server.via_id}
+                  error={error}
+                />
+              )}
             </>
           )}
           <fieldset className="flex flex-col gap-2">
@@ -124,6 +136,27 @@ function Edit({ server }: { server: ServerDetails }) {
             hint="More builds at once need more memory. The others wait."
             error={error}
           />
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field
+              label="Memory for a build (MB)"
+              name="build_memory_mb"
+              type="number"
+              min={256}
+              defaultValue={server.build_memory_mb ?? ''}
+              hint="Empty means half of the server’s memory, up to 8192. Running apps need the rest."
+              error={error}
+            />
+            <Field
+              label="Longest build (minutes)"
+              name="build_minutes"
+              type="number"
+              min={1}
+              max={1440}
+              defaultValue={server.build_minutes ?? ''}
+              hint="Empty means 60. Then the build is stopped, so that the next one can start."
+              error={error}
+            />
+          </div>
           <Problem error={error} fields={fields} />
           <Button type="submit" look="plain" disabled={save.isPending} className="self-start">
             Save
@@ -283,6 +316,12 @@ function Forget({ server }: { server: ServerDetails }) {
           }}
         >
           <p>{text}</p>
+          {server.status === 'offline' && (
+            <p className="mt-2">
+              Podnest cannot reach it now. If something moved away from it lately, what is left of
+              that stays on the server.
+            </p>
+          )}
         </Confirm>
       )}
     </Step>

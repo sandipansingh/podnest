@@ -4,6 +4,7 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import { buttonLook, Load } from '../../ui'
 import { Facts, Section } from '../../ui/Card'
+import { AddressLook } from './AddressLook'
 import { useChangeSettings } from './data'
 import { type Look, lookOf } from './look'
 import { LookForm, SaveLook } from './OwnLook'
@@ -63,6 +64,7 @@ function WithLook({ saved, values, domains }: Props) {
           ]}
         />
       </Section>
+      <AddressLook on={values['address.look'] !== false} mayEdit={mayEdit} />
       <Prometheus
         on={values['metrics.enabled'] === true}
         domain={domains.dashboard}

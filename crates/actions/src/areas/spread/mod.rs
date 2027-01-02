@@ -284,6 +284,15 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
              highest number of copies out of its settings first.",
         ));
     }
+    if copies > 0 && service.settings.0["https_inside"] == true {
+        return Err(Error::conflict(
+            "This app speaks HTTPS inside, and that works only on one server. Switch it off in its \
+             settings first.",
+        ));
+    }
+    if copies > 0 && service.settings.0["grpc"] == true {
+        return Err(Error::conflict("An app that speaks gRPC can only run on one server."));
+    }
     if has_volumes(&**tx, &service.id).await? {
         return Err(Error::conflict(
             "This app keeps data in a volume. A volume is on one server only, so each copy would \
@@ -323,6 +332,28 @@ pub(super) async fn refuse_servers(tx: &WriteTx, service_id: &str) -> Result<()>
     }
     Err(Error::conflict(
         "This app runs on several servers, and more copies when it is busy only work on one. Take \
+         the app back to one server first.",
+    ))
+}
+
+/// Fails if an app that speaks only HTTPS inside has copies on other servers.
+pub(super) async fn refuse_servers_with_https(tx: &WriteTx, service_id: &str) -> Result<()> {
+    if copies_of(&**tx, service_id).await?.is_empty() {
+        return Ok(());
+    }
+    Err(Error::conflict(
+        "This app runs on several servers, and HTTPS inside works only on one. Take the app back to \
+         one server first.",
+    ))
+}
+
+/// Fails if an app that speaks gRPC would have copies on other servers.
+pub(super) async fn refuse_grpc(tx: &WriteTx, service_id: &str) -> Result<()> {
+    if copies_of(&**tx, service_id).await?.is_empty() {
+        return Ok(());
+    }
+    Err(Error::conflict(
+        "This app runs on several servers, and an app that speaks gRPC can only run on one. Take \
          the app back to one server first.",
     ))
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.3.0",
-  "checked_at": "2026-12-31T08:50:23.271Z",
-  "seconds": 54
+  "checked_at": "2027-01-01T07:58:55.530Z",
+  "seconds": 63,
+  "memory_mb": {
+    "trek": 202
+  }
 }

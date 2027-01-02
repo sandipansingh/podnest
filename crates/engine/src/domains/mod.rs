@@ -23,9 +23,10 @@ use podnest_actions::{
     areas::{
         domains::{
             ACTIVE, Check, DeleteDomain, LOOK, PROOF_DAYS, WAITING, below_of_others, checks,
-            needs_proof, proof_name, proof_value, save, star_accounts, star_of, star_states,
+            needs_proof, plain_http, proof_name, proof_value, save, star_accounts, star_of,
+            star_states, used_anyway,
         },
-        fronts,
+        fronts, outside_sites,
         services::Found,
     },
     run,
@@ -37,8 +38,8 @@ use podnest_db::{
     kinds::ServiceKind,
     queue::JobKind,
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-        IntoActiveModel, QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+        EntityTrait, IntoActiveModel, QueryFilter,
     },
 };
 use tokio::{
@@ -48,6 +49,7 @@ use tokio::{
 };
 
 pub use dns::{Dns, Silent};
+pub(crate) use own::check_name;
 pub(crate) use place::cloudflare;
 pub use records::look_after_records;
 pub(crate) use star::certificates as star_certificates;
@@ -57,7 +59,7 @@ pub(crate) use wildcard::{NotRenewed, certificate, not_renewed};
 
 use crate::{
     Engine, compose,
-    routes::{Certificate, HERE, Life, Site, Tls},
+    routes::{Certificate, HERE, Life, PLAIN, Site, Tls},
     site_rules::certificates,
     sites,
     work::{Every, Handler},
@@ -72,8 +74,8 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 const LOOK_TIMEOUT: Duration = Duration::from_secs(20);
 /// Of an answer. The word is much shorter.
 const MOST_BYTES: u64 = 16 * 1024;
-/// More addresses than any usual site has.
-const MOST_ADDRESSES: usize = 8;
+/// More addresses than any usual site has. Large networks in front of a site give it up to 12.
+const MOST_ADDRESSES: usize = 16;
 /// Of the names above a domain, those next to it and next to the ending. A name can have over 100.
 const MOST_ABOVE: usize = 4;
 
@@ -275,12 +277,18 @@ enum Shown {
 struct Server<'a> {
     engine: &'a Engine,
     here: String,
-    /// Its public addresses, as far as they are known.
+    /// Its addresses, as far as they are known. Use `addresses_for`.
     addresses: Vec<IpAddr>,
+    /// Visitors may be in the server's own network, because it needs no certificate from outside.
+    inside: bool,
     /// Those that Caddy got, by their names. Empty if none are needed.
     certificates: Option<HashMap<String, Option<Life>>>,
     /// The ones that people brought and that Caddy gets.
     own: Vec<Certificate>,
+    /// The domains whose certificate comes through a DNS account, by ID.
+    through_dns: HashSet<String>,
+    /// The domains that an Owner uses although their DNS does not lead here, by ID.
+    anyway: HashSet<String>,
     /// Visitors come through Cloudflare's tunnel.
     tunnel: bool,
     /// Then a team has to show that a name is its own.
@@ -333,11 +341,18 @@ impl<'a> Server<'a> {
             }
             Tls::Tunnel { .. } | Tls::Off => (None, Vec::new()),
         };
+        let through_dns = match tls {
+            Tls::Public { .. } => star_accounts(engine.cx.db.read()).await?.into_keys().collect(),
+            _ => HashSet::new(),
+        };
         Ok(Self {
             engine,
+            through_dns,
+            anyway: used_anyway(engine.cx.db.read()).await?,
             here: caddy.here().to_owned(),
             // Behind Cloudflare's proxy, the DNS does not say where the server is.
             addresses: addresses.into_iter().filter(|ip| !place::is_cloudflare(*ip)).collect(),
+            inside: matches!(tls, Tls::Internal | Tls::Off),
             certificates,
             own,
             tunnel: matches!(tls, Tls::Tunnel { .. }),
@@ -354,9 +369,14 @@ impl<'a> Server<'a> {
         } else {
             None
         };
+        let brought = self.own.iter().any(|own| own.facts.covers(host));
+        let through_dns = row.certificate_id.is_none() && self.through_dns.contains(&row.id);
+        let needs_nobody =
+            brought || through_dns || certificates::is_brought(self.engine, &row).await?;
+        let addresses = self.addresses_for(host, needs_nobody);
         let late = Seen { silent: true, leads: Vec::new() };
         let (seen, proven) = tokio::join!(
-            async { timeout(LOOK_TIMEOUT, self.see(host)).await.unwrap_or(late) },
+            async { timeout(LOOK_TIMEOUT, self.see(host, &addresses)).await.unwrap_or(late) },
             async {
                 match &team {
                     Some(team) => timeout(LOOK_TIMEOUT, self.proves(host, team)).await == Ok(true),
@@ -364,25 +384,31 @@ impl<'a> Server<'a> {
                 }
             },
         );
-        let (right, mut problem) =
-            judge(host, seen.silent, &seen.leads, &self.addresses, self.tunnel);
+        let (right, mut problem) = judge(host, seen.silent, &seen.leads, &addresses, self.tunnel);
+        // The person knows that the DNS of everybody does not lead here.
+        let anyway = !right && self.anyway.contains(&row.id);
+        if anyway {
+            problem = None;
+        }
         let proof = team.filter(|_| !proven).map(|team| (proof_name(host), proof_value(&team)));
-        if let (None, Some((name, value))) = (&problem, &proof) {
+        // Until then, it does not matter how visitors get here.
+        if let (true, Some((name, value))) = (right || anyway, &proof) {
+            let start = if right { format!("{host} leads here. ") } else { String::new() };
             problem = Some(format!(
-                "{host} leads here. Other teams use this Podnest too, so show that the name is \
-                 yours: add a TXT record with the name {name} and the value {value}. Podnest \
-                 removes the domain after {PROOF_DAYS} days without it."
+                "{start}Other teams use this Podnest too, so show that the name is yours: add a TXT \
+                 record with the name {name} and the value {value}. Podnest removes the domain \
+                 after {PROOF_DAYS} days without it."
             ));
         }
-        let active = (right && proven) || row.status == ACTIVE;
-        let brought = self.own.iter().any(|own| own.facts.covers(host));
+        let active = ((right || anyway) && proven) || row.status == ACTIVE;
         let ready = active && (brought || self.certificates.is_none() || self.got(host).is_some());
         // Caddy only asks for certificates of names that lead somewhere.
         let live = !matches!(shown, Shown::NotYet | Shown::Nothing(_));
         let since = if live { before.active_since.unwrap_or(now) } else { now };
-        let is_star = star_of(host).is_some();
+        let needs_dns = through_dns || star_of(host).is_some();
         if active && !ready && problem.is_none() {
-            problem = if is_star && live {
+            let zerossl_too = self.engine.config.certificate_email.is_some();
+            problem = if needs_dns && live {
                 Some(self.why_no_certificate(&row).await?)
             } else if let Shown::Nothing(why) = &shown {
                 Some(why.clone())
@@ -390,13 +416,22 @@ impl<'a> Server<'a> {
                 Some(format!(
                     "This app has no live deploy yet. {host} works as soon as there is one."
                 ))
+            } else if anyway && now - since >= MINUTE {
+                Some(format!(
+                    "There is no certificate for {host}, because its public DNS does not lead \
+                     here. Get one through a DNS account, or choose a certificate of your own."
+                ))
             } else if now - since >= MINUTE
-                && !self.engine.outside.dns.allows_lets_encrypt(host).await
+                && !self.engine.outside.dns.allows_certificate(host, zerossl_too).await
             {
                 Some(format!(
                     "{host} has a CAA record that does not allow Let's Encrypt, so there is no \
                      certificate. Add a CAA record with the value 0 issue \"letsencrypt.org\"."
                 ))
+            } else if let Some(text) =
+                unknown_ipv6(host, &seen.leads).filter(|_| now - since >= MINUTE)
+            {
+                Some(format!("There is no certificate for {host} yet. {text}"))
             } else if now - since >= 10 * MINUTE {
                 Some(format!(
                     "The DNS of {host} is right, but Let's Encrypt gave no certificate. It must \
@@ -409,7 +444,7 @@ impl<'a> Server<'a> {
         }
         let ends_at = if ready && live { self.not_renewed(host, now) } else { None };
         if let (None, Some(ends_at)) = (&problem, ends_at) {
-            problem = Some(self.why_not_renewed(&row, ends_at).await?);
+            problem = Some(self.why_not_renewed(&row, ends_at, &seen.leads).await?);
         }
         if let (true, None, Shown::Another(why)) = (active, &problem, shown) {
             problem = Some(why);
@@ -442,7 +477,12 @@ impl<'a> Server<'a> {
             ready: ready && live,
             active_since: active.then_some(since),
             checked_at: now,
-            away_since: away_since(seen.silent, active && !right, before.away_since, now),
+            away_since: away_since(
+                seen.silent,
+                active && !right && !anyway,
+                before.away_since,
+                now,
+            ),
             no_certificate_since: (active && live && !ready)
                 .then(|| before.no_certificate_since.unwrap_or(now)),
             not_renewed_since: ends_at.map(|_| before.not_renewed_since.unwrap_or(now)),
@@ -476,17 +516,24 @@ impl<'a> Server<'a> {
         is_late(life, now).then_some(life.ends_at)
     }
 
-    async fn why_not_renewed(&self, row: &domains::Model, ends_at: i64) -> Result<String> {
+    async fn why_not_renewed(
+        &self,
+        row: &domains::Model,
+        ends_at: i64,
+        leads: &[(IpAddr, Leads)],
+    ) -> Result<String> {
         let (host, now) = (&row.host, self.engine.cx.clock.now_ms());
         let ends = match (ends_at - now) / DAY {
             0 => "in less than a day".to_owned(),
             1 => "in 1 day".to_owned(),
             days => format!("in {days} days"),
         };
-        let why = if star_of(host).is_some() {
+        let why = if star_of(host).is_some() || self.through_dns.contains(&row.id) {
             let states = star_states(self.engine.cx.db.read(), [&*row.id]).await?;
             let problem = states.into_values().next().and_then(|state| state.problem);
             problem.unwrap_or_else(|| "Check the DNS account that it uses.".to_owned())
+        } else if let Some(text) = unknown_ipv6(host, leads) {
+            text
         } else {
             "Let's Encrypt must reach this server from the internet on the ports 80 and 443. \
              Podnest keeps trying."
@@ -495,7 +542,8 @@ impl<'a> Server<'a> {
         Ok(format!("The certificate of {host} ends {ends}, and there is no new one yet. {why}"))
     }
 
-    /// Podnest gets no certificate for a star by itself, so it says what the person can do.
+    /// For one that comes through a DNS account. Podnest gets none for a star by itself, so it says
+    /// what the person can do.
     async fn why_no_certificate(&self, row: &domains::Model) -> Result<String> {
         let (host, db) = (&row.host, self.engine.cx.db.read());
         let base = star_of(host).unwrap_or(host);
@@ -526,7 +574,7 @@ impl<'a> Server<'a> {
         })
     }
 
-    async fn see(&self, host: &str) -> Seen {
+    async fn see(&self, host: &str, addresses: &[IpAddr]) -> Seen {
         // Any name that nobody has a record for.
         let below = star_of(host).map(|base| format!("podnest-looks-here.{base}"));
         let host = below.as_deref().unwrap_or(host);
@@ -535,7 +583,7 @@ impl<'a> Server<'a> {
         };
         let ask = async |(place, ip): (usize, IpAddr)| {
             let leads = if place < MOST_ADDRESSES {
-                self.leads_here(host, ip).await
+                self.leads_here(host, ip, addresses).await
             } else {
                 Leads::Elsewhere
             };
@@ -557,12 +605,18 @@ impl<'a> Server<'a> {
         join_all(says).await.contains(&true)
     }
 
-    async fn save(&self, row: &domains::Model, active: bool, mut check: Check) -> Result<bool> {
+    async fn save(&self, seen: &domains::Model, active: bool, mut check: Check) -> Result<bool> {
         let tx = self.engine.cx.db.begin_write().await?;
         // It may be gone by now.
-        let Some(row) = domains::Entity::find_by_id(&row.id).one(&*tx).await? else {
+        let Some(row) = domains::Entity::find_by_id(&seen.id).one(&*tx).await? else {
             return Ok(false);
         };
+        // A look can take a while. If a person went back to the check or away from it meanwhile,
+        // its answer is for something else, and the change brings a look of its own.
+        let anyway = used_anyway(&*tx).await?.contains(&row.id);
+        if row.status != seen.status || anyway != self.anyway.contains(&row.id) {
+            return Ok(false);
+        }
         let mut new = active && row.status == WAITING;
         if new && in_use(&tx, &row.host).await? {
             new = false;
@@ -596,15 +650,26 @@ impl<'a> Server<'a> {
         Ok(new)
     }
 
+    /// The record that visitors need. Without a public address, Podnest cannot know it.
     fn record(&self, host: &str) -> Option<String> {
-        let ip = self.addresses.iter().find(|ip| ip.is_ipv4()).or(self.addresses.first())?;
+        let mut all = self.addresses.clone();
+        all.retain(|ip| self.inside || place::is_public(*ip));
+        let ip = all.iter().find(|ip| ip.is_ipv4()).or(all.first())?;
         Some(format!("{} {host} {ip}", kind(*ip)))
     }
 
+    /// The addresses of the server that are right for this name. Let's Encrypt cannot reach a
+    /// private one, so it is only right where the certificate comes another way.
+    fn addresses_for(&self, host: &str, brought: bool) -> Vec<IpAddr> {
+        let inside = self.inside || brought || star_of(host).is_some();
+        self.addresses.iter().copied().filter(|ip| inside || place::is_public(*ip)).collect()
+    }
+
     /// Asks whoever answers at this address for the word of this server. This also
-    /// finds servers behind a proxy, whose own address is in no DNS.
-    async fn leads_here(&self, host: &str, ip: IpAddr) -> Leads {
-        if self.addresses.contains(&ip) {
+    /// finds servers behind a proxy, whose own address is in no DNS. `addresses` are
+    /// those of the server that are right for the name.
+    async fn leads_here(&self, host: &str, ip: IpAddr, addresses: &[IpAddr]) -> Leads {
+        if addresses.contains(&ip) {
             return Leads::Here;
         }
         let outside = &self.engine.outside;
@@ -612,39 +677,56 @@ impl<'a> Server<'a> {
         if self.here.is_empty() || !(outside.anywhere || place::is_public(ip)) {
             return Leads::Elsewhere;
         }
+        let with_https = async || {
+            let address = SocketAddr::new(ip, outside.secure_port);
+            match ask_with_https(address, host).await {
+                Ok(word) if !word.contains(&self.here) => Leads::Elsewhere,
+                // It came in with HTTPS, and a proxy went on to this server without.
+                Ok(word) if word.contains(PLAIN) => Leads::InCircles,
+                Ok(_) => Leads::Here,
+                Err(_) => Leads::Elsewhere,
+            }
+        };
         let address = SocketAddr::new(ip, outside.port);
         match timeout(ASK_TIMEOUT, ask(address, host)).await {
-            Ok(Ok(Said::Word(word))) if word.contains(&self.here) => Leads::Here,
+            // Before there is a certificate, HTTPS may not answer at all.
+            Ok(Ok(Said::Word(word))) if word.contains(&self.here) => match with_https().await {
+                Leads::InCircles => Leads::InCircles,
+                _ => Leads::Here,
+            },
             // Cloudflare does this with "Always Use HTTPS".
-            Ok(Ok(Said::UseHttps)) => {
-                let address = SocketAddr::new(ip, outside.secure_port);
-                match ask_with_https(address, host).await {
-                    Ok(word) if word.contains(&self.here) => Leads::Here,
-                    _ => Leads::Elsewhere,
-                }
-            }
-            Ok(Err(error)) if error.kind() == std::io::ErrorKind::NetworkUnreachable => {
-                Leads::Unknown
-            }
+            Ok(Ok(Said::UseHttps)) => with_https().await,
+            Ok(Err(error)) if is_no_way(&error) => Leads::Unknown,
             _ => Leads::Elsewhere,
         }
     }
 }
 
+/// This server has no address of the kind that it would need to ask, mostly because it has no IPv6.
+fn is_no_way(error: &std::io::Error) -> bool {
+    use rustix::io::Errno;
+    let code = Errno::from_io_error(error);
+    // The last one is what a server says whose IPv6 is switched off as a whole.
+    let all = [Errno::NETUNREACH, Errno::ADDRNOTAVAIL, Errno::AFNOSUPPORT];
+    code.is_some_and(|code| all.contains(&code))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Leads {
     Here,
+    /// Here, but a proxy before this server drops HTTPS. Podnest leads each visitor back to HTTPS.
+    InCircles,
     Elsewhere,
     /// This server cannot ask, for example because it has no IPv6.
     Unknown,
 }
 
-/// Whether a team already has this name. The database allows it only once too.
+/// Whether somebody already has this name. The database allows a domain only once too.
 async fn in_use(tx: &WriteTx, host: &str) -> Result<bool> {
     let there = domains::Entity::find()
         .filter(domains::Column::Host.eq(host))
         .filter(domains::Column::Status.eq(ACTIVE));
-    Ok(there.one(&**tx).await?.is_some())
+    Ok(there.one(&**tx).await?.is_some() || outside_sites::has(&**tx, host).await?)
 }
 
 enum Said {
@@ -699,6 +781,13 @@ async fn ask_with_https(address: SocketAddr, host: &str) -> reqwest::Result<Stri
     Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
+/// The names that a person also opened without HTTPS.
+pub(crate) async fn plain(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let active = domains::Entity::find().filter(domains::Column::Status.eq(ACTIVE));
+    let active = active.all(db).await?;
+    Ok(active.into_iter().filter(plain_http).map(|row| row.host).collect())
+}
+
 /// Whether a certificate for these names is good for the host.
 pub(crate) fn covers(names: &HashSet<String>, host: &str) -> bool {
     names.contains(host) || above(host).is_some_and(|name| names.contains(&name))
@@ -746,8 +835,23 @@ fn judge(
     }
     let wrong: Vec<IpAddr> =
         leads.iter().filter(|(_, to)| *to == Leads::Elsewhere).map(|(ip, _)| *ip).collect();
-    let here = leads.iter().any(|(_, to)| *to == Leads::Here);
+    let circle = leads.iter().find(|(_, to)| *to == Leads::InCircles);
+    let here = circle.is_some() || leads.iter().any(|(_, to)| *to == Leads::Here);
     let Some(first) = wrong.first() else {
+        if let Some((ip, _)) = circle {
+            let (who, what) = if place::is_cloudflare(*ip) {
+                ("Cloudflare", "Set SSL/TLS to \"Full (strict)\" there.")
+            } else {
+                ("The proxy before this server", "Let it use HTTPS and port 443 there.")
+            };
+            return (
+                true,
+                Some(format!(
+                    "{who} passes visitors of {host} on without HTTPS, so their browsers are led \
+                     in a circle and show an error. {what}"
+                )),
+            );
+        }
         if here {
             return (true, None);
         }
@@ -794,6 +898,23 @@ fn judge(
         format!("{host} leads to {first}, which is not this server.")
     };
     (false, Some(text))
+}
+
+/// Names the IPv6 addresses that this server could not ask. Let's Encrypt and many visitors try
+/// those first, and an old one often stays when somebody changes the A record.
+fn unknown_ipv6(host: &str, leads: &[(IpAddr, Leads)]) -> Option<String> {
+    let all: Vec<String> = leads
+        .iter()
+        .filter(|(ip, to)| ip.is_ipv6() && *to == Leads::Unknown && !place::is_cloudflare(*ip))
+        .map(|(ip, _)| ip.to_string())
+        .collect();
+    (!all.is_empty()).then(|| {
+        format!(
+            "{host} also has an AAAA record to {}, which Podnest cannot check. Let's Encrypt asks \
+             there first. If that is not this server, delete the record.",
+            all.join(" and ")
+        )
+    })
 }
 
 /// The word that tells this server from others. It stays the same, because Caddy's config holds it.
@@ -863,6 +984,36 @@ mod tests {
             assert!(words.iter().all(|word| said.contains(word)), "{said}");
         }
         assert!(judge("shop.com", true, &[], &server, false).1.unwrap().contains("do not answer"));
+    }
+
+    #[test]
+    fn an_ipv6_address_that_nobody_could_ask_is_named() {
+        use Leads::{Elsewhere, Here, Unknown};
+        let say =
+            |ip_6: &str, to| unknown_ipv6("shop.com", &[(ip("203.0.113.7"), Here), (ip(ip_6), to)]);
+        let said = say("2a00::1", Unknown).unwrap();
+        assert!(said.contains("AAAA record to 2a00::1") && said.contains("delete"), "{said}");
+        assert_eq!(say("2606:4700::1", Unknown), None, "Cloudflare's leads on to the A record");
+        assert_eq!(say("2a00::1", Here), None);
+        assert_eq!(say("2a00::1", Elsewhere), None, "judge names it");
+        use rustix::io::Errno;
+        for code in [Errno::NETUNREACH, Errno::ADDRNOTAVAIL, Errno::AFNOSUPPORT] {
+            assert!(is_no_way(&code.into()), "{code}");
+        }
+        assert!(!is_no_way(&Errno::CONNREFUSED.into()));
+    }
+
+    #[test]
+    fn a_proxy_that_leads_in_circles_is_named_but_the_name_is_right() {
+        let say = |text| judge("shop.com", false, &[(ip(text), Leads::InCircles)], &[], false);
+        let (right, said) = say("104.16.0.1");
+        let said = said.unwrap();
+        assert!(
+            right && said.starts_with("Cloudflare") && said.contains("Full (strict)"),
+            "{said}"
+        );
+        let (right, said) = say("198.51.100.1");
+        assert!(right && !said.unwrap().contains("Cloudflare"));
     }
 
     #[test]

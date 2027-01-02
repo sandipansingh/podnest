@@ -10,7 +10,7 @@ import { type At, changesOf, type Cron, isServer, placeOf, readForm } from './cr
 
 const ZONES = zoneNames()
 
-const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'limit_minutes']
+const FIELDS = ['name', 'schedule', 'time_zone', 'command', 'user', 'limit_minutes']
 
 type Props = { at: At; cron?: Cron; close: () => void }
 
@@ -75,6 +75,19 @@ export function CronForm({ at, cron, close }: Props) {
         }
         error={error}
       />
+      {!isServer(at) && (
+        <Field
+          label="User (optional)"
+          name="user"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          defaultValue={old?.user ?? ''}
+          placeholder="www-data"
+          hint="A name or number in the container. Empty means the one the container has."
+          error={error}
+        />
+      )}
       <Field
         label="Schedule"
         name="schedule"
@@ -119,6 +132,22 @@ export function CronForm({ at, cron, close }: Props) {
         defaultChecked={old?.overlap}
         hint="Up to 4 at once. Otherwise a run is skipped while the one before goes on."
       />
+      {!isServer(at) && at.kind !== 'database' && (
+        <Check
+          label="Run in a fresh copy"
+          name="own_copy"
+          defaultChecked={old?.own_copy}
+          hint="A new container with the same env vars, volumes and limits, which is removed afterwards. A deploy does not cut off the job then."
+        />
+      )}
+      {!isServer(at) && at.kind !== 'database' && (
+        <Check
+          label="Run without a shell"
+          name="no_shell"
+          defaultChecked={old?.no_shell}
+          hint="For an image that has no /bin/sh. The command is a program with its arguments, such as /app report --all, and starts in a fresh copy of the container. Names such as $PORT are not replaced."
+        />
+      )}
       <Check label="Switched on" name="enabled" defaultChecked={old?.enabled ?? true} />
       <Problem error={error} fields={FIELDS} />
       <div className="flex gap-2">

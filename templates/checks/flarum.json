@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:30:17.201Z",
-  "seconds": 31
+  "checked_at": "2027-01-01T07:22:19.357Z",
+  "seconds": 42,
+  "memory_mb": {
+    "db": 117,
+    "flarum": 68
+  }
 }
