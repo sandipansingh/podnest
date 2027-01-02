@@ -147,6 +147,31 @@ newer! {
     mongodb_goes_to_a_newer_version: MONGODB, "7.0", "8.0";
 }
 
+/// A new volume has to become one too, or its apps cannot use transactions any more.
+#[tokio::test]
+async fn a_replica_set_of_mongodb_stays_one() {
+    let (_folder, db) = one_db().await;
+    let shop = Shop::of_version(db, &MONGODB, Some("7.0")).await;
+    shop.settings(json!({ "options": { "replication.replSetName": "podnest" } })).await;
+    shop.databases().apply(&shop.service).await.unwrap();
+    let transaction = || {
+        let script = r#"HOME=/root mongosh --quiet --norc -u "$1" -p "$2" --authenticationDatabase \
+            admin "$3" --eval 'const s = db.getMongo().startSession(); s.startTransaction();
+            s.getDatabase(db.getName()).t.insertOne({}); s.abortTransaction(); print("works")'"#;
+        assert_eq!(shop.client(script, "").as_deref(), Ok("works"));
+    };
+    shop.write("first");
+    transaction();
+    shop.run(shop.to("8.0")).await;
+    assert_eq!(shop.work_on_all().await, None);
+    shop.holds("first");
+    transaction();
+    shop.run(EmptyDatabase::new(&*shop.service)).await;
+    assert_eq!(shop.work_on_all().await, None);
+    shop.write("second");
+    transaction();
+}
+
 async fn is_emptied_and_comes_back(sample: &'static Sample) {
     println!("engine: {}", sample.engine);
     let (_folder, db) = one_db().await;

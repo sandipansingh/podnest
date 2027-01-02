@@ -356,6 +356,26 @@ test('an app gets the file of a SQLite database', async ({ page, podnest }) => {
   await expect(page.getByText('No app has this file yet.')).toBeVisible()
 })
 
+test('a MongoDB gets transactions with one choice', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await page.getByRole('link', { name: 'New database' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Shop DB')
+  await page.getByText('More choices').click()
+  await expect(page.getByLabel('Transactions and change streams')).toHaveCount(0)
+  await page.getByRole('radio', { name: 'MongoDB' }).check({ force: true })
+  await page.getByLabel('Transactions and change streams').check()
+  await page.getByRole('button', { name: 'Create database' }).click()
+  await page.getByRole('link', { name: 'Open the database' }).click()
+  await expect(page.getByText('replicaSet=podnest&directConnection=true')).toBeVisible()
+  await parts(page).getByRole('link', { name: 'Settings' }).click()
+  await expect(page.getByLabel('Settings of MongoDB')).toHaveValue(
+    'replication.replSetName = podnest',
+  )
+  await page.getByLabel('Settings of MongoDB').fill('')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('deploy each app that uses it again')
+})
+
 test('the certificate names the address, and a new one names another', async ({ page, podnest }) => {
   await start(page, podnest)
   await create(page)

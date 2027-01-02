@@ -10,7 +10,7 @@ import { NoteAndIcon } from '../notes/NoteAndIcon'
 import { MoveServer } from '../servers/MoveServer'
 import { type Database, type Place, targetOf, useChanged, useConnection, useEngines } from './data'
 import { removeFirst } from './extras'
-import { editFrom, limitsOf } from './form'
+import { changesAddress, editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { Line, Waits } from './parts'
 import { Version } from './Version'
@@ -124,6 +124,8 @@ function Change({ database }: { database: Database }) {
           {edit.settings &&
             'options' in edit.settings &&
             ' If it does not know a setting or its value, it does not start until you change that back.'}
+          {changesAddress(database.settings, edit) &&
+            ' Its address changes too. Apps that still run with the old one cannot connect, so deploy each app that uses it again right after.'}
           {remove && (
             <>
               {' '}

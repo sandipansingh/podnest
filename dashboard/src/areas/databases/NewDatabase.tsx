@@ -4,7 +4,7 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import { Button, buttonLook, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Section } from '../../ui/Card'
-import { Select } from '../../ui/fields'
+import { Check, Select } from '../../ui/fields'
 import { Tile } from '../../ui/Tile'
 import { Trail } from '../../ui/Trail'
 import { ServerChoice } from '../projects/ServerChoice'
@@ -208,6 +208,13 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
                   hint="Empty makes a strong one, which you see once."
                   error={create.error}
                 />
+                {engineId === 'mongodb' && (
+                  <Check
+                    label="Transactions and change streams"
+                    name="replica_set"
+                    hint="Makes it a replica set of one server. Prisma needs this, for example."
+                  />
+                )}
                 <LimitFields
                   key={engineId}
                   engine={engine}
