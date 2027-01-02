@@ -20,9 +20,9 @@ jobs:
       - run: uname -mr; docker version -f '{{.Server.Version}}'; sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
       - name: Which socket Caddy has here
         run: |
-          docker run -d --name c caddy:2.11.9-alpine; sleep 3
-          docker exec c sh -c 'grep -H ":0050 " /proc/net/tcp /proc/net/tcp6' || true
-          docker rm -f c
+          docker run -d --name look caddy:2.11.9-alpine; sleep 3
+          docker exec look sh -c 'grep -H ":0050 " /proc/net/tcp /proc/net/tcp6' || true
+          docker rm -f look
       - run: scripts/test.sh -p podnest-engine --test routes
       - name: The two new tests 20 times
         run: |
