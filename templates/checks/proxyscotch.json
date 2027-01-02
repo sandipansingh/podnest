@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v0.1.4",
-  "checked_at": "2026-12-31T08:14:27.016Z",
-  "seconds": 25
+  "checked_at": "2027-01-01T08:05:41.979Z",
+  "seconds": 23,
+  "memory_mb": {
+    "proxyscotch": 2
+  }
 }

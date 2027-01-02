@@ -12,6 +12,8 @@ const DONE: Record<string, string> = {
   cancel: 'canceled',
   change: 'changed',
   create: 'created',
+  stop_all: 'stopped for everything in an environment',
+  start_all: 'started for everything in an environment',
   create_all: 'created for everything in an environment',
   delete: 'deleted',
   delete_own: 'deleted',

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "pg18",
-  "checked_at": "2026-12-31T00:00:51.104Z",
-  "seconds": 27
+  "checked_at": "2027-01-01T08:16:29.612Z",
+  "seconds": 31,
+  "memory_mb": {
+    "pg-pinecone": 34
+  }
 }

@@ -99,5 +99,32 @@ projects from Git. There is nothing to switch on. It was tried with Gitea, not w
 
 - **Git submodules must be public**, or named as [private submodules](#private-submodules).
 - Builds never reach a private network.
-- A server that reaches the internet only through a web proxy cannot fetch from Git.
+- An app stays with the repository that it had at its first deploy. If that one is renamed or deleted and
+  another one gets its name, deploys stop and say so. To use the other one, choose any other repository,
+  save, and choose it again. This works only if the token may also read about the repository. With a
+  token that may only read code, Podnest goes by the name.
+- A server that reaches the internet only through a web proxy needs [one setting](#behind-a-web-proxy).
 - For a ready image that needs a login, see [private images](/docs/apps/private-images/).
+
+## Behind a web proxy
+
+**Experimental:** tried with the proxy Squid on one machine, not on a closed network.
+
+If your server reaches Git hosts only through a web proxy, write its address into
+`/opt/podnest/.env` on the server:
+
+```
+PODNEST_GIT_PROXY=http://10.0.0.5:3128
+```
+
+If it needs a name and a password, write `http://name:password@10.0.0.5:3128`. Then run
+`docker compose up -d engine` in the folder `/opt/podnest`. If you run the installer again, add
+the line again.
+
+- It is only for fetching code over `https://` and `http://`. SSH addresses with a deploy key do not use
+  it. Neither do questions to the host itself, so apps from a GitHub connection still need a direct way
+  out. So do Docker's downloads, which have
+  [a setting of their own](https://docs.docker.com/engine/daemon/proxy/).
+- The server must be able to look up names such as `github.com`.
+- Podnest looks up the address, checks it and gives the proxy only the number, such as
+  `140.82.121.4:443`. A proxy that allows only names refuses that.

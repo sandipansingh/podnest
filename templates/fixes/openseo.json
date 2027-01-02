@@ -1,0 +1,9 @@
+{
+  "compose": {
+    "services": {
+      "openseo": {
+        "mem_limit": "6g"
+      }
+    }
+  }
+}

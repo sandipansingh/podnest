@@ -8,9 +8,11 @@ use axum::{
 };
 use podnest_actions::{
     ActorKind,
-    areas::keys::{CreateApiKey, DeleteApiKey, DeleteOwnApiKey, EditApiKey, KeyRef, target},
+    areas::keys::{
+        CreateApiKey, CreateTeamKey, DeleteApiKey, DeleteOwnApiKey, EditApiKey, KeyRef, target,
+    },
 };
-use podnest_core::Error;
+use podnest_core::{Error, new_id};
 use podnest_db::{
     entities::api_keys,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
@@ -24,6 +26,7 @@ use crate::{
     guard,
     later::Id,
     list::{Order, PageQuery},
+    routes::auth::password::Fresh,
 };
 
 /// Tools that look for leaked secrets find keys by this.
@@ -37,6 +40,7 @@ pub fn routes() -> Routes {
         .read(routes!(current))
         .read(routes!(read))
         .change::<CreateApiKey>(routes!(create))
+        .change::<CreateTeamKey>(routes!(create_for_team))
         .change::<EditApiKey>(routes!(edit))
         .change::<DeleteApiKey>(routes!(delete))
 }
@@ -45,8 +49,9 @@ pub fn routes() -> Routes {
 pub struct ApiKey {
     pub id: String,
     pub team_id: String,
-    /// Whose key it is. It can never do more than this person.
-    pub user_id: String,
+    /// Whose key it is. It can never do more than this person. Empty for a key of the team, which
+    /// goes on working when its maker leaves.
+    pub user_id: Option<String>,
     pub name: String,
     pub permissions: Vec<String>,
     /// Empty means every project of the team.
@@ -75,7 +80,7 @@ impl From<api_keys::Model> for ApiKey {
 
 /// Everyone in the team sees their own keys, so that they can delete one.
 fn require_read(caller: &Caller, key: &api_keys::Model) -> Result<(), Error> {
-    let own = caller.person().is_ok_and(|person| person == key.user_id);
+    let own = caller.person().is_ok_and(|person| key.user_id.as_deref() == Some(person));
     if own && caller.access.sees_team(&key.team_id) {
         return Ok(());
     }
@@ -167,14 +172,7 @@ async fn create(
     action.project_id = new.project_id;
     action.expires_at = new.expires_at;
     action.for_ai = new.for_ai;
-    Ok(match caller.change(&state, plan, action).await? {
-        ChangeAnswer::Done(Changed { value, audit_event_id }) => {
-            let value = MadeApiKey { id: value.id, token };
-            ChangeAnswer::Done(Changed { value, audit_event_id })
-        }
-        ChangeAnswer::Preview(change) => ChangeAnswer::Preview(change),
-        ChangeAnswer::Waiting { plan_id, change } => ChangeAnswer::Waiting { plan_id, change },
-    })
+    Ok(with_token(caller.change(&state, plan, action).await?, token))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -183,6 +181,43 @@ async fn create(
 pub struct EditApiKeyBody {
     pub name: Option<String>,
     pub permissions: Option<Vec<String>>,
+}
+
+/// Create an API key that belongs to the team
+///
+/// It depends on no person, and nobody can change it afterwards. It needs every right in the team
+/// and a sign-in from the last 10 minutes.
+#[utoipa::path(post, path = "/api-keys/for-team", operation_id = "create_team_api_key",
+    request_body = NewApiKey, responses((status = 200, body = Changed<MadeApiKey>)))]
+async fn create_for_team(
+    State(state): State<AppState>,
+    Fresh(caller): Fresh,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewApiKey>,
+) -> Result<ChangeAnswer<MadeApiKey>, ApiError> {
+    let token = guard::new_token(PREFIX)?;
+    let action = CreateTeamKey {
+        id: new_id("key"),
+        token_hash: guard::hash_token(&token),
+        team_id: new.team_id,
+        name: new.name,
+        permissions: new.permissions,
+        project_id: new.project_id,
+        expires_at: new.expires_at,
+        for_ai: new.for_ai,
+    };
+    Ok(with_token(caller.change(&state, plan, action).await?, token))
+}
+
+fn with_token(answer: ChangeAnswer<KeyRef>, token: String) -> ChangeAnswer<MadeApiKey> {
+    match answer {
+        ChangeAnswer::Done(Changed { value, audit_event_id }) => {
+            let value = MadeApiKey { id: value.id, token };
+            ChangeAnswer::Done(Changed { value, audit_event_id })
+        }
+        ChangeAnswer::Preview(change) => ChangeAnswer::Preview(change),
+        ChangeAnswer::Waiting { plan_id, change } => ChangeAnswer::Waiting { plan_id, change },
+    }
 }
 
 /// Change your own API key
@@ -219,7 +254,7 @@ async fn delete(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<KeyRef>, ApiError> {
     let key = find(&state, &id).await?;
-    if caller.person().is_ok_and(|person| person == key.user_id) {
+    if caller.person().is_ok_and(|person| key.user_id.as_deref() == Some(person)) {
         return caller.change(&state, plan, DeleteOwnApiKey { id }).await;
     }
     caller.change(&state, plan, DeleteApiKey { id }).await

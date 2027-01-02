@@ -116,9 +116,9 @@ impl SshHost {
     }
 
     /// Installs Docker if it is missing, and starts Caddy. The error is for the person who added
-    /// the server.
-    pub async fn set_up(&self) -> Result<()> {
-        set_up(&self.link, &self.places).await
+    /// the server. `image` is the Caddy it gets, if not the one of this version of Podnest.
+    pub async fn set_up(&self, image: Option<&str>) -> Result<()> {
+        set_up(&self.link, &self.places, image).await
     }
 
     /// Runs a fixed script on the server as the administrator. Values that change go through
@@ -246,6 +246,12 @@ impl Host for SshHost {
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
+    async fn run_beside_with_https(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.run_beside_with_https(id, command)).await;
+        if door.broken() { Err(broke_off().into()) } else { output }
+    }
+
     async fn run_apart(&self, apart: &Apart) -> Result<ExecOutput> {
         let (door, host) = self.own_door()?;
         let output = self.there(host.run_apart(apart)).await;
@@ -364,6 +370,10 @@ impl Host for SshHost {
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         self.there(self.streams.load_image(tar)).await
+    }
+
+    async fn name_image(&self, image: &str, name: &str) -> Result<()> {
+        self.there(self.calls.name_image(image, name)).await
     }
 
     async fn remove_image(&self, image: &str) -> Result<()> {

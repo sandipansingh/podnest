@@ -17,7 +17,7 @@ use url::Url;
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use crate::{Answer, AppState, Caller, Routes};
+use crate::{Answer, AppState, Caller, Routes, routes::connections::room};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct GithubWorkflow {
@@ -83,7 +83,8 @@ async fn github_workflow(
     let branch = match branch {
         Some(branch) => branch,
         None => {
-            let repos = open::<dyn GitHost>(&state.cx, &connection).await?.repos().await?;
+            let asked = async { open::<dyn GitHost>(&state.cx, &connection).await?.repos().await };
+            let repos = room::ask(&connection.team_id, room::LONGEST_LIST, asked).await?;
             let own = repos.into_iter().find(|own| own.name.eq_ignore_ascii_case(&repo));
             own.and_then(|own| own.default_branch).unwrap_or_else(|| "main".to_owned())
         }

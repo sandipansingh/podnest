@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { ServerUsage } from '../../api/schema'
-import { amountOf, isFresh, isFull, sizeOf } from './usage'
+import { amountOf, isFresh, isFull, sizeOf, swapOf } from './usage'
 
 const GB = 1024 ** 3
 const sample = (at: number, cpu_milli: number, sized = true): ServerUsage => ({
@@ -42,4 +42,11 @@ test('only a disk can be almost full, as only a disk has an alert', () => {
   expect(isFull('disk', 0.79)).toBe(false)
   expect(isFull('disk', undefined)).toBe(false)
   expect(isFull('memory', 0.95)).toBe(false)
+})
+
+test('swap is shown only if the server has some', () => {
+  const one = { swap_bytes: 1.2 * GB, swap_total_bytes: 2 * GB } as ServerUsage
+  expect(swapOf(one)).toBe('Swap: 1.2 GB of 2 GB')
+  expect(swapOf({ ...one, swap_bytes: 0, swap_total_bytes: 0 })).toBeUndefined()
+  expect(swapOf({ ...one, swap_bytes: null, swap_total_bytes: null })).toBeUndefined()
 })

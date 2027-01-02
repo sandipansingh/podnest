@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:03:51.548Z",
-  "seconds": 49
+  "checked_at": "2027-01-01T08:01:00.678Z",
+  "seconds": 52,
+  "memory_mb": {
+    "redis": 5,
+    "yamtrack": 289
+  }
 }

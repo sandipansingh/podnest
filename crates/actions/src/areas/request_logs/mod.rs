@@ -1,5 +1,7 @@
 //! Request logs and visitor counts of an app, off until somebody switches them on.
 
+mod skips;
+
 use std::collections::HashSet;
 
 use async_trait::async_trait;
@@ -20,6 +22,8 @@ use crate::{
     areas::{gate::APPLY, services::Found},
     register_action,
 };
+
+pub use skips::{SetVisitorSkips, Skips, all_with_skips, skips, skips_of};
 
 /// How long single requests stay.
 pub const KEEP_REQUESTS_DAYS: i64 = 7;
@@ -57,12 +61,14 @@ pub async fn all_on(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
     Ok(rows.iter().filter_map(|row| Some(row.key.strip_prefix(KEY)?.to_owned())).collect())
 }
 
-fn key(service_id: &str) -> String {
+/// The row that says it is on. Its ID tells since when.
+pub fn key(service_id: &str) -> String {
     format!("{KEY}{service_id}")
 }
 
-/// Switches it off for a service that was deleted for good, so there is nobody to ask or to tell.
+/// Forgets the settings of a service that was deleted for good, so there is nobody to ask or to tell.
 pub async fn forget(tx: &WriteTx, service_id: &str) -> Result<()> {
+    skips::save(tx, service_id, &Skips::default()).await?;
     save(tx, service_id, false).await
 }
 

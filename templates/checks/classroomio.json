@@ -1,6 +1,15 @@
 {
   "ok": true,
   "version": "4.48",
-  "checked_at": "2026-12-30T23:20:41.891Z",
-  "seconds": 101
+  "checked_at": "2027-01-01T07:27:05.377Z",
+  "seconds": 146,
+  "memory_mb": {
+    "api": 260,
+    "dashboard": 75,
+    "jobs": 220,
+    "postgres": 72,
+    "redis": 7,
+    "storage": 96,
+    "storage-init": 0
+  }
 }

@@ -23,7 +23,7 @@ use podnest_db::entities::servers;
 use podnest_integrations::clouds::{CloudProvider, CloudState, NewServer};
 use tokio::time::{Instant, sleep};
 
-use super::{Servers, address, first_contact};
+use super::{Servers, address, link::first_contact_via};
 
 /// How often to ask whether a new server is ready.
 const ASK_EVERY: Duration = Duration::from_secs(5);
@@ -85,9 +85,10 @@ impl Servers {
     /// A new server shows its key only once its SSH has started.
     pub(super) async fn contact(&self, row: &servers::Model, rented: bool) -> Result<String> {
         let (host, port) = address(row)?;
+        let via = self.via(row).await?;
         let started = Instant::now();
         loop {
-            match first_contact(host, port).await {
+            match first_contact_via(via.clone(), host, port).await {
                 Err(_) if rented && started.elapsed() < LONGEST_SSH_START => {
                     sleep(ASK_EVERY).await;
                 }

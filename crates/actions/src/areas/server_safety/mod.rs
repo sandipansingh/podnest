@@ -6,6 +6,7 @@
 //! All of it gives control of a whole server, so it is only for the Owner of the first team, also
 //! on a server that belongs to another team.
 
+mod daily;
 mod images;
 mod report;
 #[cfg(test)]
@@ -33,6 +34,10 @@ use crate::{
     Action, Change, Cx, Feature, LOCAL_SERVER, Risk, Target, Undo, instance_team, register_action,
 };
 
+pub use daily::{
+    Daily, RESTART_WAITS, SetDailyLook, UPDATES_WAIT, all_daily, daily, forget_daily, order_daily,
+    save_daily,
+};
 pub use images::{
     BLOCK_DEPLOYS, Hole, ImageReport, MOST_LISTED, ScanImages, ScannedApp, Severity,
     blocks_deploys, image_group, read_images, save_images,

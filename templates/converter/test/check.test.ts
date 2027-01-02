@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { check, pullFailure } from "../src/check.ts";
+import { check, pullFailure, withLimits } from "../src/check.ts";
 import type { Template } from "../src/types.ts";
 
 const docker = (() => { try { execFileSync("docker", ["info"], { stdio: "ignore" }); return true; } catch { return false; } })();
@@ -17,6 +17,27 @@ const nginx = (command?: string[]): Template => ({
 test("passes a template that starts and answers", { skip: !docker }, async () => {
   const result = await check(nginx(), { timeoutSeconds: 60, settleSeconds: 2 });
   assert.equal(result.ok, true, result.reason);
+});
+
+test("measures what each service used", { skip: !docker }, async () => {
+  const { memory_mb } = await check(nginx(), { timeoutSeconds: 60, settleSeconds: 2 });
+  assert.deepEqual(Object.keys(memory_mb!), ["web"]);
+  assert.ok(memory_mb!.web > 0 && memory_mb!.web < 1024, `${memory_mb!.web} MB`);
+});
+
+test("says which service ran out of memory", { skip: !docker }, async () => {
+  const greedy = nginx(["sh", "-c", "tail /dev/zero"]);
+  const result = await check(greedy, { timeoutSeconds: 10, settleSeconds: 1, memoryMb: 32 });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.out_of_memory, ["web"]);
+});
+
+test("limits only the services that have no limit of their own", () => {
+  const limits = withLimits({
+    plain: {}, own: { mem_limit: "2g" }, deploy: { deploy: { resources: { limits: { memory: "2g" } } } },
+    cpus: { deploy: { resources: { limits: { cpus: "0.8" } } } },
+  }, 1024);
+  assert.deepEqual(limits, { plain: { mem_limit: "1024m" }, cpus: { deploy: { resources: { limits: { memory: "1024m" } } } } });
 });
 
 test("fails a template whose container stops, and says why", { skip: !docker }, async () => {

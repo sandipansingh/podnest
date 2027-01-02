@@ -1,6 +1,15 @@
 {
   "ok": true,
   "version": "2024.06",
-  "checked_at": "2026-12-31T07:32:47.516Z",
-  "seconds": 61
+  "checked_at": "2027-01-01T06:54:40.100Z",
+  "seconds": 73,
+  "memory_mb": {
+    "admin": 161,
+    "antispam": 252,
+    "front": 57,
+    "imap": 43,
+    "redis": 7,
+    "smtp": 36,
+    "webmail": 30
+  }
 }

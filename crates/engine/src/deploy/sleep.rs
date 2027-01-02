@@ -17,7 +17,7 @@ use podnest_db::{
 };
 use serde_json::json;
 
-use super::{copies, deploy_id, find, renew, start};
+use super::{copies, deploy_id, ending, find, renew, start};
 use crate::{
     Engine, compose,
     host::{ContainerState, Host},
@@ -31,6 +31,8 @@ pub(crate) const GRACE_MS: i64 = 30_000;
 pub(super) const SLEEP: &str = "sleep";
 /// The time an app gets to end well.
 const STOP: Duration = Duration::from_secs(10);
+/// The queue of the app waits for this.
+pub(super) const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 /// Stops all copies of a version at once. One that is gone is fine too. Returns whether one was
 /// running.
@@ -89,8 +91,14 @@ pub(crate) async fn stop_container(
     stop_one(host, &state.id, row.as_ref().map_or(STOP, stop_time)).await
 }
 
-/// The time that an app gets to end well.
+/// The time that an app gets to end well while somebody waits for it. An old version may get more,
+/// see `ending.rs`.
 pub(crate) fn stop_time(row: &deploys::Model) -> Duration {
+    wanted_time(row).min(LONGEST_WAIT)
+}
+
+/// The time that a person gave the app to end well.
+pub(super) fn wanted_time(row: &deploys::Model) -> Duration {
     let settings = AppSettings::read(&row.settings.0).ok();
     let seconds = settings.and_then(|settings| settings.docker.stop_seconds);
     seconds.map_or(STOP, |seconds| Duration::from_secs(seconds.into()))
@@ -133,6 +141,9 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
         return Ok(());
     }
     let host = engine.host(&service.server_id).await?;
+    if ending::begin(engine, &*host, &service, &row).await? {
+        return spread::sleep(engine, &row).await;
+    }
     if stop_version(&*host, &row).await? {
         // Stopping takes a while, and a person may have undone the delete meanwhile. Whoever looked
         // then still saw it running.
@@ -151,7 +162,11 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
 }
 
 /// Whether it has to run.
-async fn is_live(engine: &Engine, service: &services::Model, row: &deploys::Model) -> Result<bool> {
+pub(super) async fn is_live(
+    engine: &Engine,
+    service: &services::Model,
+    row: &deploys::Model,
+) -> Result<bool> {
     let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
     let db = engine.cx.db.read();
     Ok(live && !is_stopped(db, &service.id).await? && !is_asleep(db, &service.id).await?)

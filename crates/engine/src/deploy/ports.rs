@@ -12,7 +12,7 @@ use podnest_actions::areas::{
     ports::{self, AppPort, PortProtocol, save_problem},
     services::Found,
 };
-use podnest_core::{ContainerSpec, Error, Port, Result};
+use podnest_core::{ContainerSpec, Error, Port, Result, before_port};
 use podnest_db::{
     entities::{deploys, jobs},
     kinds::JobState,
@@ -35,7 +35,10 @@ const PORTS: &str = "dev.podnest.ports";
 fn label(ports: &[AppPort]) -> String {
     let one = |port: &AppPort| {
         let end = if port.protocol == PortProtocol::Udp { "/udp" } else { "" };
-        let start = if port.local_only { "127.0.0.1:" } else { "" };
+        let start = match port.address {
+            _ if port.local_only => "127.0.0.1:".to_owned(),
+            address => address.map(before_port).unwrap_or_default(),
+        };
         format!("{start}{}:{}{end}", port.server, port.container)
     };
     ports.iter().map(one).collect::<Vec<_>>().join(",")
@@ -62,6 +65,7 @@ fn set(spec: &mut ContainerSpec, ports: &[AppPort]) {
         server: port.server,
         udp: port.protocol == PortProtocol::Udp,
         local_only: port.local_only,
+        address: port.address,
     };
     spec.ports = ports.iter().map(port).collect();
     spec.labels.insert(PORTS.to_owned(), label(ports));

@@ -6,6 +6,8 @@ import { Button, Problem } from '../../ui'
 import { DeployTimes } from '../deploy-times/DeployTimes'
 import { Held } from '../deploy-waits/Held'
 import { useRefresh } from '../projects/data'
+import { hasCommits } from './commit'
+import { CommitDeploy } from './CommitDeploy'
 import { NewFiles } from './NewFiles'
 import { DeployList } from './parts'
 
@@ -19,6 +21,7 @@ export default function AppDeploys({ app, project }: { app: Service; project: Pr
       <Held app={app} project={project} />
       {app.source?.kind === 'upload' && can('deploys.create', place) && <NewFiles app={app} />}
       <DeployTimes app={app} project={project} />
+      {hasCommits(app) && can('deploys.create', place) && <CommitDeploy app={app} />}
       <DeployList serviceId={app.id} />
     </div>
   )

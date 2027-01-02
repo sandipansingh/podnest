@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "8899bb15e71c7238285ccefc4c95a0cd47daeaf0",
-  "checked_at": "2026-12-30T23:25:06.795Z",
-  "seconds": 34
+  "checked_at": "2027-01-01T18:43:53.000Z",
+  "seconds": 44,
+  "memory_mb": {
+    "corsfix": 96,
+    "corsfix-proxy": 47,
+    "mongodb": 102,
+    "redis": 4
+  }
 }

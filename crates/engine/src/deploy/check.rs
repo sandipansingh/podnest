@@ -12,12 +12,14 @@ use tokio::time::{Instant, sleep};
 use super::copies;
 use crate::{
     Engine,
-    host::{ContainerState, Host, KILLED, logs::newest_lines},
+    host::{ContainerState, ExecOutput, Host, KILLED, logs::newest_lines},
 };
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Some apps crash until their database is ready.
 const CRASHES_ALLOWED: u32 = 3;
+/// How the reason begins if a new version does not keep running.
+pub(super) const CRASHED: &str = "The app stopped right after it started";
 const LAST_LINES: usize = 10;
 /// An app without a port works if it ran for this long without a break.
 const STEADY: Duration = Duration::from_secs(10);
@@ -25,6 +27,7 @@ const STEADY: Duration = Duration::from_secs(10);
 /// Asks for a page again and again until the answer is below 500 or the time is over. Prints the
 /// last status, then what the container listens on. The address is not 127.0.0.1, because visitors
 /// do not come from there. With a fourth value, an open port is enough if it does not speak HTTP.
+/// If that value is `guess`, it also says whether the port answers with something else.
 pub(crate) const SCRIPT: &str = r#"
 port=$1 path=$2 end=$(($(date +%s) + $3)) status=
 ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
@@ -34,6 +37,54 @@ while :; do
   [ -z "$answer" ] || status=$answer
   if [ -n "$answer" ] && [ "$answer" -lt 500 ]; then break; fi
   if [ -z "$status" ] && [ -n "$4" ] && nc -z -w 5 "$ip" "$port"; then break; fi
+  [ "$(date +%s)" -lt "$end" ] || break
+  sleep 0.3
+done
+if [ "$4" = guess ] && [ -z "$status" ]; then
+  said=$(printf 'GET %s HTTP/1.0\r\n\r\n' "$path" | timeout 5 nc -w 3 "$ip" "$port" 2>/dev/null |
+    head -c 5 | tr '\000' 0)
+  case "$said" in "" | HTTP/) ;; *) echo other ;; esac
+fi
+echo "status $status"
+cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
+"#;
+
+/// Runs a script beside a container, which asks it for a page with `wget`. The script is the third
+/// part of the command. An app that speaks only HTTPS is asked over HTTPS.
+pub(crate) async fn ask_beside(
+    host: &dyn Host,
+    container: &str,
+    https: bool,
+    command: &[String],
+) -> Result<ExecOutput> {
+    if !https {
+        return host.run_beside(container, command).await;
+    }
+    let mut command = command.to_vec();
+    if let Some(script) = command.get_mut(2) {
+        *script = over_https(script);
+    }
+    host.run_beside_with_https(container, &command).await
+}
+
+fn over_https(script: &str) -> String {
+    script.replace("wget ", "wget --no-check-certificate ").replace("http://", "https://")
+}
+
+/// Says hello in HTTP/2 without TLS, again and again until the app does the same or the time is over.
+/// Prints what `SCRIPT` prints, with the status 200 for a yes. The app's first words are always a
+/// frame of the kind 4, after three bytes with its length. Nobody asks for a page, because a gRPC
+/// server has none.
+pub(crate) const GRPC_SCRIPT: &str = r#"
+port=$1 end=$(($(date +%s) + $2)) status=
+ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
+hello() {
+  printf 'PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\000\000\000\004\000\000\000\000\000'
+  sleep 1
+}
+while :; do
+  kind=$(hello | timeout 5 nc "$ip" "$port" 2>/dev/null | head -c 4 | od -An -tx1)
+  case $kind in *' 04') status=200; break;; esac
   [ "$(date +%s)" -lt "$end" ] || break
   sleep 0.3
 done
@@ -97,12 +148,15 @@ async fn check_one(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<
             continue;
         }
         let left = (end - Instant::now()).as_secs().max(1);
-        let command = ["sh", "-c", SCRIPT, "sh", &port.to_string(), &settings.health_path];
-        let mut command = command.map(str::to_owned).to_vec();
-        command.push(left.to_string());
-        if settings.reach == Reach::Private {
-            command.push("open".to_owned());
+        let (port_text, left) = (port.to_string(), left.to_string());
+        let mut command = match settings.grpc {
+            true => vec!["sh", "-c", GRPC_SCRIPT, "sh", &port_text, &left],
+            false => vec!["sh", "-c", SCRIPT, "sh", &port_text, &settings.health_path, &left],
+        };
+        if settings.reach == Reach::Private && !settings.grpc {
+            command.push("open");
         }
+        let command: Vec<String> = command.into_iter().map(str::to_owned).collect();
         // The app may crash at any time, and then its network is gone.
         let crashes = async {
             loop {
@@ -114,7 +168,7 @@ async fn check_one(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<
             }
         };
         let asked = tokio::select! {
-            asked = host.run_beside(name, &command) => asked,
+            asked = ask_beside(host, name, settings.https_inside, &command) => asked,
             () = crashes => continue,
         };
         match asked {
@@ -191,7 +245,7 @@ pub(crate) async fn explain_crash(
     }
     let killed = code == Some(KILLED);
     let code = code.map_or_else(String::new, |code| format!(" with exit code {code}"));
-    let mut reason = format!("The app stopped right after it started{code}.");
+    let mut reason = format!("{CRASHED}{code}.");
     if killed {
         // Docker does not always say why.
         reason.push_str(&format!(
@@ -213,6 +267,8 @@ pub(crate) async fn explain_crash(
 /// What the script printed.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Seen {
+    /// The port answered, but not in HTTP.
+    pub is_other: bool,
     pub status: Option<u16>,
     /// Open to visitors.
     pub open: Vec<u16>,
@@ -224,6 +280,10 @@ impl Seen {
     pub fn read(text: &str) -> Self {
         let mut seen = Self::default();
         for line in text.lines() {
+            if line == "other" {
+                seen.is_other = true;
+                continue;
+            }
             if let Some(status) = line.strip_prefix("status ") {
                 seen.status = status.trim().parse().ok();
                 continue;
@@ -254,6 +314,12 @@ impl Seen {
     fn problem(&self, port: u16, settings: &AppSettings) -> Option<String> {
         let path = &settings.health_path;
         let seconds = settings.health_timeout_seconds;
+        if settings.grpc && self.status.is_none() && self.open.contains(&port) {
+            return Some(format!(
+                "The app opened port {port}, but does not speak HTTP/2 without TLS there, as gRPC \
+                 needs it. Switch gRPC off in its settings if it is a normal website."
+            ));
+        }
         if settings.reach == Reach::Private && self.status.is_none() && self.open.contains(&port) {
             return None;
         }
@@ -296,8 +362,17 @@ mod tests {
         1: 00000000000000000000000001000000:0050 00000000000000000000000000000000:0000 0A 0\n";
 
     #[test]
+    fn the_script_also_asks_over_https() {
+        let asked = over_https(SCRIPT);
+        assert!(
+            asked.contains("wget --no-check-certificate -S -O /dev/null \"https://$ip:$port$path")
+        );
+        assert!(!asked.contains("http://"));
+    }
+
+    #[test]
     fn finds_what_an_app_listens_on() {
-        let seen = Seen { status: None, open: vec![9999], inside: vec![8080, 80] };
+        let seen = Seen { is_other: false, status: None, open: vec![9999], inside: vec![8080, 80] };
         assert_eq!(Seen::read(TABLE), seen);
         assert_eq!(Seen::read("status 404\n").status, Some(404));
     }
@@ -314,6 +389,14 @@ mod tests {
         assert!(problem(open(8080)).unwrap().contains("did not answer"));
         assert!(problem(open(9999)).unwrap().contains("9999, but PORT was 8080"));
         assert!(problem(Seen::default()).unwrap().contains("did not open"));
+    }
+
+    #[test]
+    fn an_app_with_grpc_has_to_speak_it() {
+        let settings = AppSettings { grpc: true, reach: Reach::Private, ..AppSettings::default() };
+        let open = Seen { open: vec![8080], ..Default::default() };
+        assert!(open.problem(8080, &settings).unwrap().contains("HTTP/2"));
+        assert_eq!(Seen { status: Some(200), ..open }.problem(8080, &settings), None);
     }
 
     #[test]

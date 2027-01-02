@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "10",
-  "checked_at": "2026-12-31T00:02:25.760Z",
-  "seconds": 47
+  "checked_at": "2027-01-01T08:23:52.919Z",
+  "seconds": 76,
+  "memory_mb": {
+    "espocrm": 36,
+    "espocrm-daemon": 23,
+    "espocrm-db": 125,
+    "espocrm-websocket": 23
+  }
 }

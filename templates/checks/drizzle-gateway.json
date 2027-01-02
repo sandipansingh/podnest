@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T09:24:37.941Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T07:50:33.925Z",
+  "seconds": 33,
+  "memory_mb": {
+    "drizzle-gateway": 17
+  }
 }

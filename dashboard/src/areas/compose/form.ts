@@ -1,4 +1,5 @@
-import type { BaseImage, EditCompose, Service, SourceSpec, Web } from '../../api/schema'
+import type { BaseImage, BuildPlace, EditCompose, Service, SourceSpec, Web } from '../../api/schema'
+import { readName } from '../domains/host'
 import { baseImagesOf, editOf as editOfApp, type Form, inOrder } from '../projects/settings'
 
 /** What `Service.settings` holds for a Compose project. */
@@ -11,6 +12,8 @@ export type ComposeSettings = {
   registries?: string[]
   /** Left out if there are none. */
   base_images?: BaseImage[]
+  /** Left out if it is Podnest's own server. */
+  build_on?: BuildPlace
   memory_mb: number
   timeout_seconds: number
   stopped: boolean
@@ -19,17 +22,21 @@ export type ComposeSettings = {
 export const settingsOf = (service: Service) => service.settings as unknown as ComposeSettings
 
 /** One page that visitors can open, as a person writes it. */
-export type PageRow = { service: string; port: string; host: string; path: string }
+export type PageRow = { service: string; port: string; host: string; path: string; https?: boolean }
 /** A file next to the Compose file. */
 export type FileRow = { path: string; text: string }
 
 export const pageRows = (web: Web[]): PageRow[] =>
-  web.map(({ service, port, host, path }) => ({
+  web.map(({ service, port, host, path, https }) => ({
     service,
     port: String(port),
     host: host ?? '',
     path: path ?? '/',
+    ...(https && { https }),
   }))
+
+/** The domain as it is saved under Domains. One that is wrong stays, and the server says so. */
+export const hostOf = (typed: string) => readName(typed).host ?? typed.trim()
 
 export const pagesOf = (rows: PageRow[]): Web[] =>
   rows
@@ -37,8 +44,9 @@ export const pagesOf = (rows: PageRow[]): Web[] =>
     .map((row) => ({
       service: row.service.trim(),
       port: Number(row.port),
-      host: row.host.trim() || null,
+      host: hostOf(row.host) || null,
       path: row.path.trim() || '/',
+      ...(row.https && { https: true }),
     }))
 
 export const linesOf = (text: string) =>
@@ -109,10 +117,15 @@ export function editOf(
   if (next.memory_mb !== saved.memory_mb) edit.memory_mb = next.memory_mb
   if (next.timeout_seconds !== saved.timeout_seconds) edit.timeout_seconds = next.timeout_seconds
 
+  // Without its field, there is nothing to choose from.
+  const build_on = form.build_on as BuildPlace | undefined
+  if (build_on && build_on !== (saved.build_on ?? 'server')) edit.build_on = build_on
+
   if (form.repo !== undefined) {
     if ((form.path ?? '') !== (saved.path ?? '')) edit.path = form.path ?? ''
-    const { repo, branch, root_dir } = form
-    const source = editOfApp(service, { repo, branch, root_dir })?.source
+    const { repo, branch, root_dir, deploy_on, tag_pattern, watch_paths } = form
+    const fields = { repo, branch, root_dir, deploy_on, tag_pattern, watch_paths }
+    const source = editOfApp(service, fields)?.source
     if (source) edit.source = source
   }
   if (pasted) {

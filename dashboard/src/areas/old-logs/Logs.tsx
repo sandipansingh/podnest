@@ -22,7 +22,13 @@ export function Logs({ copies, ...props }: Of & { copies?: number }) {
       {chosen === 'live' ? (
         // So that the newest line is on the screen together with the choices above.
         <div className="h-[58dvh] min-h-96">
-          <LiveLog of={{ service: service.id, part }} name={name} copies={copies} fill />
+          <LiveLog
+            of={{ service: service.id, part }}
+            name={name}
+            copies={copies}
+            hidesErr={service.kind === 'database'}
+            fill
+          />
         </div>
       ) : (
         <OldLogs {...props} />

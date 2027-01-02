@@ -1,6 +1,12 @@
 {
   "ok": true,
   "version": "v4.19.1",
-  "checked_at": "2026-12-30T22:57:55.272Z",
-  "seconds": 103
+  "checked_at": "2027-01-01T08:15:21.607Z",
+  "seconds": 122,
+  "memory_mb": {
+    "chatwoot": 433,
+    "postgres": 48,
+    "redis": 5,
+    "sidekiq": 430
+  }
 }

@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "1.0.0",
-  "checked_at": "2026-12-30T23:09:15.122Z",
-  "seconds": 32
+  "checked_at": "2027-01-01T07:11:48.773Z",
+  "seconds": 40,
+  "memory_mb": {
+    "cakephp": 33,
+    "mariadb": 93
+  }
 }

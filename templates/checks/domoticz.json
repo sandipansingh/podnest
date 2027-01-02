@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2025.2",
-  "checked_at": "2026-12-30T23:47:07.136Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T07:20:24.756Z",
+  "seconds": 27,
+  "memory_mb": {
+    "domoticz": 10
+  }
 }

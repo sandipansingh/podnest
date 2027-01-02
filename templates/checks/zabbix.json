@@ -1,6 +1,13 @@
 {
   "ok": true,
   "version": "7.4",
-  "checked_at": "2026-12-31T09:04:58.673Z",
-  "seconds": 55
+  "checked_at": "2027-01-01T08:32:40.158Z",
+  "seconds": 56,
+  "memory_mb": {
+    "postgres": 158,
+    "zabbix-java-gateway": 31,
+    "zabbix-server-pgsql": 53,
+    "zabbix-snmptraps": 3,
+    "zabbix-web-nginx-pgsql": 42
+  }
 }

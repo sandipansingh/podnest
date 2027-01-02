@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "26.09.3",
-  "checked_at": "2026-12-31T09:16:10.444Z",
-  "seconds": 50
+  "checked_at": "2027-01-01T08:05:55.145Z",
+  "seconds": 49,
+  "memory_mb": {
+    "bookstack": 49,
+    "mariadb": 107
+  }
 }

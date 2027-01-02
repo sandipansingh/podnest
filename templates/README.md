@@ -37,6 +37,11 @@ removes the containers and their data. It does not run a template that asks for 
 server (see `needs`). `--timeout` changes the 300 seconds it waits. `--prune-images` deletes unused
 images after each template, **all of them on this machine**, to save disk.
 
+Each service gets 1024 MB in the test, as in Podnest, unless its Compose file sets a limit. `--memory`
+changes that number. The result holds `memory_mb`, the most that each service used. Podnest shows the
+sum before an install. `out_of_memory` names the services that hit their limit. If one does, or comes
+close to it, set `mem_limit` in its fix to about twice what it uses with `--memory 6144`.
+
 ## Testing and fixing
 
 [TESTING.md](TESTING.md) says how to test a template and record the result.
@@ -87,7 +92,7 @@ The converter replaces `minio/minio`, which is gone from Docker Hub, with the co
 | `source` | Collection, file, commit and license it came from |
 | `also` | The same service in the other collection |
 | `needs` | Power it asks for: `docker_socket`, `privileged`, `host_network`, `host_pid`, `host_path`, `devices`, `cap_add`, `gpu`, `ports`. Show this to the person before installing |
-| `web` | `service`, `port`, `path`, and the variable holding the `domain` |
+| `web` | `service`, `port`, `path`, and the variable holding the `domain`. Services with the same `domain` and different paths share one address. `strip: true`: the service does not get the `path` in front |
 | `variables` | How to fill the env file, see below |
 | `files` | `path` and `content` of each file to write under `files/`. Replace `${NAME}` with the value |
 

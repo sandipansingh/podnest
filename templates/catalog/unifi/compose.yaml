@@ -22,6 +22,17 @@ services:
     restart: unless-stopped
     depends_on:
       - unifi-db
+    mem_limit: 2g
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -kfsS
+        - https://127.0.0.1:8443/status
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 300s
   unifi-db:
     image: mongo:4.4
     volumes:

@@ -28,7 +28,7 @@ use super::{
     Backups, BoxRead, LIMITS, Source,
     feed::{Limits, Overdue, counted},
     make::check_room,
-    project::{has_files, is_of_files, what},
+    project::{files_in, has_files, is_of_files, what},
 };
 use crate::databases;
 
@@ -385,11 +385,18 @@ impl Backups<'_> {
             }
             None => None,
         };
-        let data = self.read(&backup.id).await;
-        let mut data = data.map_err(|error| unread(error.public_message()))?;
-        let mut nowhere = sink();
-        let read = timeout(self.limits.longest, copy(&mut data, &mut nowhere)).await;
-        read.map_err(|_| self.limits.too_long())?.map_err(|error| unread(error.to_string()))?;
+        let read = async {
+            let data = self.read(&backup.id).await;
+            let mut data = data.map_err(|error| unread(error.public_message()))?;
+            if part.is_none() && has_files(service) {
+                data = files_in(data).await?;
+            }
+            copy(&mut data, &mut sink()).await.map_err(|error| unread(error.to_string()))
+        };
+        timeout(self.limits.longest, read).await.map_err(|_| self.limits.too_long())??;
+        if part.is_none() && has_files(service) {
+            self.check_volumes(service, backup).await?;
+        }
         if let Some(before_id) = before_id {
             self.make(before_id, stop).await.map_err(|error| {
                 let reason = sentence(&error);
@@ -400,6 +407,8 @@ impl Backups<'_> {
         let host = if let Some(part) = part {
             part.host
         } else if has_files(service) {
+            // Again, because the copy of the data of now may be on the same disk.
+            self.check_volumes(service, backup).await?;
             self.engine.host(&service.server_id).await?
         } else {
             self.source(&service.id).await?.host

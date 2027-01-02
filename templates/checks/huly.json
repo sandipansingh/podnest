@@ -1,6 +1,20 @@
 {
   "ok": true,
   "version": "0.6.377",
-  "checked_at": "2026-12-31T09:37:48.107Z",
-  "seconds": 83
+  "checked_at": "2027-01-01T11:36:05.129Z",
+  "seconds": 106,
+  "memory_mb": {
+    "account": 97,
+    "collaborator": 103,
+    "elastic": 1397,
+    "front": 58,
+    "fulltext": 101,
+    "minio": 103,
+    "mongodb": 73,
+    "nginx": 5,
+    "rekoni": 33,
+    "stats": 46,
+    "transactor": 90,
+    "workspace": 107
+  }
 }

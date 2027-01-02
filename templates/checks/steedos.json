@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.0.14",
-  "checked_at": "2026-12-31T08:40:12.717Z",
-  "seconds": 104
+  "checked_at": "2027-01-01T07:43:43.724Z",
+  "seconds": 89,
+  "memory_mb": {
+    "steedos": 464
+  }
 }

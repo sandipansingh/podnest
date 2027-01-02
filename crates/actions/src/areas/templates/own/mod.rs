@@ -33,7 +33,7 @@ use super::{
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        compose::{Project, Web, fill as fill_text},
+        compose::{PROFILES, Project, Web, fill as fill_text},
         deploys::{Hidden, open_env, scopes},
         env_vars::{CreateEnvVar, open},
         services::Found,
@@ -278,6 +278,7 @@ impl TeamTemplateContent {
             port: web.port,
             domain: domain.to_owned(),
             path: web.path.clone(),
+            strip: false,
         };
         // The pages in their order first, because the first one gets the short address.
         let mut web: Vec<_> = self.web.iter().map(|web| port(web, "")).collect();
@@ -318,6 +319,7 @@ impl TeamTemplateContent {
                 .map(|(path, content)| File { path: path.clone(), content: content.clone() })
                 .collect(),
             compose: self.compose.clone(),
+            uses_mb: None,
             memory_mb: self.memory_mb,
             timeout_seconds: self.timeout_seconds,
         }
@@ -547,6 +549,8 @@ fn used_in(compose: &str) -> Result<BTreeSet<String>> {
         Some("1".to_owned())
     })?;
     let mut used = used.into_inner();
+    // Without it, only what has no profile starts.
+    used.remove(PROFILES);
     used.retain(|name| {
         !compose.contains(&format!("${{{name}:-")) && !compose.contains(&format!("${{{name}-"))
     });

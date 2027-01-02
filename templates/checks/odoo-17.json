@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "17.0",
-  "checked_at": "2026-12-31T07:52:33.648Z",
-  "seconds": 43
+  "checked_at": "2027-01-01T07:25:06.948Z",
+  "seconds": 49,
+  "memory_mb": {
+    "db": 27,
+    "web": 75
+  }
 }

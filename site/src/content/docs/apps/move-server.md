@@ -19,6 +19,21 @@ real servers. The dashboard has it from version
 3. Choose the server and how long the old one keeps a copy, then **Continue**.
 4. Read what the move means and choose **Move it**.
 
+## Move several at once
+
+Before a server goes, you can move everything on it from one place:
+
+1. Open **Servers**, choose the server, and under **Runs here** choose **Move services**.
+2. Tick services, or a whole project. Choose the new server, then **Continue**.
+3. Read what each move means. What cannot move now is listed with the reason.
+4. Choose **Move services**. They move one after the other, and the window shows how each one goes.
+   You can close it: the settings of each service say it too.
+
+Databases go first. Until both have moved, an app and its database cannot reach each other by name.
+This works from version 0.1.5-preview.11.
+
+## Use the API
+
 You can also use the [API](/docs/tools/api/) with an [API key](/docs/teams/api-keys/):
 
 ```sh

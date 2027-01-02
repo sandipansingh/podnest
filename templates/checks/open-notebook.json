@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "latest",
-  "checked_at": "2026-12-31T07:54:55.273Z",
-  "seconds": 46
+  "checked_at": "2027-01-01T11:09:40.000Z",
+  "seconds": 57,
+  "memory_mb": {
+    "open_notebook": 319,
+    "surrealdb": 62
+  }
 }

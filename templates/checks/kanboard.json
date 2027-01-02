@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v1.2.58",
-  "checked_at": "2026-12-30T23:58:55.657Z",
-  "seconds": 22
+  "checked_at": "2027-01-01T08:19:43.313Z",
+  "seconds": 27,
+  "memory_mb": {
+    "kanboard": 27
+  }
 }

@@ -7,6 +7,8 @@ sidebar:
 
 Each app gets the address `https://<name>.<your apps domain>`. It always shows the live deploy,
 without any setup, because of the `*` record you added when you installed Podnest.
+An app on [another server](/docs/servers/add-a-server/) has no such address. Give it
+[a domain of its own](/docs/domains/own-domain/).
 
 ## Close an address to the public
 

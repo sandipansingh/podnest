@@ -420,6 +420,13 @@ async fn several_teams_may_wait_for_a_name_but_one_has_it() {
         let before = domains::Entity::find().all(&*tx).await.unwrap();
         let step = include_str!("../src/migrations/m0005_domain_claims.sql");
         tx.execute_unprepared(step).await.unwrap();
+        // It also brings back the table of that time, so the later columns follow again.
+        let step = include_str!("../src/migrations/m0013_domain_service.sql");
+        tx.execute_unprepared(step).await.unwrap();
+        let step = include_str!("../src/migrations/m0016_domain_off.sql");
+        tx.execute_unprepared(step).await.unwrap();
+        let step = include_str!("../src/migrations/m0018_domain_parts.sql");
+        tx.execute_unprepared(step).await.unwrap();
         assert_eq!(domains::Entity::find().all(&*tx).await.unwrap(), before);
         assert_eq!(before.len(), 2);
 

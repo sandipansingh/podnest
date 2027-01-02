@@ -5,10 +5,14 @@ mod world;
 use std::time::Duration;
 
 use podnest_actions::areas::{
+    base_domains::{Scope, SetBaseDomain},
     domains::ChangeDomain,
+    environments::Place,
     site_rules::certificates::{CreateCertificate, ReplaceCertificate, facts},
+    system::remember_dashboard,
 };
 use podnest_actions::testing::Team;
+use podnest_actions::{Outcome, run as act};
 use podnest_core::Secret;
 use podnest_db::{
     entities::{certificates, domains},
@@ -63,6 +67,65 @@ async fn team_of(world: &World, id: &str, team_id: &str) {
     row.team_id = Set(team_id.to_owned());
     row.update(&*tx).await.unwrap();
     tx.commit().await.unwrap();
+}
+
+#[test]
+fn a_base_domain_gives_the_dashboard_no_certificate_of_a_team() {
+    run(async {
+        let mut world = World::new().await;
+        world.config.dashboard_domain = Some("panel.shop.test".into());
+        world.restart_engine();
+        let other = Team::add(&world.cx, "other").await;
+        // One app even has the name of the dashboard.
+        let (app, same) = (world.app("web").await, world.app("panel").await);
+        for app in [&app, &same] {
+            app.push_text("hello");
+            app.deploy().await;
+        }
+        app.domain("*.shop.test").await;
+        let star = domains::Entity::find().one(world.cx.db.read()).await.unwrap().unwrap().id;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let place = Place::find(&*tx, &world.environment).await.unwrap();
+        let mut project = place.project.into_active_model();
+        project.team_id = Set(other.id.clone());
+        project.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let brought = made(&["*.shop.test"], None);
+        let new = CreateCertificate::new(
+            other.id.clone(),
+            "Shop".into(),
+            brought.chain.clone(),
+            brought.key.clone(),
+        );
+        let Outcome::Done { value, .. } = act(&world.cx, &other.owner, new).await.unwrap() else {
+            panic!("it waits");
+        };
+        let mut choose = ChangeDomain::new(&star);
+        choose.certificate_id = Some(Some(value.id));
+        act(&world.cx, &other.owner, choose).await.unwrap();
+        let scope = Scope::Environment(world.environment.clone());
+        let base = SetBaseDomain { scope, domain_id: Some(star) };
+        act(&world.cx, &other.owner, base).await.unwrap();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert_ne!(seen(&world, "panel.shop.test").await, brought.der);
+
+        // With the dashboard somewhere else, the names are all the team's.
+        world.config.dashboard_domain = Some("panel.test".into());
+        world.restart_engine();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        for host in ["web.shop.test", "panel.shop.test"] {
+            assert_eq!(seen(&world, host).await, brought.der, "{host}");
+        }
+
+        // A name that the dashboard once had is no app's, because browsers may still send their
+        // sign-ins there.
+        assert!(world.caddy_config().contains("panel.shop.test"));
+        remember_dashboard(&world.cx.db, "panel.shop.test").await.unwrap();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        let config = world.caddy_config();
+        assert!(config.contains("web.shop.test") && !config.contains("panel.shop.test"));
+    });
 }
 
 /// The names that Caddy got certificates for by itself.
@@ -277,6 +340,8 @@ fn caddy_leaves_out_what_it_cannot_read_and_asks_nobody_about_the_rest() {
         let site = podnest_engine::routes::Site {
             host: "good.test".into(),
             path: None,
+            below: Vec::new(),
+            part: None,
             to: podnest_engine::routes::SiteTarget::Redirect("other.test".into()),
             headers: Default::default(),
             gate: None,

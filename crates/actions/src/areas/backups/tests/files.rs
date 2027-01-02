@@ -38,12 +38,6 @@ async fn a_download_needs_the_rights_to_the_data_and_is_written_down() {
         assert_eq!(needs, [("databases.update".into(), None), ("volumes.update".into(), None)]);
         let change = action.preview(&tx).await.unwrap();
         assert_eq!(change.after["file"], "shop-db-2027-01-01T03-00Z.backup");
-        // No other program can read the copy of a database inside a project.
-        let mut row = find_backup(&tx, &id).await.unwrap().into_active_model();
-        row.part = Set(Some("db".into()));
-        row.update(&*tx).await.unwrap();
-        let error = action.preview(&tx).await.unwrap_err().public_message();
-        assert!(error.contains("inside a project"), "{error}");
         drop(tx);
 
         // Podnest's own data is that of all teams.
@@ -95,6 +89,78 @@ async fn a_file_becomes_a_backup_and_the_database_stays_as_it_is() {
     .await;
 }
 
+/// One database inside a project is a file of its own tools. Only `engine` knows which.
+#[tokio::test]
+async fn a_database_inside_a_project_is_downloaded_too() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.kind = Set(ServiceKind::Compose);
+        row.update(&*tx).await.unwrap();
+        let row = backups::Entity::find_by_id(&id).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.state = Set(BackupState::Done);
+        row.part = Set(Some("my db".into()));
+        row.location = Set(Some(format!("blog.my-db.db/2027-01-01T03-00Z-{id}.backup")));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let project = shop.project(&shop.service).await;
+        let member = &shop.team.member;
+        let action = DownloadBackup { id };
+        shop.may(member, &[(&project, &["backups.restore", "databases.update"])]).await;
+        shop.refuses(member, action.clone(), "volumes.update").await;
+        shop.may(member, &[(&project, &["backups.restore", "volumes.update"])]).await;
+        let change = crate::preview(&shop.cx, member, action).await.unwrap();
+        let name = change.after["file"].as_str().unwrap();
+        assert_eq!(name, "blog-my-db-2027-01-01T03-00Z.backup");
+        assert_eq!(with_ending(name, Some("sql.gz")), "blog-my-db-2027-01-01T03-00Z.sql.gz");
+        for odd in [None, Some("a\"b"), Some("../x")] {
+            assert_eq!(with_ending(name, odd), name);
+        }
+        assert_eq!(with_ending("shop.dump", Some("zip")), "shop.dump");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_for_a_project_needs_one_of_its_databases() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.finish_jobs().await;
+        let new = |part: Option<&str>, database: Option<&str>| {
+            let action = BackupFromFile::new(&shop.service, &shop.store);
+            action.only(part.map(Into::into), database.map(Into::into))
+        };
+        // A database of its own has nothing inside.
+        assert_eq!(shop.fails(new(Some("db"), None)).await.code(), "invalid");
+        assert_eq!(shop.fails(new(None, Some("blog"))).await.code(), "invalid");
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.kind = Set(ServiceKind::Compose);
+        row.settings = Set(Json(json!({})));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let error = shop.fails(new(None, None)).await.public_message();
+        assert!(error.contains("Say which one"), "{error}");
+        for name in ["", "mysql", "admin", "podnest_restore_new_1", "a/b", "a\nb", &"a".repeat(65)]
+        {
+            assert_eq!(shop.fails(new(Some("db"), Some(name))).await.code(), "invalid", "{name}");
+        }
+        // It is asked what it holds, so it must run.
+        let error = shop.fails(new(Some("db"), Some("blog"))).await.public_message();
+        assert!(error.contains("does not run yet"), "{error}");
+        let project = shop.project(&shop.service).await;
+        let member = &shop.team.member;
+        shop.may(member, &[(&project, &["backups.create", "databases.update"])]).await;
+        shop.refuses(member, new(Some("db"), None), "services.update").await;
+    })
+    .await;
+}
+
 /// A file that looks broken in an editor makes people think that their backup is lost.
 #[test]
 fn every_kind_of_database_says_how_its_file_is_read() {
@@ -124,4 +190,61 @@ fn every_kind_of_database_says_how_its_file_is_read() {
         count += 1;
     }
     assert!(count > 9);
+}
+
+/// Otherwise a green backup hides that most files of an app are in none.
+#[tokio::test]
+async fn folders_of_the_server_are_named_because_they_are_not_copied() {
+    for of in [ServiceKind::App, ServiceKind::Compose] {
+        both(|db| async move {
+            let shop = Shop::new(db).await;
+            let warnings = async || {
+                let (admin, plan) = (&shop.team.admin, shop.new_plan("0 3 * * *", None));
+                let made = CreateBackup::new(&shop.service, &shop.store).offline(true);
+                let made = crate::preview(&shop.cx, admin, made).await.unwrap().warnings.join(" ");
+                let plan = crate::preview(&shop.cx, admin, plan.offline(true)).await.unwrap();
+                assert_eq!(made, plan.warnings.join(" "));
+                made
+            };
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap().unwrap();
+            let mut row = row.into_active_model();
+            row.kind = Set(of);
+            row.settings = Set(Json(json!({})));
+            row.update(&*tx).await.unwrap();
+            let volume = |kind, folder: Option<&str>, deleted_at| {
+                let id = new_id("vol");
+                volumes::ActiveModel {
+                    id: Set(id.clone()),
+                    service_id: Set(shop.service.clone()),
+                    name: Set(id.clone()),
+                    mount_path: Set(format!("/{id}")),
+                    kind: Set(kind),
+                    marker_id: Set(folder.map(str::to_owned)),
+                    deleted_at: Set(deleted_at),
+                }
+            };
+            volume(VolumeKind::Volume, None, None).insert(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            assert!(!warnings().await.contains("folders of the server"));
+
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            if of == ServiceKind::App {
+                let folder = |path, deleted_at| volume(VolumeKind::Folder, Some(path), deleted_at);
+                folder("/mnt/films:ro", None).insert(&*tx).await.unwrap();
+                folder("/mnt/data", None).insert(&*tx).await.unwrap();
+                folder("/mnt/gone", Some(1)).insert(&*tx).await.unwrap();
+            } else {
+                let row = services::Entity::find_by_id(&shop.service).one(&*tx).await.unwrap();
+                let mut row = row.unwrap().into_active_model();
+                row.settings =
+                    Set(Json(json!({ "server_folders": ["/mnt/films:ro", "/mnt/data"] })));
+                row.update(&*tx).await.unwrap();
+            }
+            tx.commit().await.unwrap();
+            let warnings = warnings().await;
+            assert!(warnings.ends_with("copy them yourself: /mnt/data, /mnt/films"), "{warnings}");
+        })
+        .await;
+    }
 }

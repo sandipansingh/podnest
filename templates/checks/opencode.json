@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "1.18.32",
-  "checked_at": "2026-12-31T07:55:36.027Z",
-  "seconds": 24
+  "checked_at": "2027-01-01T07:35:11.261Z",
+  "seconds": 24,
+  "memory_mb": {
+    "opencode": 285
+  }
 }

@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "0.64.2",
-  "checked_at": "2026-12-31T07:44:21.512Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T11:09:14.000Z",
+  "seconds": 33,
+  "memory_mb": {
+    "navidrome": 16
+  }
 }

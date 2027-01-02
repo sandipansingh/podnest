@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "1.1.0",
-  "checked_at": "2026-12-31T08:53:41.485Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T08:20:22.114Z",
+  "seconds": 28,
+  "memory_mb": {
+    "postgres": 43,
+    "redis": 5,
+    "velix-api": 11
+  }
 }

@@ -5,10 +5,14 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use http::HeaderMap;
 use podnest_core::{Error, Result, Secret};
+use reqwest::RequestBuilder;
 use serde::Deserialize;
+
+use crate::http::Http;
 
 automod::dir!("src/git");
 
+pub use commit_page::{commit_page, is_at_public_host, public_commit_page};
 pub use github::{NewApp, finish_app};
 
 crate::integration!(Git, GitHost);
@@ -23,6 +27,12 @@ pub trait GitHost: Send + Sync {
     /// An `https` address to clone from, with the sign-in details in it. It can be short-lived, so
     /// ask for a new one before each clone.
     async fn clone_url(&self, repo: &str) -> Result<Secret>;
+
+    /// The host's own ID of a repository. It stays when the repository is renamed, and another one
+    /// that gets the same name later has another. `None` if the host has no such ID.
+    async fn repo_id(&self, _repo: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
 
     /// Reads a message that says it comes from this host.
     ///
@@ -40,10 +50,29 @@ pub trait GitHost: Send + Sync {
         Ok(None)
     }
 
+    /// Shows where a pull request runs, in a place of its own beside the comment. Does nothing if the
+    /// host has none. `Error::Invalid` if the account may not do it.
+    async fn show_preview(&self, _preview: &ShownPreview) -> Result<()> {
+        Ok(())
+    }
+
+    /// The name that a repository has now, so that Podnest can follow a renamed one. `number` is the
+    /// host's own, and `told` is the name that a message gave. `None` if the host cannot say it.
+    async fn current_name(&self, _number: &str, _told: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Whether a pull request is open. `None` if the host cannot say it for certain. One that is not
     /// there, or that the account may not read, is an error and never a closed one.
     async fn pull_request(&self, _repo: &str, _number: u64) -> Result<Option<PullState>> {
         Ok(None)
+    }
+
+    /// Makes the host send its messages about a repository to `address`, signed with the connection's
+    /// hook secret. One that already goes there is brought in order, so a second call does no harm.
+    /// Only the hosts in `MAKES_HOOKS` can.
+    async fn make_hook(&self, _repo: &str, _address: &str) -> Result<()> {
+        Err(Error::conflict("Podnest can only create webhooks at GitLab, Gitea and Forgejo."))
     }
 
     /// The tests of a commit, without what Podnest itself told the host about it. Only GitHub can say
@@ -74,6 +103,51 @@ pub trait GitHost: Send + Sync {
     fn jobs(&self) -> Option<&dyn JobHost> {
         None
     }
+}
+
+/// The providers whose `make_hook` works.
+pub const MAKES_HOOKS: [&str; 3] = ["gitlab", "gitea", "forgejo"];
+
+/// A webhook as GitLab and Gitea list it.
+#[derive(serde::Deserialize)]
+struct Hook {
+    id: u64,
+    #[serde(default)]
+    url: String,
+    /// Where Gitea has the address.
+    #[serde(default)]
+    config: BTreeMap<String, String>,
+}
+
+impl Hook {
+    fn goes_to(&self, address: &str) -> bool {
+        self.url == address || self.config.get("url").is_some_and(|url| url == address)
+    }
+}
+
+/// A host can answer without end, and its answers are held in memory.
+const MOST_HOOK_PAGES: u32 = 10;
+/// For all pages together.
+const MOST_HOOK_BYTES: usize = 2 * 1024 * 1024;
+
+/// The webhooks of a repository. `ask` makes the request for a page. Only an empty one ends the list.
+async fn hooks(http: &Http, ask: impl Fn(u32) -> Result<RequestBuilder>) -> Result<Vec<Hook>> {
+    let (mut all, mut left) = (Vec::new(), MOST_HOOK_BYTES);
+    for page in 1..=MOST_HOOK_PAGES {
+        let body = http.up_to(http.send(ask(page)?).await?, left).await?;
+        left -= body.len();
+        let page: Vec<Hook> = serde_json::from_slice(&body)
+            .map_err(|_| http.error("gave an answer that Podnest does not understand."))?;
+        if page.is_empty() {
+            return Ok(all);
+        }
+        all.extend(page);
+    }
+    Err(http.error("has too many webhooks for this repository. Delete some there first."))
+}
+
+fn no_hook_secret() -> Error {
+    Error::invalid("hook_secret", "Set a hook secret first. Messages without are refused.")
 }
 
 fn only_github() -> Error {
@@ -208,6 +282,20 @@ pub struct PullRequest {
     /// When it changed last, by the host's clock, in milliseconds. Messages can arrive in the wrong
     /// order.
     pub changed_at: Option<i64>,
+    /// The names of all its labels. `None` if the host does not tell them.
+    pub labels: Option<Vec<String>>,
+    /// Whether the message is only about its labels, so that there is nothing new to build.
+    pub relabeled: bool,
+    /// The main branch of the repository. `None` if the message does not say it.
+    pub main: Option<String>,
+}
+
+/// A label of a pull request.
+#[derive(Deserialize)]
+struct LabelAnswer {
+    // GitLab calls it a title.
+    #[serde(alias = "title")]
+    name: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +325,32 @@ impl PullAnswer {
     }
 }
 
+/// A repository, as GitHub, Gitea and Bitbucket describe it.
+#[derive(Deserialize)]
+struct NamedRepo {
+    full_name: String,
+}
+
+/// The repository that a message is about: its number at the host, which stays when it is renamed, and
+/// its name. Only for a message that `GitHost::read_hook` found to be real. `None` if this host does
+/// not say it.
+pub fn repo_of(provider: &str, body: &[u8]) -> Option<(String, String)> {
+    let (number, name) = match provider {
+        "github" | "gitea" | "forgejo" => ("/repository/id", "/repository/full_name"),
+        "gitlab" => ("/project/id", "/project/path_with_namespace"),
+        "bitbucket" => ("/repository/uuid", "/repository/full_name"),
+        _ => return None,
+    };
+    let body: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let number = body.pointer(number)?;
+    let number = number.as_str().map(str::to_owned).or_else(|| Some(number.as_u64()?.to_string()));
+    Some((number?, body.pointer(name)?.as_str()?.to_owned()))
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// The time in a message, in milliseconds. Older versions of GitLab write it in their own way.
 fn moment(text: Option<&str>) -> Option<i64> {
     let text = text?;
@@ -264,6 +378,26 @@ pub struct Comment {
     pub id: Option<String>,
     /// Markdown.
     pub text: String,
+}
+
+/// Where a pull request runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownPreview {
+    pub repo: String,
+    /// Never changes, and no other preview has it.
+    pub id: String,
+    /// What people read as the name of the place, such as `Preview of shop/web`.
+    pub place: String,
+    /// `None` if it is gone.
+    pub live: Option<LivePreview>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LivePreview {
+    pub commit: String,
+    pub url: String,
+    /// Where people with an account at Podnest can read more.
+    pub log: Option<String>,
 }
 
 /// What a host answers after it wrote a comment.
@@ -335,6 +469,22 @@ mod tests {
     }
 
     /// Asks this host about pull request 7. `open` and `closed` are its own words for them.
+    /// Asks for the name of repository 42, which is at `place`.
+    pub async fn current_name(git: &dyn GitHost, server: &MockServer, place: &str, body: Value) {
+        Mock::given(method("GET"))
+            .and(path(place))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(server)
+            .await;
+        let name = git.current_name("42", "acme/store").await.unwrap();
+        assert_eq!(name.as_deref(), Some("acme/store"));
+        // A number is only a number, and never another part of the address.
+        for odd in ["", "42/../7", "acme", "-1"] {
+            assert_eq!(git.current_name(odd, "acme/store").await.unwrap(), None, "{odd}");
+        }
+    }
+
     pub async fn pulls(
         git: &dyn GitHost,
         server: &MockServer,
@@ -362,6 +512,28 @@ mod tests {
             mock.respond_with(answer).up_to_n_times(1).expect(1).mount(server).await;
             assert!(git.pull_request(repo, 7).await.is_err(), "{status}");
         }
+    }
+
+    #[test]
+    fn a_message_names_the_number_of_its_repository() {
+        let plain =
+            json!({ "repository": { "id": 42, "uuid": "{a-b}", "full_name": "acme/shop" } });
+        let lab = json!({ "project": { "id": 42, "path_with_namespace": "acme/shop" } });
+        for (provider, body, number) in [
+            ("github", &plain, Some("42")),
+            ("gitea", &plain, Some("42")),
+            ("forgejo", &plain, Some("42")),
+            ("bitbucket", &plain, Some("{a-b}")),
+            ("gitlab", &lab, Some("42")),
+            ("gitlab", &plain, None),
+            ("azure_devops", &plain, None),
+            ("plain", &plain, None),
+        ] {
+            let found = repo_of(provider, body.to_string().as_bytes());
+            let wanted = number.map(|number| (number.to_owned(), "acme/shop".to_owned()));
+            assert_eq!(found, wanted, "{provider}");
+        }
+        assert_eq!(repo_of("github", b"{"), None);
     }
 
     #[test]

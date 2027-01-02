@@ -46,11 +46,14 @@ pub fn of_server(stat: &str, meminfo: &str) -> Option<ServerUsage> {
         Some(line.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
     };
     let total = bytes("MemTotal")?;
+    let swap = bytes("SwapTotal").unwrap_or_default();
     Some(ServerUsage {
         cpu_busy_ns: (user + nice + system + irq + softirq + steal) * TICK_NS,
         cpu_idle_ns: (idle + waiting) * TICK_NS,
         memory_total_bytes: total,
         memory_used_bytes: total.saturating_sub(bytes("MemAvailable")?),
+        swap_total_bytes: swap,
+        swap_used_bytes: swap.saturating_sub(bytes("SwapFree").unwrap_or(swap)),
     })
 }
 
@@ -72,6 +75,10 @@ mod tests {
         assert_eq!(usage.cpu_idle_ns, 4050 * 10_000_000);
         assert_eq!(usage.memory_total_bytes, 1000 * 1024);
         assert_eq!(usage.memory_used_bytes, 400 * 1024);
+        assert_eq!((usage.swap_total_bytes, usage.swap_used_bytes), (0, 0), "it has no swap");
+        let swap = format!("{meminfo}SwapCached:  9 kB\nSwapTotal:  500 kB\nSwapFree:  380 kB\n");
+        let usage = of_server(stat, &swap).unwrap();
+        assert_eq!((usage.swap_total_bytes, usage.swap_used_bytes), (500 * 1024, 120 * 1024));
         assert_eq!(of_server("", ""), None);
         assert_eq!(of_server(stat, "MemTotal: many kB"), None);
     }

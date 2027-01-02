@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "3.7.0",
-  "checked_at": "2026-12-31T08:30:45.624Z",
-  "seconds": 40
+  "checked_at": "2027-01-01T07:05:55.841Z",
+  "seconds": 53,
+  "memory_mb": {
+    "silex": 69
+  }
 }

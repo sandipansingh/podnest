@@ -5,7 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use podnest_actions::{
     areas::{
+        base_domains::Bases,
         domains::ACTIVE,
+        services::Found,
         site_rules::certificates::{OF_DATABASES, facts, open},
     },
     instance_team,
@@ -24,6 +26,22 @@ use crate::{
 
 /// This long before one ends, Podnest gets a new one by itself. `domains` looks every hour.
 const BEFORE_IT_ENDS: i64 = 3 * 60 * 60 * 1000;
+
+/// Whether this domain chose a certificate that is good for it. It may still wait for its DNS, and
+/// then `of` leaves it out.
+pub(crate) async fn is_brought(engine: &Engine, domain: &domains::Model) -> Result<bool> {
+    let db = engine.cx.db.read();
+    let Some(id) = &domain.certificate_id else { return Ok(false) };
+    let Some(row) = certificates::Entity::find_by_id(id).one(db).await? else { return Ok(false) };
+    if row.expires_at - BEFORE_IT_ENDS <= engine.cx.clock.now_ms()
+        || row.name.starts_with(OF_DATABASES)
+        || !facts(&row.chain).is_ok_and(|facts| facts.covers(&domain.host))
+    {
+        return Ok(false);
+    }
+    let team = Found::find(db, &domain.service_id).await?.place.project.team_id;
+    Ok(team == row.team_id)
+}
 
 /// The ones that domains of these sites chose.
 ///
@@ -68,7 +86,20 @@ pub(crate) async fn of(engine: &Engine, sites: &[Site]) -> Result<Vec<Certificat
     let podnest = instance_team(db).await?;
     let own: HashMap<&str, &String> =
         rows.iter().filter_map(|row| Some((&*row.host, *teams.get(&row.service_id)?))).collect();
-    let owner = |host: &str| own.get(host).copied().unwrap_or(&podnest);
+    // Those below the base domain of a project belong to the team of the star. Whatever an app is
+    // called, the dashboard and the free addresses are Podnest's.
+    let is_podnests = |host: &str| {
+        let config = &engine.config;
+        let below = |domain: &String| {
+            host.strip_suffix(domain.as_str()).is_some_and(|name| name.ends_with('.'))
+        };
+        config.dashboard_domain.as_deref() == Some(host)
+            || config.apps_domain.as_ref().is_some_and(below)
+    };
+    let hosts = sites.iter().map(|site| &*site.host).filter(|host| !is_podnests(host));
+    let of_bases = Bases::load(db).await?.teams_of(db, hosts).await?;
+    let owner =
+        |host: &str| own.get(host).copied().or_else(|| of_bases.get(host)).unwrap_or(&podnest);
 
     let now = engine.cx.clock.now_ms();
     let mut good = stars;

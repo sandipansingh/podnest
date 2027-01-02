@@ -1,6 +1,11 @@
 {
   "ok": true,
   "version": "0.2.0",
-  "checked_at": "2026-12-30T23:09:05.835Z",
-  "seconds": 39
+  "checked_at": "2027-01-01T06:45:28.573Z",
+  "seconds": 51,
+  "memory_mb": {
+    "cachkey": 39,
+    "cachkey-api": 78,
+    "postgres": 27
+  }
 }

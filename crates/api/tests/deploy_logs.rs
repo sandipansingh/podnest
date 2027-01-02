@@ -88,7 +88,10 @@ impl Events {
         let answer = web.router.clone().oneshot(request).await.unwrap();
         assert_eq!(answer.status(), 200);
         assert_eq!(answer.headers()["content-type"], "text/event-stream");
-        Self { body: answer.into_body().into_data_stream(), text: String::new() }
+        let mut events = Self { body: answer.into_body().into_data_stream(), text: String::new() };
+        // Firefox says that it is connected only after the first byte, so one comes at once.
+        assert!(events.next().await.unwrap().starts_with(':'));
+        events
     }
 
     /// `None` when the connection closed.

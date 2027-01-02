@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.11.0",
-  "checked_at": "2026-12-31T09:12:27.478Z",
-  "seconds": 30
+  "checked_at": "2027-01-01T08:19:14.570Z",
+  "seconds": 50,
+  "memory_mb": {
+    "babybuddy": 125
+  }
 }

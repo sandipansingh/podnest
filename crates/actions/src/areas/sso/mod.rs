@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, secret::for_sealing};
 use podnest_db::{
     WriteTx,
-    entities::{linked_accounts, sso_connections, teams},
+    entities::{linked_accounts, roles, sso_connections, teams},
     kinds::SsoKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -19,13 +19,50 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, mark, register_action};
+use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, instance_team, mark, register_action};
 
 /// What the provider and Podnest know about each other, by name.
 pub type Settings = BTreeMap<String, Secret>;
 
 /// Never shown again after they were saved.
 const HIDDEN: [&str; 2] = ["client_secret", "private_key"];
+
+/// The setting with the role that people get who sign in here for the first time without an invite.
+/// Without it, nobody joins like that.
+pub const JOIN_ROLE: &str = "join_role_id";
+
+/// The setting that shows a button for this login to everybody on the sign-in page. Only the first
+/// team may have it: that page is everybody's, and the button can have any name.
+pub const ON_SIGN_IN_PAGE: &str = "on_sign_in_page";
+
+/// These settings are about Podnest's side. The provider is never asked with them.
+pub const OURS: [&str; 2] = [JOIN_ROLE, ON_SIGN_IN_PAGE];
+
+/// Anybody can get an email there, so everybody would be let in.
+const PUBLIC_MAIL: [&str; 22] = [
+    "gmail.com",
+    "googlemail.com",
+    "outlook.com",
+    "hotmail.com",
+    "live.com",
+    "msn.com",
+    "yahoo.com",
+    "ymail.com",
+    "icloud.com",
+    "me.com",
+    "mac.com",
+    "aol.com",
+    "proton.me",
+    "protonmail.com",
+    "gmx.com",
+    "gmx.net",
+    "gmx.de",
+    "web.de",
+    "mail.com",
+    "zoho.com",
+    "yandex.com",
+    "qq.com",
+];
 
 /// Who the provider is. Whoever can change these decides whose answers count.
 const PROVIDER: [&str; 3] = ["issuer", "idp_issuer", "idp_certificates"];
@@ -179,15 +216,47 @@ impl Action for ChangeConnection {
         if self.made_from.as_ref().is_some_and(|from| *from != before) {
             return Err(Error::conflict("Somebody else changed this company login just now."));
         }
+        let (settings, domains) = (unpack(&self.settings)?, clean_domains(&self.domains)?);
+        let off = row.enabled && !self.enabled;
+        let mut warnings = if off { without(tx, &row).await? } else { Vec::new() };
+        // Not for a mere switching off, which must always work.
+        if let Some(role_id) = settings.get(JOIN_ROLE)
+            && !off
+        {
+            let role = join_role(tx, &row.team_id, role_id.expose()).await?;
+            let role = role.ok_or_else(|| {
+                let message = "Choose a role of this team that does not give every right.";
+                Error::invalid(JOIN_ROLE, message)
+            })?;
+            if let Some(public) = domains.iter().find(|one| PUBLIC_MAIL.contains(&one.as_str())) {
+                let message = format!(
+                    "Anybody can get an email at {public}, so everybody could join. Remove this \
+                     domain, or let people join only with an invite."
+                );
+                return Err(Error::invalid("domains", message));
+            }
+            warnings.push(format!(
+                "Everybody whom the provider lets in with an email at {} joins this team as {}.",
+                domains.join(", "),
+                role.name
+            ));
+        }
+        if settings.contains_key(ON_SIGN_IN_PAGE) && !off {
+            if instance_team(&**tx).await? != row.team_id {
+                let message =
+                    "Only the first team of this install can show its company login there.";
+                return Err(Error::invalid(ON_SIGN_IN_PAGE, message));
+            }
+            let name = clean_name(&self.name)?;
+            warnings.push(format!("Everybody who opens the sign-in page sees the name {name}."));
+        }
         let after = json!({
             "kind": row.kind,
             "name": clean_name(&self.name)?,
-            "domains": clean_domains(&self.domains)?,
+            "domains": domains,
             "enabled": self.enabled,
-            "settings": shown(&unpack(&self.settings)?),
+            "settings": shown(&settings),
         });
-        let off = row.enabled && !self.enabled;
-        let warnings = if off { without(tx, &row).await? } else { Vec::new() };
         Ok(Change { before, after, warnings })
     }
 
@@ -263,6 +332,35 @@ impl Action for DeleteConnection {
         sso_connections::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         Ok((Ref { id: self.id.clone() }, undo))
     }
+}
+
+/// The role for new people, if it is one of this team and does not give every right. Asked again at
+/// each sign-in, because a role can change or go.
+pub async fn join_role(tx: &WriteTx, team_id: &str, id: &str) -> Result<Option<roles::Model>> {
+    let role = roles::Entity::find_by_id(id).one(&**tx).await?;
+    Ok(role.filter(|role| {
+        let given = role.permissions.0.as_array().map(Vec::as_slice).unwrap_or_default();
+        role.team_id.as_deref().is_none_or(|team| team == team_id)
+            && !given.iter().any(|one| one == "*" || one == "*.*")
+    }))
+}
+
+/// Refuses to give this email free. It would have no account any more, and a company login that lets
+/// new people join would take its person for a new one. Somebody whom the team removed, or who has
+/// a weaker role, could come back like that. Also for a login that is off, because it can be
+/// switched on again.
+pub async fn check_cannot_join_again(cx: &Cx, tx: &WriteTx, email: &str) -> Result<()> {
+    let Some((_, domain)) = email.rsplit_once('@') else { return Ok(()) };
+    let domain = json!(domain.to_ascii_lowercase());
+    for row in sso_connections::Entity::find().all(&**tx).await? {
+        let listed = row.domains.0.as_array().is_some_and(|all| all.contains(&domain));
+        if listed && open(&cx.secrets, &row)?.contains_key(JOIN_ROLE) {
+            return Err(Error::conflict(
+                "Your company manages accounts with this email. Ask the owner of your team.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Whoever chooses the provider can let it name anyone in the team, also an Owner. So this takes

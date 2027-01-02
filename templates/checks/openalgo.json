@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "2.0.3.3",
-  "checked_at": "2026-12-31T07:55:52.090Z",
-  "seconds": 81
+  "checked_at": "2027-01-01T07:00:38.592Z",
+  "seconds": 89,
+  "memory_mb": {
+    "openalgo": 405
+  }
 }

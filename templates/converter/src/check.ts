@@ -16,9 +16,9 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const POWERFUL = ["docker_socket", "privileged", "host_network", "host_pid", "host_path", "devices", "gpu"];
 
 // What Podnest gives each container without a limit of its own.
-const MEMORY = "1024m";
+const MEMORY_MB = 1024;
 
-export interface Result { ok: boolean; version: string; checked_at: string; seconds: number; reason?: string; log?: string }
+export interface Result { ok: boolean; version: string; checked_at: string; seconds: number; memory_mb?: Record<string, number>; out_of_memory?: string[]; reason?: string; log?: string }
 
 function get(port: number, host: string, path: string): Promise<number> {
   return new Promise((done) => {
@@ -42,15 +42,31 @@ export function pullFailure(stderr: string): string {
   return `an image could not be pulled: ${last.replace(/\?[^\s"]+/g, "")}`;
 }
 
-export async function check(template: Template, options: { timeoutSeconds?: number; settleSeconds?: number } = {}): Promise<Result> {
+/** The limit that Podnest gives each service without one of its own. */
+export function withLimits(services: Record<string, any>, memoryMb: number): Record<string, { mem_limit?: string; deploy?: object }> {
+  const limits: Record<string, { mem_limit?: string; deploy?: object }> = {};
+  for (const [name, { mem_limit, deploy }] of Object.entries(services)) {
+    if (mem_limit || deploy?.resources?.limits?.memory) continue;
+    const memory = `${memoryMb}m`;
+    // Compose refuses `mem_limit` beside other limits under `deploy`.
+    limits[name] = deploy?.resources?.limits ? { deploy: { resources: { limits: { memory } } } } : { mem_limit: memory };
+  }
+  return limits;
+}
+
+export async function check(template: Template, options: { timeoutSeconds?: number; settleSeconds?: number; memoryMb?: number } = {}): Promise<Result> {
   const started = Date.now();
   const timeout = (template.test?.timeoutSeconds ?? options.timeoutSeconds ?? 300) * 1000;
   const settle = (options.settleSeconds ?? 15) * 1000;
+  const memory: Record<string, number> = {};
+  const killed = new Set<string>();
   const result = (reason?: string, log?: string): Result => ({
     ok: !reason,
     version: template.version,
     checked_at: new Date().toISOString(),
     seconds: Math.round((Date.now() - started) / 1000),
+    ...(Object.keys(memory).length ? { memory_mb: memory } : {}),
+    ...(killed.size ? { out_of_memory: [...killed] } : {}),
     ...(reason ? { reason } : {}),
     ...(log ? { log } : {}),
   });
@@ -76,10 +92,7 @@ export async function check(template: Template, options: { timeoutSeconds?: numb
     chmodSync(path, file.content.startsWith("#!") ? 0o755 : 0o644);
   }
   writeFileSync(join(dir, "compose.yaml"), stringify(template.compose, { lineWidth: 0, aliasDuplicateObjects: false }));
-  const publish: Record<string, { ports?: string[]; mem_limit?: string }> = {};
-  for (const [name, service] of Object.entries<any>(template.compose.services)) {
-    if (!service.mem_limit && !service.deploy?.resources?.limits?.memory) publish[name] = { mem_limit: MEMORY };
-  }
+  const publish: Record<string, { ports?: string[]; mem_limit?: string; deploy?: object }> = withLimits(template.compose.services, options.memoryMb ?? MEMORY_MB);
   for (const r of template.web) ((publish[r.service] ??= {}).ports ??= []).push(`127.0.0.1::${r.port}`);
   writeFileSync(join(dir, "check.yaml"), stringify({ services: publish }));
   writeFileSync(join(dir, ".env"), envFile(env), { mode: 0o600 });
@@ -95,6 +108,27 @@ export async function check(template: Template, options: { timeoutSeconds?: numb
     let text = await compose(["logs", "--no-color", "--tail", "25"]).catch(() => "");
     for (const secret of secrets) text = text.replaceAll(secret, "***");
     return text.slice(-4000);
+  };
+
+  /** The most that each service used whenever it was looked at, without the cache of files. */
+  const measure = async () => {
+    const ids = (await compose(["ps", "-aq"])).trim().split("\n").filter(Boolean);
+    if (!ids.length) return;
+    const look = '{{.Id}} {{index .Config.Labels "com.docker.compose.service"}} {{.State.OOMKilled}}';
+    const names = new Map<string, string>();
+    for (const line of (await run("docker", ["inspect", "--format", look, ...ids])).stdout.trim().split("\n")) {
+      const [id, service, oom] = line.split(" ");
+      names.set(id, service);
+      if (oom === "true") killed.add(service);
+    }
+    const stats = (await run("docker", ["stats", "--no-stream", "--no-trunc", "--format", "{{.ID}} {{.MemUsage}}", ...ids])).stdout;
+    for (const line of stats.trim().split("\n")) {
+      const [id, used] = line.split(" ");
+      const [, number, unit] = /^([\d.]+)([KMG]?i?B)$/.exec(used) ?? [];
+      const mb = Math.ceil(Number(number) * ({ GiB: 1024, MiB: 1, KiB: 1 / 1024 }[unit] ?? 0));
+      const service = names.get(id);
+      if (service) memory[service] = Math.max(memory[service] ?? 0, mb);
+    }
   };
 
   /** Why the template is not up right now, or nothing when it is. */
@@ -130,6 +164,7 @@ export async function check(template: Template, options: { timeoutSeconds?: numb
     let reason = await problem();
     while (reason && Date.now() < deadline) {
       await sleep(2000);
+      await measure().catch(() => {});
       reason = await problem();
     }
     if (!reason) {
@@ -137,9 +172,15 @@ export async function check(template: Template, options: { timeoutSeconds?: numb
       await sleep(settle);
       reason = await problem();
     }
+    await measure().catch(() => {});
     return reason ? result(reason, await log()) : result();
   } finally {
     await compose(["down", "-v", "--remove-orphans", "--timeout", "10"]).catch(() => {});
-    rmSync(dir, { recursive: true, force: true });
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch (error) {
+      // Containers can leave files of other owners. The result counts all the same.
+      console.warn(`${dir} was not removed: ${(error as Error).message}`);
+    }
   }
 }

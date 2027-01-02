@@ -196,7 +196,9 @@ function partsOf({ tunnel, projectOf, may, open }: PartsProps) {
     domain && (
       <RowButtons
         host={domain.host}
+        off={domain.is_off}
         change={may('update', app) ? () => open('change', domain) : undefined}
+        power={may('update', app) ? () => open('switch', domain) : undefined}
         remove={may('delete', app) ? () => open('remove', domain) : undefined}
       />
     )

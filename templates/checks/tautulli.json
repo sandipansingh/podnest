@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "v2.19.1",
-  "checked_at": "2026-12-31T08:45:17.775Z",
-  "seconds": 29
+  "checked_at": "2027-01-01T07:39:21.606Z",
+  "seconds": 28,
+  "memory_mb": {
+    "tautulli": 80
+  }
 }

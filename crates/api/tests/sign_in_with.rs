@@ -157,6 +157,68 @@ async fn an_answer_counts_once_and_only_in_its_browser() {
     .await;
 }
 
+/// Both tabs share one cookie, and it belongs to the newer one.
+#[tokio::test]
+async fn an_older_tab_does_not_end_the_newer_one() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.connected().await;
+        let older = install.web.call("", START, Value::Null).await;
+        let newer = install.web.call("", START, Value::Null).await;
+        let browser = cookies(&newer);
+
+        let refused = install.back(&browser, &older.location, person("7")).await;
+        problem(&refused, "expired");
+        assert!(refused.cookies.is_empty(), "the newer tab still needs it: {:?}", refused.cookies);
+        // Any website can send the browser here, without a state, with a made-up one, or to another
+        // provider.
+        let query = install.gitlab.sign_in(&newer.location, person("7"));
+        for (provider, query) in [
+            ("gitlab", ""),
+            ("gitlab", "code=x"),
+            ("gitlab", "state="),
+            ("gitlab", "error=access_denied"),
+            ("gitlab", "code=x&state=made-up"),
+            ("github", &*query),
+        ] {
+            let line = format!("GET /sign-in/with/{provider}/callback?{query}");
+            let refused = install.web.call(&browser, &line, Value::Null).await;
+            problem(&refused, "expired");
+            assert!(refused.cookies.is_empty(), "{line}: {:?}", refused.cookies);
+        }
+
+        let done = install.back(&browser, &newer.location, person("7")).await;
+        assert_eq!(done.location, "/", "{}", done.text);
+        let gone = |reply: &Reply| {
+            let mut all = reply.cookies.iter();
+            all.any(|c| c.starts_with("__Host-podnest_sign_in_with=;") && c.contains("Max-Age=0"))
+        };
+        assert!(gone(&done), "{:?}", done.cookies);
+        // The right state counts once, also for a browser that kept the cookie.
+        let again = install.back(&browser, &newer.location, person("7")).await;
+        problem(&again, "expired");
+        assert!(gone(&again), "{:?}", again.cookies);
+    })
+    .await;
+}
+
+/// The right state is used up, whatever becomes of the answer.
+#[tokio::test]
+async fn a_no_with_the_right_state_ends_the_sign_in() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.connected().await;
+        let start = install.web.call("", START, Value::Null).await;
+        let query = install.gitlab.sign_in(&start.location, person("7"));
+        let state = query.split('&').find(|part| part.starts_with("state=")).unwrap();
+        let line = format!("GET /sign-in/with/gitlab/callback?error=access_denied&{state}");
+        problem(&install.web.call(&cookies(&start), &line, Value::Null).await, "refused");
+        let after = install.back(&cookies(&start), &start.location, person("7")).await;
+        problem(&after, "expired");
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn saying_no_at_the_provider_is_no_error() {
     both(|db| async move {

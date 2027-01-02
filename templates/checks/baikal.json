@@ -1,6 +1,9 @@
 {
   "ok": true,
   "version": "nginx-php8.2",
-  "checked_at": "2026-12-30T22:55:24.841Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T06:43:54.460Z",
+  "seconds": 26,
+  "memory_mb": {
+    "baikal": 22
+  }
 }

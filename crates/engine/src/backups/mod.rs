@@ -2,22 +2,29 @@
 //!
 //! What should happen is decided in `podnest_actions::areas::backups`. It saves a job, and the
 //! handlers here do the work. The data goes straight from the database's own program, through
-//! encryption, into the store: it is never written to this server's disk on the way.
+//! encryption, into the store. Only the encrypted copy of files may wait on this server's disk on the
+//! way, see `aside`.
 
 mod alert;
+mod aside;
+mod call;
 mod check_store;
 pub mod download;
 mod feed;
 mod import;
 mod inside;
 mod keep;
+mod left_out;
 mod make;
 mod own;
+mod packed;
+mod plain;
 mod project;
 mod recover;
 mod restore;
 mod schedule;
 mod seal;
+pub mod shrunk;
 mod upgrade;
 pub mod verify;
 pub mod with_deploy;
@@ -121,6 +128,8 @@ fn backup_id(job: &Job) -> Result<&str> {
 const PATIENCE: Duration = Duration::from_secs(180);
 /// Then a backup of files fails, because an app that is offline for longer is worse.
 const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
+/// A network disk can hang, and without the size a backup only takes more room.
+const LONGEST_COUNT: Duration = Duration::from_secs(5 * 60);
 
 /// For making, checking or loading a backup.
 const LIMITS: Limits =
@@ -131,6 +140,10 @@ pub struct Backups<'a> {
     engine: &'a Engine,
     longest_rest: Duration,
     limits: Limits,
+    /// A copy may wait on the disk of this server for its way to a place elsewhere if the disk stays
+    /// below this percent with it. Without a number, the rules for making room decide.
+    aside_below: Option<u64>,
+    longest_count: Duration,
     /// How long a database may take until it answers.
     patience: Duration,
 }
@@ -143,12 +156,34 @@ pub struct Source {
 
 impl<'a> Backups<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine, longest_rest: LONGEST_REST, limits: LIMITS, patience: PATIENCE }
+        Self {
+            engine,
+            longest_rest: LONGEST_REST,
+            limits: LIMITS,
+            aside_below: None,
+            longest_count: LONGEST_COUNT,
+            patience: PATIENCE,
+        }
     }
 
     /// An app or project may be offline for this long while its files are copied.
     pub fn resting_at_most(self, longest_rest: Duration) -> Self {
         Self { longest_rest, ..self }
+    }
+
+    /// As if the disk of this server had no room for a copy that waits.
+    pub fn nothing_aside(self) -> Self {
+        self.aside_below(0)
+    }
+
+    /// A copy may wait on this server while its disk is less full than this.
+    pub fn aside_below(self, percent: u64) -> Self {
+        Self { aside_below: Some(percent), ..self }
+    }
+
+    /// For a place elsewhere, nobody waits longer than this to learn how large the files are.
+    pub fn counting_at_most(self, longest_count: Duration) -> Self {
+        Self { longest_count, ..self }
     }
 
     /// Work on a backup ends after nothing moved for this long.

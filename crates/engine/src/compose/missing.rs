@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use podnest_actions::areas::compose::{From, Project};
+use podnest_actions::areas::compose::{From, Project, shown_path};
 use podnest_core::Error;
 
 use super::{files::content, version::Version};
@@ -105,13 +105,14 @@ fn is_file(path: &str) -> bool {
 impl Missing<'_> {
     /// For the build log. The volume of an earlier version can still have something there.
     fn line(&self, from_git: bool) -> String {
-        let Self { path, services, is_file } = self;
+        let Self { services, is_file, .. } = self;
+        let path = shown_path(self.path);
         let place = if from_git { "in the repository" } else { "among the files of the project" };
         let who = list(services);
         let get = if services.len() > 1 { "get" } else { "gets" };
         let end = "unless an earlier version left something there.";
         if !is_file {
-            return format!("\"./{path}\" is not {place}, so {who} {get} an empty folder, {end}");
+            return format!("\"{path}\" is not {place}, so {who} {get} an empty folder, {end}");
         }
         let advice = if from_git {
             "Check the path in the Compose file, and whether .gitignore leaves the file out."
@@ -119,7 +120,7 @@ impl Missing<'_> {
             "Add the file, or check the path in the Compose file."
         };
         format!(
-            "Warning: the file \"./{path}\" is not {place}, so {who} {get} an empty folder in its \
+            "Warning: the file \"{path}\" is not {place}, so {who} {get} an empty folder in its \
              place, {end} {advice}"
         )
     }
@@ -156,7 +157,7 @@ const INSTEAD: &str =
 
 /// What `explain` put in front of a reason, and the reason.
 pub(crate) fn split(reason: &str) -> (&str, &str) {
-    let end = reason.find(INSTEAD).filter(|_| reason.starts_with("\"./"));
+    let end = reason.find(INSTEAD).filter(|_| reason.starts_with("\"."));
     reason.split_at(end.map_or(0, |at| at + INSTEAD.len()))
 }
 
@@ -173,7 +174,7 @@ pub(super) fn explain(version: &Version, error: Error) -> Error {
             .is_some_and(|rest| rest.starts_with(':') || rest.starts_with(' '))
     };
     let of_it = all.iter().filter(|missing| missing.is_file && missing.services.iter().any(about));
-    let paths: Vec<_> = of_it.map(|missing| format!("\"./{}\"", missing.path)).collect();
+    let paths: Vec<_> = of_it.map(|missing| format!("\"{}\"", shown_path(missing.path))).collect();
     if paths.is_empty() {
         return error;
     }

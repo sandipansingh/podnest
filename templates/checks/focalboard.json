@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "8.0.0",
-  "checked_at": "2026-12-31T00:18:28.326Z",
-  "seconds": 23
+  "checked_at": "2027-01-01T09:57:25.633Z",
+  "seconds": 32,
+  "memory_mb": {
+    "focalboard": 21,
+    "postgres": 30
+  }
 }

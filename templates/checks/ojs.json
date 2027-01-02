@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "3.3.0-21",
-  "checked_at": "2026-12-31T07:52:36.698Z",
-  "seconds": 26
+  "checked_at": "2027-01-01T07:34:33.830Z",
+  "seconds": 25,
+  "memory_mb": {
+    "db": 84,
+    "ojs": 24
+  }
 }

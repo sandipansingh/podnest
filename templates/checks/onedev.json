@@ -1,6 +1,10 @@
 {
   "ok": true,
   "version": "17.2.0",
-  "checked_at": "2026-12-31T07:53:46.630Z",
-  "seconds": 66
+  "checked_at": "2027-01-01T08:18:43.915Z",
+  "seconds": 71,
+  "memory_mb": {
+    "onedev": 530,
+    "postgres": 75
+  }
 }

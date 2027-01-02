@@ -1,6 +1,16 @@
 {
   "ok": true,
   "version": "2.3.1",
-  "checked_at": "2026-12-31T07:20:43.430Z",
-  "seconds": 66
+  "checked_at": "2027-01-01T07:19:01.239Z",
+  "seconds": 76,
+  "memory_mb": {
+    "clickhouse": 284,
+    "dashboard": 53,
+    "migrate": 0,
+    "postgres": 43,
+    "redis": 5,
+    "web": 453,
+    "worker-1": 623,
+    "worker-2": 402
+  }
 }

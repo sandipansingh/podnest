@@ -87,14 +87,24 @@ async fn changes_say_how_to_take_them_back() {
     let out = server.run(folder.path(), &["stop", "--service", "blog"]).await.ok();
     assert!(out.contains("podnest undo aud_1"), "{out}");
     server.run(folder.path(), &["undo", "aud_1"]).await.ok();
+
+    // The server refuses to undo a restart.
+    server.done("POST /services/svc_2/restart", "svc_2");
+    let out = server.run(folder.path(), &["restart", "--service", "blog"]).await.ok();
+    assert!(out.contains("blog restarts.") && !out.contains("undo"), "{out}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn logs_are_shown_line_by_line() {
     let (server, folder) = linked().await;
     server.log("GET /services/svc_1/logs", &["one", "two 🙂"]);
-    let out = server.run(folder.path(), &["logs"]).await.ok();
-    assert_eq!(out, "one\ntwo 🙂\n");
+    server.list("GET /deploys", json!([]));
+    server.list("GET /deploys", json!([deploy("ready", true)]));
+    let ran = server.run(folder.path(), &["logs"]).await;
+    assert!(ran.err.contains("No version of shop is live yet"), "{}", ran.err);
+    assert_eq!(ran.ok(), "one\ntwo 🙂\n");
+    let ran = server.run(folder.path(), &["logs"]).await;
+    assert_eq!((&*ran.err, &*ran.out), ("", "one\ntwo 🙂\n"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

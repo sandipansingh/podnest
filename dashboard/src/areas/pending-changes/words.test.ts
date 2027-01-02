@@ -20,6 +20,7 @@ const all = (more: Partial<PendingChanges> = {}): PendingChanges => ({
   not_compared: [],
   complete: true,
   on_its_way: false,
+  without_build: false,
   ...more,
 })
 

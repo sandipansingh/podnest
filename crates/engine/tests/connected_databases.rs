@@ -8,7 +8,7 @@ use podnest_actions::areas::{
     compose::{CreateCompose, RestartCompose, Stack},
     databases::{CreateDatabase, DeleteDatabase, NewDatabase, SetPassword},
     deploys::{CreateDeploy, RestartApp, ResumeDeploys, Rollback, hidden_of_deploy, open_env},
-    env_vars::{ConnectDatabase, DatabasePart, DeleteEnvVar},
+    env_vars::{ConnectDatabase, CreateEnvVar, DatabasePart, DeleteEnvVar},
 };
 use podnest_core::new_id;
 use podnest_db::{
@@ -76,6 +76,9 @@ fn an_app_gets_in_after_every_change_of_the_password() {
         let site = world.app("site").await;
         let parts = [("DATABASE_URL", DatabasePart::Url), ("DATABASE_HOST", DatabasePart::Host)];
         world.act(ConnectDatabase::new(&site.id, &database, parts)).await;
+        let typed = "${{DATABASE_URL}}?own=1";
+        let own = CreateEnvVar::new(ScopeType::Service, &site.id, "OWN_URL", typed.into());
+        world.act(own).await;
 
         site.push(&[("Dockerfile", &app("one"))]);
         let first = site.deploy().await;
@@ -101,6 +104,11 @@ fn an_app_gets_in_after_every_change_of_the_password() {
         shows(&world, "site.apps.test", "app one").await;
         let hidden = hidden_of_deploy(&world.cx, &first.id).await.unwrap();
         assert_eq!(hidden.hide("no second-password-2 here"), "no *** here");
+        // What uses the address is new as well.
+        let again = world.deploy(&first.id).await;
+        let own = open_env(&world.cx, &again).unwrap()["OWN_URL"].value.expose().to_owned();
+        assert_eq!(own, format!("{}?own=1", url_of(&world, &again)));
+        assert!(own.contains("second"), "{own}");
 
         new_password(&world, &database, "third-password-3").await;
         world.act(RestartApp { id: site.id.clone() }).await;
@@ -180,7 +188,7 @@ fn a_compose_project_gets_it_too() {
         // By itself, nothing restarts.
         podnest_engine::compose::repair(&world.engine).await.unwrap();
         shows(&world, "stack.apps.test", "first-password-1").await;
-        world.act(RestartCompose { id }).await;
+        world.act(RestartCompose::new(id)).await;
         world.finish().await;
         shows(&world, "stack.apps.test", "second-password-2").await;
     });
@@ -240,7 +248,7 @@ fn a_new_password_cannot_raise_what_a_project_may_use() {
         assert_eq!(saved().await["PASSWORD"].value.expose(), "00000064m");
 
         new_password(&world, &database, "00000064g").await;
-        world.act(RestartCompose { id: id.clone() }).await;
+        world.act(RestartCompose::new(&id)).await;
         world.finish().await;
         let jobs = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
         let errors: Vec<_> = jobs.into_iter().filter_map(|job| job.error).collect();
@@ -254,7 +262,7 @@ fn a_new_password_cannot_raise_what_a_project_may_use() {
 
         // Less is fine.
         new_password(&world, &database, "00000032m").await;
-        world.act(RestartCompose { id }).await;
+        world.act(RestartCompose::new(id)).await;
         world.finish().await;
         shows(&world, "stack.apps.test", "ok").await;
         assert_eq!(saved().await["PASSWORD"].value.expose(), "00000032m");
