@@ -15,10 +15,12 @@ use crate::{
     Actor, ActorKind, Outcome,
     areas::{
         deploys::hidden_of_service,
+        moves::MoveService,
         projects::CreateProject,
+        servers::ONLINE,
         teams::limits::{Amounts, CreateLimit},
     },
-    run,
+    preview, run,
     testing::Team,
     undo,
 };
@@ -1341,9 +1343,33 @@ async fn only_some_addresses_reach_a_database() {
         lacks_it(SetPublicAccess { port: Some(20_005), ..open(None) }).await;
         lacks_it(SetPublicAccess { allowed: Some(Vec::new()), ..close() }).await;
         assert_eq!(limited().await, [(20_000, list.clone())].into());
+        // Not on another server either, which has a firewall of its own.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let second = servers::ActiveModel {
+            id: Set("srv_2".into()),
+            name: Set("Second".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("192.0.2.7".into())),
+            status: Set(ONLINE.into()),
+            ..Default::default()
+        };
+        servers::Entity::insert(second).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let to = || MoveService::new(&*shop.id, "srv_2");
+        let engine_is_done = async || {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        engine_is_done().await;
+        let refused = preview(&shop.cx, &shop.team.admin, to()).await.map(drop);
+        assert!(format!("{refused:?}").contains(LIST_PERMISSION), "{refused:?}");
+        preview(&shop.cx, &shop.team.owner, to()).await.unwrap();
         // Closing it is always possible.
         let closed = shop.run(close()).await.1;
         assert!(limited().await.is_empty());
+        engine_is_done().await;
+        preview(&shop.cx, &shop.team.admin, to()).await.unwrap();
         lacks_it(open(None)).await;
         let undone = shop.undo(&closed).await.map(drop);
         assert!(matches!(undone, Err(Error::Forbidden { .. })), "{undone:?}");

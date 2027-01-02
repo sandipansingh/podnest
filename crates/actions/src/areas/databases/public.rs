@@ -115,6 +115,28 @@ fn describe(port: Option<i64>, tls: bool, allowed: &[String]) -> Value {
     all
 }
 
+async fn needs_for_list(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
+    let team_id = instance_team(db).await?;
+    let target =
+        Target { team_id, project_id: None, environment_id: None, kind: "server", id: None };
+    Ok(vec![(LIST_PERMISSION.to_owned(), target)])
+}
+
+/// What somebody needs to move a service to another server. The list of an open database changes the
+/// firewall there too.
+pub(in crate::areas) async fn needs_to_move(
+    db: &impl ConnectionTrait,
+    service: &services::Model,
+) -> Result<Vec<(String, Target)>> {
+    if service.kind != ServiceKind::Database || Settings::read(service)?.allowed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let open = databases::Entity::find()
+        .filter(databases::Column::ServiceId.eq(&service.id))
+        .filter(databases::Column::PublicPort.is_not_null());
+    if open.one(db).await?.is_some() { needs_for_list(db).await } else { Ok(Vec::new()) }
+}
+
 /// The open ports of a server's databases that only some addresses may reach, with these addresses.
 pub async fn limited_ports(
     db: &impl ConnectionTrait,
@@ -173,10 +195,7 @@ impl Action for SetPublicAccess {
         if same_list && (same_port || allowed.is_empty()) {
             return Ok(Vec::new());
         }
-        let team_id = instance_team(&**tx).await?;
-        let target =
-            Target { team_id, project_id: None, environment_id: None, kind: "server", id: None };
-        Ok(vec![(LIST_PERMISSION.to_owned(), target)])
+        needs_for_list(&**tx).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

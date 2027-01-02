@@ -51,6 +51,7 @@ pub use misplaced::{Misplaced, misplaced, note_misplaced};
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::{SetPassword, in_logs};
+pub(in crate::areas) use public::needs_to_move;
 pub use public::{
     LIST_PERMISSION, RenewCertificate, SetPublicAccess, certificate, limited_ports, new_tls,
     open_certificate,
