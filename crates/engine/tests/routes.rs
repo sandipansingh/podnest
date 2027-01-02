@@ -499,7 +499,9 @@ async fn visited_slowly(
         while !stop.load(Ordering::Relaxed) {
             count += 1;
             wrong.push(
-                one((first * 7 + count) % 60, first % 2 == 0).await.unwrap_or_else(|error| error),
+                one((first * 7 + count) % 60, first.is_multiple_of(2))
+                    .await
+                    .unwrap_or_else(|error| error),
             );
         }
         wrong
