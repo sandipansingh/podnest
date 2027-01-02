@@ -45,7 +45,7 @@ use self::feed::Limits;
 pub use crate::host::BoxRead;
 use crate::{
     Engine,
-    databases::{Databases, OpenDatabase},
+    databases::{self, Databases, OpenDatabase},
     host::Host,
     work::{Every, Handler},
 };
@@ -246,7 +246,9 @@ impl<'a> Backups<'a> {
         let service = services::Entity::find_by_id(service_id).one(cx.db.read()).await?;
         let service = service.ok_or_else(|| Error::not_found("database"))?;
         let host = self.engine.host(&service.server_id).await?;
-        let mut databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host.clone());
+        let shell = databases::shell(self.engine, &service.server_id, host.clone()).await?;
+        let databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host.clone());
+        let mut databases = databases.with_shell(shell);
         databases.patience = self.patience;
         Ok((databases, host))
     }

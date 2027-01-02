@@ -76,6 +76,7 @@ async fn the_connection_shows_everything_but_the_password() {
                 "tls": false,
                 "tls_only": false,
                 "certificate": null, "certificate_names": [],
+                "allowed_addresses": [],
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
                 "is_file": false,
                 "folders": [],
@@ -648,6 +649,15 @@ async fn a_database_is_opened_to_the_internet() {
 
         let member = web.session(&team.member).await;
         web.call(&member, &line, json!({ "enabled": true })).await.fails(403, "forbidden");
+
+        // A list changes the firewall of the server.
+        let admin = web.session(&team.admin).await;
+        let limited = || json!({ "enabled": true, "allowed_addresses": ["203.0.113.7"] });
+        let refused = web.call(&admin, &line, limited()).await;
+        assert!(refused.status == 403 && refused.text.contains("servers.database_addresses"));
+        web.call(&owner, &line, limited()).await.is(200);
+        web.call(&admin, &line, json!({ "enabled": false })).await.is(200);
+        web.call(&admin, &line, json!({ "enabled": true })).await.fails(403, "forbidden");
     })
     .await;
 }

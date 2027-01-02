@@ -12,7 +12,7 @@ use super::{LONGEST_PAGE, MAINTENANCE, MOST_ADDRESSES, SERVER_ERRORS};
 const MOST_PAGES: usize = 10;
 
 /// Addresses and ranges, each written in one way only and without repeats.
-pub(super) fn addresses(field: &str, texts: &[String]) -> Result<Vec<String>> {
+pub(crate) fn addresses(field: &str, texts: &[String]) -> Result<Vec<String>> {
     if texts.len() > MOST_ADDRESSES {
         return Err(Error::invalid(field, format!("At most {MOST_ADDRESSES} are possible.")));
     }

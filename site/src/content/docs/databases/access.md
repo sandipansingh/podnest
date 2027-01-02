@@ -16,6 +16,29 @@ program that runs somewhere else.
 The database restarts, so apps lose it for a moment. Anyone in the world can then try passwords on
 it, so use a long one. **Close it** shuts the port again.
 
+## Let only some addresses in
+
+Under **Only these addresses**, write the IP addresses or ranges that may connect, one on each line,
+such as `203.0.113.7` or `2001:db8::/32`. Everybody else gets no answer. Empty lets everybody in.
+
+- Only an **Owner** of the first team can set or change the list, because it changes the firewall of
+  the server. To let others do it, give them a role of your own with **Servers: choose which addresses
+  reach databases**. In the API it is `servers.database_addresses`, and `servers.*` is not enough.
+- Everybody who can change the database can still close it. Opening it again with a list,
+  or moving it to another server while it is open with one, needs the permission.
+- You can change the list later with **Change addresses**. The database does not restart.
+- If the list has only IPv4 addresses, nobody gets in over IPv6.
+- Programs on the server itself always get in. Apps on Podnest use the address inside, so the list is
+  not about them.
+- The server needs `nftables`. Podnest installs it on Debian and Ubuntu. If the rules cannot be set,
+  the database does not open. One that is **already open** stays open to everybody until its first
+  list is in place.
+- After a restart of the server, the rules are there before Docker starts. If they can't be loaded then,
+  the port can be open to everybody until Podnest has started and sets them again.
+- If you load the server's own nftables rules again and they begin with `flush ruleset`, as in
+  `/etc/nftables.conf`, the lists are gone too. Podnest sets them again within 15 minutes. Restart
+  `podnest-databases.service` to have them back at once.
+
 ## TLS
 
 What TLS does depends on the [kind of database](/docs/databases/engines/).

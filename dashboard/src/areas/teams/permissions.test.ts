@@ -42,7 +42,9 @@ test('permissions are said in words', () => {
   expect(inWords('deploys.rollback')).toBe('Deploys: go back')
   expect(inWords('sandboxes.run')).toBe('Sandboxes: run commands')
   expect(inWords('servers.run')).toBe('Servers: run commands as root')
-  expect(inWords('servers.*')).toBe('Servers: everything but its network in apps (full control)')
+  expect(inWords('servers.*')).toBe(
+    'Servers: everything but its network in apps and the addresses for databases (full control)',
+  )
   expect(inWords('servers.host_network')).toBe(
     'Servers: use its network in apps (reaches all apps)',
   )

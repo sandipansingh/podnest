@@ -51,7 +51,11 @@ pub use misplaced::{Misplaced, misplaced, note_misplaced};
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::{SetPassword, in_logs};
-pub use public::{RenewCertificate, SetPublicAccess, certificate, new_tls, open_certificate};
+pub(in crate::areas) use public::needs_to_move;
+pub use public::{
+    LIST_PERMISSION, RenewCertificate, SetPublicAccess, certificate, limited_ports, new_tls,
+    open_certificate,
+};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
 pub use tunnel::OpenTunnel;
 pub use upgrade::{
@@ -116,6 +120,9 @@ pub struct Settings {
     pub stopped: bool,
     /// Changes with every restart a person asks for.
     pub restarted_at: Option<i64>,
+    /// Only these addresses reach it while it is open to the internet. Empty means everybody.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<String>,
 }
 
 impl Settings {
@@ -131,6 +138,7 @@ impl Settings {
         let mut all = service.settings.0.as_object().cloned().unwrap_or_default();
         // An empty one is left out below.
         all.remove("options");
+        all.remove("allowed");
         if let Value::Object(own) = serde_json::to_value(self).internal()? {
             all.extend(own);
         }
@@ -502,6 +510,8 @@ pub struct Connection {
     /// To check that a program outside really talks to this database. Only while it is open with
     /// TLS.
     pub certificate: Option<String>,
+    /// Who may connect from outside. Empty means everybody.
+    pub allowed: Vec<String>,
     /// The addresses that it is good for.
     pub certificate_names: Vec<String>,
     /// Whether it is a file that apps get as a folder. It then has no address and no port.
@@ -554,6 +564,7 @@ pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, 
         public_port: found.database.public_port,
         tls: found.database.tls,
         tls_only: found.database.tls && engine.refuses_plain(),
+        allowed: Settings::read(&found.service)?.allowed,
         certificate_names: certificate.as_deref().map(public::names_in).unwrap_or_default(),
         certificate: certificate.as_deref().map(public::to_trust),
         server_host: server.and_then(|server| server.host),

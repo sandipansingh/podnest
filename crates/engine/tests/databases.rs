@@ -24,6 +24,8 @@ use podnest_engine::{
     databases::Databases,
     host::{ENVIRONMENT, Host, LocalHost},
     monitoring::Hosts,
+    server_safety::Shell,
+    servers::{Login, SshHost, first_contact},
 };
 use podnest_integrations::{
     Label, Provider,
@@ -1416,6 +1418,171 @@ async fn data_outside_of_the_volume_is_never_thrown_away() {
         assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
     })
     .await;
+}
+
+/// Changes the firewall of the machine that runs it, and takes that back at the end. With the file of
+/// a key in `PODNEST_TEST_OWN_SSH` that lets `root` in on port 22, it goes there over SSH, as on
+/// another server. IPv6 is only looked at where Linux has it.
+#[tokio::test]
+#[ignore = "needs containers with full rights"]
+async fn only_some_addresses_reach_a_database_from_outside() {
+    let own = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    own.connect("192.0.2.1:9").unwrap();
+    let own = own.local_addr().unwrap().ip().to_string();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("podnest.db");
+    let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+    let mut shop = Shop::new(db, &POSTGRES).await;
+    // As the server itself, because some machines let no container get to their first process.
+    let config = Config::from_env().unwrap();
+    let server = LocalHost::from_env(&config).unwrap().with_first_process(std::process::id());
+    let server = Arc::new(server);
+    let ssh = match std::env::var("PODNEST_TEST_OWN_SSH") {
+        Ok(key) => {
+            let login = Login {
+                host: "127.0.0.1".into(),
+                port: 22,
+                user: "root".into(),
+                private_key: Secret::from(std::fs::read_to_string(key).unwrap()),
+                host_key: first_contact("127.0.0.1", 22).await.unwrap(),
+                via: None,
+            };
+            Some(Arc::new(SshHost::new(login, &config).unwrap()))
+        }
+        Err(_) => None,
+    };
+    let shell = || match &ssh {
+        Some(ssh) => Shell::There(ssh.clone()),
+        None => Shell::Here(server.clone()),
+    };
+    let with = Databases::new(shop.db.clone(), shop.secrets.clone(), shop.host.clone());
+    let with = with.with_shell(shell());
+    let port = free_port();
+    shop.open_to_internet(port, true).await;
+
+    // Two clients with other addresses, as the server sees them.
+    let networks = ["one", "two"].map(|name| format!("{}-{name}", shop.name));
+    for network in &networks {
+        docker(&["network", "create", network]).unwrap();
+    }
+    let range = |network: &str| {
+        docker(&["network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", network]).unwrap()
+    };
+    let gets_in = |network: &str| {
+        let password = format!("PGPASSWORD={FIRST}");
+        let url = format!("postgres://shop@{own}:{port}/shop?sslmode=require&connect_timeout=3");
+        let run = ["run", "--rm", "--network", network, "-e", &password, POSTGRES.image];
+        docker(&[&run[..], &["psql", "-XAt", &url, "-c", "SELECT 1"]].concat()).is_ok()
+    };
+    let both = || (gets_in(&networks[0]), gets_in(&networks[1]));
+    let six = Path::new("/proc/net/if_inet6").exists();
+    let six_networks = ["three", "four"].map(|name| format!("{}-{name}", shop.name));
+    if six {
+        for (network, range) in six_networks.iter().zip(["fd75:2:1::/64", "fd75:2:2::/64"]) {
+            docker(&["network", "create", "--ipv6", "--subnet", range, network]).unwrap();
+        }
+    }
+    // The first address of a network is the server itself.
+    let both_six = || {
+        [("fd75:2:1::1", &six_networks[0]), ("fd75:2:2::1", &six_networks[1])].map(
+            |(server, network)| {
+                let password = format!("PGPASSWORD={FIRST}");
+                let url = format!(
+                    "postgres://shop@[{server}]:{port}/shop?sslmode=require&connect_timeout=3"
+                );
+                let run = ["run", "--rm", "--network", network, "-e", &password, POSTGRES.image];
+                let done = docker(&[&run[..], &["psql", "-XAt", &url, "-c", "SELECT 1"]].concat());
+                println!("IPv6 {network}: {done:?}");
+                done.is_ok()
+            },
+        )
+    };
+
+    // Without a way to the server it does not open at all. What another server had is no proof.
+    let allowed = [range(&networks[0])];
+    shop.settings(json!({ "memory_mb": 512, "allowed": allowed })).await;
+    let tx = shop.db.begin_write().await.unwrap();
+    let old = podnest_db::entities::settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(format!("databases.limited_ports:{}", shop.server)),
+        value: Set(Some(Json(json!({ port.to_string(): allowed })))),
+        ..Default::default()
+    };
+    podnest_db::entities::settings::Entity::insert(old).exec_without_returning(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let error = shop.apply().await.unwrap_err();
+    assert!(error.public_message().contains("is not in the firewall"), "{error}");
+    assert!(shop.container().await.is_none());
+
+    shop.databases = with;
+    shop.apply().await.unwrap();
+    let first = shop.container().await.unwrap();
+    assert_eq!(both(), (true, false));
+    assert!(gets_in("host"), "the server itself");
+    if six {
+        assert_eq!(both_six(), [false, false], "a list with only IPv4");
+        let allowed = [range(&networks[0]), "fd75:2:1::/64".into()];
+        shop.settings(json!({ "memory_mb": 512, "allowed": allowed })).await;
+        shop.apply().await.unwrap();
+        assert_eq!((both(), both_six()), ((true, false), [true, false]));
+    }
+
+    // Another list needs no restart, and the repair puts it there too.
+    shop.settings(json!({ "memory_mb": 512, "allowed": [range(&networks[1])] })).await;
+    shop.databases.repair(&shop.server).await.unwrap();
+    assert_eq!(both(), (false, true));
+    assert_eq!(shop.container().await.unwrap(), first);
+
+    // A list that is longer than one command may be.
+    let mut many: Vec<_> = (0..2600)
+        .map(|n| format!("2001:db8:aaaa:bbbb:cccc:dddd:eeee:{:x}/128", 0x1000 + n))
+        .collect();
+    many.push(range(&networks[0]));
+    shop.settings(json!({ "memory_mb": 512, "allowed": many })).await;
+    shop.apply().await.unwrap();
+    assert_eq!(both(), (true, false));
+
+    // Closed during a restore, the old container keeps its port for a while, and so its rule.
+    let public = async |port: Option<u16>| {
+        let tx = shop.db.begin_write().await.unwrap();
+        let mut row = shop.row().await.into_active_model();
+        row.public_port = Set(port.map(i64::from));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let held = podnest_engine::databases::hold(&shop.service).await;
+    public(None).await;
+    let look = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let seen = both();
+        drop(held);
+        seen
+    };
+    let (repaired, seen) = tokio::join!(shop.databases.repair(&shop.server), look);
+    repaired.unwrap();
+    assert_eq!(seen, (true, false));
+    assert_eq!(both(), (false, false));
+    shop.databases.repair(&shop.server).await.unwrap();
+    public(Some(port)).await;
+    shop.apply().await.unwrap();
+    assert_eq!(both(), (true, false));
+
+    let first = shop.container().await.unwrap();
+    shop.settings(json!({ "memory_mb": 512 })).await;
+    shop.apply().await.unwrap();
+    assert_eq!(both(), (true, true));
+    if six {
+        assert_eq!(both_six(), [true, true]);
+        for network in &six_networks {
+            docker(&["network", "rm", network]).unwrap();
+        }
+    }
+    assert_eq!(shop.container().await.unwrap(), first);
+    let left = shell().run("nft list tables; ls /etc", Duration::from_secs(30)).await.unwrap();
+    assert!(!left.contains("podnest_databases") && !left.contains("podnest-databases"), "{left}");
+    for network in &networks {
+        docker(&["network", "rm", network]).unwrap();
+    }
 }
 
 /// Right after an update, and not only when something refuses to change.

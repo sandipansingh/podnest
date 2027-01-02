@@ -20,6 +20,7 @@ use crate::{
     Action, Change, Cx, Feature, Ref, Risk, Target, Undo,
     areas::{
         backups::refuse_while_going_back,
+        databases,
         deploy_times::is_deploying,
         deploys::{is_stopped, switch_group},
         host_network, ports,
@@ -257,8 +258,11 @@ impl Action for MoveService {
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let found = Found::find_active(&**tx, &self.id).await?;
-        let database = found.service.kind == ServiceKind::Database;
-        Ok(database.then(|| ("databases.update".to_owned(), found.target())).into_iter().collect())
+        let mut needs = databases::needs_to_move(&**tx, &found.service).await?;
+        if found.service.kind == ServiceKind::Database {
+            needs.push(("databases.update".to_owned(), found.target()));
+        }
+        Ok(needs)
     }
 
     async fn needs_feature(&self, tx: &WriteTx) -> Result<Vec<Feature>> {

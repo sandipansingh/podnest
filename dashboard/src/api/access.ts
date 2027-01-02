@@ -32,7 +32,7 @@ export const allowsSomewhere = (roles: Role[], permission: string): boolean =>
   roles.some((role) => role.permissions.some((given) => gives(given, permission)))
 
 /** `BY_NAME` of the server. `servers.*` is not enough for these. */
-export const BY_NAME = ['servers.host_network']
+export const BY_NAME = ['servers.database_addresses', 'servers.host_network']
 
 function gives(given: string, wanted: string): boolean {
   if (given === '*' || given === '*.*' || given === wanted) return true

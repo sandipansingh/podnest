@@ -361,6 +361,11 @@ scenario() {
   echo "switching $(basename "$(ls -d /var/lib/podnest/updates/*_update | tail -n 1)")" >/var/lib/podnest/updates/in-progress
   docker tag $registry/caddy:one podnest-test-other:1
   docker tag "$image:0.5.0" podnest-test-other:2
+  # A list of addresses for a database, as engine leaves it.
+  mkdir -p /etc/podnest-databases
+  echo "table inet podnest_databases { }" >/etc/podnest-databases/ports.nft
+  printf '[Service]\nType=oneshot\nExecStart=/bin/true\n[Install]\nWantedBy=sysinit.target\n' >/etc/systemd/system/podnest-databases.service
+  ! command -v nft >/dev/null || nft -f /etc/podnest-databases/ports.nft
   check "asks first, and does nothing without an answer" no admin uninstall
   check "still there" is "$(version)" 0.5.0
   check "uninstalls" admin uninstall --yes
@@ -368,6 +373,8 @@ scenario() {
   check "the hosted app still runs" is "$(docker inspect -f '{{.State.Running}}' podnest-test-app)" true
   check "and is still kept out of the private network" app_is_kept_out
   check "it says that the rules stay" said "podnest-firewall remove"
+  check "and that the lists of databases stay" said "nft delete table inet podnest_databases"
+  check "they do" test -e /etc/podnest-databases/ports.nft
   check "they can be removed for good" /usr/local/lib/podnest/podnest-firewall remove
   check "without a timer that puts them back" is "$(rules)$(ls /etc/systemd/system/podnest-firewall.* 2>/dev/null)" 0
   check "BuildKit and its cache are gone" is "$(docker ps -aq --filter label=dev.podnest.part)$(docker volume ls -q --filter label=dev.podnest.part)" ""
@@ -387,6 +394,7 @@ scenario() {
   check "they are still there, and nothing else is" is "$(cat /var/lib/podnest/backups/one) $(ls -A /var/lib/podnest)" "precious backups"
   rm /var/lib/podnest/backups/one; rmdir /var/lib/podnest/backups /var/lib/podnest
   check "the firewall rules are gone" is "$(rules)" 0
+  check "the lists of databases too" is "$(ls -d /etc/podnest-databases /etc/systemd/system/podnest-databases.service 2>/dev/null)$(nft list tables 2>/dev/null | grep podnest_databases)" ""
   check "says which volume another program still uses" said "other-test-files"
   check "containers of other Compose projects still run" is "$(docker ps -q --filter name=^shop-of-podnest --filter name=^other-test-program | wc -l)" 3
   docker rm -f shop-of-podnest shop-of-podnest-system other-test-program >/dev/null; docker volume rm other-test-files >/dev/null

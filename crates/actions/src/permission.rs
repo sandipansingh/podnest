@@ -48,7 +48,7 @@ pub const LOCAL_SERVER: &str = "srv_local";
 
 /// Only a role or key that names them has these, or one that may do everything. `servers.*` is not
 /// enough, so an update gives them to nobody. The dashboard has the same list in `api/access.ts`.
-const BY_NAME: [&str; 1] = ["servers.host_network"];
+const BY_NAME: [&str; 2] = ["servers.database_addresses", "servers.host_network"];
 
 const INSTANCE_TEAM: &str = "install.team_id";
 
@@ -286,17 +286,18 @@ mod tests {
 
     #[test]
     fn a_wide_permission_does_not_hold_what_must_be_named() {
-        let wanted = "servers.host_network";
-        for (given, has) in [
-            ("servers.*", false),
-            ("*.host_network", false),
-            ("servers.mount", false),
-            (wanted, true),
-            ("*", true),
-            ("*.*", true),
-        ] {
-            let grant = Grant { permissions: vec![given.into()], ..role(ROLE_MEMBER) };
-            assert_eq!(grant.has(wanted), has, "{given}");
+        for wanted in BY_NAME {
+            for (given, has) in [
+                ("servers.*", false),
+                (&*wanted.replace("servers.", "*."), false),
+                ("servers.mount", false),
+                (wanted, true),
+                ("*", true),
+                ("*.*", true),
+            ] {
+                let grant = Grant { permissions: vec![given.into()], ..role(ROLE_MEMBER) };
+                assert_eq!(grant.has(wanted), has, "{wanted}: {given}");
+            }
         }
         let servers = Grant { permissions: vec!["servers.*".into()], ..role(ROLE_MEMBER) };
         assert!(servers.has("servers.mount") && servers.has("servers.*"));
@@ -318,6 +319,7 @@ mod tests {
             ("servers.create", false, false),
             ("servers.mount", false, false),
             ("servers.host_network", false, false),
+            ("servers.database_addresses", false, false),
             ("roles.update", false, false),
             ("sso.update", false, false),
         ];

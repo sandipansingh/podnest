@@ -15,10 +15,12 @@ use crate::{
     Actor, ActorKind, Outcome,
     areas::{
         deploys::hidden_of_service,
+        moves::MoveService,
         projects::CreateProject,
+        servers::ONLINE,
         teams::limits::{Amounts, CreateLimit},
     },
-    run,
+    preview, run,
     testing::Team,
     undo,
 };
@@ -508,6 +510,7 @@ async fn a_database_is_opened_to_the_internet_and_closed() {
             enabled: true,
             tls: None,
             dashboard: None,
+            allowed: None,
         };
         assert!(SetPublicAccess::RISK == Risk::Risky);
         let (_, event) = shop.run(open(None)).await;
@@ -533,6 +536,7 @@ async fn a_database_is_opened_to_the_internet_and_closed() {
             enabled: true,
             tls: None,
             dashboard: None,
+            allowed: None,
         };
         let taken = run(&shop.cx, &shop.team.admin, other(Some(20_000))).await;
         assert_eq!(field(taken), "port");
@@ -577,8 +581,15 @@ async fn a_certificate_of_somebody_else_is_never_used() {
         tx.commit().await.unwrap();
         assert!(certificate(shop.cx.db.read(), &shop.id).await.unwrap().is_none());
         let id = shop.id.clone();
-        shop.run(SetPublicAccess { id, port: None, enabled: true, tls: None, dashboard: None })
-            .await;
+        shop.run(SetPublicAccess {
+            id,
+            port: None,
+            enabled: true,
+            tls: None,
+            dashboard: None,
+            allowed: None,
+        })
+        .await;
         let own = certificate(shop.cx.db.read(), &shop.id).await.unwrap().unwrap();
         assert!(own.chain.starts_with("-----BEGIN CERTIFICATE-----"));
     })
@@ -595,6 +606,7 @@ async fn a_person_is_told_what_opening_and_restoring_mean() {
             enabled: true,
             tls: None,
             dashboard: None,
+            allowed: None,
         };
         // MySQL lets programs in without TLS, and Redis does not.
         let new = CreateDatabase::new(NewDatabase {
@@ -689,6 +701,7 @@ async fn a_database_without_tls_warns_before_it_is_opened() {
             enabled: true,
             tls,
             dashboard: None,
+            allowed: None,
         };
         let plan = crate::preview(&shop.cx, &shop.team.admin, open(None)).await.unwrap();
         assert!(plan.warnings.iter().any(|text| text.contains("not encrypted")), "{plan:?}");
@@ -892,8 +905,14 @@ async fn a_file_has_no_password_no_internet_and_no_stop() {
     both(|db| async move {
         let (shop, _) = with_file(db).await;
         let id = || shop.id.clone();
-        let open =
-            SetPublicAccess { id: id(), enabled: true, port: None, tls: None, dashboard: None };
+        let open = SetPublicAccess {
+            id: id(),
+            enabled: true,
+            port: None,
+            tls: None,
+            dashboard: None,
+            allowed: None,
+        };
         for said in [
             shop.refused(StopDatabase { id: id() }).await,
             shop.refused(SetPassword::new(id(), None).unwrap()).await,
@@ -1139,7 +1158,14 @@ async fn a_certificate_names_the_address_that_people_use() {
         assert!(closed.public_message().contains("not open to the internet"), "{closed}");
 
         let dashboard = Some("panel.shop.test".to_owned());
-        let open = SetPublicAccess { id: id(), enabled: true, port: None, tls: None, dashboard };
+        let open = SetPublicAccess {
+            id: id(),
+            enabled: true,
+            port: None,
+            tls: None,
+            dashboard,
+            allowed: None,
+        };
         shop.run(open).await;
         let (names, first) = named().await;
         assert_eq!(names, [slug.as_str(), "panel.shop.test"]);
@@ -1266,6 +1292,94 @@ async fn a_file_is_not_emptied() {
     both(|db| async move {
         let (shop, _) = with_file(db).await;
         assert!(shop.refused(EmptyDatabase::new(&*shop.id)).await.contains("cannot be emptied"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_some_addresses_reach_a_database() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let server = shop.rows().await.0.server_id;
+        let limited = async || limited_ports(shop.cx.db.read(), &server).await.unwrap();
+        let open = |allowed: Option<&[&str]>| SetPublicAccess {
+            id: shop.id.clone(),
+            enabled: true,
+            port: None,
+            tls: None,
+            dashboard: None,
+            allowed: allowed.map(|all| all.iter().map(|one| (*one).to_owned()).collect()),
+        };
+        for wrong in ["shop.com", "10.0.0.0/33", "1.2.3", "203.0.113.7; drop"] {
+            let refused = run(&shop.cx, &shop.team.owner, open(Some(&[wrong]))).await;
+            assert_eq!(field(refused), "allowed_addresses", "{wrong}");
+        }
+        shop.run(open(None)).await;
+        assert!(limited().await.is_empty(), "everybody, as before");
+        assert!(shop.rows().await.0.settings.0.get("allowed").is_none());
+
+        // It changes the firewall, so only the Owner of the first team can at first.
+        let lacks_it = async |action: SetPublicAccess| {
+            let refused = run(&shop.cx, &shop.team.admin, action).await.map(drop);
+            let Err(Error::Forbidden { .. }) = &refused else { panic!("{refused:?}") };
+            assert!(format!("{refused:?}").contains(LIST_PERMISSION), "{refused:?}");
+        };
+        let by_owner = async |action| done(run(&shop.cx, &shop.team.owner, action).await).1;
+        lacks_it(open(Some(&["203.0.113.7"]))).await;
+        assert!(limited().await.is_empty());
+        let event = by_owner(open(Some(&["203.0.113.9/24", "2001:DB8::1"]))).await;
+        let list = ["203.0.113.0/24", "2001:db8::1"].map(str::to_owned).to_vec();
+        assert_eq!(limited().await, [(20_000, list.clone())].into());
+        let shown = connection(shop.cx.db.read(), &shop.id).await.unwrap().1;
+        assert_eq!(shown.allowed, list);
+        // Other changes leave it alone, and a closed database needs no rules.
+        shop.run(RestartDatabase { id: shop.id.clone() }).await;
+        shop.run(open(None)).await;
+        assert_eq!(limited().await.len(), 1);
+        // Not wider, also in two steps, and not at another port.
+        let close = || SetPublicAccess { enabled: false, ..open(None) };
+        lacks_it(open(Some(&[]))).await;
+        lacks_it(open(Some(&["203.0.113.0/24"]))).await;
+        lacks_it(SetPublicAccess { port: Some(20_005), ..open(None) }).await;
+        lacks_it(SetPublicAccess { allowed: Some(Vec::new()), ..close() }).await;
+        assert_eq!(limited().await, [(20_000, list.clone())].into());
+        // Not on another server either, which has a firewall of its own.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let second = servers::ActiveModel {
+            id: Set("srv_2".into()),
+            name: Set("Second".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("192.0.2.7".into())),
+            status: Set(ONLINE.into()),
+            ..Default::default()
+        };
+        servers::Entity::insert(second).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let to = || MoveService::new(&*shop.id, "srv_2");
+        let engine_is_done = async || {
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        engine_is_done().await;
+        let refused = preview(&shop.cx, &shop.team.admin, to()).await.map(drop);
+        assert!(format!("{refused:?}").contains(LIST_PERMISSION), "{refused:?}");
+        preview(&shop.cx, &shop.team.owner, to()).await.unwrap();
+        // Closing it is always possible.
+        let closed = shop.run(close()).await.1;
+        assert!(limited().await.is_empty());
+        engine_is_done().await;
+        preview(&shop.cx, &shop.team.admin, to()).await.unwrap();
+        lacks_it(open(None)).await;
+        let undone = shop.undo(&closed).await.map(drop);
+        assert!(matches!(undone, Err(Error::Forbidden { .. })), "{undone:?}");
+        let owner = &shop.team.owner;
+        done(undo(&shop.cx, owner, &closed).await);
+        assert_eq!(limited().await, [(20_000, list)].into());
+        let undone = shop.undo(&event).await.map(drop);
+        assert!(matches!(undone, Err(Error::Forbidden { .. })), "{undone:?}");
+        done(undo(&shop.cx, owner, &event).await);
+        assert!(limited().await.is_empty());
     })
     .await;
 }

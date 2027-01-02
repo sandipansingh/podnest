@@ -189,7 +189,8 @@ Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists o
 | Admin | Member, plus create, change and delete for projects, environments, services, env vars, domains, volumes, databases, backups, members and invites, and `plans.approve` |
 | Owner | Everything, including `settings.*`, `servers.*` (with `servers.run`: commands on a server itself, only from the first team), `roles.*`, `sso.*` and other owners |
 
-`servers.host_network` counts only if a role or key names it or has `*`, never through `servers.*`.
+`servers.host_network` and `servers.database_addresses` (which addresses reach an open database) count
+only if a role or key names them or has `*`, never through `servers.*`.
 
 `servers.run` makes someone root on the servers. An own role with `servers.*` has it too, and so has
 a normal API key of the first team's Owner, which does not ask before it acts. On the
