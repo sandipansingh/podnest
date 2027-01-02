@@ -25,6 +25,7 @@ use tokio::{
 use super::{
     Certificate, Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
+    handover::{Second, prefer_the_newest},
     proxies, targets,
 };
 use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
@@ -157,10 +158,9 @@ impl Caddy {
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
-    /// site or header, replaces Caddy's config. Caddy then closes the connections that wait for
-    /// their next HTTP/1.1 request, and drops one that arrives in that moment. So the busy ones are
-    /// closed before it, each together with an answer. At 1000 requests a second, that leaves about
-    /// one lost request in four changes. Downloads, uploads and WebSockets go on.
+    /// site or header, replaces Caddy's config, see `handover.rs`. Downloads, uploads and WebSockets
+    /// go on. The first change after an update from a version without that closes the busy
+    /// connections before it, each together with an answer, and can lose a visit that starts then.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
         self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
     }
@@ -206,13 +206,31 @@ impl Caddy {
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
         let current = self.current().await;
+        let before = current.as_ref().and_then(Second::of);
+        let mut second = before.unwrap_or(Second::A);
+        second.add_to(&mut config);
         let mut closing = false;
-        while current.as_ref() != Some(&config) {
-            if !closing && current.as_ref().is_some_and(targets::can_close) {
+        if current.as_ref() != Some(&config) {
+            if before.is_some() {
+                second = second.other();
+                config = new(&certificates)?;
+                second.add_to(&mut config);
+            }
+            if let Err(error) = prefer_the_newest(&docker, &self.container).await {
+                tracing::warn!(
+                    "some visits that start while {} changes its sites can get no answer, because \
+                     its old servers still get new ones: {error:#}",
+                    self.container
+                );
+            }
+            // One with a second address tells it by itself, while it waits.
+            if before.is_none() && current.as_ref().is_some_and(targets::can_close) {
                 targets::close_connections(&docker, &self.container).await?;
                 closing = true;
                 sleep(CLOSING_TIME).await;
             }
+        }
+        while current.as_ref() != Some(&config) {
             let Err(error) = self.load(&config).await else { break };
             if let Some(number) = refused_pair(&error).filter(|number| *number < certificates.len())
             {
@@ -220,6 +238,7 @@ impl Caddy {
                 tracing::error!("Caddy refuses the certificate {id}");
                 left_out.push(id);
                 config = new(&certificates)?;
+                second.add_to(&mut config);
                 continue;
             }
             // The first error is the one that helps.
