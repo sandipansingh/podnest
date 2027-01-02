@@ -132,6 +132,7 @@ fn planned(
         command: service.command.clone(),
         environment_id: found.service.environment_id.clone(),
         offline: false,
+        host_network: None,
         // Others in the environment reach it by this name, so two projects can both have a `db`.
         aliases: vec![format!("{}--{}", found.service.slug, original(name))],
         mounts,
@@ -279,6 +280,7 @@ fn fingerprint(
         environment_id,
         // Never set for a project.
         offline: _,
+        host_network: _,
         aliases,
         mounts,
         server_folders: _,

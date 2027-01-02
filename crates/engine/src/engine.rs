@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::{
     build::Builder,
+    compose,
     deploy::checking::Checking,
     domains::{self, Outside},
     host::Host,
@@ -141,6 +142,7 @@ impl Engine {
         let caddy = caddy.with_shares(spread::of(self, server_id).await?);
         let caddy = caddy.with_plain(domains::plain(self.cx.db.read()).await?);
         let caddy = caddy.with_grpc(sites::speaks_grpc(self, server_id).await?);
+        let caddy = caddy.with_copies(compose::shared_names(self, server_id).await?);
         // Trying again what Caddy refused would end busy connections each time, for nothing.
         let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
         let mut all = certificates::of(self, &sites).await?;

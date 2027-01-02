@@ -28,7 +28,7 @@
         "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
-        "name": "Switch to a new version without dropped requests",
+        "name": "Switch to a new version while the old one still answers",
         "status": "experimental",
         "proof": "Automatic tests in the repository; see docs/status.md"
       },

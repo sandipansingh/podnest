@@ -21,6 +21,7 @@ import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
 import { DockerSettings } from './DockerSettings'
 import { GraphicsCards } from './GraphicsCards'
+import { HostNetwork } from './HostNetwork'
 import { newText } from './dockerfile'
 import { DeletePart, FieldGroup } from './parts'
 import { SavedDockerfile } from './PastedDockerfile'
@@ -58,6 +59,7 @@ export default function AppSettings({ app, project }: Props) {
       <Ports app={app} project={project} />
       <DockerSettings app={app} project={project} />
       <GraphicsCards app={app} project={project} />
+      <HostNetwork app={app} project={project} />
       <GitPoll service={app} project={project} />
       <DeployWait app={app} project={project} />
       <DeployAfter app={app} project={project} />

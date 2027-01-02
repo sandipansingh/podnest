@@ -288,16 +288,20 @@ async fn go_back(engine: &Engine, job: &Job) -> Result<()> {
         return stays(engine, &bad, &found.place, why, reason).await;
     }
     let woken = async {
-        let old = rollback::wake(engine, old_id, "go live again").await?;
-        spread::wake(engine, &found, &old).await
+        let (old, held) = rollback::wake_holding(engine, old_id, "go live again").await?;
+        spread::wake(engine, &found, &old).await?;
+        Ok::<_, Error>(held)
     };
-    if let Err(error) = woken.await {
-        tracing::warn!("{old_id} cannot take the place of {bad_id}: {error}");
-        // Its own log says why. The reason can hold what the app printed.
-        to_sleep(engine, &found, old_id).await?;
-        let reason = "the version before could not start again";
-        return stays(engine, &bad, &found.place, why, reason).await;
-    }
+    let held = match woken.await {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::warn!("{old_id} cannot take the place of {bad_id}: {error}");
+            // Its own log says why. The reason can hold what the app printed.
+            to_sleep(engine, &found, old_id).await?;
+            let reason = "the version before could not start again";
+            return stays(engine, &bad, &found.place, why, reason).await;
+        }
+    };
     // Meanwhile a person can have changed their mind, and the app its database.
     let keeps = match watched(engine, &bad).await? {
         None => {
@@ -313,8 +317,9 @@ async fn go_back(engine: &Engine, job: &Job) -> Result<()> {
     if switch::change(engine, &old, Who::InsteadOf(bad_id)).await? {
         // Going back with the database may have begun meanwhile. It gives the ports to its version.
         if !is_going_back(engine.cx.db.read(), &old.service_id).await? {
-            switch::take_ports(engine, &old, None).await;
+            switch::take_ports(engine, &old, &held).await;
         }
+        drop(held);
         went_back(engine, &bad, &old, &found.place, why).await?;
     }
     Ok(())

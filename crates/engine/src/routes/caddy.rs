@@ -48,6 +48,7 @@ pub struct Caddy {
     shares: Shares,
     plain: HashSet<String>,
     grpc: HashMap<String, u16>,
+    copies: HashSet<String>,
     http3: bool,
 }
 
@@ -84,6 +85,7 @@ impl Caddy {
             shares: Shares::default(),
             plain: HashSet::new(),
             grpc: HashMap::new(),
+            copies: HashSet::new(),
             http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
@@ -147,6 +149,11 @@ impl Caddy {
         Self { grpc, ..self }
     }
 
+    /// The names that several containers have together.
+    pub fn with_copies(self, copies: HashSet<String>) -> Self {
+        Self { copies, ..self }
+    }
+
     /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
     /// through, so it is off unless `PODNEST_HTTP3` is `on`.
     #[must_use]
@@ -192,6 +199,7 @@ impl Caddy {
                 shares: &self.shares,
                 plain: &self.plain,
                 grpc: &self.grpc,
+                copies: &self.copies,
                 http3: self.http3,
             };
             config(sites, tls, &places)

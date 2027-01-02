@@ -26,6 +26,7 @@ pub mod gpu;
 pub mod hide;
 pub mod hole_watch;
 pub mod host;
+pub mod host_network;
 pub mod image_updates;
 pub mod inspect;
 pub mod log_export;

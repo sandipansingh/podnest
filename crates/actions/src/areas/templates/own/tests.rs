@@ -609,3 +609,17 @@ fn each_page_has_an_address() {
     assert_eq!(filled.stack.env["SECOND"].expose(), "news--db.apps.test");
     assert_eq!(filled.stack.web.len(), 2);
 }
+
+#[tokio::test]
+async fn an_own_template_cannot_take_the_servers_own_network() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut content = blog();
+        content.compose =
+            content.compose.replace("    ports:", "    network_mode: host\n    ports:");
+        let new = CreateTeamTemplate::new(&shop.team.id, content);
+        let refused = run(&shop.cx, &shop.team.owner, new).await.map(drop).unwrap_err();
+        assert!(refused.public_message().contains("network_mode"), "{refused}");
+    })
+    .await;
+}

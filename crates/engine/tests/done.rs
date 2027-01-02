@@ -200,7 +200,8 @@ fn a_build_without_enough_memory_leaves_the_site_alone() {
         assert_eq!(visitors.stop().await, "version one");
         // The next build works again.
         app.push_text("version two");
-        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        let next = app.deploy().await;
+        assert_eq!(next.state, DeployState::Ready, "{:?}", next.reason);
     });
 }
 

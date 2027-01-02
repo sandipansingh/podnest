@@ -15,7 +15,7 @@ use super::*;
 use crate::areas::{
     compose::StackSettings,
     deploys::scopes,
-    gpu,
+    gpu, host_network,
     services::SourceSpec,
     volumes::{self, file_content, owner_text},
 };
@@ -40,6 +40,9 @@ pub(super) struct Asked {
     pub other_files: Option<String>,
     pub source: BTreeMap<String, Value>,
     pub env: BTreeMap<String, Var>,
+    /// Since when an app was in the server's own network, see `host_network`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_network: Option<String>,
 }
 
 /// An env var without its value.
@@ -61,6 +64,7 @@ impl Asked {
         let mut asked = Self::default();
         if service.kind == ServiceKind::App {
             asked.app = Some(service.settings.0.clone());
+            asked.host_network = host_network::since(db, &service.id).await?;
         } else {
             let stack = StackSettings::read(&service.settings.0)?;
             asked.stack = Some(BTreeMap::from([
@@ -114,6 +118,11 @@ impl Asked {
             };
             let new = new.iter().filter_map(known).collect();
             changes.extend(differences(PendingKind::Setting, old, &new));
+        }
+        // Switched off, it is gone at once. Switched on, only a newer version gets it.
+        if now.host_network.is_some() && now.host_network != self.host_network {
+            let is = |on: bool| BTreeMap::from([("host_network".to_owned(), json!(on))]);
+            changes.extend(differences(PendingKind::Setting, &is(false), &is(true)));
         }
         changes.extend(differences(PendingKind::Source, &self.source, &now.source));
         for (name, old, new) in [

@@ -64,7 +64,7 @@ pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
 pub(crate) use run::{Mode, about, containers, problem, remove, say, say_of};
-pub(crate) use sites::{addresses, own_domains, wrong_page};
+pub(crate) use sites::{addresses, own_domains, shared_names, wrong_page};
 pub use state::routes;
 pub(crate) use state::state as part_state;
 pub(crate) use version::Version;

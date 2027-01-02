@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **2 January 2027, 03:25 IST (21:55 UTC, 1 January)**, at `main` 6f2b0da3.
+Last refreshed: **2 January 2027, 05:40 IST (00:10 UTC)**, at `main` 916aa8ae.
 It is refreshed after each bigger batch. If this copy is old, look for an open pull request titled
 `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -32,7 +32,7 @@ goes into v1, and is shown as planned until then.
 | Git | Deploys on a push from 7 Git hosts, on a new tag or only for chosen folders, not for a commit that says `[skip ci]`, or by looking for new commits without a webhook (off by default), files from Git LFS, with the result shown at the Git host, and if a person wants it only after the tests at GitHub passed. Private submodules that a person names (not in Compose projects). Connecting GitHub in a few clicks, previews of pull requests and of every branch, also for Compose projects, with a copy of the database in which personal data is hidden, and with a comment on the pull request, a check if a connection works, deploy hooks |
 | Domains | Own domains with proof of ownership and DNS checks, HTTPS, own certificates, one certificate for all addresses below the apps domain, a star such as `*.shop.com` for one app, compressed pages, blocking of bots, Cloudflare Tunnel, DNS records made by Podnest if a person chooses it, leading a path to another place, password, IP rules, headers, maintenance and error pages, login gate |
 | Data | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, KeyDB, Dragonfly, ClickHouse, libSQL and SQLite, with tunnels to them. Encrypted backups and restores of databases and volumes, also into another service or a copy to work on, to a folder, S3, SFTP, WebDAV, Azure Blob Storage or Google Drive (both experimental), checked by restoring them, and kept by number, by age, or by day, week and month. A database's own settings, and its update to a newer version with a way back. Also one database inside a Compose project while it runs. Loading a dump from another server and downloading a backup. A database connects to an app in one step. Podnest also backs itself up, keeps good copies of its own SQLite database and notices at the start if it is damaged, and one command brings a lost server back |
-| Apps | A note and an own icon. Public, private to the environment, or without any address (workers, bots). Volumes, ports (also only for the server itself), config files, server folders and a safe list of Docker options, stop, start and restart, sleep while nobody visits (off by default), one command in a fresh copy of an app (such as a migration), usage graphs for up to 30 days, several copies on one server, more of them while it is busy, restart of an app that hangs, newer versions of its image (all three off by default), live logs of databases, older logs that stay searchable for up to 30 days (off by default), the disk space of an app with a message or a stop, a look at files and a terminal in the container, which stays for 2 minutes without its page, graphics cards, sandboxes for code nobody checked (off by default) |
+| Apps | A note and an own icon. Public, private to the environment, or without any address (workers, bots). Volumes, ports (also only for the server itself), config files, server folders and a safe list of Docker options, stop, start and restart, sleep while nobody visits (off by default), one command in a fresh copy of an app (such as a migration), usage graphs for up to 30 days, several copies on one server, more of them while it is busy, restart of an app that hangs, newer versions of its image (all three off by default), live logs of databases, older logs that stay searchable for up to 30 days (off by default), the disk space of an app with a message or a stop, a look at files and a terminal in the container, which stays for 2 minutes without its page, graphics cards, the server's own network for an app that needs it (off by default, with a permission of its own), sandboxes for code nobody checked (off by default) |
 | Compose | Docker Compose projects from Git or pasted in, with pages, private images (also as the base of a Dockerfile), scheduled jobs, and updates without a stop for pages that keep no data. Export of a project to plain Compose files |
 | One-click | 782 templates that passed a start test, and a team's own ones. Install and update, which goes back by itself if it fails, with new passwords for every install, private images, and the same tabs as apps |
 | Projects | Environments, shared variables, tags, copying (also Compose projects), moving between environments and to another team, a map, export to a file and import of it, import from Dokploy and Coolify with their scheduled jobs (Coolify, switched off), Compose projects, Dockerfiles and empty volumes |
@@ -50,6 +50,18 @@ Encrypt certificates, directly, behind Cloudflare and through a Cloudflare Tunne
 certificate for all apps from Cloudflare DNS. A push to a real GitHub repository was live there 8 seconds
 later. **Everything else that talks to an outside service is experimental:** it was tested against
 stand-ins, not with real accounts.
+
+## New in preview 12
+
+`batch/core-73` holds `core-69` and the small work after it. Little of it was tried on a real server:
+
+- **New features of our own (job 40):** what you would lose, a backup that shrinks, domains that run out, room to
+  save, and a project's month on one page (#719, #717, #727, #728, #729). The last three are experimental.
+- **Backups:** smaller backups of files, a shorter time offline (#756, #776), faster uploads to S3 (#775). Versions
+  before preview 12 refuse the new backups of files.
+- **Domains and servers:** several apps behind one domain (#704), gRPC (#687), a server that only another one
+  reaches (#759), a new SSH key for a server (#716).
+- **Updates:** one that is killed while Compose makes a container is repaired at the first try (#788).
 
 ## New in preview 11
 
@@ -77,12 +89,10 @@ stand-ins, not with real accounts.
 One thread of the helper account merges, in batches: nobody else touches `main`. Each batch runs the full
 check of GitHub first. The open pull requests are not listed here:
 
-- **`batch/core-69`** goes in next, for preview 12, with the small new features of job 40.
-- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 02:25 IST on 2 January 208 were in `main`,
-  12 had an open pull request, and D118 (one API key for several teams) had none. The counts are in
+- **What people ask of Coolify and Dokploy (job 39):** 221 points. At 05:40 IST on 2 January 215 were in `main`,
+  5 had an open pull request, and D118 (one API key for several teams) had none. The counts are in
   issue 520, renewed about every three hours.
-- **12 new features of our own (job 40):** the owner decided that the five small ones may go in before the feature
-  stop (#717, #719, #727, #728, #729). The seven large ones come after the beta.
+- **12 new features of our own (job 40):** the five small ones are in preview 12. The seven large ones come after the beta.
 - **The first pack is done.** Merged are Safari and Firefox (#555), the script for a real second server
   (#568), memory for one-click services (#600), a 20 GB volume (#544), cleaning a full disk (#534), and the
   command line (#528).
@@ -153,7 +163,11 @@ they were never tried with real accounts.
 - GitHub's full run takes up to 45 minutes, and a part is cut off after that: the log then ends with "The
   operation was canceled" and has no failed test. Since 448 the engine tests run in five parts. The label
   `full check` on a pull request runs it there. Read each other failure, it can be real.
-- The newest public preview is **0.1.5-preview.11**, made from 6f2b0da3 on 2 January.
+- **Two faults found with preview 11 on a real server**, for preview 13. When Caddy gets new settings, some visits
+  over HTTP/1.1 get an empty answer (160 of 4819 during 20 changes, none over HTTP/2). Copies of a Compose service
+  don't always share the visitors.
+- The newest public preview is **0.1.5-preview.12**, made from 916aa8ae on 2 January.
+- **0.1.5-preview.11** was made from 6f2b0da3 and is public since 2 January, 03:55 IST.
 - **0.1.5-preview.10** was made from dda5f6b0 and is public since 2 January, 00:29 IST: preview 9 and #747, so a
   backup of a database with the image `postgis/postgis` can be restored again.
 - **0.1.5-preview.9** was made from 7c1c9cae on 1 January: preview 8 and #712, so a restore uses only

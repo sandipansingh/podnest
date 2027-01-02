@@ -20,7 +20,7 @@ export const things: Thing[] = [
   { name: 'volumes', title: 'Volumes', verbs: all },
   { name: 'databases', title: 'Databases', verbs: all },
   { name: 'backups', title: 'Backups', verbs: [...all, 'restore', 'verify'] },
-  { name: 'servers', title: 'Servers', verbs: [...all, 'protect', 'mount', 'run'] },
+  { name: 'servers', title: 'Servers', verbs: [...all, 'protect', 'mount', 'host_network', 'run'] },
   { name: 'ci_runners', title: 'GitHub runners', verbs: ['update'] },
   { name: 'sandboxes', title: 'Sandboxes', verbs: ['read', 'create', 'run', 'stop'] },
   { name: 'connections', title: 'Connections', verbs: all },
@@ -54,6 +54,7 @@ const VERBS: Record<string, string> = {
   // Whoever has one of these controls the whole server.
   'servers.*': 'everything (full control)',
   'servers.mount': 'use its folders (full control)',
+  'servers.host_network': 'use its network in apps (reaches all apps)',
   'servers.run': 'run commands as root',
 }
 

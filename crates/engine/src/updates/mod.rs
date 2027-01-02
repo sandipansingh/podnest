@@ -60,6 +60,9 @@ struct Status {
     /// In seconds.
     #[serde(default)]
     at: i64,
+    /// Somebody went back to an older version, which only stops at `failed`. Nothing failed.
+    #[serde(default)]
+    went_back: bool,
 }
 
 inventory::submit! {
@@ -135,11 +138,13 @@ async fn tell_failure(engine: &Engine) -> Result<()> {
         return Ok(());
     };
     let now = cx.clock.now_ms();
-    // An old one may be over: updates on the server itself do not write this file.
+    // It may be over: an older Podnest does not clear this file after an update on the server itself.
     let is_old = now - status.at * 1000 > AUTOMATIC_EVERY.as_millis() as i64;
-    let runs_now = status.tried == env!("CARGO_PKG_VERSION");
+    let running = env!("CARGO_PKG_VERSION");
+    let runs_now = status.tried == running || is_newer(running, &status.tried);
     let tried = Value::String(status.tried.clone());
     if status.tried.is_empty()
+        || status.went_back
         || is_old
         || runs_now
         || setting(engine, TOLD).await?.as_ref() == Some(&tried)

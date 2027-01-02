@@ -192,7 +192,8 @@ scenario() {
   check "an app could get them without the rules" is "$(app_gets http://169.254.169.254:8099)" keys
   iptables -t mangle -D FORWARD -j ACCEPT; iptables -t mangle -D INPUT -j ACCEPT
   check "but not with them" app_is_kept_out
-  check "the rules never touch other visitors of the server, such as SSH" is "$(iptables -t mangle -S | grep -E '^-A (INPUT|FORWARD|PREROUTING)' | grep -vc -- '-i podnest-+ ')" 0
+  # podnest-size is only there where the network takes smaller packets. It says so, and keeps nobody out.
+  check "the rules never touch other visitors of the server, such as SSH" is "$(iptables -t mangle -S | grep -E '^-A (INPUT|FORWARD|PREROUTING)' | grep -v -- '--comment podnest-size ' | grep -vc -- '-i podnest-+ ')" 0
   if [ -d /run/systemd/system ]; then
     check "the rules come back after a restart" systemctl is-enabled podnest-firewall.service podnest-firewall.path podnest-firewall.timer
     check "it watches for a full disk" systemctl is-enabled podnest-room-boot.service podnest-room.timer
@@ -935,6 +936,11 @@ automatic_updates() { # what the server does when engine asks by itself, once a 
   sed -i 's/left-out/left-0ut/g' /var/lib/podnest/updates/*_update/files/podnest-admin
   check "going back to a version from before this" admin back --yes
   check "keeps its engine from updating again too" grep '"state":"failed","version":"0.1.0","tried":"0.5.0","message":"Somebody went back' $run_dir/update-status.json
+  check "and tells later versions that nothing failed" grep '"went_back":true' $run_dir/update-status.json
+  newest 0.2.0
+  check "an update in a terminal after that" admin update
+  check "really" is "$(version)" 0.2.0
+  check "leaves no failure behind" test ! -e $run_dir/update-status.json
   remove_all
 }
 

@@ -10,6 +10,7 @@ use crate::areas::{
     compose::{check_server_folders, folders_warning, mount_needed, server_folder},
     deploy_times::refuse_any_deploy,
     deploys::switch_group,
+    host_network,
     moves::is_moving,
 };
 
@@ -30,12 +31,16 @@ pub(in crate::areas) async fn has_folders(
     Ok(rows.one(db).await?.is_some())
 }
 
-/// What somebody needs to change what runs beside folders of the server.
+/// What somebody needs to change what runs beside folders of the server, or in its own network.
 pub(in crate::areas) async fn beside_folders(
     tx: &WriteTx,
     service_id: &str,
 ) -> Result<Vec<(String, Target)>> {
-    if has_folders(&**tx, service_id).await? { mount_needed(&**tx).await } else { Ok(Vec::new()) }
+    let mut needs = host_network::needs_beside(&**tx, service_id).await?;
+    if has_folders(&**tx, service_id).await? {
+        needs.extend(mount_needed(&**tx).await?);
+    }
+    Ok(needs)
 }
 
 /// Whether a version is older than a folder of the server that its app has now. Then whoever made it
