@@ -8,13 +8,18 @@ It is not the beta yet, and much of it is experimental.
 
 ## The preview
 
-The newest one is 0.1.5-preview.14, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
+The newest one is 0.1.5-preview.15, for Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13, on Intel
 and ARM.
 
-- Fixed: visits over HTTP/1.1, such as those of scripts and webhooks, are no longer lost while an app or a domain
+- Restoring files is faster when their backup was made smaller, and the app is offline for a shorter time.
+- Podnest removes [networks of deleted projects](/docs/operate/troubleshooting/#the-server-still-has-networks-of-deleted-projects)
+  that were left over. `podnest doctor` warns before there is no room for new environments, and names
+  [containers that no project knows](/docs/operate/troubleshooting/#containers-that-no-project-knows), such as after
+  you go back.
+- Fixed in 0.1.5-preview.14: visits over HTTP/1.1, such as those of scripts and webhooks, are no longer lost while an app or a domain
   changes. A visitor who connects and asks nothing for more than 2 seconds can still get an empty answer. The
   first change after the update still works the old way.
-- New, all off until you choose them: a domain that
+- New in it, all off until you choose them: a domain that
   [also answers without HTTPS](/docs/domains/own-domain/#old-devices-without-https) for old devices,
   [transactions and change streams](/docs/databases/engines/) for MongoDB, and
   [several servers behind one public address](/docs/servers/add-a-server/#several-servers-behind-one-public-address).

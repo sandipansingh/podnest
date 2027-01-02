@@ -57,6 +57,12 @@ the connection fails. Use an IPv4 address of that service, or a connection poole
 come back. It goes when the project leaves the bin after 7 days. There is room for about 500
 environments, and `podnest doctor` tells you before it runs out.
 
+## Containers that no project knows
+
+After `podnest-admin back`, what you made since the update is not in the dashboard, but its containers
+keep running. `podnest doctor` names them. The command that `podnest-admin back` printed brings them
+back. If you don't need them, `podnest doctor` also says how to remove them. Their volumes stay.
+
 ## The disk is full
 
 Hosted sites keep running, but nothing can be saved. Podnest keeps 256 MB back and frees it when the
