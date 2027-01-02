@@ -22,6 +22,18 @@ description: How Podnest builds, switches and rolls back.
 
 If any step fails, the live site stays as it is, and you see the reason and the log.
 
+## When sites change
+
+A new domain, a header or a login in front of an app changes Caddy's settings, and that takes a few
+seconds. Caddy starts its new servers next to the old ones. Podnest then sends new visitors to the new
+ones, and the old ones answer the visitors they already have. To do that without losing a visitor,
+Podnest starts a small container with full rights over the server for these few seconds. It runs one fixed
+script, which changes only the network of Caddy's own container.
+
+Some cloud machines do not allow that. The change works there too, but a program that connects at that
+moment with HTTP/1.1 can get an empty answer and has to ask again. Podnest writes that in the log of
+`engine`.
+
 ## Rollback
 
 Pick an earlier deploy and it goes live again with the settings it was built with, without a new

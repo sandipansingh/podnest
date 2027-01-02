@@ -3,7 +3,8 @@
 //! `engine` runs in a container, so it starts a small one that steps into the server's first
 //! process and becomes a part of the server. That gives a command full control, so:
 //! - Only the features in `Task` use this. Each checks first that the owner of the install asked for
-//!   it, and writes that in the history. `web` has no Docker and cannot do any of it.
+//!   it, and writes that in the history. `web` has no Docker and cannot do any of it. The one that
+//!   nobody asks for is `Task::Visitors`: a fixed script that gets nothing but port numbers.
 //! - The image and all rights are fixed here. Nobody can choose them.
 //! - The container lives only for its one task, and never longer than the task may take, also when
 //!   `engine` stops. Every process that was started in it ends with it.
@@ -45,6 +46,8 @@ pub enum Task {
     Job,
     /// The owner types here.
     Terminal,
+    /// Leads visitors to Caddy's new config, see `routes/handover.rs`.
+    Visitors,
 }
 
 impl Task {
@@ -53,6 +56,7 @@ impl Task {
             Self::Safety => "safety",
             Self::Job => "job",
             Self::Terminal => "terminal",
+            Self::Visitors => "visitors",
         }
     }
 
@@ -65,6 +69,8 @@ impl Task {
             // Each job has a limit of its own. This one is for when nobody is left to stop it.
             Self::Job => hour * 25,
             Self::Terminal => hour * 8,
+            // Longer than its script waits.
+            Self::Visitors => hour / 30,
         }
     }
 }
@@ -74,10 +80,14 @@ fn body(first: u32, task: Task, command: &[String]) -> ContainerCreateBody {
     let (limit, first) = (task.limit().as_secs().to_string(), first.to_string());
     let enter = ["timeout", "-s", "KILL", &limit, "nsenter", "-t", &first];
     let enter = enter.into_iter().chain(["-m", "-u", "-i", "-n", "-p", "--"]);
+    with_all_rights(task, enter.map(str::to_owned).chain(command.iter().cloned()).collect())
+}
+
+fn with_all_rights(task: Task, command: Vec<String>) -> ContainerCreateBody {
     let typed = task == Task::Terminal;
     ContainerCreateBody {
         image: Some(IMAGE.into()),
-        cmd: Some(enter.map(str::to_owned).chain(command.iter().cloned()).collect()),
+        cmd: Some(command),
         labels: Some(HashMap::from([
             ("dev.podnest.part".into(), "on-server".into()),
             ("dev.podnest.task".into(), task.name().into()),
@@ -129,17 +139,24 @@ async fn remove_unstarted(docker: &Docker, now: SystemTime) -> Result<()> {
 
 /// Makes the container, but does not start it. Returns its name. Needs `IMAGE`.
 pub async fn make(docker: &Docker, first: u32, task: Task, command: &[String]) -> Result<String> {
+    create(docker, task, body(first, task, command)).await
+}
+
+async fn create(docker: &Docker, task: Task, body: ContainerCreateBody) -> Result<String> {
     remove_unstarted(docker, SystemTime::now()).await?;
     let name = new_id("podnest-on-server");
     let options = CreateContainerOptionsBuilder::default().name(&name).build();
-    docker.create_container(Some(options), body(first, task, command)).await.internal()?;
+    docker.create_container(Some(options), body).await.internal()?;
     tracing::info!("{name} does something on the server itself: {}", task.name());
     Ok(name)
 }
 
 /// Makes and starts it, and returns what the command writes.
 pub async fn run(docker: &Docker, first: u32, task: Task, command: &[String]) -> Result<BoxRead> {
-    let name = make(docker, first, task, command).await?;
+    start(docker, make(docker, first, task, command).await?).await
+}
+
+async fn start(docker: &Docker, name: String) -> Result<BoxRead> {
     let started = async {
         // Before the start, so that nothing is lost.
         let options =
@@ -161,6 +178,42 @@ pub async fn run(docker: &Docker, first: u32, task: Task, command: &[String]) ->
             Err(error)
         }
     }
+}
+
+/// Steps into the network of a container and nothing else of it, and takes the programs of the
+/// server itself. Those it finds through the parent of the container's process, which is Docker's.
+/// Another process may have got the number of one that just ended, so it looks.
+const INTO_NETWORK: &str = r#"grep -qF "$1" "/proc/$2/cgroup" || { echo 'it does not run'; exit 1; }
+net=$2; shift 2
+docker=$(sed -n 's/^PPid:[^0-9]*//p' "/proc/$net/status")
+exec nsenter -t "$net" -n nsenter -t "$docker" -m -- sh -c "$@""#;
+
+/// Runs this script in the network of Caddy's container. Only for `routes/handover.rs`.
+pub(crate) async fn lead_visitors(
+    docker: &Docker,
+    container: &str,
+    script: &'static str,
+    ports: &[String],
+) -> Result<BoxRead> {
+    if !super::local::has_image(docker, IMAGE).await? {
+        super::local::download(docker, IMAGE, None).await?;
+    }
+    let found = docker.inspect_container(container, None).await.internal()?;
+    let process = found.state.and_then(|state| state.pid).filter(|pid| *pid > 0);
+    let (Some(id), Some(process)) = (found.id, process) else {
+        return Err(Error::conflict("Caddy does not run."));
+    };
+    let task = Task::Visitors;
+    let command = lead(&id, process, script, ports);
+    start(docker, create(docker, task, with_all_rights(task, command)).await?).await
+}
+
+fn lead(id: &str, process: i64, script: &str, ports: &[String]) -> Vec<String> {
+    let limit = Task::Visitors.limit().as_secs().to_string();
+    let process = process.to_string();
+    let words = ["timeout", "-s", "KILL", &limit, "sh", "-c", INTO_NETWORK, "sh", id, &process];
+    let words = words.into_iter().chain([script, "sh"]).map(str::to_owned);
+    words.chain(ports.iter().cloned()).collect()
 }
 
 #[cfg(test)]

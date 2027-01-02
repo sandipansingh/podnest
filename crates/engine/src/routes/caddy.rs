@@ -19,12 +19,13 @@ use serde_json::Value;
 use tokio::{
     net::UnixStream,
     sync::Mutex,
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 use super::{
     Certificate, Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
+    handover::{Handover, Ports},
     proxies, targets,
 };
 use crate::{network::network_name, site_rules::asks_for_address, spread::Shares};
@@ -36,6 +37,8 @@ pub struct Caddy {
     container: String,
     /// Held while the sites change, so that two changes at once do not mix.
     changing: Arc<Mutex<()>>,
+    /// When visitors could last not be led to a new config.
+    no_handover: Arc<Mutex<Option<Instant>>>,
     /// Empty means the Docker of this server.
     docker: Option<PathBuf>,
     /// What it answers to the check whether a name leads here.
@@ -53,6 +56,9 @@ pub struct Caddy {
 
 /// Long enough for the next request on every busy connection.
 const CLOSING_TIME: Duration = Duration::from_secs(1);
+
+/// Where the server does not allow it, each try would only cost time.
+const NEXT_HANDOVER: Duration = Duration::from_secs(60 * 60);
 
 /// In seconds.
 const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
@@ -76,6 +82,7 @@ impl Caddy {
             socket,
             container: "podnest-caddy".into(),
             changing: Arc::default(),
+            no_handover: Arc::default(),
             docker: None,
             here: String::new(),
             web: None,
@@ -157,10 +164,9 @@ impl Caddy {
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
-    /// site or header, replaces Caddy's config. Caddy then closes the connections that wait for
-    /// their next HTTP/1.1 request, and drops one that arrives in that moment. So the busy ones are
-    /// closed before it, each together with an answer. At 1000 requests a second, that leaves about
-    /// one lost request in four changes. Downloads, uploads and WebSockets go on.
+    /// site or header, replaces Caddy's config, see `handover.rs`. Downloads, uploads and WebSockets
+    /// go on. The first change after an update from a version without that closes the busy
+    /// connections before it, each together with an answer, and can lose a visit that starts then.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
         self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
     }
@@ -206,20 +212,39 @@ impl Caddy {
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
         let current = self.current().await;
+        let before = current.as_ref().and_then(Ports::of);
+        let mut ports = before.unwrap_or(Ports::A);
+        ports.add_to(&mut config);
         let mut closing = false;
         while current.as_ref() != Some(&config) {
-            if !closing && current.as_ref().is_some_and(targets::can_close) {
+            if before == Some(ports) {
+                ports = ports.other();
+                config = new(&certificates)?;
+                ports.add_to(&mut config);
+            }
+            let handover = match before {
+                Some(_) => self.hand_over(&docker, &config, ports).await,
+                None => None,
+            };
+            // An old config with the second ports tells it by itself, while it waits.
+            if before.is_none() && !closing && current.as_ref().is_some_and(targets::can_close) {
                 targets::close_connections(&docker, &self.container).await?;
                 closing = true;
                 sleep(CLOSING_TIME).await;
             }
-            let Err(error) = self.load(&config).await else { break };
+            let Err(error) = self.load(&config).await else {
+                if let Some(handover) = handover {
+                    handover.end().await;
+                }
+                break;
+            };
             if let Some(number) = refused_pair(&error).filter(|number| *number < certificates.len())
             {
                 let id = certificates.remove(number).id;
                 tracing::error!("Caddy refuses the certificate {id}");
                 left_out.push(id);
                 config = new(&certificates)?;
+                ports.add_to(&mut config);
                 continue;
             }
             // The first error is the one that helps.
@@ -231,6 +256,29 @@ impl Caddy {
         }
         targets::replace(&docker, &self.container, &targets, &sleepers).await?;
         Ok(left_out)
+    }
+
+    /// `None` if the server does not allow it. Then the change works too, with a few visits lost.
+    async fn hand_over(&self, docker: &Docker, config: &Value, ports: Ports) -> Option<Handover> {
+        let mut failed = self.no_handover.lock().await;
+        if failed.is_some_and(|at| at.elapsed() < NEXT_HANDOVER) {
+            return None;
+        }
+        match Handover::prepare(docker, &self.container, config, ports).await {
+            Ok(handover) => {
+                *failed = None;
+                Some(handover)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "visits that start while {} changes its sites can get no answer, because new \
+                     ones cannot be led past that: {error:#}",
+                    self.container
+                );
+                *failed = Some(Instant::now());
+                None
+            }
+        }
     }
 
     /// The config that Caddy has now.
