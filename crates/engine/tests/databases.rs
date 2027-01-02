@@ -522,17 +522,7 @@ async fn only_what_was_broken_counts_as_repaired() {
             tx.commit().await.unwrap();
             id
         };
-        // A new one: its job begins, and a look finds no container yet.
-        let late = async {
-            sleep(Duration::from_millis(20)).await;
-            repair().await
-        };
-        let (applied, repaired) = tokio::join!(shop.apply(), late);
-        applied.unwrap();
-        assert!(repaired.is_empty(), "{repaired:?}");
-
-        // Its job still waits for its turn.
-        docker(&["rm", "-f", &shop.name]).unwrap();
+        // A new one is left to its job, also while that waits for its turn.
         let waiting = save(NewJob {
             kind: JobKind::Update,
             payload: json!({}),
@@ -542,15 +532,31 @@ async fn only_what_was_broken_counts_as_repaired() {
         });
         let waiting = waiting.await;
         assert_eq!(repair().await, [""; 0]);
-        assert!(shop.container().await.is_some(), "it does not wait for the job");
+        assert!(shop.container().await.is_none());
+        shop.apply().await.unwrap();
+
+        // One that ran before must not wait for the job.
+        docker(&["rm", "-f", &shop.name]).unwrap();
+        assert_eq!(repair().await, [""; 0]);
+        assert!(shop.container().await.is_some());
 
         // Nobody asked for anything.
         let tx = shop.db.begin_write().await.unwrap();
         jobs::Entity::delete_by_id(waiting).exec(&*tx).await.unwrap();
         tx.commit().await.unwrap();
         docker(&["rm", "-f", &shop.name]).unwrap();
-        assert_eq!(repair().await, [shop.service.clone()]);
+        assert_eq!(repair().await, [&*shop.service]);
         assert!(shop.container().await.is_some());
+
+        // A look that began just before somebody's change was done finds nothing left to do.
+        docker(&["rm", "-f", &shop.name]).unwrap();
+        let late = async {
+            sleep(Duration::from_millis(20)).await;
+            repair().await
+        };
+        let (applied, repaired) = tokio::join!(shop.apply(), late);
+        applied.unwrap();
+        assert!(repaired.is_empty(), "{repaired:?}");
     })
     .await;
 }

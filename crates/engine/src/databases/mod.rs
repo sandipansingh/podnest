@@ -371,6 +371,11 @@ impl Databases {
         if rows.fits(state) || wait || moving().contains(id) {
             return Ok(false);
         }
+        // A new one starts with its job. Of those, only a few run at once.
+        let is_new = state.is_none() && rows.volume.marker_id.is_none();
+        if is_new && self.is_asked_for(id).await? {
+            return Ok(false);
+        }
         // Its container is all that holds the data, see `apply_held`.
         if let (Wanted::Gone, Some(state)) = (rows.wanted(), state)
             && !state.running
