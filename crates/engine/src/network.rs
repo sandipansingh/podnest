@@ -1,6 +1,10 @@
 //! The private network each environment gets.
 
-use std::{collections::HashMap, net::Ipv4Addr};
+use std::{
+    collections::{HashMap, HashSet},
+    net::Ipv4Addr,
+    ops::Range,
+};
 
 use anyhow::anyhow;
 use bollard::{
@@ -126,6 +130,10 @@ pub fn network_name(environment_id: &str) -> String {
     format!("podnest-{environment_id}")
 }
 
+/// What a person can do when the ranges run out.
+pub(crate) const MAKE_ROOM: &str = "Delete projects and environments that nobody needs. What is in \
+                                    the bin takes room until it leaves it after 7 days.";
+
 /// More ranges than this are never in use by others.
 const MOST_TRIES: usize = 256;
 
@@ -203,19 +211,35 @@ async fn save(tx: &WriteTx, id: &str, subnet: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// Where new environments get their ranges.
+fn numbers(reach: Reach) -> Range<u32> {
+    match reach {
+        // The last one is for builds.
+        Reach::Internet => 0..PRIVATE_TOO - 1,
+        Reach::PrivateNetwork => PRIVATE_TOO..COUNT,
+    }
+}
+
+/// How many more environments can get a range, for the kind that has fewer left.
+pub(crate) fn ranges_left(taken: &[String]) -> Result<usize> {
+    let taken = taken.iter().map(|range| ends(range)).collect::<Result<Vec<_>>>()?;
+    let taken: HashSet<u32> =
+        taken.iter().filter_map(|(first, _)| Some(first.checked_sub(FIRST)? / SIZE)).collect();
+    let left = |reach| numbers(reach).filter(|number| !taken.contains(number)).count();
+    Ok(left(Reach::Internet).min(left(Reach::PrivateNetwork)))
+}
+
 /// The first free range for a new environment's network. `taken` holds every range in use, such as
 /// `10.211.0.0/26`, and may include ranges of other sizes that Podnest did not hand out.
 pub fn next_subnet(taken: &[String], reach: Reach) -> Result<String> {
     let taken = taken.iter().map(|range| ends(range)).collect::<Result<Vec<_>>>()?;
-    let numbers = match reach {
-        Reach::Internet => 0..PRIVATE_TOO - 1,
-        Reach::PrivateNetwork => PRIVATE_TOO..COUNT,
-    };
-    numbers
+    numbers(reach)
         .map(|n| FIRST + n * SIZE)
         .find(|first| !taken.iter().any(|(from, to)| *from < first + SIZE && first <= to))
         .map(|first| format!("{}/26", Ipv4Addr::from(first)))
-        .ok_or_else(|| Error::conflict("This server has no room for another environment."))
+        .ok_or_else(|| {
+            Error::conflict(format!("This server has no room for another environment. {MAKE_ROOM}"))
+        })
 }
 
 /// The first and last address of a range. IPv6 ranges never overlap ours, so they are empty.
@@ -270,7 +294,11 @@ mod tests {
     fn each_range_is_given_once() {
         let mut taken = Vec::new();
         for (reach, count) in [(Reach::Internet, 511), (Reach::PrivateNetwork, 512)] {
-            for _ in 0..count {
+            for given in 0..count {
+                assert_eq!(
+                    ranges_left(&taken).unwrap(),
+                    if reach == Reach::Internet { 511 - given } else { 0 }
+                );
                 taken.push(next_subnet(&taken, reach).unwrap());
             }
             assert_eq!(next_subnet(&taken, reach).unwrap_err().code(), "conflict");

@@ -13,7 +13,7 @@ use anyhow::Context;
 use podnest_actions::{
     Action,
     areas::{
-        audit::{PurgeItem, Removed, delete_old, empty_bin, shorten},
+        audit::{PurgeItem, Removed, delete_old, empty_bin, is_newest, shorten},
         servers::{OFFLINE, WAITING},
     },
 };
@@ -81,6 +81,55 @@ inventory::submit! {
         seconds: 60 * 60,
         run: |engine| Box::pin(async move { try_again(&engine).await }),
     }
+}
+
+inventory::submit! {
+    Every {
+        name: "old networks",
+        seconds: 60 * 60,
+        run: |engine| Box::pin(async move { old_networks(&engine).await }),
+    }
+}
+
+/// Removes the networks whose environment is gone although no job knows them any more, such as after
+/// an older copy of the database came back. Each keeps an address range, and there are only so many.
+///
+/// Only networks that our own Caddy is in: others may belong to another install in the same Docker,
+/// or to an app that is just starting. One with any other container in it stays.
+pub async fn old_networks(engine: &Engine) -> Result<()> {
+    if !is_newest(&engine.cx).await? {
+        return Ok(());
+    }
+    for server_id in there(engine).await? {
+        if let Err(error) = old_networks_on(engine, &server_id).await {
+            tracing::warn!("{server_id} was not searched for old networks: {error}");
+        }
+    }
+    Ok(())
+}
+
+async fn old_networks_on(engine: &Engine, server_id: &str) -> Result<()> {
+    let db = engine.cx.db.read();
+    // It removes them itself, and two at once would only be in each other's way.
+    let job = jobs::Entity::find()
+        .filter(jobs::Column::Kind.eq(JobKind::Purge))
+        .filter(jobs::Column::ServerId.eq(server_id))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+    if job.one(db).await?.is_some() {
+        return Ok(());
+    }
+    let (host, caddy) = (engine.host(server_id).await?, engine.caddy(server_id).await?);
+    for id in caddy.environments().await? {
+        // What is in the bin has its row, because it can come back.
+        if environments::Entity::find_by_id(&id).one(db).await?.is_some() {
+            continue;
+        }
+        match host.remove_network(&id, caddy.container()).await {
+            Ok(()) => tracing::info!("removed the network of {id}, which is gone"),
+            Err(error) => tracing::warn!("the network of {id} stays for now: {error}"),
+        }
+    }
+    Ok(())
 }
 
 /// Removes the containers, images, volumes and networks on one server. What cannot go does not keep
@@ -224,6 +273,15 @@ impl Purge<'_> {
     }
 }
 
+/// The servers that answer.
+async fn there(engine: &Engine) -> Result<Vec<String>> {
+    let servers = servers::Entity::find()
+        .filter(servers::Column::Status.is_not_in([OFFLINE, WAITING]))
+        .all(engine.cx.db.read())
+        .await?;
+    Ok(servers.into_iter().map(|server| server.id).collect())
+}
+
 /// For so long a failed job is tried every hour. After that, probably something is in the way that
 /// only a person can remove, so it is tried once in this time.
 const OFTEN_MS: i64 = 24 * 60 * 60 * 1000;
@@ -231,17 +289,10 @@ const OFTEN_MS: i64 = 24 * 60 * 60 * 1000;
 /// Lets the jobs that failed run once more, on the servers that answer.
 pub async fn try_again(engine: &Engine) -> Result<()> {
     let a_day_ago = engine.cx.clock.now_ms() - OFTEN_MS;
-    let there: Vec<String> = servers::Entity::find()
-        .filter(servers::Column::Status.is_not_in([OFFLINE, WAITING]))
-        .all(engine.cx.db.read())
-        .await?
-        .into_iter()
-        .map(|server| server.id)
-        .collect();
     let failed = jobs::Entity::find()
         .filter(jobs::Column::Kind.eq(JobKind::Purge))
         .filter(jobs::Column::State.eq(JobState::Failed))
-        .filter(jobs::Column::ServerId.is_in(there))
+        .filter(jobs::Column::ServerId.is_in(there(engine).await?))
         .filter(
             Condition::any()
                 .add(jobs::Column::RunAt.gt(a_day_ago))

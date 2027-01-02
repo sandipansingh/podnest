@@ -51,6 +51,12 @@ the health check path answers.
 Apps and Compose projects use IPv4 only. If the address of an outside database or API has only IPv6,
 the connection fails. Use an IPv4 address of that service, or a connection pooler that has one.
 
+## The server still has networks of deleted projects
+
+`docker network ls` shows a network for each environment, also for those in the bin, because they can
+come back. It goes when the project leaves the bin after 7 days. There is room for about 500
+environments, and `podnest doctor` tells you before it runs out.
+
 ## The disk is full
 
 Hosted sites keep running, but nothing can be saved. Podnest keeps 256 MB back and frees it when the

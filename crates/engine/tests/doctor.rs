@@ -100,6 +100,7 @@ fn a_missing_network_is_made_again_without_a_restart() {
         app.push_text("one");
         let live = app.deploy().await.id;
         assert!(finding(&world, "networks").await.ok);
+        assert!(finding(&world, "network_room").await.ok);
 
         let network = format!("podnest-{}", world.environment);
         let started = docker(&["inspect", "-f", "{{.State.StartedAt}}", &live]);

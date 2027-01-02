@@ -45,7 +45,7 @@ pub(super) fn pack(data: BoxRead) -> BoxRead {
     Box::pin(StreamReader::new(Box::pin(ahead(packed))))
 }
 
-/// Goes on with the next piece while the last one is encrypted and sent. It lets go of the data soon
+/// Goes on with the next piece while somebody works with the last one. It lets go of the data soon
 /// after nobody wants it any more.
 fn ahead(
     pieces: impl Stream<Item = Result<Bytes>> + Send + 'static,
@@ -106,7 +106,8 @@ fn deflate(data: &[u8]) -> Result<Vec<u8>> {
     to.finish()
 }
 
-/// The archive again. What is wrong in it is an error of the kind `InvalidData`.
+/// The archive again. What is wrong in it is an error of the kind `InvalidData`. Also two pieces at
+/// once, because the app is offline while its files are put back.
 pub(super) fn unpack(data: BoxRead) -> BoxRead {
     let pieces = stream::try_unfold(data, async |mut data| {
         let mut head = Vec::with_capacity(HEAD);
@@ -120,14 +121,18 @@ pub(super) fn unpack(data: BoxRead) -> BoxRead {
         }
         let mut body = vec![0; length];
         data.read_exact(&mut body).await?;
-        let piece = match kind {
-            PLAIN => body,
-            DEFLATE => spawn_blocking(move || inflate(&body)).await.map_err(Error::other)??,
-            _ => return Err(wrong()),
-        };
-        Ok(Some((Bytes::from(piece), data)))
+        Ok(Some(((kind, body), data)))
     });
-    Box::pin(StreamReader::new(Box::pin(pieces)))
+    let unpacked = pieces
+        .map_ok(async |(kind, body)| match kind {
+            PLAIN => Ok(body.into()),
+            DEFLATE => spawn_blocking(move || inflate(&body).map(Bytes::from))
+                .await
+                .map_err(Error::other)?,
+            _ => Err(wrong()),
+        })
+        .try_buffered(AT_ONCE);
+    Box::pin(StreamReader::new(Box::pin(ahead(unpacked))))
 }
 
 fn inflate(body: &[u8]) -> Result<Vec<u8>> {
