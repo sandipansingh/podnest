@@ -25,15 +25,21 @@ the server's own network. Docker calls this the host network.
 
 ## Switch it on
 
-You need the permission **Servers: use its network in apps**. The Owner of the first team has it, and
-can give it to a role. Only apps of the first team, on its own servers, can use the network.
+Only apps of the first team, on its own servers, can use the network. These people can switch it on:
 
-:::caution
-**A role of your own with Servers: everything (full control) has it too**, also if you made the role
-before this version. Look at the people in such roles of the first team before you update. Somebody
-who has the permission and may also manage people or roles can give it to others. The built-in
-**Admin** and **Member** do not have it.
-:::
+- Every **Owner** of the first team. The built-in roles Admin and Member cannot.
+- Everyone in the first team with a role of your own that has **Servers: use its network in apps**. Its
+  name in the API is `servers.host_network`.
+
+Every other right over the servers (`servers.*` in the API) is not enough. So an update gives this
+permission to nobody: an Owner has to tick it.
+
+A role or an API key that may do everything has the permission, and so has a key that was given it by
+its name. With the key of an AI app, a person with the permission has to approve it first.
+
+Somebody with the permission who may also manage members, invites or roles can give it to others. If a
+company login or a group of your company's directory gives such a role, everyone in it has the
+permission.
 
 1. Open the app's **Settings**. Set **Who can open it** to **Nobody, it works in the background**, and
    switch on **Stop the old version first**. Save.
